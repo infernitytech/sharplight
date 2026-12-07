@@ -104,7 +104,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
             [a + "norm_eps"] = (float)(c.GetDouble("layer_norm_eps") ?? 1e-5),
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -229,16 +229,6 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
         }
 
         return name.StartsWith("model.enc_score_head.", StringComparison.Ordinal) ? name["model.".Length..] : null;
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^model\.(?:encoder\.encoder\.(\d+)|decoder)\.layers\.(\d+)\.(.+)\.(weight|bias)$")]

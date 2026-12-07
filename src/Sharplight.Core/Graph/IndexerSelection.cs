@@ -53,9 +53,6 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
     /// <summary>Inputs after the head weights: the position gate (pooled), then the pool norm weight (pooled or mean with a norm).</summary>
     public int PoolInputs => (Pooled ? 1 : 0) + (CompleteGroups && PoolNormEps > 0f ? 1 : 0);
 
-    /// <summary>Whether an input follows the head weights: the position gate (pooled) or the pool norm weight (mean with a norm).</summary>
-    public bool HasPoolInput => PoolInputs > 0;
-
     /// <summary>Index of the position gate input (pooled groups).</summary>
     public int PoolGateInput => 2 + (PerHead ? 0 : 1);
 

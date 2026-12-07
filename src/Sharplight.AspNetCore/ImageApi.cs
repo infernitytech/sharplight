@@ -65,8 +65,8 @@ internal static class ImageApi
 
             if (models.Generators.Count > 0 || host)
             {
-                routes.MapPost("/v1/images/generations", http => Handle(http, () => Generate(http, models, edit: false)));
-                routes.MapPost("/v1/images/edits", http => Handle(http, () => Generate(http, models, edit: true)));
+                routes.MapPost("/v1/images/generations", http => ApiRequestGuard.HandleInvalidRequest(http, () => Generate(http, models, edit: false)));
+                routes.MapPost("/v1/images/edits", http => ApiRequestGuard.HandleInvalidRequest(http, () => Generate(http, models, edit: true)));
             }
 
             return routes;
@@ -121,22 +121,6 @@ internal static class ImageApi
         }
 
         return null;
-    }
-
-    private static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
-        {
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message);
-        }
     }
 
     private static async Task Generate(HttpContext http, ImageApiOptions models, bool edit)

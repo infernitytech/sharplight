@@ -84,13 +84,6 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>The size of the language prompt one-hot of the encoder (0 when it has no prompt).</summary>
     public int PromptCount { get; }
 
-    /// <summary>The language prompt index of the next windows (see <see cref="PromptCount"/>; the first slot of a mixture).</summary>
-    public int PromptIndex
-    {
-        get => _promptMixture.Length > 0 ? _promptMixture[0] : 0;
-        set => _promptMixture = [value];
-    }
-
     /// <summary>The prompt slots of the next windows: one, or the slots of a language mixture, which share the prompt vector equally.</summary>
     public IReadOnlyList<int> PromptSlots => _promptMixture;
 
@@ -153,9 +146,6 @@ internal sealed class SpeechEncoder : IDisposable
 
     /// <summary>The output rows of the last window, row-major [<see cref="Rows"/>, <see cref="Width"/>].</summary>
     public ReadOnlySpan<float> Output => _encoded.AsSpan(0, Rows * Width);
-
-    /// <summary>The output rows of the last window as an array segment (valid until the next <see cref="Encode(ReadOnlySpan{float}, int)"/>).</summary>
-    public ArraySegment<float> OutputSegment => new(_encoded, 0, Rows * Width);
 
     /// <summary>The compiled encoder graph (diagnostics: <see cref="SpeechStageTiming"/>).</summary>
     internal CompiledModel Compiled => _encoder;

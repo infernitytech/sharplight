@@ -220,7 +220,7 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
         for (int i = 0; i < dimension; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            generated[i] = ArgMax(logits);
+            generated[i] = FiniteArgMax.Of(logits);
             if (i + 1 < dimension)
             {
                 logits = session.Process([generated[i]]);
@@ -305,22 +305,6 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
             PositionAxes = _positionAxes,
             NextPosition = startPosition + length,
         };
-    }
-
-    private static int ArgMax(ReadOnlySpan<float> logits)
-    {
-        int best = -1;
-        float max = float.NegativeInfinity;
-        for (int i = 0; i < logits.Length; i++)
-        {
-            if (float.IsFinite(logits[i]) && (best < 0 || logits[i] > max))
-            {
-                best = i;
-                max = logits[i];
-            }
-        }
-
-        return best >= 0 ? best : throw new InvalidLogitsException();
     }
 
     private ActionStatistics Statistics(ref string? dataset)

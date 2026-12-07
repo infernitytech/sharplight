@@ -55,6 +55,7 @@ SUITE_MINUTES = {
     "Sharplight.Embeddings.Tests": 3.5,
     "Sharplight.Extensions.AI.Tests": 0.3,
     "Sharplight.Families.Tests": 5.9,
+    "Sharplight.Hip.Tests": 0.1,  # hiprtc cases skip without ROCm (~4 min with it, #2065)
     "Sharplight.Hosting.Tests": 0.1,
     "Sharplight.Hub.Tests": 0.1,
     "Sharplight.ImageCodecs.Tests": 0.1,

@@ -20,6 +20,7 @@ ALLOWED = {
     # native library locations: the fallback of a provider / package option (#1091), read where the static loader resolves
     "src/Sharplight.Audio/Native/NativeAudioLibrary.cs",  # NativeAudioDeviceOptions.LibraryPath
     "src/Sharplight.Cuda/Interop/CudaLibraries.cs",  # CudaProviderOptions.RuntimeDirectory / BlasDirectory
+    "src/Sharplight.Hip/Interop/HipLibraries.cs",  # HipProviderOptions.RuntimeDirectory, ROCM_PATH / HIP_PATH (#2065)
     "src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs",  # SharplightVideoOptions.FfmpegDirectory
     "src/Sharplight.Hub/HubClientOptions.cs",  # credentials / endpoint
     "src/Sharplight.Hub/ModelStore.cs",  # model folder

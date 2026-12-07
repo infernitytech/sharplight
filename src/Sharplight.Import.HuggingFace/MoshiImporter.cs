@@ -695,7 +695,7 @@ public sealed partial class MoshiImporter : IModelImporter
             {
                 string stage = match.Groups[1].Value == "first" ? "semantic" : "acoustic";
                 var usage = tensors[name[..^"embedding_sum".Length] + "cluster_usage"].ToWeightInfo();
-                collector.Add(WeightInfo.Derived($"quantizer.{stage}.layers.{match.Groups[2].Value}.embed", DataType.F32, w.Shape, () => Codebook(w, usage)));
+                collector.Add(WeightInfo.Derived($"quantizer.{stage}.layers.{match.Groups[2].Value}.embed", DataType.F32, w.Shape, () => HfCodebooks.FromEma(w, usage)));
             }
             else if ((match = MimiProjection().Match(name)).Success)
             {
@@ -757,24 +757,6 @@ public sealed partial class MoshiImporter : IModelImporter
         }
 
         collector.ThrowIfUnmapped("mimi");
-    }
-
-    // A codebook from its EMA statistics: embedding_sum / max(cluster_usage, 1e-5) (the package's EuclideanCodebook).
-    private static byte[] Codebook(WeightInfo sum, WeightInfo usage)
-    {
-        var values = WeightValues.ReadFloats(sum);
-        var counts = WeightValues.ReadFloats(usage);
-        long width = sum.Shape[1].Fixed;
-        for (int row = 0; row < counts.Length; row++)
-        {
-            float divisor = MathF.Max(counts[row], 1e-5f);
-            for (long i = 0; i < width; i++)
-            {
-                values[(row * width) + i] /= divisor;
-            }
-        }
-
-        return WeightValues.ToBytes(values);
     }
 
     // The text tokenizer: SentencePiece unigram pieces (with byte fallback); only decoding is used.

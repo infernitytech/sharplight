@@ -77,7 +77,7 @@ internal static unsafe class NativeAudioTasks
                 {
                     if (update.Preview is { FrameCount: > 0 } preview && onAudio != null)
                     {
-                        SendAudio(onAudio, userData, preview, previewMs);
+                        NativeSpeechSynthesis.Send(onAudio, userData, preview, previewMs);
                         previewMs += preview.Duration.TotalMilliseconds;
                     }
 
@@ -137,30 +137,6 @@ internal static unsafe class NativeAudioTasks
         try
         {
             onProgress(userData, &progress);
-        }
-        finally
-        {
-            NativeCallbacks.Exit();
-        }
-    }
-
-    /// <summary>Calls the host with one piece of audio; the samples are pinned for the call.</summary>
-    private static void SendAudio(delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, AudioBuffer piece, double startMs)
-    {
-        using var pin = piece.Samples.Pin();
-        var chunk = new NativeAudioChunk
-        {
-            StructSize = (uint)sizeof(NativeAudioChunk),
-            Channels = (uint)piece.Channels,
-            Frames = (nuint)piece.FrameCount,
-            StartMs = startMs,
-            Samples = (float*)pin.Pointer,
-            SampleRate = (uint)piece.SampleRate,
-        };
-        NativeCallbacks.Enter();
-        try
-        {
-            onAudio(userData, &chunk);
         }
         finally
         {

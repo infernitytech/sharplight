@@ -99,7 +99,7 @@ internal sealed class MimiHfMapping : IHfArchitectureMapping
                     var usage = tensors[stem + "cluster_usage"].ToWeightInfo();
                     var sum = tensor.ToWeightInfo();
                     string canonical = $"quantizer.{book.Groups[1].Value}.layers.{book.Groups[2].Value}.embed";
-                    collector.Add(WeightInfo.Derived(canonical, DataType.F32, sum.Shape, () => Codebook(sum, usage)));
+                    collector.Add(WeightInfo.Derived(canonical, DataType.F32, sum.Shape, () => HfCodebooks.FromEma(sum, usage)));
                 }
 
                 continue;
@@ -110,20 +110,4 @@ internal sealed class MimiHfMapping : IHfArchitectureMapping
         }
     }
 
-    private static byte[] Codebook(WeightInfo sum, WeightInfo usage)
-    {
-        var values = WeightValues.ReadFloats(sum);
-        var counts = WeightValues.ReadFloats(usage);
-        long width = sum.Shape[1].Fixed;
-        for (int row = 0; row < counts.Length; row++)
-        {
-            float divisor = MathF.Max(counts[row], 1e-5f);
-            for (long i = 0; i < width; i++)
-            {
-                values[(row * width) + i] /= divisor;
-            }
-        }
-
-        return WeightValues.ToBytes(values);
-    }
 }

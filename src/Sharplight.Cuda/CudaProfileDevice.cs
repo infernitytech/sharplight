@@ -46,6 +46,7 @@ internal sealed class CudaProfileDevice : IComputeDevice
             Vendor = profile.Vendor,
             Features = new HashSet<string>(profile.Features, StringComparer.OrdinalIgnoreCase),
             SubmissionBudgetMs = profile.SubmissionBudgetMs,
+            PrefersGraphFrontEnds = true,
             ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
             Capabilities = profile.Properties,
         };

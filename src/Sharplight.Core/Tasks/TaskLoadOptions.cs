@@ -153,7 +153,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
-    /// the graph when the first device is a CUDA or Metal GPU or a discrete Vulkan GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// the graph when the first device reports <see cref="Runtime.DeviceInfo.PrefersGraphFrontEnds"/>, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
     /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
     /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
@@ -177,23 +177,13 @@ public class TaskLoadOptions
             return extraction;
         }
 
-        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; #1170
-        // (benchmarks/1170.md): on Metal (M6, FFT Dft of #1022) 4-7.5x faster than the host and faster than the CPU graph; #1546
-        // (benchmarks/1546.md): on a discrete Vulkan GPU (RTX 4090, FFT Dft) 1.4-3.4x faster than the host in every round. Integrated and
-        // virtual Vulkan GPUs stay on the host (a 2-CU Radeon iGPU was at the host's speed, llvmpipe is the CPU; §301.5), and on the CPU
-        // the 30 s Whisper case loses.
+        // The providers report where the graph wins (DeviceInfo.PrefersGraphFrontEnds): on the CPU the 30 s Whisper case loses.
         var first = Devices.Count > 0 ? Devices[0].Device : null;
         return first is not null && TakesGraphByDefault(first.Info) ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
     }
 
-    /// <summary>Whether <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolves to the graph on a model whose first device is <paramref name="info"/>.</summary>
-    internal static bool TakesGraphByDefault(Runtime.DeviceInfo info)
-    {
-        string provider = info.Provider;
-        return string.Equals(provider, "cuda", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(provider, "metal", StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(provider, "vulkan", StringComparison.OrdinalIgnoreCase) && info.Kind == Runtime.DeviceKind.DiscreteGpu);
-    }
+    /// <summary>Whether <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolves to the graph on a model whose first device is <paramref name="info"/>: the provider's <see cref="Runtime.DeviceInfo.PrefersGraphFrontEnds"/>.</summary>
+    internal static bool TakesGraphByDefault(Runtime.DeviceInfo info) => info.PrefersGraphFrontEnds;
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
     internal MatrixPrecision CompileMatrixPrecision() => ProcessOverrides.MatrixPrecision ?? MatrixPrecision;

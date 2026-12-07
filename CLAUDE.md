@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers. Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -255,6 +255,7 @@ Read the note of every area your change touches before you start:
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, testing with ROCm pip wheels |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
@@ -267,7 +268,8 @@ that mention BatchBench, SpecBench, `InferenceEngine` or speculators describe to
 Step 3 (#1948): distributed inference (`Sharplight.Distributed`: remote segment provider, segment workers, TCP / TLS / RDMA transports,
 hosting `workers`, the CLI's `segment-worker` / `--workers`) moved there too. Its Core hooks are public extension points (docs/api-overview.md
 "Extension points for remote segments": `SegmentCodec`, `SharedWeights`, `ExpertStore.Create`, `DeviceInfo.IsRemote`); Core never special-cases a
-provider name.
+provider name. A device-dependent default is a `DeviceInfo` property the provider sets (e.g. `PrefersGraphFrontEnds`, #2049), never a
+`Provider == "cuda"` check in Core.
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
 measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).

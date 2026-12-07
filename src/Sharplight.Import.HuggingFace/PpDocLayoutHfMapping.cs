@@ -100,7 +100,7 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
             AddStageTable(md, a + "backbone.stem_channels", backbone, "stem_channels");
         }
 
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -274,16 +274,6 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
         }
 
         return name.StartsWith("model.enc_score_head.", StringComparison.Ordinal) ? name["model.".Length..] : null;
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^model\.(?:encoder\.encoder\.(\d+)|decoder)\.layers\.(\d+)\.(.+)\.(weight|bias)$")]

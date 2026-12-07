@@ -72,9 +72,6 @@ internal sealed class MoiraiVariates
     /// </summary>
     public (float Loc, float Scale)[] Scales { get; private init; } = [];
 
-    /// <summary>Whether variate <paramref name="variate"/> has horizon rows (targets and known-future covariates).</summary>
-    public bool HasFuture(int variate) => variate < Targets + Known;
-
     /// <summary>Packs a validated request (see <see cref="TimeSeriesHistory.Validate(TimeSeriesForecastRequest, int)"/>).</summary>
     /// <param name="request">The request.</param>
     /// <param name="contextLength">The most recent steps the model looks at.</param>

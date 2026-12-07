@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
@@ -72,7 +71,7 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
             md[a + "rope_theta"] = (float)(c.GetDouble("rope_theta") ?? 100.0);
         }
 
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
             md[CanonicalKeys.ClassifierActivation] = "softmax";
@@ -86,16 +85,6 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
         int configured = c.GetInt("image_size") ?? 224;
         processor = HfImageProcessorConfig.Read(c.Directory, configured);
         return HfImageProcessorConfig.InputSize(processor, configured);
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, System.Globalization.CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^(?:encoder\.)?layer\.(\d+)\.(.+)$")]

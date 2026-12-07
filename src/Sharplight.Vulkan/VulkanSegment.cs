@@ -1846,18 +1846,6 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Host, VkAccessFlags.HostRead);
     }
 
-    /// <summary>Bytes of a staged tensor actually used under the given symbol bindings.</summary>
-    private static ulong UsedBytes(TensorRef r, Bindings b)
-    {
-        long elems = r.MaxElements;
-        if (r.Symbol is not null && r.Shape.Length > 0 && r.Shape[0] > 0)
-        {
-            elems = elems / r.Shape[0] * Math.Min(r.Shape[0], b[r.Symbol]);
-        }
-
-        return (ulong)r.Type.ByteSize(elems);
-    }
-
     private void Copy(VkCommandBuffer cb, Allocation src, Allocation dst, ulong offset, ulong size)
     {
         if (size == 0)
@@ -1883,7 +1871,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         {
             if (_forwarded.TryGetValue(r.Buffer, out var f))
             {
-                ulong size = UsedBytes(r, b);
+                ulong size = (ulong)r.UsedBytes(b);
                 var dst = _alloc[r.Buffer];
                 var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
                 if (size > 0 && (f.Source.Buffer != dst.Buffer || region.srcOffset != region.dstOffset))
@@ -1894,7 +1882,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                 continue;
             }
 
-            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
         }
 
         Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite,
@@ -1922,7 +1910,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         ulong bytes = 0;
         foreach (var (value, r) in _program.OutputRefs)
         {
-            bytes += skipDownloads.Contains(value) ? 0 : UsedBytes(r, b);
+            bytes += skipDownloads.Contains(value) ? 0 : (ulong)r.UsedBytes(b);
         }
 
         return bytes >= TransferQueueMinBytes;
@@ -1943,7 +1931,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         {
             if (!skipDownloads.Contains(value))
             {
-                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
+                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
             }
         }
 
@@ -1967,7 +1955,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                 continue;
             }
 
-            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
         }
 
         foreach (var slot in _program.ProducedSymbols.Values)

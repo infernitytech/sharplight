@@ -217,14 +217,14 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
         };
 
         // The codec: the decoder's widths and stages from its tensors.
-        int stages = Count(g, i => $"{Wav}dac.blk.{i}.conv.weight");
-        int upsampling = Count(g, i => $"{Wav}up.blk.{i}.conv.weight");
+        int stages = GgufBlockCount.Count(g, i => $"{Wav}dac.blk.{i}.conv.weight");
+        int upsampling = GgufBlockCount.Count(g, i => $"{Wav}up.blk.{i}.conv.weight");
         md[Codec + "decoder.hidden_size"] = (int)Dim(Wav + "tfm.in_proj.weight", 0);
         md[Codec + "decoder.latent_dim"] = (int)Dim(Wav + "tfm.in_proj.weight", 1);
         md[Codec + "decoder.codebook_dim"] = (int)Dim(Wav + "quant.first.out_proj.weight", 0);
         md[Codec + "decoder.codebook_size"] = (int)Dim(Wav + "quant.first.codebook.weight", 0);
         md[Codec + "decoder.dim"] = (int)Dim(Wav + "dac.entry.weight", 0);
-        md[Codec + "decoder.layers"] = Count(g, i => $"{Wav}tfm.blk.{i}.ln1.weight");
+        md[Codec + "decoder.layers"] = GgufBlockCount.Count(g, i => $"{Wav}tfm.blk.{i}.ln1.weight");
         md[Codec + "decoder.heads"] = (int)Dim(Wav + "tfm.blk.0.attn_q.weight", 0) / DecoderHeadDim;
         md[Codec + "decoder.head_dim"] = DecoderHeadDim;
         md[Codec + "decoder.norm_eps"] = NormEps;
@@ -333,12 +333,12 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
 
         if (Vocoder().Match(ggufName) is { Success: true } dac)
         {
-            return VocoderName(dac, Count(g, i => $"{Wav}dac.blk.{i}.conv.weight"));
+            return VocoderName(dac, GgufBlockCount.Count(g, i => $"{Wav}dac.blk.{i}.conv.weight"));
         }
 
         if (Seanet().Match(ggufName) is { Success: true } seanet)
         {
-            return SeanetName(seanet, Count(g, i => $"a.seanet.blk.{i}.scale_conv.weight"));
+            return SeanetName(seanet, GgufBlockCount.Count(g, i => $"a.seanet.blk.{i}.scale_conv.weight"));
         }
 
         if (EncoderLayer().Match(ggufName) is { Success: true } enc && s_encoderLayer.TryGetValue(enc.Groups[2].Value, out var encName))
@@ -385,7 +385,7 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
 
     private static void AddEncoder(Dictionary<string, object> md, GgufMetadataView g, Func<string, int, long> dim)
     {
-        int stages = Count(g, i => $"a.seanet.blk.{i}.scale_conv.weight");
+        int stages = GgufBlockCount.Count(g, i => $"a.seanet.blk.{i}.scale_conv.weight");
         int filters = (int)dim("a.seanet.conv_in.weight", 0);
         int hidden = (int)dim("a.seanet.conv_out.weight", 0);
         int codebooks = (int)dim(Enc + "quant.rest.codebook.weight", 0) + 1;
@@ -407,7 +407,7 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
         md[Codec + "semantic_codebooks"] = 1;
         md[Codec + "codebook_count"] = codebooks;
         md[Codec + "default_codebooks"] = codebooks;
-        md[Codec + "transformer.layers"] = Count(g, i => $"{Enc}tfm.blk.{i}.ln1.weight");
+        md[Codec + "transformer.layers"] = GgufBlockCount.Count(g, i => $"{Enc}tfm.blk.{i}.ln1.weight");
         md[Codec + "transformer.heads"] = hidden / EncoderHeadDim;
         md[Codec + "transformer.head_dim"] = EncoderHeadDim;
         md[Codec + "transformer.norm_eps"] = NormEps;
@@ -419,7 +419,7 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
     private static void AddSpeakerEncoder(Dictionary<string, object> md, GgufMetadataView g, Func<string, int, long> dim)
     {
         string k = Architecture_ + ".speaker_encoder.";
-        int blocks = Count(g, i => $"a.blk.{i + 1}.conv_pw1.weight");
+        int blocks = GgufBlockCount.Count(g, i => $"a.blk.{i + 1}.conv_pw1.weight");
         md[k + "mel_bins"] = Int(g, "clip.audio.num_mel_bins");
         md[k + "embedding"] = (int)dim("mm.a.fc.weight", 0);
         md[k + "channels"] = new[] { (int)dim("a.conv1d.0.weight", 0) }.Concat(Enumerable.Range(1, blocks).Select(b => (int)dim($"a.blk.{b}.conv_pw2.weight", 0)))
@@ -428,7 +428,7 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
             .Append((int)dim("a.conv_out.weight", 2)).ToArray();
         md[k + "dilations"] = s_speakerDilations;
         md[k + "attention_channels"] = (int)dim("a.asp_tdnn.weight", 0);
-        md[k + "res2net_scale"] = Count(g, i => $"a.blk.1.res2.{i}.weight") + 1;
+        md[k + "res2net_scale"] = GgufBlockCount.Count(g, i => $"a.blk.1.res2.{i}.weight") + 1;
         md[k + "se_channels"] = (int)dim("a.blk.1.se_conv1.weight", 0);
         md[k + "sample_rate"] = SampleRate;
         md[k + "fft_size"] = SpeakerFftSize;
@@ -514,18 +514,6 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
 
     private static int Int(GgufMetadataView g, string key)
         => Convert.ToInt32(g.All.GetValueOrDefault(key) ?? throw new NotSupportedException($"The Qwen3-TTS gen projector lacks '{key}'."), CultureInfo.InvariantCulture);
-
-    // Blocks 0, 1, ... whose tensor `name(i)` the file has (the view has no tensor list to search).
-    private static int Count(GgufMetadataView g, Func<int, string> name)
-    {
-        int count = 0;
-        while (g.Tensor(name(count)) is not null)
-        {
-            count++;
-        }
-
-        return count;
-    }
 
     [GeneratedRegex(@"^a\.gen\.code\.blk\.(\d+)\.([a-z_0-9]+)\.(weight|bias)$", RegexOptions.CultureInvariant)]
     private static partial Regex CodeLayer();

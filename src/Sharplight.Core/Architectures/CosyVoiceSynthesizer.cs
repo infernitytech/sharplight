@@ -7,7 +7,6 @@ using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -245,7 +244,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         int minLength = (int)(textTokens.Length * _minRatio);
         int maxLength = Math.Min((int)(textTokens.Length * _maxRatio), Math.Min(CosyVoiceAdapter.MaxSpeechTokens, session.ContextLength - rows - 1));
         var sampler = new CosyVoiceRasSampler(sampling.TopP, sampling.TopK, _window, _tauR, sampling.Temperature, sampling.Seed);
-        var logits = Process(session, input, rows);
+        var logits = SpeechSessionRows.Process(session, input, rows);
         var tokens = new List<int>();
         for (int i = 0; i < maxLength; i++)
         {
@@ -275,7 +274,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
             tokens.Add(token);
             onToken?.Invoke(tokens);
-            logits = Process(session, tables.SpeechEmbedding(token).ToArray(), 1);
+            logits = SpeechSessionRows.Process(session, tables.SpeechEmbedding(token).ToArray(), 1);
         }
 
         return [.. tokens];
@@ -767,20 +766,6 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         float scale = (float)(1.0 / Math.Max(Math.Sqrt(norm), 1e-12));
         return [.. values.Select(v => v * scale)];
-    }
-
-    private static float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
-            PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
-        };
-        return session.Process(prompt, [rows]);
     }
 
     private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);
