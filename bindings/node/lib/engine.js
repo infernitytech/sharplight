@@ -289,7 +289,8 @@ export class Engine {
       return;
     }
     this.#closing ??= (async () => {
-      for (const model of this.#models) {
+      const models = [...this.#models];
+      for (const model of models) {
         model.detach();
       }
       this.#models.clear();
@@ -298,6 +299,10 @@ export class Engine {
       } finally {
         this.#handle = null;
         this.#logArena.release();
+        // The destroy released the models' live transcriptions / conversations: no callback of theirs comes any more.
+        for (const model of models) {
+          model.releaseDetached();
+        }
       }
     })();
     await this.#closing;

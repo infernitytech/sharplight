@@ -3,12 +3,16 @@ import fs from 'node:fs/promises';
 
 import * as native from './native.js';
 import { SharplightError } from './errors.js';
+import { imageArray } from './images.js';
+import { audioInput } from './audio.js';
 
 const FINISH_REASONS = ['stop', 'length', 'timeout', 'tool_calls'];
 const TOOL_CHOICES = { auto: 0, none: 1, required: 2 };
 const PART_TEXT = 1;
 const PART_IMAGE = 2;
 const PART_AUDIO = 3;
+const PART_VIDEO = 4;
+const VIDEO_NO_AUDIO = 1;
 
 const CHAT_SEED = 1;
 const CHAT_JSON_OBJECT = 2;
@@ -88,8 +92,34 @@ async function encodePart(arena, part) {
       }
       return { type: PART_AUDIO, data: arena.bytes(bytes), data_size: bytes.byteLength, format: arena.str(part.format) };
     }
+    case 'video': {
+      // Decoded frames (sampled the way the model expects them, e.g. 2 per second for Qwen2.5-VL / Omni) and optionally the audio track.
+      const frames = Array.from(part.frames ?? []);
+      if (frames.length === 0) {
+        throw invalid('a video part needs `frames` (decoded images of one size)');
+      }
+      if (!(part.fps > 0)) {
+        throw invalid('a video part needs `fps` (> 0), the rate of its frames');
+      }
+      const video = arena.struct(native.ChatVideo, {
+        struct_size: native.ChatVideo.size,
+        flags: part.noAudio ? VIDEO_NO_AUDIO : 0,
+        frames: imageArray(arena, frames, 'video frame'),
+        frame_count: frames.length,
+        frames_per_second: part.fps,
+      });
+      const track = part.audio ? audioInput(part.audio, "the video's audio track") : null;
+      return {
+        type: PART_VIDEO,
+        data: video,
+        channels: track?.channels ?? 0,
+        samples: track ? arena.bytes(track.samples) : null,
+        frames: track?.frames ?? 0,
+        sample_rate: track?.sampleRate ?? 0,
+      };
+    }
     default:
-      throw invalid(`unknown part type ${part.type}; "text", "image" or "audio" (video parts: not in the Node package yet)`);
+      throw invalid(`unknown part type ${part.type}; "text", "image", "audio" or "video"`);
   }
 }
 
