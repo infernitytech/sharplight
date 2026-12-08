@@ -1053,7 +1053,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        GroupLayerRopes(units, absorbed);
+        GroupLayerRopes(units, absorbed, SingleUse);
         units.RemoveAll(u => u.Node is not null && absorbed.Contains(u.Node));
     }
 
@@ -1070,7 +1070,7 @@ internal sealed partial class GraphLowerer
     /// cache write, which lowers all three as one launch where their shapes allow (<see cref="LowerRopeQkv"/>). The three only read the
     /// q / k / v projections and write disjoint outputs, so the merged unit runs where the last of them would.
     /// </summary>
-    private void GroupLayerRopes(List<LoweringUnit> units, HashSet<Node> absorbed)
+    private void GroupLayerRopes(List<LoweringUnit> units, HashSet<Node> absorbed, Func<Value, bool> singleUse)
     {
         // Targets that compile CUDA C++ only: on the SPIR-V target the fused kernel gave wrong rows past the first for heads of 64 or fewer
         // values (FusionTests.NormRopeIntoCache, benchmarks.md section 78.3; cause not found), so Vulkan keeps the separate launches.
@@ -1138,6 +1138,14 @@ internal sealed partial class GraphLowerer
             keyUnit.Absorbed = [.. keyUnit.Absorbed ?? [], .. queryUnit.Absorbed ?? [], queryRope, valueWrite];
             absorbed.Add(queryRope);
             absorbed.Add(valueWrite);
+            if (ValueNormOf(valueWrite, singleUse) is { } valueNorm && unitOf.ContainsKey(valueNorm))
+            {
+                // #2349: the value rows' weight-less RmsNorm (Gemma 4's v_norm) in the merged launch (NORM_V) instead of a launch of its own.
+                keyUnit.Absorbed = [.. keyUnit.Absorbed, valueNorm];
+                absorbed.Add(valueNorm);
+                _absorbedNorms[valueWrite.Inputs[1]] = valueNorm;
+            }
+
             _ropeQkv[keyWrite] = (queryRope, valueWrite);
             // The merged launch reads the q / k / v projections, so it must run where the last of its three units stood: Schedule only
             // orders a unit after producers listed before it, and a layer may project its keys before its values and queries (Moonshine's
@@ -1173,6 +1181,16 @@ internal sealed partial class GraphLowerer
         units.Clear();
         units.AddRange(ordered);
     }
+
+    /// <summary>
+    /// The weight-less RmsNorm producing value cache write <paramref name="valueWrite"/>'s [T, heads, D] f32 rows (read only there), which a
+    /// merged <c>rope_qkv</c> launch computes itself (<c>NORM_V</c>, #2349); null when there is none or <c>SHARPLIGHT_ROPE_QKV_VNORM=0</c>.
+    /// </summary>
+    private static Node? ValueNormOf(Node valueWrite, Func<Value, bool> singleUse)
+        => DiagnosticSwitches.RopeQkvValueNorm && valueWrite.Inputs[1] is { Producer: { Op.Name: "RmsNorm", Inputs.Length: 1 } norm } v && singleUse(v)
+           && v.Type == DataType.F32 && v.Shape.Rank == 3 && norm.Inputs[0].Type == DataType.F32
+               ? norm
+               : null;
 
     /// <summary>
     /// The heads of <paramref name="v"/> [T, H * R, D] when it repeats each head of a [T, H, D] source R times in place

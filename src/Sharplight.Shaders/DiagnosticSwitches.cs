@@ -354,6 +354,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool RopeQueryHalf { get; } = IsNotZero("SHARPLIGHT_ROPE_Q16");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ROPE_QKV_VNORM=0</c>) keeps a weight-less RmsNorm of the value rows (Gemma 4's v_norm) a launch of its own instead of
+    /// normalizing the value rows in the merged <c>rope_qkv</c> launch (#2349, <c>NORM_V</c>).
+    /// </summary>
+    public static bool RopeQkvValueNorm { get; } = IsNotZero("SHARPLIGHT_ROPE_QKV_VNORM");
+
     /// <summary>Names the attention layers whose ropes and cache writes stay separate launches, and why (<c>SHARPLIGHT_ROPE_QKV_DEBUG=1</c>).</summary>
     public static bool RopeQkvDebug { get; } = ReadBool("SHARPLIGHT_ROPE_QKV_DEBUG") is true;
 

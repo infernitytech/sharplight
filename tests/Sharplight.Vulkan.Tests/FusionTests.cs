@@ -367,6 +367,60 @@ public sealed class FusionTests
     }
 
     /// <summary>
+    /// A weight-less RmsNorm of the value rows (Gemma 4's v_norm) before the value cache write, next to q / k norms: on CUDA the merged
+    /// <c>rope_qkv</c> launch normalizes the value rows itself (#2349, <c>NORM_V</c>), so the step has no RmsNorm launch of its own; the
+    /// attention output matches the CPU in both the 64-thread and the warp form's caches (f16 / f32 / f8e4m3_b32).
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 256)]
+    [InlineData("f32", 64)]
+    [InlineData("f8e4m3_b32", 128)]
+    public void ValueNormInRopeQkv(string cacheType, int D)
+    {
+        Gpu.Require();
+        int Hq = 4;
+        int Hkv = 2;
+        int ctx = 128;
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var pos = tg.In("pos", DataType.I32, T, 1);
+        var rope = Attributes.From(("dims", D), ("base", 10000f), ("style", "neox"));
+        var q = tg.B.Emit1("Rope", [tg.B.RmsNorm(qi, tg.RandW("qn", DataType.F32, 1f, D), 1e-6f), pos], rope);
+        var k = tg.B.Emit1("Rope", [tg.B.RmsNorm(ki, tg.RandW("kn", DataType.F32, 1f, D), 1e-6f), pos], rope);
+        var ct = DataType.Get(cacheType);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, k);
+        tg.B.CacheWrite(vc, tg.B.RmsNorm(vi, null, 1e-6f));
+        tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));
+        int[] chunks = [5, 1, 70, 3, 1];
+        int past = 0;
+        var steps = new List<Step>();
+        foreach (var (c, i) in chunks.Select((c, i) => (c, i)))
+        {
+            var p = Enumerable.Range(0, c).Select(j => past + j).ToArray();
+            // Value rows far from unit RMS, so that a missing norm shows.
+            steps.Add(new Step(c, past, (qi, Rnd.F(c * Hq * D, 10 + i)), (ki, Rnd.F(c * Hkv * D, 20 + i)),
+                (vi, Rnd.F(c * Hkv * D, 30 + i).Select(x => 7f * x + 0.5f).ToArray()), (pos, p)));
+            past += c;
+        }
+
+        bool f8 = cacheType.StartsWith("f8", StringComparison.Ordinal);
+        IEnumerable<string>? labels = null;
+        Diff.Check("Fusion.rope-qkv-vnorm", tg.B.Build(), steps, atol: f8 ? 5e-3 : 3e-4, rtol: f8 ? 2e-2 : 2e-3, maxTokens: chunks.Max(), ctx: ctx,
+            what: $"{cacheType} D={D}", inspect: m => labels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
+        if (TestSwitches.Provider == "cuda" && !Sharplight.Shaders.DiagnosticSwitches.NoRopeQkv && Sharplight.Shaders.DiagnosticSwitches.RopeQkvValueNorm
+            && (!f8 || Sharplight.Shaders.DiagnosticSwitches.RopeQkvWarpRows is not 0))
+        {
+            Assert.Contains(labels!, l => l.StartsWith("rope+qkv+cache_write", StringComparison.Ordinal));
+            Assert.DoesNotContain(labels!, l => l.StartsWith("RmsNorm", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// A second attention reading the first layer's caches with its own query rope (shared KV layers, Gemma 3n / 4): the cache writes
     /// must still run before the first attention. Regression: rope_qkv merged them with the second layer's query rope.
     /// </summary>
