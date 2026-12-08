@@ -241,6 +241,17 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
+    /// Device memory of the session <see cref="CreateSession(string, long?, int)"/> compiles over <paramref name="graph"/> (this view's context, passes of
+    /// <see cref="BatchTokens"/> rows, the window-sized caches where it uses them), for clients that hold one (#2469).
+    /// </summary>
+    /// <param name="graph">The decoder graph.</param>
+    internal ModelFootprint EstimateSession(string graph)
+    {
+        var definition = Definition.Graph(graph);
+        return SessionFootprint(definition, _options.ContextLength, BatchTokens, SessionLayout(definition, _options.ContextLength, BatchTokens));
+    }
+
+    /// <summary>
     /// <see cref="CreateSession(string, long?, int)"/> with the given cache layout: <paramref name="layout"/> null compiles the plain graph, otherwise
     /// its one-slot paged form (<see cref="SessionKvLayout"/>).
     /// </summary>

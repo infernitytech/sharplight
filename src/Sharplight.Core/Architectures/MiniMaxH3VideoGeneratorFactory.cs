@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.VideoGeneration;
 
@@ -28,6 +29,16 @@ internal sealed class MiniMaxH3VideoGeneratorFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new MiniMaxH3VideoGenerator(model);
+
+    /// <summary>
+    /// The graphs a text-only request at the default size and frame count holds (<see cref="MiniMaxH3VideoGenerator.EstimateFootprint"/>, #2469):
+    /// the activations follow frames × width × height, not the weights.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+    {
+        using var generator = new MiniMaxH3VideoGenerator(model);
+        return generator.EstimateFootprint();
+    }
 
     private static bool Has(ModelDescription description, string role, string graph)
         => description.TryGetComponent(role, out var component) && component.Graphs.Contains(graph);
