@@ -167,7 +167,8 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
     /// <inheritdoc />
     /// <remarks>
     /// Builds the profile from the model's architecture, compute units and memory: the code target <c>hsaco_&lt;gfx&gt;</c>, 64 KiB of LDS
-    /// per workgroup, 32-lane subgroups and the provider's features, so its code objects are what the device's loads will ask for.
+    /// per workgroup, 32-lane subgroups (a CDNA profile compiles for 64-lane ones with <see cref="DeviceOptions.SubgroupSize"/> 64 in the
+    /// request's device options, #2077) and the provider's features, so its code objects are what the device's loads will ask for.
     /// <see cref="KnownDeviceOptions.Driver"/> is not used (code objects do not depend on the runtime version).
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="id"/> is not a known model, or an optional feature was requested.</exception>

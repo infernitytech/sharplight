@@ -5,9 +5,12 @@ using Sharplight.Vision;
 
 namespace Sharplight.Studio.Tests.Fakes;
 
-/// <summary>A video decoder that "reads" any <c>.mp4</c> path as the given frames (no FFmpeg needed).</summary>
-internal sealed class FakeVideoDecoder(IReadOnlyList<RgbImage> frames, double framesPerSecond) : IVideoDecoder
+/// <summary>A video decoder that "reads" any <c>.mp4</c> path as the given frames, with a sound track when one is given (no FFmpeg needed).</summary>
+internal sealed class FakeVideoDecoder(IReadOnlyList<RgbImage> frames, double framesPerSecond, AudioBuffer? audio = null) : IVideoDecoder
 {
+    /// <summary>The decode options of the reads so far.</summary>
+    public List<VideoDecodeOptions?> Reads { get; } = [];
+
     public bool IsAvailable => true;
 
     public IReadOnlyList<string> FileExtensions { get; } = [".mp4"];
@@ -21,11 +24,15 @@ internal sealed class FakeVideoDecoder(IReadOnlyList<RgbImage> frames, double fr
         FramesPerSecond = framesPerSecond,
         Duration = TimeSpan.FromSeconds(frames.Count / framesPerSecond),
         FrameCount = frames.Count,
+        AudioCodec = audio is null ? null : "fake",
+        AudioSampleRate = audio?.SampleRate ?? 0,
+        AudioChannels = audio?.Channels ?? 0,
     });
 
     public async IAsyncEnumerable<VideoFrame> ReadFramesAsync(string path, VideoDecodeOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        Reads.Add(options);
         int count = Math.Min(frames.Count, options?.MaxFrames ?? int.MaxValue);
         for (int i = 0; i < count; i++)
         {
@@ -45,5 +52,5 @@ internal sealed class FakeVideoDecoder(IReadOnlyList<RgbImage> frames, double fr
     }
 
     public Task<AudioBuffer?> ReadAudioAsync(string path, int? sampleRate = null, CancellationToken cancellationToken = default)
-        => Task.FromResult<AudioBuffer?>(null);
+        => Task.FromResult(audio is null ? null : new AudioBuffer(audio.Samples.ToArray(), audio.SampleRate, audio.Channels));
 }

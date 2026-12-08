@@ -17,8 +17,9 @@ internal sealed class HipProfileDevice : IComputeDevice
     private readonly CompilationArtifacts _ownArtifacts = new();
 
     /// <param name="profile">A profile of code target <c>hsaco_gfxNNNN</c>.</param>
-    /// <param name="options">Device options.</param>
-    /// <exception cref="ArgumentException">The profile is not a HIP one.</exception>
+    /// <param name="options">Device options: <see cref="DeviceOptions.SubgroupSize"/> overrides the profile's subgroup size (64 on CDNA:
+    /// native wave64 kernels, #2077).</param>
+    /// <exception cref="ArgumentException">The profile is not a HIP one, or its architecture does not take the subgroup size.</exception>
     public HipProfileDevice(DeviceProfile profile, DeviceOptions options)
     {
         if (!HipCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out string architecture))
@@ -26,7 +27,6 @@ internal sealed class HipProfileDevice : IComputeDevice
             throw new ArgumentException($"Code target '{profile.CodeTarget}' is not a HIP target (hsaco_gfxNNNN of an RDNA or CDNA GPU).", nameof(profile));
         }
 
-        Profile = profile;
         Info = new DeviceInfo
         {
             Provider = profile.Provider,
@@ -41,8 +41,31 @@ internal sealed class HipProfileDevice : IComputeDevice
             Capabilities = profile.Properties,
         };
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
+        int subgroupSize = options.SubgroupSize ?? profile.SubgroupSize;
+        if (!HipCodeGenerator.SupportsSubgroupSize(architecture, subgroupSize))
+        {
+            throw new ArgumentException($"{profile.Name} ({architecture}) lowers for subgroups of 32 lanes{(HipDeviceProperties.IsCdna(architecture) ? " or 64 lanes (its wavefront)" : "")}, not {subgroupSize}.",
+                options.SubgroupSize is null ? nameof(profile) : nameof(options));
+        }
+
         _code = new HipCodeGenerator(architecture, profile.MaxSharedMemory, EnabledFeatures, options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), HipCodeGenerator.ComputeUnitsOf(profile.Properties), options.Storage);
+            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), HipCodeGenerator.ComputeUnitsOf(profile.Properties), subgroupSize, options.Storage);
+        Profile = subgroupSize == profile.SubgroupSize ? profile : new DeviceProfile
+        {
+            FormatVersion = profile.FormatVersion,
+            Provider = profile.Provider,
+            Name = profile.Name,
+            Vendor = profile.Vendor,
+            Kind = profile.Kind,
+            TotalMemory = profile.TotalMemory,
+            CodeTarget = profile.CodeTarget,
+            SubgroupSize = subgroupSize,
+            MaxSharedMemory = profile.MaxSharedMemory,
+            Features = profile.Features,
+            SubmissionBudgetMs = profile.SubmissionBudgetMs,
+            ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
+            Properties = profile.Properties,
+        };
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }
@@ -50,7 +73,7 @@ internal sealed class HipProfileDevice : IComputeDevice
     /// <inheritdoc />
     public ArtifactStore? ArtifactStore { get; }
 
-    /// <summary>The profile.</summary>
+    /// <summary>The profile (with the subgroup size the kernels are lowered for).</summary>
     public DeviceProfile Profile { get; }
 
     /// <inheritdoc />

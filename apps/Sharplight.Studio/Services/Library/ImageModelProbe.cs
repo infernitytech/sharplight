@@ -7,7 +7,7 @@ using Sharplight.Studio.Services.Compatibility;
 namespace Sharplight.Studio.Services.Library;
 
 /// <summary>
-/// Recognizes the image (and Wan video) models of the library from their content (or, where a file cannot be read cheaply, their name): Stable
+/// Recognizes the image (and video: Wan / LTX / HunyuanVideo folders, the MiniMax H3 transformer file) models of the library from their content (or, where a file cannot be read cheaply, their name): Stable
 /// Diffusion and FLUX pipelines (a diffusers folder, a single-file checkpoint, a stable-diffusion.cpp / city96 GGUF; FLUX transformer-only
 /// files need companion files, <see cref="NeedsCompanions"/>) and the Hugging Face vision
 /// checkpoints (image classification, image embedding, object detection, depth estimation) by the architecture of their
@@ -22,6 +22,10 @@ internal static class ImageModelProbe
     private const string QwenImageTransformerTensor = "transformer_blocks.0.img_mod.1.weight";
     private const string QwenImage21TransformerTensor = "txt_in.text_norm.weight";
     private const string Krea2TransformerTensor = "txtfusion.projector.weight";
+
+    // MiniMax H3's audio-video transformer (ComfyUI's single file and the unsloth GGUF conversions): the tensors the engine's importer tests.
+    private const string MiniMaxH3TransformerTensor = "blocks.0.adaln_proj.linear.weight";
+    private const string MiniMaxH3AudioTensor = "audio_patch_proj.weight";
     private const long MaxSafetensorsHeader = 256L << 20;
 
     private static readonly HashSet<string> s_diffusionTransformerArchitectures = new(StringComparer.OrdinalIgnoreCase)
@@ -74,6 +78,11 @@ internal static class ImageModelProbe
                 return ModelKindCatalog.Lora;
             }
 
+            if (IsMiniMaxH3Transformer(path))
+            {
+                return ModelKinds.VideoGeneration;
+            }
+
             if (SafetensorsHeaderContains(path, UNetPrefix) || SafetensorsHeaderContains(path, FluxTransformerTensor)
                 || SafetensorsHeaderContains(path, Sd3TransformerTensor) || SafetensorsHeaderContains(path, ZImageTransformerTensor)
                 || SafetensorsHeaderContains(path, QwenImageTransformerTensor) || SafetensorsHeaderContains(path, QwenImage21TransformerTensor)
@@ -99,7 +108,7 @@ internal static class ImageModelProbe
 
         if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
-            return GgufHasDiffusionModel(path) ? ModelKinds.ImageGeneration : null;
+            return IsMiniMaxH3Transformer(path) ? ModelKinds.VideoGeneration : GgufHasDiffusionModel(path) ? ModelKinds.ImageGeneration : null;
         }
 
         // A pickled checkpoint cannot be read without the engine's restricted unpickler, so the name decides.
@@ -161,6 +170,11 @@ internal static class ImageModelProbe
     /// <param name="path">A model file.</param>
     public static bool NeedsCompanions(string path)
     {
+        if (IsMiniMaxH3Transformer(path))
+        {
+            return true;
+        }
+
         if (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
         {
             return (SafetensorsHeaderContains(path, FluxTransformerTensor) || SafetensorsHeaderContains(path, Sd3TransformerTensor)
@@ -177,6 +191,16 @@ internal static class ImageModelProbe
         return GgufHeaderContains(path, FluxTransformerTensor, Sd3TransformerTensor, ZImageTransformerTensor, QwenImageTransformerTensor, QwenImage21TransformerTensor,
             Krea2TransformerTensor);
     }
+
+    /// <summary>
+    /// Whether a model file is a MiniMax H3 transformer (the first / last frame or the reference checkpoint, safetensors or GGUF): a video model
+    /// whose text encoder, video VAE and audio VAE come as companion files.
+    /// </summary>
+    /// <param name="path">A model file.</param>
+    public static bool IsMiniMaxH3Transformer(string path)
+        => path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            ? SafetensorsHeaderContains(path, MiniMaxH3TransformerTensor) && SafetensorsHeaderContains(path, MiniMaxH3AudioTensor)
+            : path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && GgufHeaderContainsAll(path, MiniMaxH3TransformerTensor, MiniMaxH3AudioTensor);
 
     /// <summary>
     /// A video pipeline (Wan, LTX-Video, HunyuanVideo): the transformer is a Wan transformer, or the pipeline's own <c>model_index.json</c> names a
@@ -259,18 +283,25 @@ internal static class ImageModelProbe
     /// <paramref name="texts"/>.
     /// </summary>
     private static bool GgufHeaderContains(string path, params string[] texts)
+        => GgufHeader(path) is { } header && texts.Any(text => header.AsSpan().IndexOf(Encoding.ASCII.GetBytes(text)) >= 0);
+
+    /// <summary>Whether the start of a GGUF file contains every one of <paramref name="texts"/>.</summary>
+    private static bool GgufHeaderContainsAll(string path, params string[] texts)
+        => GgufHeader(path) is { } header && texts.All(text => header.AsSpan().IndexOf(Encoding.ASCII.GetBytes(text)) >= 0);
+
+    /// <summary>The start of a GGUF file (at most <see cref="MaxGgufHeader"/> bytes), or null when the file is unreadable or no GGUF.</summary>
+    private static byte[]? GgufHeader(string path)
     {
         try
         {
             using var stream = File.OpenRead(path);
             var header = new byte[(int)Math.Min(MaxGgufHeader, stream.Length)];
             stream.ReadExactly(header);
-            return header.AsSpan(0, Math.Min(4, header.Length)).SequenceEqual("GGUF"u8)
-                && texts.Any(text => header.AsSpan().IndexOf(Encoding.ASCII.GetBytes(text)) >= 0);
+            return header.AsSpan(0, Math.Min(4, header.Length)).SequenceEqual("GGUF"u8) ? header : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return null;
         }
     }
 

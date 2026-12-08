@@ -36,6 +36,18 @@ public sealed record VideoGenerationCapabilities
     /// <summary>Whether the model generates a sound track with the video (<see cref="Video.VideoClip.Audio"/> of the result).</summary>
     public bool GeneratesAudio { get; init; }
 
+    /// <summary>
+    /// Whether the model uses classifier-free guidance (<see cref="VideoGenerationOptions.GuidanceScale"/> and
+    /// <see cref="VideoGenerationRequest.NegativePrompt"/>); <see langword="false"/> for guidance-distilled models, which ignore both.
+    /// </summary>
+    public bool UsesGuidance { get; init; } = true;
+
+    /// <summary>
+    /// Whether the model runs only with its default sampler (<see cref="VideoGenerationDefaults.Sampler"/>): another
+    /// <see cref="VideoGenerationOptions.Sampler"/> is refused.
+    /// </summary>
+    public bool FixedSampler { get; init; }
+
     /// <summary>Width and height are multiples of this many pixels (other sizes are rounded down).</summary>
     public int SizeMultiple { get; init; } = 1;
 
