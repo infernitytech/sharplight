@@ -99,7 +99,8 @@ then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`) or
 as `general.kv_cache_k_scales` / `general.kv_cache_v_scales`, and the caches hold E4M3 codes of x / scale, as vLLM's; per-head scales,
 compressed-tensors' `strategy: attn_head`, as each layer's largest head scale, #1979 — what a per-tensor calibration of the same
 activations gives, so no head saturates and the smaller heads only lose range at the subnormal end; vLLM applies per-head scales only in
-its Flash Attention backend), else (non-positive or non-finite scales, two different scales for one layer, or a package converted before
+its Flash Attention backend; on an 8B attn_head checkpoint, emulated true per-head scales are no closer to f16 than the maximum,
+benchmarks/2033.md), else (non-positive or non-finite scales, two different scales for one layer, or a package converted before
 #1975 that did not record them) as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
 unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. Every load
 sets the recorded scales on the `f8e4m3` caches named `layers.{i}.k_cache` / `v_cache` (`StateDefinition.KvScale`, `KvCacheScales.Apply`,

@@ -153,18 +153,7 @@ internal sealed class HunyuanVideoVaeGraphBuilder
             outputs.Add(_b.Emit1("Conv", bias is null ? [input, weight] : [input, weight, bias], attributes));
         }
 
-        return ConcatFrames(outputs);
-    }
-
-    /// <summary>Concatenates frame groups along the frames, in rounds of at most 64 inputs (the op's limit).</summary>
-    private Value ConcatFrames(List<Value> parts)
-    {
-        while (parts.Count > 1)
-        {
-            parts = [.. parts.Chunk(64).Select(chunk => chunk.Length == 1 ? chunk[0] : _b.Concat(0, chunk))];
-        }
-
-        return parts[0];
+        return _b.ConcatFrames(outputs);
     }
 
     /// <summary>Pads [N, C, H, W] by <paramref name="pad"/> edge-replicated pixels on every side.</summary>
@@ -227,7 +216,7 @@ internal sealed class HunyuanVideoVaeGraphBuilder
             outputs[f] = _b.Emit1("Attention", [query, key, value], Attributes.From(("scale", 1f / MathF.Sqrt(channels)), ("causal", false)));
         }
 
-        var attended = ConcatFrames([.. outputs]);
+        var attended = _b.ConcatFrames([.. outputs]);
         var projected = _b.Linear(_b.Reshape(attended, rows, channels), prefix + ".to_out.0.weight", prefix + ".to_out.0.bias");
         var back = _b.Reshape(_b.Contiguous(_b.Permute(_b.Reshape(projected, frames, pixels, channels), 0, 2, 1)), frames, channels, height, width);
         return _b.Add(x, back);

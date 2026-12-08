@@ -51,7 +51,7 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
     public IReadOnlyList<string> Stems { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<IReadOnlyList<SeparatedStem>> SeparateAsync(AudioBuffer mixture, AudioSeparationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
@@ -72,16 +72,7 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     private IReadOnlyList<SeparatedStem> Separate(AudioBuffer mixture, float overlap, IProgress<double>? progress, CancellationToken cancellationToken)
     {

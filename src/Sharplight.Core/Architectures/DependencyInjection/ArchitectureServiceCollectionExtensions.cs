@@ -144,6 +144,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<MochiAdapter>()
                 .AddModelAdapter<MiniMaxH3Adapter>()
                 .AddCompositeModelAdapter<MiniMaxH3CompanionAdapter>()
+                .AddTaskClientFactory<MiniMaxH3VideoGeneratorFactory>()
                 .AddCompositeModelAdapter<FluxCompanionAdapter>()
                 .AddModelAdapter<Sd3Adapter>()
                 .AddCompositeModelAdapter<Sd3CompanionAdapter>()

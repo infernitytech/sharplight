@@ -95,7 +95,7 @@ internal sealed class AudioGeneratorClient : IAudioGenerator, IAudioLatentGenera
     public TimeSpan MaxDuration => TimeSpan.FromSeconds(_maxFrames / LatentFrameRate);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<AudioLatents> GenerateLatentsAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null, CancellationToken cancellationToken = default)
     {

@@ -19,14 +19,8 @@ internal sealed class GifVideoEncoder : IVideoEncoder
     public bool IsAvailable => true;
 
     /// <inheritdoc />
-    public async Task EncodeAsync(VideoClip clip, Stream output, VideoEncodeOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(clip);
-        ArgumentNullException.ThrowIfNull(output);
-        VideoEncodeOptions settings = options ?? new VideoEncodeOptions();
-        byte[] bytes = await Task.Run(() => Encode(clip, settings, cancellationToken), cancellationToken).ConfigureAwait(false);
-        await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-    }
+    public Task EncodeAsync(VideoClip clip, Stream output, VideoEncodeOptions? options = null, CancellationToken cancellationToken = default)
+        => VideoEncoding.EncodeAsync(clip, output, options, Encode, cancellationToken);
 
     private static byte[] Encode(VideoClip clip, VideoEncodeOptions options, CancellationToken cancellationToken)
     {

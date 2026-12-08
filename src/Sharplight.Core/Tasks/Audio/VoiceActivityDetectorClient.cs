@@ -38,7 +38,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     public int FrameSamples { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
     {
@@ -67,16 +67,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     private PooledBuffer<float> Probabilities(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
     {

@@ -26,7 +26,6 @@ internal sealed class QwenImage21TransformerGraphBuilder
 {
     private const string P = "transformer.";
     private const int FrequencyChannels = 256;
-    private const float F16ProductBound = 50f;
 
     private readonly GraphBuilder _b;
     private readonly Func<string, WeightInfo?> _weights;
@@ -72,7 +71,7 @@ internal sealed class QwenImage21TransformerGraphBuilder
         Value textEmbedding;
         using (_b.Group("conditioning"))
         {
-            imageEmbedding = Mlp(Sinusoids(timestep, "time_frequencies"), P + "time_in");
+            imageEmbedding = Mlp(_b.Sinusoids(timestep, "time_frequencies", FrequencyChannels), P + "time_in");
             // t = 0: cos 0 = 1, sin 0 = 0.
             var zeroTime = new float[FrequencyChannels];
             zeroTime.AsSpan(0, FrequencyChannels / 2).Fill(1f);
@@ -166,7 +165,7 @@ internal sealed class QwenImage21TransformerGraphBuilder
         var rope = AxialRope.Attributes(_hp.HeadDim, _hp.AxesDim, _hp.RopeTheta);
         q = _b.Emit1("Rope", [q, _positions, _frequencyFactors], rope);
         k = _b.Emit1("Rope", [k, _positions, _frequencyFactors], rope);
-        bool f16 = F16Safe(p + "attn.");
+        bool f16 = AttentionPrecision.F16Safe(_weights, p + "attn.");
         var scale = 1f / MathF.Sqrt(_hp.HeadDim);
         // Text rows: causal over the text. Image rows: every key, the text padding masked.
         var textAttention = _b.Emit1("Attention", [Part(q, 0, _textRows), Part(k, 0, _textRows), Part(v, 0, _textRows), _textSpans],
@@ -181,19 +180,6 @@ internal sealed class QwenImage21TransformerGraphBuilder
         text = _b.Add(text, _b.Mul(Gate(textModulation, 3), _b.Slice(mlp, 0, 0, _textRows)));
         image = _b.Add(image, _b.Mul(Gate(imageModulation, 3), _b.Slice(mlp, 0, _textRows, _imageRows)));
         return (text, image);
-    }
-
-    /// <summary>Whether the block's RMS norm scales bound the scores well enough for f16 products (see FLUX's builder).</summary>
-    private bool F16Safe(string p)
-    {
-        var q = _weights(p + "norm_q.weight");
-        var k = _weights(p + "norm_k.weight");
-        if (q is null || k is null || !WeightValues.IsFloat(q.Type) || !WeightValues.IsFloat(k.Type))
-        {
-            return true;
-        }
-
-        return WeightValues.ReadFloats(q).Max(MathF.Abs) * WeightValues.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
     }
 
     private Value Part(Value heads, long first, long rows) => _b.Contiguous(_b.Slice(heads, 0, first, rows));
@@ -220,19 +206,4 @@ internal sealed class QwenImage21TransformerGraphBuilder
     private Value Mlp(Value x, string p) => Linear(_b.Silu(Linear(x, p + ".in_layer")), p + ".out_layer");
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
-
-    /// <summary>The sinusoidal embedding of values [1] (the timestep σ · 1000) into 256 channels, cosines first, 10000^(−i / 128).</summary>
-    private Value Sinusoids(Value values, string name)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant(name, DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
 }

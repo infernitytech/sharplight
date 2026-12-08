@@ -1,0 +1,144 @@
+diff --git a/src/Sharplight.Cpu/CacheWriteOp.cs b/src/Sharplight.Cpu/CacheWriteOp.cs
+index 2107797ae..e2c724fd0 100644
+--- a/src/Sharplight.Cpu/CacheWriteOp.cs
++++ b/src/Sharplight.Cpu/CacheWriteOp.cs
+@@ -23,13 +23,15 @@ internal sealed unsafe class CacheWriteOp : CpuOp
+     private readonly WeightFormat? _quantized;   // q8_0 / q4_0 / f8e4m3_b32 cache: rows are quantized in 32-value blocks
+     private readonly long _compression;          // positions per cache row (compressed cache: only window-closing rows are written)
+     private readonly float _inverseScale;        // f8e4m3 cache with a static per-tensor scale (#1975): codes of x / scale, else 1
++    private readonly float[]? _fake;
+     private long _past;
+     private long _rows;
+     private long _per;
+     public override string Name => "CacheWrite";
+ 
+-    public CacheWriteOp(TRef state, TRef x, string offset, TRef? seqRows = null, int slots = 1, KvPages? pages = null, long compression = 1, float kvScale = 1f)
++    public CacheWriteOp(TRef state, TRef x, string offset, TRef? seqRows = null, int slots = 1, KvPages? pages = null, long compression = 1, float kvScale = 1f, string? name = null)
+     {
++        _fake = Hack2033.For(name);
+         _inverseScale = state.Type == DataType.F8E4M3 ? 1f / kvScale : 1f;
+         _compression = Math.Max(1, compression);
+         _pages = pages?.Compressed(_compression);
+@@ -129,6 +131,7 @@ internal sealed unsafe class CacheWriteOp : CpuOp
+         var type = _state.Type;
+         bool scaled = _inverseScale != 1f;
+         float* scaledRow = stackalloc float[scaled ? (int)_rowLen : 0];
++        float* fq = stackalloc float[_fake is not null ? (int)_rowLen : 0];
+         for (long r = s; r < e; r++)
+         {
+             float* src = _x.F(r);
+@@ -144,6 +147,19 @@ internal sealed unsafe class CacheWriteOp : CpuOp
+             }
+ 
+             long tok = r / _rowsPerToken;
++            if (_fake is not null)
++            {
++                long hd = _rowLen * _rowsPerToken / _fake.Length;
++                long b0 = (r - tok * _rowsPerToken) * _rowLen;
++                for (long i = 0; i < _rowLen; i++)
++                {
++                    float sc = _fake[(b0 + i) / hd];
++                    fq[i] = Hack2033.E4m3Round(src[i] / sc) * sc;
++                }
++
++                src = fq;
++            }
++
+             long dstElem;
+             if (_seqRows is not null)
+             {
+diff --git a/src/Sharplight.Cpu/CpuCompiledSegment.LowerAttention.cs b/src/Sharplight.Cpu/CpuCompiledSegment.LowerAttention.cs
+index b46431df0..2c6bdcb08 100644
+--- a/src/Sharplight.Cpu/CpuCompiledSegment.LowerAttention.cs
++++ b/src/Sharplight.Cpu/CpuCompiledSegment.LowerAttention.cs
+@@ -35,11 +35,11 @@ internal sealed unsafe partial class CpuCompiledSegment
+             var table = ins.Length > 3 ? Dense(Ref(ins[3])) : null;
+             var pages = table is null ? null : new KvPages(table, a.Get("block_size", 0L));
+             AddStep(new CacheWriteOp(cache, x, a.Get("offset", WellKnown.PastScalar), rows, (int)a.Get("slots", 1L), pages, a.Get("compression", 1L),
+-                ins[0].State?.KvScale ?? 1f), Touched(cache, x, rows, table));
++                ins[0].State?.KvScale ?? 1f, ins[0].State?.Name), Touched(cache, x, rows, table));
+             return;
+         }
+ 
+-        AddStep(new CacheWriteOp(cache, x, a.Get("offset", WellKnown.PastScalar), compression: a.Get("compression", 1L), kvScale: ins[0].State?.KvScale ?? 1f),
++        AddStep(new CacheWriteOp(cache, x, a.Get("offset", WellKnown.PastScalar), compression: a.Get("compression", 1L), kvScale: ins[0].State?.KvScale ?? 1f, name: ins[0].State?.Name),
+             cache, x);
+     }
+ 
+diff --git a/src/Sharplight.Cpu/Hack2033.cs b/src/Sharplight.Cpu/Hack2033.cs
+new file mode 100644
+index 000000000..c7612eabe
+--- /dev/null
++++ b/src/Sharplight.Cpu/Hack2033.cs
+@@ -0,0 +1,71 @@
++using System.Text.Json;
++using Sharplight.Tensors;
++
++namespace Sharplight.Cpu;
++
++// TEMPORARY experiment for #2033 (never committed): fake-quantizes f32 cache writes to E4M3 with per-head scales.
++internal static class Hack2033
++{
++    private static readonly Dictionary<string, float[]>? s_scales = Load();
++    private static readonly float[] s_pos = Positive();
++
++    private static Dictionary<string, float[]>? Load()
++    {
++        var path = Environment.GetEnvironmentVariable("SL2033_SCALES");
++        if (path is null)
++        {
++            return null;
++        }
++
++        var d = new Dictionary<string, float[]>();
++        using var doc = JsonDocument.Parse(File.ReadAllText(path));
++        foreach (var p in doc.RootElement.EnumerateObject())
++        {
++            d[p.Name] = p.Value.EnumerateArray().Select(x => x.GetSingle()).ToArray();
++        }
++        if (Environment.GetEnvironmentVariable("SL2033_MODE") == "max")
++        {
++            foreach (var k in d.Keys.ToList())
++            {
++                float m = d[k].Max();
++                d[k] = Enumerable.Repeat(m, d[k].Length).ToArray();
++            }
++        }
++
++        Console.Error.WriteLine($"Hack2033: {d.Count} caches, mode {Environment.GetEnvironmentVariable("SL2033_MODE")}");
++        return d;
++    }
++
++    public static float[]? For(string? name) => name is not null && s_scales is not null && s_scales.TryGetValue(name, out var v) ? v : null;
++
++    private static float[] Positive()
++    {
++        var l = new List<float>();
++        for (int c = 0; c < 127; c++)
++        {
++            l.Add(Fp8Codec.E4m3ToFloat((byte)c));
++        }
++
++        return l.Where(float.IsFinite).Distinct().OrderBy(x => x).ToArray();
++    }
++
++    public static float E4m3Round(float v)
++    {
++        float a = Math.Min(Math.Abs(v), 448f);
++        int i = Array.BinarySearch(s_pos, a);
++        if (i < 0)
++        {
++            i = ~i;
++            if (i >= s_pos.Length)
++            {
++                i = s_pos.Length - 1;
++            }
++            else if (i > 0 && a - s_pos[i - 1] <= s_pos[i] - a)
++            {
++                i--;
++            }
++        }
++
++        return v < 0 ? -s_pos[i] : s_pos[i];
++    }
++}

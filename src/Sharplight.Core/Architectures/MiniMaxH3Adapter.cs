@@ -18,7 +18,8 @@ namespace Sharplight.Architectures;
 /// <see cref="MiniMaxH3VideoVaeHyperParameters"/>) its per-tile encoder and decoder graphs <see cref="VideoDiffusionGraphs.VaeEncodeFrame"/>,
 /// <see cref="VideoDiffusionGraphs.VaeEncodeClip"/> and <see cref="VideoDiffusionGraphs.VaeDecodeClip"/> (<see cref="MiniMaxH3VideoVaeGraphBuilder"/>;
 /// the host side is <see cref="MiniMaxH3VideoVae"/>). With the audio VAE companion its
-/// <see cref="ModelComponentRoles.AudioVae"/> component (<see cref="MiniMaxH3AudioVaeGraphBuilder"/>). No video generator serves the model yet.
+/// <see cref="ModelComponentRoles.AudioVae"/> component (<see cref="MiniMaxH3AudioVaeGraphBuilder"/>). With all of them the model generates
+/// (<see cref="MiniMaxH3VideoGenerator"/>).
 /// </summary>
 /// <remarks>
 /// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:

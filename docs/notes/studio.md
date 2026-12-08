@@ -40,6 +40,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   PDFium or `soffice`; it uses `Fixtures/slides.pptx` (python-pptx), because LibreOffice cannot convert `DocumentFixtures.Pptx` (no slide master
   or layouts) — such a file falls back to its text passages.
 
+- Video page modes (#2340, `ViewModels/Video`): the page reads only `IVideoGenerator.Capabilities` / `Defaults`, never a model name — a new
+  control a model lacks gets a capability in the engine (`UsesGuidance`, `FixedSampler`). `VideoPageModesTests` runs over
+  `FakeVideoGenerator.FirstLastFrame()` / `References()` (the two MiniMax H3 checkpoints) and `FakeVideoDecoder` (any `.mp4` path, optional
+  sound track); its view test saves `studio-video-references.png` / `studio-video-keyframes.png` with `SHARPLIGHT_STUDIO_SCREENSHOTS`.
+  The MP4-with-sound assertions need the bundled FFmpeg (skipped where it is not installed). `FakeRuntime.CompanionFiles` gives
+  the load panel's companion list (`DescribeCompanions`).
+
 ## Experimental WebGPU provider (#2185)
 
 *Settings > Engine > Experimental: WebGPU provider* (`AppSettings.WebGpuProvider`, read at start: `AddStudioProviders(webGpu)` in

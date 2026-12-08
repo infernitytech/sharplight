@@ -6,6 +6,9 @@ public static class PackageCapabilities
     /// <summary>Image input.</summary>
     public const string Vision = "vision";
 
+    /// <summary>Audio input (a chat model's audio tower, #2154).</summary>
+    public const string Audio = "audio";
+
     /// <summary>Tool calls.</summary>
     public const string Tools = "tools";
 

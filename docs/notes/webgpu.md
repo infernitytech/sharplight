@@ -20,7 +20,9 @@ rewrite or prelude change):
   the prelude's `SL_PE_<type>` macros name the element after the preprocessor expanded the macro (`RAW=uint8_t` → `SlU8`), and
   `typealias X = T;` of an element type gets a `typealias SL_PE_X = E;` beside it. Only the library's declaration spelling is matched
   (upper-case name of 2+ characters, star attached, a declared name after it, at the start of a member / parameter / statement), so
-  `T*` template parameters and `A * b` stay; a 64-bit macro type (`RAW=uint64_t`) has no element and fails in Slang.
+  `T*` template parameters and `A * b` stay. Macro values are not type-rewritten, so a 64-bit macro type may only name a pointer
+  element (`RAW=uint64_t` → `SlU64`), never a value: nonzero.slang tests an 8-byte element (NonZero over int64 / f64) as its two words
+  on WGSL, `any((v & uint2(MASK_LO, MASK_HI)) != 0)`, with the mask words the lowering passes beside `MASK` (#2184).
 - Integer addresses (`uint64_t(p)`, `(T*)addr`) are `slot << SL_WG_OFFSET_BITS | offset` in 32 bits (29 offset bits, 28 above 8 slots).
 - `*x` → `(x)[0]` (also `*(ptr)` opening a `#define` body), casts, `nullptr` → `SlNull()` (implicit to every `SlPtr`),
   `Interlocked*` on groupshared → `Atomic<uint>`, on pointers → `sl_atomic_*`, 64-bit / 8-bit / 16-bit ints → 32-bit or marker

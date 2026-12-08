@@ -19,7 +19,15 @@ public sealed record VideoGenerationRequest
 
     /// <summary>
     /// The last frame for first-and-last-frame generation (resized to the output size), or <see langword="null"/>. Needs a model that
-    /// supports it (<see cref="VideoGenerationCapabilities.SupportsLastImage"/>) and a start <see cref="Image"/>.
+    /// supports it (<see cref="VideoGenerationCapabilities.SupportsLastImage"/>) and, unless the model takes keyframes independently
+    /// (<see cref="VideoGenerationCapabilities.SupportsLastImageAlone"/>), a start <see cref="Image"/>.
     /// </summary>
     public RgbImage? LastImage { get; init; }
+
+    /// <summary>
+    /// Reference media for reference-to-video generation — pictures, videos and audio clips the prompt refers to, in order — or empty
+    /// (the default). Needs a model that takes references; <see cref="VideoGenerationCapabilities.MaxReferences"/> and the per-kind limits
+    /// tell how many. The caller keeps ownership of the media.
+    /// </summary>
+    public IReadOnlyList<VideoReference> References { get; init; } = [];
 }

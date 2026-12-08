@@ -91,12 +91,12 @@ internal sealed class HunyuanVideoTransformerGraphBuilder
         Value text;
         using (_b.Group("conditioning"))
         {
-            var time = Sinusoids(timestep, "time_frequencies");
+            var time = _b.Sinusoids(timestep, "time_frequencies", FrequencyChannels);
             conditioning = Mlp(time, P + "time_in");
             if (guidance is not null)
             {
                 // The input is the guidance scale; the model embeds scale · 1000 like a timestep.
-                conditioning = _b.Add(conditioning, Mlp(Sinusoids(_b.Scale(guidance, 1000f), "guidance_frequencies"), P + "guidance_in"));
+                conditioning = _b.Add(conditioning, Mlp(_b.Sinusoids(_b.Scale(guidance, 1000f), "guidance_frequencies", FrequencyChannels), P + "guidance_in"));
             }
 
             conditioning = _b.Add(conditioning, Linear(_b.Silu(Linear(pooled, P + "vector_in.in_layer")), P + "vector_in.out_layer"));
@@ -259,21 +259,6 @@ internal sealed class HunyuanVideoTransformerGraphBuilder
     private Value Mlp(Value x, string p) => Linear(_b.Silu(Linear(x, p + ".mlp.0")), p + ".mlp.2");
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
-
-    /// <summary>The sinusoidal embedding of values [1] into 256 channels, cosines first (diffusers' <c>Timesteps(256, flip_sin_to_cos=True, 0)</c>).</summary>
-    private Value Sinusoids(Value values, string name)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant(name, DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
 
     /// <summary>Latents [C, T, h, w] → patch rows [T · h/p · w/p, C·p·p], features ordered (channel, row in patch, column in patch).</summary>
     private Value Patchify(Value latent)

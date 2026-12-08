@@ -25,6 +25,7 @@ public static partial class CatalogValidator
         AuxiliaryRoles.Mmproj, AuxiliaryRoles.Draft, AuxiliaryRoles.Vocoder, AuxiliaryRoles.TextEncoder, AuxiliaryRoles.SecondTextEncoder,
         AuxiliaryRoles.ThirdTextEncoder, AuxiliaryRoles.Vae, AuxiliaryRoles.Lora, AuxiliaryRoles.SecondTransformer, AuxiliaryRoles.ImageEncoder,
         AuxiliaryRoles.TinyVae, AuxiliaryRoles.ControlNet, AuxiliaryRoles.TextRecognizer, AuxiliaryRoles.Audio, AuxiliaryRoles.TextLineOrientation,
+        AuxiliaryRoles.AudioVae,
         CatalogCompanion.TokenizerRole, CatalogCompanion.FilesRole,
     ];
 

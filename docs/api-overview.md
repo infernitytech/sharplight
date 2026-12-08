@@ -705,6 +705,13 @@ Core ops (components `text-encoder`, `tokenizer`, `transformer`, `vae`, `schedul
 0.9.0 folders become the canonical `ltx` source (`LtxAdapter`: the unmasked T5 encoder, a transformer with key-masked
 cross-attention and fractional RoPE, the non-causal VAE decoder over the whole latent video). Core's
 built-in `VideoDiffusionGenerator` (registered by `AddSharplightTasks()`) runs every model that follows the contract.
+MiniMax H3 (`minimax_h3`, video with stereo sound) has a generator of its own, `MiniMaxH3VideoGenerator` (registered by
+`AddSharplightArchitectures()`, docs/model-support/2339.md): its transformer file finds text encoder and both VAEs beside it, the sound is
+`VideoClip.Audio` of the result, first / last frames go into `VideoGenerationRequest.Image` / `LastImage` (fl2va checkpoint) and reference
+pictures, videos and sound into `VideoGenerationRequest.References` (`VideoReference.FromImage` / `FromVideo` / `FromAudio`, ref2va checkpoint;
+the caller keeps ownership of the media). `Capabilities` reports the limits (`MaxReferences`, `MaxReferenceImages` / `Videos` / `Audio`,
+`GeneratesAudio`, `SupportsLastImageAlone`), the valid frame counts (`FrameBase + k · FrameStep`) and what a front end should not offer
+(`UsesGuidance` false: guidance scale and negative prompt are ignored; `FixedSampler`: only the default sampler runs).
 
 ```csharp
 var services = new ServiceCollection()
