@@ -4,6 +4,7 @@ using Sharplight.Import.Diffusers;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Tensors;
+using Sharplight.Video;
 using Sharplight.Vision;
 using Sharplight.VideoGeneration;
 
@@ -15,7 +16,8 @@ namespace Sharplight.ImageGeneration.Tests;
 /// random model of tools/make-tiny-minimax-h3-text-encoder.py: found beside the transformer, read from its shapes, tokenized with the embedded
 /// Qwen3-VL vocabulary, and its hidden states against transformers' <c>hidden_states[cut]</c> of the uncut model — for prompts alone and for
 /// presentations with keyframes / reference pictures (#2357: the file's Qwen3-VL vision tower, M-RoPE image rows, DeepStack), tokenized as
-/// diffusers' MiniMax H3 pipeline does.
+/// diffusers' MiniMax H3 pipeline does, and with a reference video (#2367: frames sampled at 2 per second, Qwen3-VL's video processor, one
+/// timestamped vision block per frame pair).
 /// </summary>
 public sealed class TinyMiniMaxH3TextEncoderTests
 {
@@ -182,6 +184,126 @@ public sealed class TinyMiniMaxH3TextEncoderTests
             Assert.True(rms < tolerance, $"{file} picture case {c}: max {maxAbs}, relative RMS {rms}");
             c++;
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Files))]
+    public void VideoPresentationsMatchTransformers(string file, double tolerance)
+    {
+        Assert.SkipUnless(Present && Index().TryGetProperty("videos", out _), "tiny-random-minimax-h3-te (with its #2367 video case) missing");
+        using var model = Env.Load(Transformer, Env.Cpu(), new Dictionary<string, string> { [AuxiliaryRoles.TextEncoder] = Encoder(file) });
+        var tokenizer = model.CreateTokenizer(ModelComponentRoles.Tokenizer);
+        using var encoder = MiniMaxH3Presentation.CreateEncoder(model.Definition, model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph,
+            cancellationToken: TestContext.Current.CancellationToken));
+        var index = Index();
+        var sizes = index.GetProperty("pictures").GetProperty("sizes").EnumerateArray().Select(s => (Width: s[0].GetInt32(), Height: s[1].GetInt32())).ToArray();
+        var videos = index.GetProperty("videos");
+        double fps = videos.GetProperty("fps").GetDouble();
+        var clips = videos.GetProperty("sizes").EnumerateArray().Select((s, i) => Clip(i, s[0].GetInt32(), s[1].GetInt32(), s[2].GetInt32(), fps)).ToArray();
+        try
+        {
+            int c = 0;
+            foreach (var testCase in videos.GetProperty("cases").EnumerateArray())
+            {
+                var references = testCase.GetProperty("references").EnumerateArray().Select(item =>
+                {
+                    string text = item.GetString()!;
+                    int colon = text.IndexOf(':', StringComparison.Ordinal);
+                    int at = colon < 0 ? -1 : int.Parse(text[(colon + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+                    return (colon < 0 ? text : text[..colon]) switch
+                    {
+                        "audio" => MiniMaxH3PresentedReference.OfAudio(),
+                        "image" => Picture(at, sizes),
+                        "video" => MiniMaxH3PresentedReference.OfVideo(clips[at], hasAudio: false),
+                        "video+audio" => MiniMaxH3PresentedReference.OfVideo(clips[at], hasAudio: true),
+                        var other => throw new InvalidDataException($"Unknown reference {other}."),
+                    };
+                }).ToList();
+                var rows = MiniMaxH3Presentation.Build(model.Definition, tokenizer, testCase.GetProperty("prompt").GetString()!, references, encoder);
+
+                // diffusers' presentation: "<Video k>: " and "<t seconds>" labels around the blocks (tokens of the text rows), video tags on the
+                // vision blocks, get_rope_index's positions (a video grid split into single-pair grids) with mm_token_type_ids 1 / 2.
+                int[] tokens = Tokens(testCase);
+                int[] types = [.. testCase.GetProperty("mm_token_type_ids").EnumerateArray().Select(t => t.GetInt32())];
+                Assert.Contains(2, types);
+                Assert.Equal(tokens.Length, rows.Rows);
+                Assert.Equal(testCase.GetProperty("tags").EnumerateArray().Select(t => t.GetInt32()), rows.Tags);
+                var positions = testCase.GetProperty("positions").EnumerateArray().ToArray();
+                for (int row = 0; row < rows.Rows; row++)
+                {
+                    Assert.Equal(types[row] != 0 ? 1f : 0f, rows.Mask![row]);
+                    if (types[row] == 0)
+                    {
+                        Assert.Equal(tokens[row], rows.Tokens[row]);
+                    }
+
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        Assert.Equal(positions[row][axis].GetInt32(), rows.Positions![row * rows.PositionAxes + axis]);
+                    }
+                }
+
+                var hidden = Encode(model, rows);
+                var (maxAbs, rms) = Env.Compare(hidden, Env.ReadFloats(Path.Combine(Reference, $"video_hidden_{c}.f32")));
+                TestContext.Current.SendDiagnosticMessage($"{file} video case {c}: {rows.Rows} rows, relative RMS {rms:E2}, max {maxAbs}");
+                Assert.True(rms < tolerance, $"{file} video case {c}: max {maxAbs}, relative RMS {rms}");
+                c++;
+            }
+        }
+        finally
+        {
+            foreach (var clip in clips)
+            {
+                clip.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0.25, "0.2")]
+    [InlineData(0.75, "0.8")]
+    [InlineData(1.0, "1.0")]
+    [InlineData(0.35, "0.3")]
+    [InlineData(2.45, "2.5")]
+    [InlineData(1.25, "1.2")]
+    [InlineData(0.05, "0.1")]
+    [InlineData(12.75, "12.8")]
+    [InlineData(-0.25, "-0.2")]
+    public void TimestampsRenderAsPythonsTenths(double value, string expected)
+    {
+        // Python's f"{value:.1f}": the exact binary value, ties to even (values from CPython 3.12).
+        Assert.Equal(expected, MiniMaxH3Presentation.FormatTenths(value));
+    }
+
+    [Theory]
+    [InlineData(25, 24.0, new[] { 0, 12, 24 }, new[] { 0.25, 1.0 })]
+    [InlineData(13, 24.0, new[] { 0, 12 }, new[] { 0.25 })]
+    [InlineData(36, 24.0, new[] { 0, 12, 24 }, new[] { 0.25, 1.0 })]
+    [InlineData(37, 24.0, new[] { 0, 12, 24, 36 }, new[] { 0.25, 1.25 })]
+    [InlineData(20, 5.0, new[] { 0, 2, 5, 8, 10, 12, 15, 18 }, new[] { 0.25, 1.25, 2.25, 3.25 })]
+    public void VideoFramesAreSampledAsDiffusersDoes(int count, double fps, int[] indices, double[] timestamps)
+    {
+        // diffusers' _sample_video_condition_frames at 2 fps, temporal patch 2 (5 fps: a stride of 2.5 rounds half to even, 2.5 -> 2).
+        var frames = Enumerable.Range(0, count).Select(f => new RgbImage(1, 1, new byte[] { (byte)f, 0, 0 })).ToArray();
+        var (sampled, blocks) = MiniMaxH3Presentation.SampleVideo(frames, fps, MiniMaxH3Presentation.VideoSampleFps, 2);
+        Assert.Equal(indices, sampled.Select(f => (int)f.Rgb.Span[0]));
+        Assert.Equal(timestamps, blocks);
+    }
+
+    [Fact]
+    public void AVideoShorterThanOnePairIsRefused()
+    {
+        var frames = Enumerable.Range(0, 12).Select(f => new RgbImage(1, 1, new byte[] { (byte)f, 0, 0 })).ToArray();
+        var error = Assert.Throws<ArgumentException>(() => MiniMaxH3Presentation.SampleVideo(frames, 24, MiniMaxH3Presentation.VideoSampleFps, 2));
+        Assert.Contains("at least 13 frames", error.Message, StringComparison.Ordinal);
+    }
+
+    private static VideoClip Clip(int index, int width, int height, int count, double fps)
+    {
+        byte[] all = File.ReadAllBytes(Path.Combine(Reference, $"video_{index}.rgb"));
+        int frame = width * height * 3;
+        var frames = Enumerable.Range(0, count).Select(f => new RgbImage(width, height, all.AsSpan(f * frame, frame).ToArray())).ToArray();
+        return new VideoClip(frames, fps);
     }
 
     private static MiniMaxH3PresentedReference Picture(int index, (int Width, int Height)[] sizes)
