@@ -88,6 +88,7 @@ internal static class ImageApi
             ["steps"] = d.Steps,
             ["guidance_scale"] = d.GuidanceScale,
             ["sampler"] = d.Sampler,
+            ["size_multiple"] = c.SizeMultiple,
             ["classifier_free_guidance"] = c.SupportsClassifierFreeGuidance,
             ["image_guidance_scale"] = c.SupportsImageGuidance ? d.ImageGuidanceScale : null,
             ["aesthetic_score"] = c.SupportsAestheticScore ? d.AestheticScore : null,

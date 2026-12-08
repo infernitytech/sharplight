@@ -13,4 +13,6 @@ internal sealed class PreparedRequest
     public required bool HasTools { get; init; }
     /// <summary>The prompt ends inside an open reasoning block.</summary>
     public required bool StartsInReasoning { get; init; }
+    /// <summary>The prompt ends with an unfinished answer that the output continues (#2281).</summary>
+    public bool ContinuesText { get; init; }
 }

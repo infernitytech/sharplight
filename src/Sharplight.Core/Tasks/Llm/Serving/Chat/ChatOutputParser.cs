@@ -6,7 +6,8 @@ namespace Sharplight.Llm.Serving.Chat;
 /// Incremental parser of chat model output: cuts the output at stop strings, separates reasoning (<c>&lt;think&gt;…&lt;/think&gt;</c>,
 /// or harmony analysis messages) from content and extracts tool calls in any of the configured <see cref="IToolCallFormat"/>s.
 /// Text that may be the start of a marker or stop string is held back until it is clear. Blocks that fail to parse as tool calls
-/// are returned as plain content. Leading whitespace of each reasoning and content block is dropped, and so is trailing whitespace
+/// are returned as plain content. Leading whitespace of each reasoning and content block is dropped (except at the start of an output that
+/// continues the prompt's text, <see cref="ChatOutputParserOptions.ContinuesText"/>), and so is trailing whitespace
 /// in front of a marker and at the end of reasoning; the answer keeps trailing whitespace at the end of the output.
 /// </summary>
 /// <remarks>
@@ -57,6 +58,7 @@ internal sealed class ChatOutputParser
         _reasoningMarkers = options.ToolCallsEndReasoning ? [_reasoningEnd, .. _contentMarkers.Skip(1)] : [_reasoningEnd];
         _bare = _formats.FirstOrDefault(f => f.AllowLeadingJson);
         _mode = options.StartsInReasoning ? Mode.Reasoning : Mode.Content;
+        _trimLeading = !(options.ContinuesText && _mode == Mode.Content);
         _fence = options.StripJsonFence ? Fence.Pending : Fence.None;
     }
 

@@ -76,11 +76,6 @@ internal sealed class WebGpuSegment : IProfiledSegment
         {
             try
             {
-                for (int i = 0; i < _dummies.Length; i++)
-                {
-                    _dummies[i] = ctx.CreateBuffer(256, WgpuBufferUsage.Storage);
-                }
-
                 long bytes = 0;
                 foreach (var b in program.Buffers)
                 {
@@ -323,7 +318,7 @@ internal sealed class WebGpuSegment : IProfiledSegment
         if (bytes > WgslGridFold.FirstWord)
         {
             throw new NotSupportedException(
-                $"{launch.Name}: {bytes} bytes of arguments exceed the {WgslGridFold.FirstWord} bytes of a launch's parameters (the last 12 of {ParameterStride} hold a folded grid).");
+                $"{launch.Name}: {bytes} bytes of arguments exceed the {WgslGridFold.FirstWord} bytes of a launch's parameters (the last {ParameterStride - WgslGridFold.FirstWord} of {ParameterStride} hold a folded grid).");
         }
 
         uint readOnly = 0;
@@ -410,10 +405,10 @@ internal sealed class WebGpuSegment : IProfiledSegment
             if (!_pipelines.TryGetValue((launch, variant.Kernel, folded), out var pipeline))
             {
                 var plan = _plans[launch];
-                pipeline = _pipelines[(launch, variant.Kernel, folded)] = _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded);
+                pipeline = _pipelines[(launch, variant.Kernel, folded)] = _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded, plan.Order.Count);
             }
 
-            nint group = BindGroup(launch, pipeline.Layout, i);
+            nint group = BindGroup(launch, pipeline, i);
             if (timed)
             {
                 int query = 2 * (i % ProfileChunk);
@@ -458,8 +453,8 @@ internal sealed class WebGpuSegment : IProfiledSegment
         }
     }
 
-    // The grid to dispatch: the launch's own, or one folded along Y (#2132; WgslGridFold) when it has more than maxGroups workgroups along X,
-    // with the fold words at the end of the launch's parameter block.
+    // The grid to dispatch: the launch's own, or one folded (#2132, #2188; WgslGridFold) when a dimension has more than maxGroups
+    // workgroups, with the fold words at the end of the launch's parameter block.
     private static (Grid Dispatch, bool Folded) DispatchGrid(KernelLaunch launch, Grid g, uint maxGroups, Span<byte> block)
     {
         if (g.X <= maxGroups && g.Y <= maxGroups && g.Z <= maxGroups)
@@ -467,17 +462,18 @@ internal sealed class WebGpuSegment : IProfiledSegment
             return (g, false);
         }
 
-        var (width, pieces) = WgslGridFold.Split(g.X, maxGroups);
-        if (g.Y > maxGroups || g.Z > maxGroups || (ulong)pieces * g.Y > maxGroups)
+        if (WgslGridFold.Split(g.X, g.Y, g.Z, maxGroups) is not var (width, height, depth))
         {
             throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture,
-                $"{launch.Name}: grid {g.X} x {g.Y} x {g.Z} exceeds WebGPU's {maxGroups} workgroups per dimension (only X folds into Y)."));
+                $"{launch.Name}: grid {g.X} x {g.Y} x {g.Z} has more workgroups than WebGPU's {maxGroups} per dimension can hold (or 2^32 - 1)."));
         }
 
         BitConverter.TryWriteBytes(block[WgslGridFold.FirstWord..], g.X);
-        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 4)..], width);
-        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 8)..], pieces);
-        return (new Grid(width, pieces * g.Y, g.Z), true);
+        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 4)..], g.Y);
+        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 8)..], g.Z);
+        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 12)..], width);
+        BitConverter.TryWriteBytes(block[(WgslGridFold.FirstWord + 16)..], height);
+        return (new Grid(width, height, depth), true);
     }
 
     // The launch's arguments: the static bytes of the plan with the symbol words filled in.
@@ -529,22 +525,34 @@ internal sealed class WebGpuSegment : IProfiledSegment
         return (block, [.. symbols]);
     }
 
-    // Bind groups depend on the launch's buffers, the pipeline's layout and the launch's place in the parameter buffer.
-    private nint BindGroup(KernelLaunch launch, nint layout, int index)
+    // Bind groups depend on the launch's buffers, the pipeline's layout and the launch's place in the parameter buffer. Slots of the
+    // layout beyond the launch's buffers (a kernel whose unused slots could not be removed, #2188) get dummy buffers.
+    private nint BindGroup(KernelLaunch launch, WebGpuPipeline pipeline, int index)
     {
+        nint layout = pipeline.Layout;
         if (_bindGroups.TryGetValue((launch, layout, index), out nint group))
         {
             return group;
         }
 
         var plan = _plans[launch];
-        var entries = new WebGpuBinding[1 + _dummies.Length];
+        var entries = new WebGpuBinding[1 + pipeline.StorageBindings];
         entries[0] = new WebGpuBinding(0, _parameters, (ulong)(index * ParameterStride), ParameterStride);
-        for (int slot = 0; slot < _dummies.Length; slot++)
+        for (int slot = 0; slot < pipeline.StorageBindings; slot++)
         {
-            entries[1 + slot] = slot < plan.Order.Count
-                ? new WebGpuBinding((uint)(1 + slot), _buffers[plan.Order[slot]].Handle, plan.Windows[slot].Offset, plan.Windows[slot].Size)
-                : new WebGpuBinding((uint)(1 + slot), _dummies[slot], 0, 256);
+            if (slot < plan.Order.Count)
+            {
+                entries[1 + slot] = new WebGpuBinding((uint)(1 + slot), _buffers[plan.Order[slot]].Handle, plan.Windows[slot].Offset, plan.Windows[slot].Size);
+            }
+            else
+            {
+                if (_dummies[slot] == 0)
+                {
+                    _dummies[slot] = _dev.Context.CreateBuffer(256, WgpuBufferUsage.Storage);
+                }
+
+                entries[1 + slot] = new WebGpuBinding((uint)(1 + slot), _dummies[slot], 0, 256);
+            }
         }
 
         group = _dev.Context.CreateBindGroup(layout, entries);

@@ -1,0 +1,2 @@
+round 0: 400 steps: 32.39 ms per step, 9.66 J per step, 298 W
+round 1: 400 steps: 31.67 ms per step, 9.48 J per step, 299 W

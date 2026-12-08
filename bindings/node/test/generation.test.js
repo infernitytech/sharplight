@@ -39,6 +39,7 @@ describe('generation', () => {
       const info = await model.imageGenerationInfo();
       assert.ok(info.width > 0 && info.steps > 0 && info.sampler);
       assert.ok(Array.isArray(info.controlModes));
+      assert.ok(info.sizeMultiple > 0 && 64 % info.sizeMultiple === 0); // the 64-pixel runs below are multiples of it
       const progress = [];
       const result = await model.generateImage('a cat', {
         width: 64,

@@ -646,7 +646,11 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
     if (tid % SG == 0) dcRed[tid / SG] = M;
     GroupMemoryBarrierWithGroupSync();
     M = dcRed[0];
+#if SL_WGSL_LONG_CHAIN(DC_WG / SG)
+    for (uint i = 1; i < DC_WG / SG; i++) M = max(M, dcRed[i]);   // rolled: Tint's parser depth (#2166)
+#else
     [ForceUnroll] for (uint i = 1; i < DC_WG / SG; i++) M = max(M, dcRed[i]);
+#endif
 #if HAS_SINKS
     M = max(M, sinks[h]);
 #endif
@@ -1089,7 +1093,11 @@ float reduce_max(float v, uint tid)
     if (tid % SG == 0) sRed[tid / SG] = v;
     GroupMemoryBarrierWithGroupSync();
     float r = sRed[0];
+#if SL_WGSL_LONG_CHAIN(WG / SG)
+    for (uint i = 1; i < WG / SG; i++) r = max(r, sRed[i]);   // rolled: Tint's parser depth (#2166)
+#else
     [ForceUnroll] for (uint i = 1; i < WG / SG; i++) r = max(r, sRed[i]);
+#endif
     GroupMemoryBarrierWithGroupSync();
     return r;
 }
@@ -4196,7 +4204,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         float2 f2 = float2(toPart ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), toPart ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
         if (!layoutOk)
         {
-            f2 = float2(asfloat(0x7FC00000u));
+            f2 = float2(SL_NAN);
         }
         uint c2 = 2 * (lane % 4);
 #if FA_KSPLIT > 1

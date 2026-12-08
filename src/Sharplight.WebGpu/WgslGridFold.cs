@@ -5,29 +5,46 @@ using System.Text.RegularExpressions;
 namespace Sharplight.WebGpu;
 
 /// <summary>
-/// Grids above WebGPU's workgroups per dimension (65,535 by default; #2132): the launch's X workgroups are dispatched as
-/// <c>pieces</c> runs of <c>width</c> workgroups stacked along Y, and the kernel's entry point rebuilds its workgroup id from that:
-/// <c>x = wg.x + (wg.y % pieces) * width</c>, <c>y = wg.y / pieces</c>; workgroups past the launch's X leave at once (a workgroup-uniform
-/// return, so barriers stay in uniform control flow). The true X, the width and the pieces are the last three words of the launch's
-/// parameter block (<see cref="FirstWord"/>), so one pipeline serves every folded grid of the kernel.
+/// Grids above WebGPU's workgroups per dimension (65,535 by default; #2132, Y and Z since #2188): the launch's X x Y x Z workgroups
+/// are numbered linearly (<c>l = x + X * (y + Y * z)</c>) and dispatched as a grid of <c>width</c> x <c>height</c> x <c>depth</c>
+/// workgroups within the limit; the kernel's entry point rebuilds its workgroup id from the dispatched one:
+/// <c>l = wg.x + width * (wg.y + height * wg.z)</c>, <c>x = l % X</c>, <c>y = (l / X) % Y</c>, <c>z = l / (X * Y)</c>. Workgroups
+/// past the launch's grid leave at once (a workgroup-uniform return, so barriers stay in uniform control flow). X, Y, Z, the width and
+/// the height are the last five words of the launch's parameter block (<see cref="FirstWord"/>), so one pipeline serves every folded
+/// grid of the kernel.
 /// </summary>
 internal static partial class WgslGridFold
 {
-    /// <summary>Byte offset of the three fold words (X, width, pieces) in a launch's parameter block; arguments must end before it.</summary>
-    public const int FirstWord = ParameterBlock - 12;
+    /// <summary>Byte offset of the five fold words (X, Y, Z, width, height) in a launch's parameter block; arguments must end before it.</summary>
+    public const int FirstWord = ParameterBlock - 20;
 
     /// <summary>Bytes of a launch's parameter block (the provider's parameter stride).</summary>
     public const int ParameterBlock = 256;
 
-    /// <summary>The dispatch of a grid of <paramref name="x"/> workgroups along X within <paramref name="max"/> per dimension.</summary>
+    /// <summary>
+    /// The dispatch of a grid of <paramref name="x"/> x <paramref name="y"/> x <paramref name="z"/> workgroups within <paramref name="max"/>
+    /// per dimension, or null when it has more than 2^32 - 1 workgroups (the folded kernel numbers them in 32 bits) or more than fit.
+    /// </summary>
     /// <param name="x">The launch's workgroups along X.</param>
+    /// <param name="y">The launch's workgroups along Y.</param>
+    /// <param name="z">The launch's workgroups along Z.</param>
     /// <param name="max">The device's workgroups per dimension.</param>
-    /// <returns>The workgroups dispatched along X and how many such pieces stack along Y.</returns>
-    public static (uint Width, uint Pieces) Split(uint x, uint max)
+    /// <returns>The dispatched width, height and depth (their product covers the grid), or null.</returns>
+    public static (uint Width, uint Height, uint Depth)? Split(uint x, uint y, uint z, uint max)
     {
-        uint pieces = (uint)((x + (ulong)max - 1) / max);
-        uint width = (uint)((x + (ulong)pieces - 1) / pieces);
-        return (width, pieces);
+        ulong total = (ulong)x * y * z;
+        if (total == 0 || total > uint.MaxValue || max == 0)
+        {
+            return null;
+        }
+
+        // The fewest rows of at most max workgroups, evenly filled (no more than one row's worth of idle workgroups).
+        ulong rows = (total + max - 1) / max;
+        ulong depth = (rows + max - 1) / max;
+        ulong height = (rows + depth - 1) / depth;
+        ulong width = (total + height * depth - 1) / (height * depth);
+        // The dispatched workgroups are numbered in 32 bits too.
+        return width <= max && height <= max && depth <= max && width * height * depth <= 1UL << 32 ? ((uint)width, (uint)height, (uint)depth) : null;
     }
 
     /// <summary>Rewrites the compute entry point of <paramref name="wgsl"/> for folded grids.</summary>
@@ -100,11 +117,14 @@ internal static partial class WgslGridFold
         int word = FirstWord / 4;
         var prologue = new StringBuilder();
         prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_x : u32 = {p}[{word}u];");
-        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_w : u32 = {p}[{word + 1}u];");
-        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_n : u32 = {p}[{word + 2}u];");
+        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_y : u32 = {p}[{word + 1}u];");
+        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_z : u32 = {p}[{word + 2}u];");
+        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_w : u32 = {p}[{word + 3}u];");
+        prologue.Append(CultureInfo.InvariantCulture, $"\n    let sl_fold_h : u32 = {p}[{word + 4}u];");
+        prologue.Append("\n    let sl_fold_l : u32 = sl_fold_wg.x + sl_fold_w * (sl_fold_wg.y + sl_fold_h * sl_fold_wg.z);");
+        prologue.Append("\n    if (sl_fold_l >= sl_fold_x * sl_fold_y * sl_fold_z) { return; }");
         prologue.Append(CultureInfo.InvariantCulture,
-            $"\n    let {group} : vec3<u32> = vec3<u32>(sl_fold_wg.x + (sl_fold_wg.y % sl_fold_n) * sl_fold_w, sl_fold_wg.y / sl_fold_n, sl_fold_wg.z);");
-        prologue.Append(CultureInfo.InvariantCulture, $"\n    if ({group}.x >= sl_fold_x) {{ return; }}");
+            $"\n    let {group} : vec3<u32> = vec3<u32>(sl_fold_l % sl_fold_x, (sl_fold_l / sl_fold_x) % sl_fold_y, sl_fold_l / (sl_fold_x * sl_fold_y));");
         if (global is not null)
         {
             prologue.Append(CultureInfo.InvariantCulture, $"\n    let {global} : vec3<u32> = {group} * vec3<u32>({size}) + {local};");

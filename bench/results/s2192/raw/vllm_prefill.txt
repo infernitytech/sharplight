@@ -1,0 +1,3 @@
+round 0: 192 x 1024: 95.8 us per row, 28.65 mJ per row, 299 W
+round 1: 192 x 1024: 97.0 us per row, 29.01 mJ per row, 299 W
+round 2: 192 x 1024: 98.2 us per row, 29.46 mJ per row, 300 W

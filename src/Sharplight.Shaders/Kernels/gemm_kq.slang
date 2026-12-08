@@ -854,7 +854,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #endif
             if (!layoutOk || kqDummy == 0x9E3779B9u)
             {
-                v0 = asfloat(0x7FC00000u);
+                v0 = SL_NAN;
                 v1 = v0;
             }
             float* yr = m.y + uint64_t(t) * m.stride;

@@ -36,6 +36,12 @@ public sealed record ChatRequest : GenerationRequestBase
     /// </summary>
     public IReadOnlyDictionary<string, object?>? TemplateContext { get; init; }
     /// <summary>
+    /// Continue the last message, an unfinished <c>assistant</c> answer, instead of opening a new turn after it (#2281; vLLM's and HF transformers'
+    /// <c>continue_final_message</c>): the prompt ends with that message's text (<see cref="Templating.ChatTemplate.RenderContinuation"/>), and the
+    /// output is the text that follows it. Needs an assistant message with text last.
+    /// </summary>
+    public bool ContinueFinalMessage { get; init; }
+    /// <summary>
     /// Speak the answer in the model's own voice (#1058): an answer from the service's <see cref="ModelServiceOptions.SpeechOutput"/>
     /// (<see cref="IChatSpeechOutput.BeginAnswerAsync"/>), whose <see cref="ChatSpokenAnswer.ReadAudioAsync"/> yields the audio. Needs <see cref="N"/> = 1.
     /// </summary>

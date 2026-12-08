@@ -5,7 +5,7 @@
 
     The native libraries are not committed. FetchBashkit downloads the archives of the pinned bashkit release into obj/bashkit/<version>/,
     checks each against the SHA-256 pinned below and extracts it: a build fetches the archive of the build machine (and of
-    RuntimeIdentifier when set), a pack all five, which go into the package as runtimes/<rid>/native/. -p:BashkitFetch=false builds
+    RuntimeIdentifier / BashkitRuntimeIdentifier when set), a pack all five, which go into the package as runtimes/<rid>/native/. -p:BashkitFetch=false builds
     without downloading (the library then has to come from BashkitLibrary.Path / BASHKIT_LIBRARY or the system's search path).
     To update: change BashkitVersion and the five digests together (the release's bashkit-capi-<target>.<ext>.sha256 files).
   -->
@@ -35,13 +35,16 @@
     <BashkitArchive Update="@(BashkitArchive)" Folder="$(BashkitDirectory)%(Rid)/bashkit-capi-%(Triple)/" />
     <BashkitArchive Update="$(BashkitHostRid)" Local="true" />
     <BashkitArchive Update="$(RuntimeIdentifier)" Local="true" Condition="'$(RuntimeIdentifier)' != ''" />
+    <!-- dotnet publish -r <rid> of an application does not pass its RID to referenced library projects, but global properties reach them:
+         -p:BashkitRuntimeIdentifier=<rid> (several: separated by %3B) adds those archives' libraries to the output too (#2295). -->
+    <BashkitArchive Update="$([MSBuild]::Unescape($(BashkitRuntimeIdentifier)))" Local="true" Condition="'$(BashkitRuntimeIdentifier)' != ''" />
     <_BashkitLocal Include="@(BashkitArchive->WithMetadataValue('Local', 'true'))" Condition="'$(BashkitFetch)' == 'true'" />
     <_BashkitOther Include="@(BashkitArchive)" Exclude="@(_BashkitLocal)" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Every platform's library goes into the package; the build output gets the build machine's (or the RuntimeIdentifier's) under
-         runtimes/<rid>/native/, where BashkitLibrary looks and where it reaches applications that reference this project. -->
+         runtimes/<rid>/native/ (plus BashkitRuntimeIdentifier's), where BashkitLibrary looks and where it reaches applications that reference this project. -->
     <None Include="@(_BashkitOther->'%(Folder)lib/%(Library)')" Visible="false" Pack="true" PackagePath="runtimes/%(Rid)/native/" />
     <None Include="@(_BashkitLocal->'%(Folder)lib/%(Library)')" Visible="false" Pack="true" PackagePath="runtimes/%(Rid)/native/"
           Link="runtimes/%(Rid)/native/%(Library)" CopyToOutputDirectory="PreserveNewest" />
@@ -49,13 +52,32 @@
     <BashkitLicense Include="LICENSE;NOTICE" PackagePath="licenses/bashkit/" />
     <BashkitLicense Include="THIRD_PARTY_LICENSES/README.md;THIRD_PARTY_LICENSES/APACHE-2.0.txt;THIRD_PARTY_LICENSES/MIT.txt;THIRD_PARTY_LICENSES/LUCENT.txt" PackagePath="licenses/bashkit/THIRD_PARTY_LICENSES/" />
     <None Include="@(BashkitLicense->'$(BashkitDirectory)linux-x64/bashkit-capi-x86_64-unknown-linux-gnu/%(Identity)')" Visible="false" Pack="true" />
-    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" CopyToOutputDirectory="PreserveNewest" Link="licenses/bashkit/THIRD-PARTY-NOTICES.md" />
+    <!-- The same texts go to licenses/bashkit/ of the build output with the library (from the build machine's archive), so an application that
+         references this project ships them (#2259); NuGet consumers get them through buildTransitive/Sharplight.Bashkit.targets. -->
+    <_BashkitHost Include="@(BashkitArchive->WithMetadataValue('Rid', '$(BashkitHostRid)'))" Condition="'$(BashkitFetch)' == 'true'" />
+    <None Include="@(_BashkitHost->'%(Folder)LICENSE')" Link="licenses/bashkit/LICENSE" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)NOTICE')" Link="licenses/bashkit/NOTICE" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/README.md')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/README.md" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/APACHE-2.0.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/APACHE-2.0.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/MIT.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/MIT.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/LUCENT.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/LUCENT.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="buildTransitive/Sharplight.Bashkit.targets" Pack="true" PackagePath="buildTransitive/" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Bashkit.Tests" />
     <PackageReference Include="Microsoft.Extensions.AI" />
   </ItemGroup>
+
+  <Target Name="CheckBashkitRuntimeIdentifier" BeforeTargets="FetchBashkit" Condition="'$(BashkitRuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_BashkitRequested Include="$([MSBuild]::Unescape($(BashkitRuntimeIdentifier)))" />
+      <_BashkitUnknown Include="@(_BashkitRequested)" Exclude="@(BashkitArchive)" />
+    </ItemGroup>
+    <Error Condition="'@(_BashkitUnknown)' != ''"
+           Text="BashkitRuntimeIdentifier: bashkit $(BashkitVersion) has no prebuilt library for @(_BashkitUnknown) (only @(BashkitArchive, ', '))." />
+  </Target>
 
   <!-- One run per archive (target batching): download, verify, extract. Skips archives that are already extracted. -->
   <Target Name="FetchBashkit" BeforeTargets="PrepareForBuild" Outputs="%(BashkitArchive.Rid)"

@@ -7,6 +7,14 @@ namespace Sharplight.ImageGeneration;
 public sealed record ImageGenerationCapabilities
 {
     /// <summary>
+    /// What a requested width and height (<see cref="ImageGenerationOptions.Width"/> / <see cref="ImageGenerationOptions.Height"/>) must be a
+    /// multiple of, in pixels: 64 for Stable Diffusion 1.5 / 2.x, 32 for SDXL, 16 for FLUX, SD3 and the other transformer models (the VAE's
+    /// downscale times the patch size or the UNet's downsampling). A generation at another size fails with an <see cref="ArgumentException"/>;
+    /// front ends round or refuse sizes by it first. 0 when the generator does not know its rule.
+    /// </summary>
+    public int SizeMultiple { get; init; }
+
+    /// <summary>
     /// Whether the guidance scale runs classifier-free guidance; false for guidance-distilled models (FLUX.1-dev: the scale is a denoiser
     /// input, best left at the default) and models without guidance (FLUX.1-schnell).
     /// </summary>

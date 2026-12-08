@@ -1156,6 +1156,8 @@ typedef struct sharplight_image_generation_info {
     const char *sampler;          /* the default sampler */
     size_t control_mode_count;
     const int32_t *control_modes; /* the modes of a union ControlNet (pass mode + 1 in sharplight_image_control.mode) */
+    int32_t size_multiple;        /* width and height must be multiples of it; 0 = not known (#2302; older libraries: below struct_size) */
+    uint32_t reserved;
 } sharplight_image_generation_info;
 
 /* The defaults and capabilities of a loaded image generation model (task "image-generation"). */
