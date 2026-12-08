@@ -49,10 +49,21 @@ internal sealed partial class DecoderGraphBuilder
     /// inputs <c>positions</c> i32 [rows, position axes] (M-RoPE positions instead of the row index), <c>embeddings</c> f32 [rows, hidden size]
     /// and <c>embedding_mask</c> f32 [rows, 1]; rows with mask 1 take their embedding instead of the token's.
     /// </param>
+    /// <param name="deepstackLayers">
+    /// With <paramref name="imageRows"/>: the DeepStack blocks of the vision tower (Qwen3-VL; 0 for none). The <c>embeddings</c> input is then
+    /// [rows, hidden size · (1 + K)] as the tower writes its rows: the image row first, then block k, added to the image rows' hidden state
+    /// after layer k (k &lt; K), as transformers' Qwen3-VL does. The hidden states entering layers 1 … K include the blocks, whereas
+    /// transformers' <c>hidden_states</c> record a layer's output before its block is added: they agree for layers above K.
+    /// </param>
     /// <exception cref="InvalidDataException">The decoder's layout has no single hidden state per layer.</exception>
     public ComputeGraph BuildLayerHiddenStates(string name, string tokensInput, string hiddenOutput, int rows, IReadOnlyList<int> layers, bool finalNorm = false,
-        string? maskInput = null, bool f32Activations = false, bool imageRows = false)
+        string? maskInput = null, bool f32Activations = false, bool imageRows = false, int deepstackLayers = 0)
     {
+        if (deepstackLayers < 0 || deepstackLayers > 0 && (!imageRows || deepstackLayers > _hp.LogicalLayers))
+        {
+            throw new ArgumentOutOfRangeException(nameof(deepstackLayers), $"decoder: {deepstackLayers} DeepStack blocks need image rows and at most {_hp.LogicalLayers} layers.");
+        }
+
         if (layers.Count == 0 || layers.Any(l => l < 0 || l > _hp.LogicalLayers) || _hp.AltUpStreams > 0 || _hp.Cycles is not null)
         {
             throw new InvalidDataException($"decoder: cannot output the hidden states before layers {string.Join(", ", layers)}.");
@@ -92,14 +103,20 @@ internal sealed partial class DecoderGraphBuilder
         }
         Value x;
         Value? perLayer = null;
+        Value? deepstack = null;
         using (b.Group("input"))
         {
             x = TokenEmbeddings(b, RouteAdapters(b, tokens, spans));
             if (imageRows)
             {
-                var embeddings = b.Input("embeddings", InputRole.Other, DataType.F32, new Shape(rows, _hp.NEmbd));
+                var embeddings = b.Input("embeddings", InputRole.Other, DataType.F32, new Shape(rows, (long)_hp.NEmbd * (1 + deepstackLayers)));
                 var rowMask = b.Input("embedding_mask", InputRole.Other, DataType.F32, new Shape(rows, 1));
-                x = b.Add(b.Mul(x, b.Scale(rowMask, -1f, 1f)), b.Mul(embeddings, rowMask), "inp_mixed");
+                var media = deepstackLayers == 0 ? embeddings : b.Slice(embeddings, 1, 0, _hp.NEmbd);
+                x = b.Add(b.Mul(x, b.Scale(rowMask, -1f, 1f)), b.Mul(media, rowMask), "inp_mixed");
+                if (deepstackLayers > 0)
+                {
+                    deepstack = MediaRows.Gate(b, b.Slice(embeddings, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers), rowMask, "deepstack_rows");
+                }
             }
 
             x = AddPositionEmbeddings(b, x, positions);
@@ -110,7 +127,7 @@ internal sealed partial class DecoderGraphBuilder
         }
 
         _tapValues = [];
-        x = Layers(b, x, positions, FrequencyFactors(b), perLayer, spans);
+        x = Layers(b, x, positions, FrequencyFactors(b), perLayer, spans, deepstack);
         _tapValues[_hp.LogicalLayers] = finalNorm ? OutputNorm(b, x) : x;
         b.Output(hiddenOutput, layers.Count == 1 ? _tapValues[layers[0]] : b.Concat(1, [.. layers.Select(l => _tapValues[l])]));
         _tapValues = null;

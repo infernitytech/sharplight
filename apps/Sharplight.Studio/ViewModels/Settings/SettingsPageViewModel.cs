@@ -267,6 +267,13 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial double CpuThreads { get; set; }
 
+    /// <summary>Register the experimental WebGPU provider (from the next start).</summary>
+    [ObservableProperty]
+    public partial bool WebGpuProvider { get; set; }
+
+    /// <summary>Whether this package ships the WebGPU provider (the setting is shown only then).</summary>
+    public bool WebGpuProviderShipped => Sharplight.Studio.Services.Runtime.StudioProviderExtensions.ShipsWebGpu;
+
     /// <summary>Keep compiled kernels in the compilation cache of the storage location.</summary>
     [ObservableProperty]
     public partial bool UseCompilationCache { get; set; }
@@ -416,6 +423,8 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     partial void OnUseCompilationCacheChanged(bool value) => Save();
 
     partial void OnCpuThreadsChanged(double value) => Save();
+
+    partial void OnWebGpuProviderChanged(bool value) => Save();
 
     partial void OnKeepSourceFilesChanged(bool value) => Save();
 
@@ -576,6 +585,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         PrecompileAfterDownload = settings.PrecompileAfterDownload;
         UseCompilationCache = settings.UseCompilationCache;
         CpuThreads = settings.CpuThreads;
+        WebGpuProvider = settings.WebGpuProvider;
         KeepSourceFiles = settings.KeepSourceFiles;
         UseSystemTitleBar = settings.UseSystemTitleBar;
         OutputDevices = AudioDeviceChoice.List(_services.AudioDevices, AudioDeviceKind.Playback);
@@ -708,6 +718,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
             PrecompileAfterDownload = PrecompileAfterDownload,
             UseCompilationCache = UseCompilationCache,
             CpuThreads = Math.Max(0, (int)CpuThreads),
+            WebGpuProvider = WebGpuProvider,
             KeepSourceFiles = KeepSourceFiles,
             UseSystemTitleBar = UseSystemTitleBar,
             AudioOutputDevice = SelectedOutputDevice.Name,

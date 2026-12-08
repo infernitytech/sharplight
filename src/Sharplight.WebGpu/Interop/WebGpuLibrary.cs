@@ -7,7 +7,8 @@ namespace Sharplight.WebGpu.Interop;
 /// Locates the native WebGPU library (wgpu-native or Dawn) for the <see cref="LibraryImportAttribute"/> declarations of
 /// <see cref="WgpuApi"/>. Searched in order: the path given to <see cref="Configure"/>, the environment variable
 /// <c>SHARPLIGHT_WEBGPU_LIBRARY</c> (a file, or a directory holding one of the default names), then the default names
-/// (<c>libwgpu_native</c> / <c>libwebgpu_dawn</c> with the platform's extension) beside the application and through the loader's
+/// (<c>libwgpu_native</c> / <c>libwebgpu_dawn</c> with the platform's extension) beside the application (where the
+/// <c>Sharplight.WebGpu.Runtime</c> package puts wgpu-native), under its <c>runtimes/&lt;rid&gt;/native/</c> and through the loader's
 /// default search. Configured once per process: the library stays loaded. In browser WebAssembly (#2130) the imports are linked statically
 /// into <c>dotnet.native.wasm</c> (emdawnwebgpu, src/Sharplight.WebGpu/browser): nothing is loaded there and no export is probed.
 /// </summary>
@@ -79,6 +80,17 @@ internal static class WebGpuLibrary
         }
     }
 
+    /// <summary>The runtime identifier Sharplight.WebGpu.Runtime packs the library under (linux-x64, linux-arm64, win-x64, osx-arm64).</summary>
+    private static string PackageRuntimeIdentifier
+    {
+        get
+        {
+            string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+            string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            return $"{os}-{arch}";
+        }
+    }
+
     /// <summary>Whether the loaded library exports a function; false when the library cannot be loaded.</summary>
     /// <param name="function">The exported name, e.g. the wgpu-native extension <c>wgpuDevicePoll</c>.</param>
     public static bool HasExport(string function)
@@ -146,6 +158,13 @@ internal static class WebGpuLibrary
         foreach (string defaultName in DefaultNames)
         {
             yield return Path.Combine(AppContext.BaseDirectory, defaultName);
+        }
+
+        // Sharplight.WebGpu.Runtime (#2185) in an application built without a runtime identifier: its native assets stay under
+        // runtimes/<rid>/native/ of the output.
+        foreach (string defaultName in DefaultNames)
+        {
+            yield return Path.Combine(AppContext.BaseDirectory, "runtimes", PackageRuntimeIdentifier, "native", defaultName);
         }
 
         foreach (string defaultName in DefaultNames)
