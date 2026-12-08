@@ -940,8 +940,9 @@ internal static class DiagnosticSwitches
     public static bool? MatvecTransposedSum { get; } = ReadBool("SHARPLIGHT_MV_XSUM");
 
     /// <summary>
-    /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA compiles run block-scaled FP8 matmuls (and gate / up pairs)
-    /// on the f32 split-K matvec instead of the skinny GEMM (0: none), or null for the default (GraphLowerer.PlainMatvecRows).
+    /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA (and SPIR-V) compiles run block-scaled FP8 matmuls (and gate / up pairs)
+    /// on the f32 split-K matvec instead of the skinny GEMM (0: none), or null for the default (GraphLowerer.PlainMatvecRows). SPIR-V
+    /// compiles take it where the transposed subgroup sums are on (#617).
     /// </summary>
     public static long[]? Fp8MatvecRows { get; } = Read("SHARPLIGHT_FP8_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
