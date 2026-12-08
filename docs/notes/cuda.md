@@ -283,7 +283,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   or ahead. Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
-  narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
+  narrowest tile, whose grid fills half to all of the SMs in one round, then the largest split of that tile still in one round (#2375:
+  64-row tiles of a 4096-row matrix are exactly half of the RTX 4090's SMs; split 2 fills them, down 39 → 33 µs with pair copies;
+  `SHARPLIGHT_NATIVE_KQ_FILL=0`) (else the 64-row rule before it); multi-output members must be
   multiples of the tile, the dual form keeps its matrices' split. On the RTX PRO 6000 Max-Q the GEMM is held by the 300 W cap, not by
   DRAM: with the math in, the SM clock falls to ~1.1-1.5 GHz (copies alone run at ~1.97 GHz and reach ~1.48 TB/s of a ~1.55 TB/s read
   ceiling, `bench/results/s2191/rd.cu`), and fewer, longer-streaming blocks spend less per byte (Qwen3.8-27B-AWQ 16-row step 19.15 → 18.2 ms;

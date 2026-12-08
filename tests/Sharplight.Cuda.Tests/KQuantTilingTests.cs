@@ -4,8 +4,9 @@ namespace Sharplight.Cuda.Tests;
 
 /// <summary>
 /// gemm_kq_native's weight tiles and K split (#2191, <c>GraphLowerer.NativeKQuantOneRoundTiling</c>): the smallest split, then the narrowest
-/// tile of 64, 128 or 256 weight rows whose grid fills half to all of the SMs in one round; none (the 64-row rule before #2191) where no
-/// tile does. Shapes of Qwen3.8-27B (Q4Z_G32) on the 188-SM RTX PRO 6000 and the 82-SM RTX PRO 4500.
+/// tile of 64, 128 or 256 weight rows whose grid fills half to all of the SMs in one round, then the largest split of that tile still in
+/// one round (#2375); none (the 64-row rule before #2191) where no tile does. Shapes of Qwen3.8-27B (Q4Z_G32) on the 188-SM RTX PRO 6000
+/// and the 82-SM RTX PRO 4500, of Qwen3-8B on the 128-SM RTX 4090 and the 170-SM RTX 5090.
 /// </summary>
 public sealed class KQuantTilingTests
 {
@@ -17,6 +18,13 @@ public sealed class KQuantTilingTests
     [InlineData(5120, 188, 4, null, 64, 2)]       // down [17408 → 5120]: as before
     [InlineData(12288, 82, 4, null, 256, 1)]
     [InlineData(12288, 188, 4, null, 128, 1)]
+    [InlineData(4096, 128, 4, null, 64, 2)]       // RTX 4090 down [12288 → 4096] / o [4096 → 4096]: 64 blocks would leave half the SMs idle
+    [InlineData(6144, 128, 4, null, 64, 1)]       // q / k / v [4096 → 4096 + 1024 + 1024]: 96 blocks, split in two would take two rounds
+    [InlineData(12288, 128, 4, null, 128, 1)]
+    [InlineData(2048, 128, 4, null, 64, 4)]       // 32 tiles: split 2 reaches half the SMs, split 4 fills them
+    [InlineData(2048, 128, 3, null, 64, 3)]       // ... up to the largest split the K steps allow
+    [InlineData(4096, 128, 4, 1, 64, 1)]          // a fixed split (the dual form's) stays
+    [InlineData(4096, 170, 4, null, 64, 2)]       // RTX 5090 down: split 3 would take two rounds
     public void OneRoundOfBlocks(long weightRows, long sms, int maxSplit, int? split, int columns, int expectedSplit)
     {
         var tiling = GraphLowerer.NativeKQuantOneRoundTiling(weightRows, 1, sms, maxSplit, _ => true, split);
