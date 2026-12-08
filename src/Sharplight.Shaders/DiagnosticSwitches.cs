@@ -1560,6 +1560,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
+    /// <summary>
+    /// True (default) when split-K decoding on the hand-written CUDA kernel over f16 caches writes the plain f16 copy of its output that the
+    /// o projection's f16 GEMM reads (<c>O_H16</c> in attn_decode_native.cu's direct store, <c>DC_H16</c> in <c>decode_combine</c>, #2370);
+    /// <c>SHARPLIGHT_ATTN_DECODE_F16_COPY=0</c> leaves the conversion to the projection.
+    /// </summary>
+    public static bool AttentionDecodeHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_F16_COPY");
+
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
 

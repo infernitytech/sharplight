@@ -613,9 +613,25 @@ float4 load4(float* ptr)
     return DEC_PART_LOAD((float4*)ptr);
 }
 
-// Merges the ns split partials of head h of query row t into o (DC_WG threads, tid the thread's index). The split
-// statistics and the partial rows are loaded in the same round trip; weights go through shared memory.
-void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uint ns, uint T, uint tid)
+// DC_H16 (decode_combine only, #2370; f16 V caches): the merged row also goes to oh as plain f16 (HQ * DV halves per row) for the o
+// projection's f16 GEMM: each value is a convex combination of f16 V values, so it lies in f16's range (no range scales or flags).
+#ifndef DC_H16
+#define DC_H16 0
+#endif
+#if DC_H16 && !defined(KERNEL_DECODE_COMBINE)
+#error "DC_H16 is a decode_combine form"
+#endif
+#if DC_H16
+#define DC_OH_PARAM uint8_t* oh,
+#define DC_OH_ARG(p) (p).oh,
+#else
+#define DC_OH_PARAM
+#define DC_OH_ARG(p)
+#endif
+
+// Merges the ns split partials of head h of query row t into o (DC_WG threads, tid the thread's index), and with DC_H16 into the f16
+// rows oh. The split statistics and the partial rows are loaded in the same round trip; weights go through shared memory.
+void decode_combine_row(float* part, float* o, DC_OH_PARAM float* sinks, uint h, uint t, uint ns, uint T, uint tid)
 {
     uint64_t rowStride = uint64_t(T) * HQ * DEC_PS;   // floats between the partials of consecutive splits
     float* base = part + (uint64_t(t) * HQ + h) * DEC_PS;
@@ -696,6 +712,10 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
         float4 sum = float4(0);
         [ForceUnroll] for (uint k = 0; k < DC_SL; k++) sum += dcAcc[k * DC_D4 + i];
         *(float4*)(orow + i * 4) = sum * inv;
+#if DC_H16
+        float4 v = sum * inv;
+        *(uint2*)(oh + ((uint64_t(t) * HQ + h) * DV + i * 4) * 2) = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
+#endif
     }
 }
 #endif
@@ -712,6 +732,9 @@ struct DecodeCombineParams
 #endif
 #if ROW_WINDOW
     int* runs;
+#endif
+#if DC_H16
+    uint8_t* oh;   // DC_H16: the output's plain f16 rows
 #endif
     uint T;
 #ifdef DEC_MIX_PARTS
@@ -748,7 +771,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
         return;
     }
 
-    decode_combine_row(p.part, p.o, p.sinks, h, t, ns, p.T, tid);
+    decode_combine_row(p.part, p.o, DC_OH_ARG(p) p.sinks, h, t, ns, p.T, tid);
 }
 #endif
 
