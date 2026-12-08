@@ -238,6 +238,11 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (request.References.Count > 0)
+        {
+            throw new NotSupportedException($"{_model.Definition.Name} does not take reference media.");
+        }
+
         if (RequiresImage && request.Image is null)
         {
             throw new ArgumentException($"{_model.Definition.Name} generates from a start image; set VideoGenerationRequest.Image.", nameof(request));
