@@ -111,6 +111,47 @@ public sealed partial class CanaryLongFormTests
         Assert.InRange(words, Keys(reference).Length - allowed, Keys(reference).Length + allowed);
     }
 
+    /// <summary>
+    /// Stretches of gb0 (13-24 s, plain speech throughout, each one window) that canary-180m-flash ends at its first token (#2266; NeMo's
+    /// own canary-180m-flash as well, so the model, not the port): the empty chunk is decoded again in two at a pause, so its words are there
+    /// (against canary-1b-v2 on the same stretch, which hears it whole; the words at the cut and the stretch's edges may differ).
+    /// </summary>
+    /// <param name="from">The stretch's start in gb0, seconds.</param>
+    /// <param name="to">The stretch's end in gb0, seconds.</param>
+    [Theory]
+    [InlineData(50.95, 71.90)]
+    [InlineData(88.55, 110.10)]
+    [InlineData(51.40, 64.55)]
+    [InlineData(102.70, 116.75)]
+    [InlineData(43.80, 67.45)]
+    [InlineData(62.50, 79.35)]
+    [InlineData(49.30, 62.85)]
+    public async Task Gb0_stretch_the_small_model_ends_at_once_keeps_its_words(double from, double to)
+    {
+        string small = SpeechEnvironment.SpeechGguf("canary-180m-flash-Q8_0.gguf");
+        string large = SpeechEnvironment.SpeechGguf("canary-1b-v2-Q8_0.gguf");
+        Skip(small, SpeechEnvironment.Gb0Name);
+        Skip(large, SpeechEnvironment.Gb0Name);
+        var ct = TestContext.Current.CancellationToken;
+        var samples = Read(SpeechEnvironment.Gb0Name)[(int)(from * 16000)..(int)(to * 16000)];
+        var options = new SpeechRecognitionOptions { Language = "en" };
+        string reference;
+        using (var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = large, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] }, ct))
+        using (var recognizer = new EncoderDecoderSpeechRecognizer(model))
+        {
+            reference = (await recognizer.TranscribeAsync(Audio(samples), options, ct)).Text;
+        }
+
+        using var smallModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = small, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] }, ct);
+        using var smallRecognizer = new EncoderDecoderSpeechRecognizer(smallModel);
+        var result = await smallRecognizer.TranscribeAsync(Audio(samples), options, ct);
+        int errors = WordErrors(reference, result.Text);
+        int words = Keys(reference).Length;
+        TestContext.Current.TestOutputHelper?.WriteLine($"{errors} word errors of {words}\nreference: {reference}\n180m: {result.Text}");
+        Assert.DoesNotMatch(Glued(), result.Text);
+        Assert.True(errors <= 3 + (words / 10), $"{errors} word errors of {words}: {result.Text}");
+    }
+
     private static WaveformChunking Chunking(double seconds, double search, double overlap) => WaveformChunking.From(new Dictionary<string, object>
     {
         [SpeechKeys.ChunkSeconds] = seconds,
