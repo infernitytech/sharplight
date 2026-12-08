@@ -29,6 +29,7 @@ What to know:
 - `klass` fills weights with a fixed scale and offset and random codes (`g64:`; `q4k:` / `q6k:` ggml Q4_K / Q6_K super-blocks with random
   scales and codes, #2474 — `bench/s2474/classes.sh` is the class list of the Q4_K_M file), activations with random floats. Its GPU ms per launch match the
   per-launch profile of the model (gate / up 188 µs, logits 1.45 ms), so the loop is the model's launch, not a stand-in.
-- Decode attention is not in `classes.sh` (its parameters come from the cache's run-time tables); its power follows from the depth-0 and
-  depth-16K runs and the step times (docs/benchmarks/2465.md §1).
+- Decode attention is not in `classes.sh`; `bench/s2473/attention.sh` runs it alone (#2473: klass builds the run-time table and the f16
+  K / V caches, fields `u32s:` and `f16:`, and takes a 3-D grid `<x>x<y>x<z>`).
+- `QKV_GROUPS` sets the q / k / v launch's threadgroups for `classes.sh` where a switch changed them (1536 with 4 SIMD-groups per row).
 - A decode run at depth 0 lasts 4 s at 256 steps x 3 runs: 30-40 power samples. `steps.py` joins the warm-up step and the runs at depth 0.

@@ -1635,6 +1635,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionDecodeFewRows { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_FEW");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_MACROS=NAME=value,...</c>: extra macros of the split-K decode attention, for kernel experiments.
+    /// <c>KLANES</c> and <c>DEC_R</c> replace the lowering's lanes per key row and rows per lane group and batch (the derived macros follow).
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> AttentionDecodeExtraMacros { get; } = (Read("SHARPLIGHT_ATTN_DECODE_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
 

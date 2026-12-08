@@ -77,9 +77,9 @@ internal static class MetalMatvecTuning
 
         if (DiagnosticSwitches.MatvecGroupRunSteps is { } runs)
         {
-            if (runs is not (0 or 1 or 2))
+            if (runs is not (0 or 1 or 2 or 3))
             {
-                throw new ArgumentException($"SHARPLIGHT_MTL_MV_G64_SUB={runs}: 0 (8-weight groups), 1 (run steps) or 2 (run steps, scale and offset on the sums).");
+                throw new ArgumentException($"SHARPLIGHT_MTL_MV_G64_SUB={runs}: 0 (8-weight groups), 1 (run steps), 2 (run steps, scale and offset on the sums) or 3 (2 with the codes unpacked four at a time).");
             }
 
             tuning = tuning with { GroupRunSteps = runs };
@@ -111,7 +111,7 @@ internal static class MetalMatvecTuning
     /// <summary>The measured defaults of a family (see the class summary).</summary>
     public static MatvecTuning FamilyDefault(int appleFamily) => appleFamily switch
     {
-        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true, Fp4SubBlockSteps = true, GridSubBlockSteps = true, GroupRunSteps = 2, KQuantRunSteps = 2 },
+        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true, Fp4SubBlockSteps = true, GridSubBlockSteps = true, GroupRunSteps = 3, KQuantRunSteps = 2 },
         7 => MatvecTuning.Default with { RowsPerSubgroupFormats = new HashSet<string>(["all"], StringComparer.OrdinalIgnoreCase) },
         _ => MatvecTuning.Default,
     };

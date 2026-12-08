@@ -1,0 +1,2 @@
+phase attn16384 451411637.8 451415648.5 dispatches 8136 ms/dispatch median 0.4847 min 0.4826 first 0.6308 idle 0.239 138 GB/s
+phase attn4096 451415686.0 451419689.8 dispatches 31428 ms/dispatch median 0.1227 min 0.1214 first 0.1259 idle 0.173 137 GB/s

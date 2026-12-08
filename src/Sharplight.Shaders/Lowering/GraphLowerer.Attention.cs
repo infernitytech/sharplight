@@ -2219,7 +2219,10 @@ internal sealed partial class GraphLowerer
     /// Key rows each lane group of the decode attention takes per batch (<c>DEC_R</c>) unless <c>SHARPLIGHT_ATTN_DECODE_CFG</c> sets
     /// it: 1 on SPIR-V and MSL (batched decode spreads over more workgroups, see <see cref="DecodeAttention"/>), 4 on PTX, where the
     /// CUDA form keeps more loads in flight per lane (RTX PRO 4500, Qwen3-0.6B single-sequence decode: 1.68 → 1.51 ms of GPU time
-    /// per step; batched steps see benchmarks section 53).
+    /// per step; batched steps see benchmarks section 53). MSL with 2 rows (#2473, <c>SHARPLIGHT_ATTN_DECODE_MACROS=DEC_R=2</c>): the lane
+    /// group rescales its sums once per batch, so the launch draws less at depth (Apple M6, Qwen3-4B alone at 16,384 keys 7.7 → 6.9 W
+    /// at the same launch time, the model 29.89 → 29.88 tok/s at 7.8 → 7.3 W), but a short context's launch takes 9.5 instead of 8.1 µs
+    /// (depth 0 and 4,096: 0.1-0.25 % fewer tok/s), so 1 stays (docs/benchmarks/2473.md).
     /// </summary>
     private long DecodeRowsPerBatch => _opt.Target == ShaderTarget.Ptx ? 4 : 1;
 
@@ -2268,6 +2271,12 @@ internal sealed partial class GraphLowerer
         // 16 / 64 sequences, Qwen3-0.6B 22.22 → 20.80 ms at 64; 256-token contexts at 64 sequences: gpt-oss-20b 16.86 → 16.52,
         // Qwen3-8B-FP8 17.23 → 17.04 ms; single sequences unchanged).
         long keyLanes = Math.Min((long)BitOperations.RoundUpToPowerOf2((ulong)Math.Max(plan.D, plan.DV) / 8), sg);
+        var extra = DiagnosticSwitches.AttentionDecodeExtraMacros;
+        if (extra.TryGetValue("KLANES", out string? lanes))
+        {
+            keyLanes = long.Parse(lanes, CultureInfo.InvariantCulture);
+        }
+
         long valueSlices = (plan.DV / 8 + keyLanes - 1) / keyLanes;
         int[] cfg = DecodeConfig(_opt.Target, Math.Max(plan.D, plan.DV));
         if (!DiagnosticSwitches.AttentionDecodeConfigSet && _opt.ComputeUnits > 0 && NativeWideDecodeAttention(plan))
@@ -2288,6 +2297,11 @@ internal sealed partial class GraphLowerer
         }
 
         long rowsPerBatch = cfg.Length > 3 ? cfg[3] : DecodeRowsPerBatch;
+        if (extra.TryGetValue("DEC_R", out string? rowsText))
+        {
+            rowsPerBatch = long.Parse(rowsText, CultureInfo.InvariantCulture);
+        }
+
         long batch = rowsPerBatch * threads / keyLanes;
         long subgroups = threads / sg;
         // The subgroups' merged states take 4 bytes per head and value: wide heads take fewer heads per workgroup where they do not
@@ -2353,6 +2367,14 @@ internal sealed partial class GraphLowerer
             foreach (var (name, value) in decodeMacros)
             {
                 macros[name] = value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            foreach (var (name, value) in extra)
+            {
+                if (name is not ("KLANES" or "DEC_R"))
+                {
+                    macros[name] = value;
+                }
             }
 
             if (invariantRows > 1)

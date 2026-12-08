@@ -6,7 +6,9 @@
 //   field (in the order of the kernel's Params struct): f32:<values> (a float buffer, random in [-1, 1)), g64:<rows>x<K> (a q4_1_g64
 //         weight: 36-byte blocks of 64 values, f16 scale 1/64 and offset -1/8, random codes), q4k:<rows>x<K> / q6k:<rows>x<K> (ggml
 //         Q4_K / Q6_K weights, #2474: 144- / 210-byte super-blocks of 256 values, f16 d 1/1024 (Q4_K: dmin 1/1024 too), random scales
-//         and codes), zero:<bytes>, u32:<value> (a scalar)
+//         and codes), f16:<values> (random halves in [-1, 1), counted as the launch's bytes: an f16 K / V cache, #2473), zero:<bytes>,
+//         u32s:<v>/<v>/... (a buffer of these words, e.g. the attention's run-time table), u32:<value> (a scalar)
+//   threadgroups: a count, or <x>x<y>x<z> for a 3-D grid (decode attention: workgroups per key range x rows x key ranges)
 //   e.g. gateup@matmul_dual_matvec_sk_86562abf9580.metal@9728@36@f32:2560,g64:9728x2560,g64:9728x2560,f32:9728,u32:1
 // The threads per threadgroup come from the file's first line ("// sharplight-threads: 256 1 1"), the entry point from its [[kernel]].
 // Every launch of a command buffer reads another copy of the buffers (COPIES, default 4), as a step's layers read different weights.
@@ -32,10 +34,13 @@ func next() -> UInt32 {
 
 for phase in args[2...] {
     let parts = phase.split(separator: "@").map(String.init)
-    guard parts.count == 5, let groups = Int(parts[2]), let launches = Int(parts[3]) else {
+    // Threadgroups: a count (grid x) or <x>x<y>x<z> (#2473: decode attention's grid is KV-head groups x rows x key ranges).
+    let grid = parts.count == 5 ? parts[2].split(separator: "x").compactMap { Int($0) } : []
+    guard parts.count == 5, grid.count == 1 || grid.count == 3, let launches = Int(parts[3]) else {
         print("bad phase \(phase)")
         exit(1)
     }
+    let groups = MTLSize(width: grid[0], height: grid.count == 3 ? grid[1] : 1, depth: grid.count == 3 ? grid[2] : 1)
     let source = try! String(contentsOfFile: parts[1], encoding: .utf8)
     let first = source.split(separator: "\n", maxSplits: 1)[0].split(separator: " ")
     let threads = MTLSize(width: Int(first[2])!, height: Int(first[3])!, depth: Int(first[4])!)
@@ -60,6 +65,11 @@ for phase in args[2...] {
                 let dims = kv[1].split(separator: "x").map { Int($0)! }
                 length = dims[0] * dims[1] / blockValues * blockBytes
                 if copy == 0 { weightBytes += length }
+            } else if kv[0] == "f16" {
+                length = Int(kv[1])! * 2
+                if copy == 0 { weightBytes += length }
+            } else if kv[0] == "u32s" {
+                length = kv[1].split(separator: "/").count * 4
             } else {
                 length = Int(kv[1])! * (kv[0] == "f32" ? 4 : 1)
             }
@@ -81,6 +91,15 @@ for phase in args[2...] {
                         bytes[b * blockBytes + at + 1] = 0x14
                     }
                 }
+            } else if kv[0] == "f16" {
+                // Random halves in [-1, 1): sign, exponent 2^-4 ... 2^-1, random mantissa.
+                let halves = buffer.contents().bindMemory(to: UInt16.self, capacity: length / 2)
+                for i in 0..<(length / 2) {
+                    let r = next()
+                    halves[i] = UInt16(truncatingIfNeeded: (r & 0x8000) | ((11 + (r >> 16) % 4) << 10) | (r & 0x3ff))
+                }
+            } else if kv[0] == "u32s" {
+                for (i, v) in kv[1].split(separator: "/").enumerated() { words[i] = UInt32(v)! }
             } else if kv[0] == "f32" {
                 let floats = buffer.contents().bindMemory(to: Float.self, capacity: length / 4)
                 for i in 0..<(length / 4) { floats[i] = Float(next() & 0xffff) / 32768 - 1 }
@@ -100,7 +119,7 @@ for phase in args[2...] {
         enc.useResources(resources, usage: [.read, .write])
         for i in 0..<launches {
             enc.setBuffer(params[i % copies], offset: 0, index: 0)
-            enc.dispatchThreadgroups(MTLSize(width: groups, height: 1, depth: 1), threadsPerThreadgroup: threads)
+            enc.dispatchThreadgroups(groups, threadsPerThreadgroup: threads)
         }
         enc.endEncoding()
         cb.commit()

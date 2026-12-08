@@ -1,0 +1,42 @@
+Single runs of the levers that were not kept (klass loops of 4 s per phase; the model's kernels dumped with the switch named).
+Columns as bench/s2445/gov_join.py: phase, ms per launch, GB/s over the K / V (weight) bytes, GPU idle ms between command buffers, W, active, mean state, residency.
+
+Decode attention alone at 16,384 keys (bench/s2473/attention.sh), SHARPLIGHT_ATTN_DECODE_MACROS=...:
+(default)                                attn16384  0.4682   143  0.241   7.8  100%  P8.6   (repeats: 0.4718 7.7, 0.4711 7.8, 0.4739 7.7, 0.4744 7.7 W)
+rescale only when the maximum rises (a branch; removed again)
+                                         attn16384  0.4694   143  0.242  11.3  100%  P10.9  P11 90% P10 8%
+DEC_R=2                                  attn16384  0.4731   142  0.235   6.8  100%  P8.0   (repeats: 0.4735 6.7, 0.4737 6.7, 0.4739 6.9 W)
+DEC_R=2 + the branch                     attn16384  0.4729   142  0.240   7.3  100%  P9.0
+DEC_R=4 + the branch                     attn16384  0.4847   138  0.238   6.7  100%  P7.9
+DEC_R=3                                  attn16384  0.4795   140  0.238   6.4  100%  P7.6
+DEC_R=4                                  attn16384  0.4815   139  0.241   6.3  100%  P7.5
+KLANES=8 (a lane takes 16 dims of a key) attn16384  0.5098   132  0.257   8.0  100%  P7.0
+KLANES=8 + the branch                    attn16384  0.5166   130  0.263   7.7  100%  P7.1
+K / V halves through float4(as_type<half4>()) (removed again)
+                                         attn16384  0.4742   142  0.243   7.7  100%  P8.5
+ablations (wrong results, to size the parts; removed again):
+  no rescale of the sums                 attn16384  0.4688   143  0.237   6.6  100%  P8.4
+  no rescale, no exp                     attn16384  0.4682   143  0.238   6.5  100%  P8.5
+  no rescale, no exp, P.V for 1 head of 4
+                                         attn16384  0.4665   144  0.237   5.7  100%  P8.4
+  DEC_R=2, no rescale                    attn16384  0.4716   142  0.234   6.3  100%  P7.9
+
+Weight classes (bench/s2465/classes.sh), q4_1_g64:
+codes through float4(as_type<uchar4>()) (exact; removed again), SHARPLIGHT_MTL_MV_G64_SUB=2 otherwise
+  gateup 0.1865 150 7.6 W P7.0 | down 0.0971 144 6.6 W | qkv 0.0603 147 7.4 W | o 0.0408 144 6.6 W P7.4 | logits 1.4523 151 8.0 W
+unpack_unorm with the high nibbles shifted down first (before masking them in place)
+  gateup 0.1862 150 7.0 W P7.0 | down 0.0973 144 6.1 W | qkv 0.0605 146 6.8 W | o 0.0449 131 5.7 W P7.1 | logits 1.4480 151 7.1 W
+4 SIMD-groups per row for K < 4096 (run steps of #2465, QKV_GROUPS=1536; removed again)
+  gateup 0.1893 148 7.7 W | down 0.0978 143 7.0 W | qkv 0.0608 146 7.3 W | o 0.0399 148 7.6 W P8.2 | logits 1.4657 149 7.7 W
+5 SIMD-groups per row for K < 4096 in matvec_sk, 4 in matvec_sk_multi
+  gateup 0.1878 149 7.6 W | down 0.0989 142 7.0 W | qkv 0.0605 146 7.5 W | o 0.0401 147 7.8 W P8.4 | logits 1.4559 150 7.7 W
+the default layout in the same series (three runs)
+  gateup 7.9 / 8.0 / 8.0 W (0.1863-0.1873) | down 6.5 / 7.2 / 7.0 W | qkv 7.8 / 9.0 / 7.9 W | o 6.9 / 7.4 / 7.2 W | logits 7.7 / 8.1 / 8.1 W (1.4518-1.5197)
+
+Per-launch profile of the model at depth 0 (SHARPLIGHT_MTL_PROFILE=1, 128 steps, fastest launch), "attention layers.N.attn":
+  DEC_R=1  8.0-8.3 us     DEC_R=2  9.5-9.6 us
+
+Logits of 512 one-row decode steps (PplBench --dump / --compare, wikitext-2 sequence 0), SHARPLIGHT_MTL_MV_G64_SUB a vs b:
+  1 vs 2: KL mean 1.396E-006 median 2.593E-008 99% 2.674E-005 max 3.051E-005, top-1 agreement 512/512, max |logit diff| 0.0312
+  2 vs 3: KL mean 1.127E-006 median 2.828E-008 99% 1.996E-005 max 3.052E-005, top-1 agreement 512/512, max |logit diff| 0.0332
+  1 vs 3: KL mean 1.323E-006 median 2.531E-008 99% 2.301E-005 max 3.049E-005, top-1 agreement 512/512, max |logit diff| 0.0469

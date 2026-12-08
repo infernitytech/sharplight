@@ -1,0 +1,12 @@
+round 0 before: 60.77 tok/s, 16.14 ms, 7.5 W, P7.0
+round 0 unorm: 61.11 tok/s, 16.06 ms, 6.7 W, P7.0
+round 0 2 rows: 60.70 tok/s, 16.16 ms, 7.4 W, P7.0
+round 0 unorm, 2 rows: 60.91 tok/s, 16.11 ms, 6.7 W, P7.0
+round 1 unorm: 61.12 tok/s, 16.09 ms, 6.7 W, P7.0
+round 1 2 rows: 60.85 tok/s, 16.17 ms, 7.5 W, P7.0
+round 1 unorm, 2 rows: 61.06 tok/s, 16.11 ms, 6.7 W, P7.0
+round 1 before: 60.97 tok/s, 16.15 ms, 7.5 W, P7.0
+round 2 2 rows: 60.85 tok/s, 16.17 ms, 8.1 W, P7.0
+round 2 unorm, 2 rows: 61.01 tok/s, 16.11 ms, 6.7 W, P7.0
+round 2 before: 60.90 tok/s, 16.15 ms, 8.1 W, P7.0
+round 2 unorm: 61.17 tok/s, 16.09 ms, 6.8 W, P7.0
