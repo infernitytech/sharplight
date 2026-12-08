@@ -78,12 +78,29 @@ internal sealed class HipDeviceProperties
     /// <summary>
     /// Device features with the neutral names of <see cref="DeviceFeatures"/>: half and bfloat16 arithmetic, wave collectives, the packed
     /// int8 dot product (v_dot4 on RDNA and CDNA) and subgroup size control: 32 lanes by default (the hardware wavefront on RDNA, a logical
-    /// half wavefront on CDNA), 64 on CDNA through <see cref="DeviceOptions.SubgroupSize"/> or the profile (#2077). No matrix cores yet (WMMA / MFMA forms of the cooperative-matrix kernels follow, #2076).
+    /// half wavefront on CDNA), 64 on CDNA through <see cref="DeviceOptions.SubgroupSize"/> or the profile (#2077). RDNA 3 and RDNA 4
+    /// (<see cref="HasWmma"/>) add the cooperative-matrix kernels on f16, bf16 and int8: their CUDA forms with the fragment registers of
+    /// <c>mma.sync</c> (<see cref="DeviceFeatures.MatrixMmaLayout"/>), multiplied on WMMA (<c>hip_wmma.slang</c>, #2076). CDNA's MFMA forms
+    /// (#2392) and E4M3 on RDNA 4 are not listed.
     /// </summary>
-    public static IReadOnlySet<string> Features() => new HashSet<string>
+    /// <param name="architecture">The gfx architecture (<c>gfx1100</c>).</param>
+    public static IReadOnlySet<string> Features(string architecture)
     {
-        DeviceFeatures.Float16, DeviceFeatures.BFloat16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot, DeviceFeatures.SubgroupSizeControl,
-    };
+        var features = new HashSet<string>
+        {
+            DeviceFeatures.Float16, DeviceFeatures.BFloat16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot, DeviceFeatures.SubgroupSizeControl,
+        };
+        if (HasWmma(architecture))
+        {
+            features.UnionWith([DeviceFeatures.MatrixF16, DeviceFeatures.MatrixBF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout]);
+        }
+
+        return features;
+    }
+
+    /// <summary>True for the wave32 matrix instructions (WMMA) of RDNA 3 / 3.5 (<c>gfx11xx</c>) and RDNA 4 (<c>gfx12xx</c>); RDNA 1 / 2 have none.</summary>
+    /// <param name="architecture">The gfx architecture.</param>
+    public static bool HasWmma(string architecture) => IsRdna(architecture) && architecture[4] is '1' or '2';
 
     /// <summary>Reads the properties of HIP device <paramref name="ordinal"/>.</summary>
     /// <exception cref="HipException">A runtime call failed.</exception>
@@ -163,7 +180,7 @@ internal sealed class HipDeviceProperties
         Vendor = "AMD",
         Driver = RuntimeText.Length > 0 ? "HIP " + RuntimeText : "",
         Uuid = Uuid,
-        Features = Features(),
+        Features = Features(Architecture),
         SubmissionBudgetMs = Integrated ? 250 : 0,
         ConcurrentWorkgroups = DeviceInfo.ConcurrentWorkgroupsOf(ComputeUnits, MaxThreadsPerComputeUnit),
         Capabilities = new Dictionary<string, string>
