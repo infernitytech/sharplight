@@ -131,7 +131,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - MiniMax H3 generator (#2339, docs/model-support/2339.md): `MiniMaxH3VideoGenerator` (Core/Architectures, its factory registered after the
   composite adapter). The end-to-end check is `TinyMiniMaxH3PipelineTests` on `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-pipeline.py`
   (~20 s; a ComfyUI-layout tree `~/models/video/tiny-random-minimax-h3-pipeline`, `Env.TinyMiniMaxH3Pipeline`; artifact
-  `models/tiny-random-minimax-h3-pipeline-issue-2339.tar.gz`; needs `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer` like the text-encoder tool).
+  `models/tiny-random-minimax-h3-pipeline-issue-2376.tar.gz` (#2376: reference videos presented to the text encoder; the -2339 archive has the
+  older ref2va_video reference); needs `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer` like the text-encoder tool — its
+  `video_preprocessor_config.json` too, else the tool falls back to the same values).
   The reference is assembled from diffusers' own blocks, not `MiniMaxH3ModularPipeline(...)`, because the engine must be fed the same noise:
   the test hooks `Noise` (streams `audio`, `posterior:i`, `condition:i`) and `ReferenceImageShortEdge` / `CanvasShortEdge` / `CanvasMaxPixels`
   (tiny canvases) are internal members of the generator. `VideoGenerationOptions.Steps` = sigma grid points (evaluations + 1). The tiny text

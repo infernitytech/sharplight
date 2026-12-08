@@ -36,6 +36,14 @@ public sealed class ModelServiceOptions
     /// </summary>
     public TimeSpan? SpokenFirstAudioHold { get; set; }
     /// <summary>
+    /// Most tokens an image part of <see cref="ImageDetail.Auto"/> detail becomes (#2115; larger images are scaled down), capped by the vision encoder's
+    /// compiled bound (<see cref="LlmLoadOptions.ImageTokens"/>). Null (default): the compiled bound. Hosts that compile a large bound for document pages
+    /// (requests with <see cref="ImageDetail.High"/>) set it to keep ordinary chat images (phone photos) at a smaller prefill and KV cost.
+    /// </summary>
+    public int? DefaultImageTokens { get; set; }
+    /// <summary>Most tokens an image part of <see cref="ImageDetail.Low"/> detail becomes (#2115; default 256, capped by the compiled bound).</summary>
+    public int LowDetailImageTokens { get; set; } = 256;
+    /// <summary>
     /// Decodes the encoded files of audio parts (<see cref="AudioData.Bytes"/>, e.g. MP3) for a model served with audio input; null: WAV only
     /// (<see cref="Audio.WavFile"/>). Parts with decoded <see cref="AudioData.Samples"/> need no decoder.
     /// </summary>

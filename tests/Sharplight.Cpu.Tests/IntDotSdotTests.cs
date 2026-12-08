@@ -7,13 +7,13 @@ using Sharplight.Tensors;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>
-/// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302; Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS #328) on every sdot form the host can run (<c>sdot</c> and the
+/// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302; Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS #328; Q4_1_G64 #2353) on every sdot form the host can run (<c>sdot</c> and the
 /// <c>neon</c> widening form on Arm64, the SSSE3 emulation and the SSE2 pair-dot form of the generic 128-bit tier on x86, #2124) against the scalar dot of the decoded rows: the integer sums are exact,
 /// only the float order differs; every form gives the same bits, and the two-row dots each row's one-row result.
 /// </summary>
 public unsafe class IntDotSdotTests
 {
-    private static readonly string[] s_types = ["q8_0", "q4_0", "q5_0", "q4_k", "q6_k", "q4_1", "q5_1", "q5_k", "iq4_nl", "iq4_xs"];
+    private static readonly string[] s_types = ["q8_0", "q4_0", "q5_0", "q4_k", "q6_k", "q4_1", "q5_1", "q5_k", "iq4_nl", "iq4_xs", "q4_1_g64"];
 
     /// <summary>The sdot forms this host runs.</summary>
     public static IEnumerable<object[]> Forms()
@@ -50,6 +50,7 @@ public unsafe class IntDotSdotTests
                 ("q5_0", 896), ("q4_k", 256), ("q4_k", 512), ("q4_k", 2048), ("q6_k", 256), ("q6_k", 768), ("q6_k", 2048),
                 ("q4_1", 32), ("q4_1", 160), ("q4_1", 2048), ("q5_1", 32), ("q5_1", 224), ("q5_1", 896), ("iq4_nl", 32), ("iq4_nl", 96),
                 ("iq4_nl", 2048), ("q5_k", 256), ("q5_k", 768), ("q5_k", 2048), ("iq4_xs", 256), ("iq4_xs", 512), ("iq4_xs", 2048),
+                ("q4_1_g64", 64), ("q4_1_g64", 320), ("q4_1_g64", 2048),
             })
             {
                 yield return [form[0], type, k];
@@ -126,7 +127,7 @@ public unsafe class IntDotSdotTests
      InlineData("q5_0", 32), InlineData("q5_0", 224), InlineData("q5_0", 896), InlineData("q4_k", 512), InlineData("q4_k", 2048), InlineData("q6_k", 512),
      InlineData("q6_k", 1024), InlineData("q4_1", 32), InlineData("q4_1", 160), InlineData("q5_1", 224), InlineData("q5_1", 896),
      InlineData("iq4_nl", 96), InlineData("iq4_nl", 1024), InlineData("q5_k", 512), InlineData("q5_k", 1024), InlineData("iq4_xs", 256),
-     InlineData("iq4_xs", 1024)]
+     InlineData("iq4_xs", 1024), InlineData("q4_1_g64", 64), InlineData("q4_1_g64", 320), InlineData("q4_1_g64", 2048)]
     public void TwoRowsMatchOneRow(string type, int k)
     {
         var dt = DataType.Get(type);
@@ -147,6 +148,53 @@ public unsafe class IntDotSdotTests
                     TwoRows((string)form[0], format, w + r * rowBytes, w + (r + 1) * rowBytes, row.Q8, k, out float first, out float second);
                     Assert.Equal(OneRow((string)form[0], format, w + r * rowBytes, row.Q8, k), first);
                     Assert.Equal(OneRow((string)form[0], format, w + (r + 1) * rowBytes, row.Q8, k), second);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Q4_1_G64 (#2353) gives Q4_1's bits on the same values stored as Q4_1 (each 64-value block split into two 32-value blocks with
+    /// the shared scale and offset), one row and two rows, on every form.
+    /// </summary>
+    [Theory]
+    [InlineData(64), InlineData(320), InlineData(2048)]
+    public void Q4_1G64MatchesQ4_1(int k)
+    {
+        const int Rows = 4;
+        var dt = DataType.Q4_1_G64;
+        var g64 = RandomRows(dt, WeightFormat.Q4_1_G64, k, Rows, seed: 2353 + k);
+        var q4_1 = new byte[g64.Length / 36 * 40];
+        for (int b = 0; b < g64.Length / 36; b++)
+        {
+            for (int run = 0; run < 2; run++)
+            {
+                var half = q4_1.AsSpan((2 * b + run) * 20, 20);
+                g64.AsSpan(b * 36, 4).CopyTo(half);
+                g64.AsSpan(b * 36 + 4 + 16 * run, 16).CopyTo(half[4..]);
+            }
+        }
+
+        var x = Kit.Rand(k, 17, 2f);
+        long rowBytes = dt.ByteSize(k);
+        long q4_1RowBytes = DataType.Q4_1.ByteSize(k);
+        using var row = new ActivationRow(k);
+        fixed (float* px = x)
+        fixed (byte* w = g64, w1 = q4_1)
+        {
+            IntDot.Quantize(px, k, row.Q8);
+            foreach (var form in Forms())
+            {
+                string f = (string)form[0];
+                for (int r = 0; r + 1 < Rows; r += 2)
+                {
+                    float first = OneRow(f, WeightFormat.Q4_1, w1 + r * q4_1RowBytes, row.Q8, k);
+                    float second = OneRow(f, WeightFormat.Q4_1, w1 + (r + 1) * q4_1RowBytes, row.Q8, k);
+                    Assert.Equal(first, OneRow(f, WeightFormat.Q4_1_G64, w + r * rowBytes, row.Q8, k));
+                    Assert.Equal(second, OneRow(f, WeightFormat.Q4_1_G64, w + (r + 1) * rowBytes, row.Q8, k));
+                    TwoRows(f, WeightFormat.Q4_1_G64, w + r * rowBytes, w + (r + 1) * rowBytes, row.Q8, k, out float pairFirst, out float pairSecond);
+                    Assert.Equal(first, pairFirst);
+                    Assert.Equal(second, pairSecond);
                 }
             }
         }
@@ -507,7 +555,7 @@ public unsafe class IntDotSdotTests
         new Random(seed).NextBytes(weights);
         int[] halves = format switch
         {
-            WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q4_1 or WeightFormat.Q5_1 => [0, 2],
+            WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q4_1 or WeightFormat.Q5_1 or WeightFormat.Q4_1_G64 => [0, 2],
             WeightFormat.Q6_K => [208],
             _ => [0],
         };

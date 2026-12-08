@@ -161,6 +161,55 @@ public sealed class KvCacheSchemeTests
         }
     }
 
+    /// <summary>
+    /// Zero points of a symmetric attention / KV cache scheme (#2385, nm-testing/TinyLlama-1.1B-Chat-v1.0-kvcache-fp8-attn_head:
+    /// <c>self_attn.{q,k,v}_zero_point</c> F8_E4M3 [heads, 1, 1], all zero) are dropped with the scales; a nonzero one (an asymmetric
+    /// scheme) is rejected.
+    /// </summary>
+    [Theory]
+    [InlineData("F8_E4M3", new byte[] { 0x00, 0x80 }, true)]
+    [InlineData("I8", new byte[] { 0, 0 }, true)]
+    [InlineData("F8_E4M3", new byte[] { 0x00, 0x38 }, false)]
+    [InlineData("I8", new byte[] { 0, 3 }, false)]
+    public void AttentionZeroPoints(string dtype, byte[] zeroPoint, bool accepted)
+    {
+        const string Config = """
+            {"quantization_config": {"quant_method": "compressed-tensors", "format": "dense", "config_groups": {"group_0": {"targets": ["LlamaAttention"],
+             "input_activations": {"num_bits": 8, "type": "float", "strategy": "attn_head", "symmetric": true, "dynamic": false}, "weights": null}},
+             "kv_cache_scheme": {"num_bits": 8, "type": "float", "strategy": "attn_head", "symmetric": true, "dynamic": false}}}
+            """;
+        var dir = Directory.CreateTempSubdirectory("kvzero").FullName;
+        try
+        {
+            var w = new SafetensorsWriter()
+                .AddBF16("model.layers.0.self_attn.k_proj.weight", [2, 2], [1f, 2f, 3f, 4f])
+                .AddBF16("model.layers.0.self_attn.k_scale", [2, 1, 1], [0.5f, 0.25f])
+                .AddBF16("model.layers.0.self_attn.v_scale", [2, 1, 1], [0.5f, 0.25f])
+                .AddBF16("model.layers.0.self_attn.q_scale", [2, 1, 1], [0.5f, 0.25f])
+                .Add("model.layers.0.self_attn.q_zero_point", dtype, [2, 1, 1], [0, 0])
+                .Add("model.layers.0.self_attn.k_zero_point", dtype, [2, 1, 1], [0, 0])
+                .Add("model.layers.0.self_attn.v_zero_point", dtype, [2, 1, 1], zeroPoint);
+            string path = Path.Combine(dir, "model.safetensors");
+            w.Write(path);
+            using var config = HfConfig.Parse(Config, "");
+            using var file = Import.Safetensors.SafetensorsFile.Open(path);
+            if (accepted)
+            {
+                var resolved = HfQuantizedWeights.Resolve(config, file.Tensors);
+                Assert.Equal(["model.layers.0.self_attn.k_proj.weight"], resolved.Keys);
+            }
+            else
+            {
+                var e = Assert.Throws<NotSupportedException>(() => HfQuantizedWeights.Resolve(config, file.Tensors));
+                Assert.Contains("v_zero_point", e.Message, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     /// <summary>A requested FP8 type is taken without the "as requested" note, whichever form the checkpoint's scales give.</summary>
     [Theory]
     [InlineData("f8e4m3_b32")]

@@ -2258,6 +2258,13 @@ internal static class DiagnosticSwitches
     public static int? NativeKQuantColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_COLUMNS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_KQ_PAIRS=0</c>: Q4Z weights (K a multiple of 512) are copied into the hand-written K-quant decode GEMM's ring one
+    /// superblock window per row (136 / 160 bytes) instead of in superblock pairs (272 / 320 contiguous bytes, <c>KQ_SS</c> 2, #2055), and the
+    /// tiling no longer prefers tiles the pair form fits.
+    /// </summary>
+    public static bool NativeKQuantPairs { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_PAIRS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: small batches of the hand-written FP8 GEMM's decode form (single matmuls, dual
     /// gate / up pairs and q / k / v multi-output groups) run on the register-streaming <c>gemm_fp8_decode.cu</c> / on
     /// <c>gemm_fp8_native.cu</c>'s 32-row token tiles; null for the default (on).

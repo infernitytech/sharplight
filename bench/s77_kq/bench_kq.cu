@@ -5,6 +5,7 @@
 // as the decode step replays one). KQ_FN 2 / 4 (#2191): 128- / 256-row weight tiles. The RTX PRO 6000 Max-Q runs at its 300 W cap here:
 // the same binary varies by several % between runs while other processes use the GPU, so compare variants interleaved
 // (bench/results/s2191/cmp.sh).
+// KQ_SS=2 with KQ_WST=2 (#2055): Q4Z weights copied in superblock pairs (bench/results/s2055/kq_sweep.sh).
 // ENERGY=seconds: also a sustained window of that length (LAYERS weight copies back to back, repeated) with NVML's energy counter and
 // SM clock read around it (docs/benchmarks.md section 99: is the launch held at the power cap's clock, as split sectors did in §97).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=4096 -DN=12288 -DKQ_FMT=4 -DKQ_BM=32 -DKQ_STAGES=3 -DKQ_SPLIT=1 \

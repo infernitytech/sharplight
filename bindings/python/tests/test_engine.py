@@ -17,6 +17,7 @@ def test_devices_list_the_cpu(engine: sharplight.Engine) -> None:
     devices = engine.devices
     cpu = [d for d in devices if d.provider == "cpu"]
     assert cpu and cpu[0].id == "cpu:0" and cpu[0].kind == sharplight.DeviceKind.CPU and cpu[0].total_memory > 0
+    assert int(cpu[0].capabilities["threads"]) > 0  # #2395
     assert engine.select_device("cpu").id == "cpu:0"
 
 

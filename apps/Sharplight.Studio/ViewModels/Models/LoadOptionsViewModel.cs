@@ -95,13 +95,16 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ModelId = UniqueId(entry.Id);
         Loras = new Image.LoraListViewModel(services.Platform, _library);
         ControlNet = new Image.ControlNetPickerViewModel(services.Platform, _library);
-        NeedsCompanions = entry.Entry.Kind == Sharplight.Models.ModelKinds.ImageGeneration && File.Exists(entry.Entry.Path)
-            && ImageModelProbe.NeedsCompanions(entry.Entry.Path);
+        NeedsCompanions = entry.Entry.Kind is Sharplight.Models.ModelKinds.ImageGeneration or Sharplight.Models.ModelKinds.VideoGeneration
+            && File.Exists(entry.Entry.Path) && ImageModelProbe.NeedsCompanions(entry.Entry.Path);
         if (NeedsCompanions)
         {
+            // The files chosen at the last load of this model come first (while they exist), then the ones the importer finds beside it.
             var found = services.Runtime.FindCompanions(entry.Entry.Path);
+            var remembered = services.Settings.Current.ModelCompanions.GetValueOrDefault(entry.Entry.Path);
             Companions = [.. services.Runtime.DescribeCompanions(entry.Entry.Path)
-                .Select(file => new CompanionFileViewModel(file.Role, file.Label, file.Example, found.GetValueOrDefault(file.Role, ""), PickCompanionAsync))];
+                .Select(file => new CompanionFileViewModel(file.Role, file.Label, file.Example,
+                    remembered?.GetValueOrDefault(file.Role) is { } last && Exists(last) ? last : found.GetValueOrDefault(file.Role, ""), PickCompanionAsync))];
         }
 
         AudioTowerPath = AudioCompanion.Find(services.Runtime.FindCompanions, entry.Entry.Path, entry.Entry.Kind);
@@ -169,8 +172,9 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     public partial string VocoderPath { get; set; } = "";
 
     /// <summary>
-    /// An image model file that holds only the diffusion transformer (a FLUX or SD3 GGUF) needs its text encoders and VAE as companion files;
-    /// the ones found beside it are filled in.
+    /// An image or video model file that holds only the diffusion transformer (a FLUX or SD3 GGUF, the MiniMax H3 transformer) needs its text
+    /// encoders and VAE (MiniMax H3: a video and an audio VAE) as companion files; the ones chosen at its last load, else the ones found beside
+    /// it, are filled in.
     /// </summary>
     public bool NeedsCompanions { get; }
 
@@ -192,7 +196,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>The ControlNet to load beside the model (role <c>controlnet</c>; <see cref="SupportsLoras"/>: image generation models).</summary>
     public Image.ControlNetPickerViewModel ControlNet { get; }
 
-    /// <summary>The companion files of a transformer-only image model (<see cref="NeedsCompanions"/>), in presentation order.</summary>
+    /// <summary>The companion files of a transformer-only image or video model (<see cref="NeedsCompanions"/>), in presentation order.</summary>
     public IReadOnlyList<CompanionFileViewModel> Companions { get; } = [];
 
     /// <summary>Devices.</summary>
@@ -547,6 +551,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             var request = ToRequest();
             var model = await Task.Run(() => _services.Runtime.LoadAsync(request, log, cancellation.Token), CancellationToken.None);
             log.Flush();
+            RememberCompanions();
             Detach();
             _loaded(model);
         }
@@ -598,8 +603,31 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     internal bool NeedsChoices => NeedsVocoder && !File.Exists(VocoderPath.Trim()) && !Directory.Exists(VocoderPath.Trim())
         || NeedsCompanions && MissingCompanion() is not null;
 
-    /// <summary>The first companion that is not an existing file, as the user knows it, or null.</summary>
-    private string? MissingCompanion() => Companions.FirstOrDefault(companion => !File.Exists(companion.Path.Trim()))?.Label;
+    /// <summary>The first companion that is not an existing file (or pipeline folder), as the user knows it, or null.</summary>
+    private string? MissingCompanion() => Companions.FirstOrDefault(companion => !Exists(companion.Path.Trim()))?.Label;
+
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+
+    /// <summary>Stores the companion files the model was just loaded with (<see cref="AppSettings.ModelCompanions"/>), so the next load of this file starts with them.</summary>
+    private void RememberCompanions()
+    {
+        if (!NeedsCompanions || Companions.Count == 0)
+        {
+            return;
+        }
+
+        var chosen = Companions.Where(companion => companion.Path.Trim().Length > 0).ToDictionary(companion => companion.Role, companion => companion.Path.Trim(), StringComparer.Ordinal);
+        string path = Entry.Entry.Path;
+        _services.Settings.Update(settings =>
+        {
+            if (settings.ModelCompanions.GetValueOrDefault(path) is { } stored && stored.Count == chosen.Count && chosen.All(pair => stored.GetValueOrDefault(pair.Key) == pair.Value))
+            {
+                return settings;
+            }
+
+            return settings with { ModelCompanions = new Dictionary<string, Dictionary<string, string>>(settings.ModelCompanions, StringComparer.Ordinal) { [path] = chosen } };
+        });
+    }
 
     [RelayCommand]
     private void Close()

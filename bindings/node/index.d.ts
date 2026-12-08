@@ -76,6 +76,8 @@ export interface Device {
   freeMemory: number;
   freeMemoryIsExact: boolean;
   features: string[];
+  /** Provider-specific details by name (#2395), e.g. the CPU device's `native_cpu_library` ("loaded" or why not); {} with an older library. */
+  capabilities: Record<string, string>;
 }
 
 export interface RestartRequired {

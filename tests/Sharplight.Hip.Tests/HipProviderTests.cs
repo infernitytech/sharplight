@@ -64,11 +64,32 @@ public sealed class HipProviderTests
         Assert.Equal("gfx1100", profile.Properties["gfx_arch"]);
         Assert.Equal("hip:rx-7900-xtx", profile.Properties["known_device"]);
         Assert.False(profile.Properties.ContainsKey("pci_bus_id"));
-        Assert.Equal(HipDeviceProperties.Features().Order(StringComparer.Ordinal), profile.Features);
+        Assert.Equal(HipDeviceProperties.Features("gfx1100").Order(StringComparer.Ordinal), profile.Features);
         Assert.True(provider.CanCompileFor(profile));
         var copy = DeviceProfile.FromJson(profile.ToJson());
         Assert.Equal(profile.CodeTarget, copy.CodeTarget);
         Assert.Equal(profile.Features, copy.Features);
+    }
+
+    /// <summary>The WMMA forms of the cooperative-matrix kernels (#2076): RDNA 3 / 3.5 / 4 list the matrix features, RDNA 2 and CDNA do not.</summary>
+    [Theory]
+    [InlineData("gfx1100", true)]
+    [InlineData("gfx1151", true)]
+    [InlineData("gfx1201", true)]
+    [InlineData("gfx1030", false)]
+    [InlineData("gfx942", false)]
+    public void MatrixFeaturesFollowWmma(string architecture, bool wmma)
+    {
+        var features = HipDeviceProperties.Features(architecture);
+
+        Assert.Equal(wmma, HipDeviceProperties.HasWmma(architecture));
+        foreach (var feature in new[] { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixBF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout })
+        {
+            Assert.Equal(wmma, features.Contains(feature));
+        }
+
+        Assert.DoesNotContain(DeviceFeatures.MatrixFp8, features);
+        Assert.Contains(DeviceFeatures.SubgroupOps, features);
     }
 
     [Fact]

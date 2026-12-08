@@ -1,7 +1,4 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Sharplight.Graph;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -38,32 +35,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
     {
         var src = sources.Primary;
         var graph = new Builder(src).Build();
-        var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
-        var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
-        var description = new ModelDescription
-        {
-            Kind = ModelKinds.ObjectDetection,
-            Config = ComponentConfig.Of(("scoring", "sigmoid")).Concat(new Dictionary<string, JsonElement> { ["labels"] = ComponentConfig.Element(labels) }).ToDictionary(),
-            Components =
-            [
-                new ModelComponent
-                {
-                    Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
-                },
-                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.DetectGraph], Config = ComponentConfig.Of(("imageSize", src.Arch<int>("image_size"))) },
-            ],
-        };
-        return new ModelDefinition
-        {
-            Architecture = src.Architecture,
-            Name = src.Get(CanonicalKeys.Name, src.Architecture),
-            Weights = src.Weights,
-            Graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DetectGraph] = graph },
-            SourceMetadata = src.Metadata,
-            OwnedResources = src.OwnedResources,
-            Description = description,
-        };
+        return ObjectDetectorDefinition.Create(src, graph);
     }
 
     private sealed class Builder
@@ -221,7 +193,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
             var propWh = b.Constant("proposal_wh", new Shape(total, 2), proposals.SelectMany(p => new[] { p[2], p[3] }).ToArray());
             var memory = b.LayerNormModule(b.Linear(source, "enc_output.weight", "enc_output.bias"), "enc_output_norm", _eps);
             var scores = b.Linear(memory, "enc_class_head.weight", "enc_class_head.bias");
-            var delta = Mlp(memory, "enc_box_head.", 3);
+            var delta = _b.Mlp(memory, "enc_box_head.", 3);
             var coordinates = Refine(propXy, propWh, delta);
             var best = b.Reshape(b.Emit1("ReduceMax", [scores]), total);
             var top = b.Emit("TopK", [best], Attributes.From(("k", (long)_queries)));
@@ -232,7 +204,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
             var embed = b.Weight("reference_embed");
             var reference = Refine(b.Contiguous(b.Slice(selected, 1, 0, 2)), b.Contiguous(b.Slice(selected, 1, 2, 2)), embed);
             var h = b.Weight("query_feat");
-            var qpos = Mlp(SineEmbedding(reference), "decoder.query_pos.", 2);
+            var qpos = _b.Mlp(SineEmbedding(reference), "decoder.query_pos.", 2);
             int layers = _src.Arch<int>("decoder.layer_count");
             int selfHeads = _src.Arch<int>("decoder.self_head_count");
             for (int il = 0; il < layers; il++)
@@ -248,7 +220,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
 
             var normed = LayerNorm(h, "decoder.norm");
             b.Output(WellKnown.LogitsOutput, b.Linear(normed, "decoder.class_head.weight", "decoder.class_head.bias"));
-            var boxDelta = Mlp(normed, "decoder.box_head.", 3);
+            var boxDelta = _b.Mlp(normed, "decoder.box_head.", 3);
             b.Output(WellKnown.BoxesOutput, Refine(b.Contiguous(b.Slice(reference, 1, 0, 2)), b.Contiguous(b.Slice(reference, 1, 2, 2)), boxDelta));
         }
 
@@ -314,20 +286,6 @@ internal sealed class RfDetrAdapter : IModelAdapter
             return b.Linear(b.Reshape(a, _queries, _d), p + "o.weight", p + "o.bias");
         }
 
-        private Value Mlp(Value x, string p, int layers)
-        {
-            for (int i = 0; i < layers; i++)
-            {
-                x = _b.Linear(x, $"{p}{i}.weight", $"{p}{i}.bias");
-                if (i < layers - 1)
-                {
-                    x = _b.Unary("Relu", x);
-                }
-            }
-
-            return x;
-        }
-
         private Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, _eps);
 
         // Anchor boxes of every feature position: ((x + 0.5) / W, (y + 0.5) / H, 0.05, 0.05).
@@ -352,6 +310,5 @@ internal sealed class RfDetrAdapter : IModelAdapter
 
             return (boxes, valid);
         }
-
     }
 }

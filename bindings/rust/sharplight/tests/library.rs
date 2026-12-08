@@ -53,6 +53,9 @@ fn devices_list_the_cpu() {
     let engine = need!(engine());
     let devices = engine.devices().unwrap();
     assert!(devices.iter().any(|d| d.provider == "cpu"), "{devices:?}");
+    // #2395: capabilities by name.
+    let cpu = devices.iter().find(|d| d.provider == "cpu").unwrap();
+    assert!(cpu.capabilities.get("threads").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0) > 0, "{cpu:?}");
     let cpu = engine.select_device("cpu").unwrap();
     assert_eq!(cpu.kind, sharplight::DeviceKind::Cpu);
     assert!(cpu.id.starts_with("cpu"));

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -71,6 +71,9 @@ class Device:
     free_memory: int
     free_memory_is_exact: bool
     features: tuple[str, ...]
+    #: Provider-specific details by name (#2395), e.g. the CPU device's ``native_cpu_library`` ("loaded" or why not); empty for a
+    #: library older than the field. Informational: names and values may change between versions.
+    capabilities: dict[str, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)

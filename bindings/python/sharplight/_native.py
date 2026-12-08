@@ -116,6 +116,10 @@ class Device(_Struct):
         ("free_memory_is_exact", c_int32),
         ("feature_count", c_uint32),
         ("features", c_char_pp),
+        ("capability_names", c_char_pp),
+        ("capability_values", c_char_pp),
+        ("capability_count", c_uint32),
+        ("reserved", c_uint32),
     ]
 
 

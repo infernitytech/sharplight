@@ -93,6 +93,7 @@ describe('engine', { skip: skipLibrary }, () => {
     assert.equal(cpu.kind, 'cpu');
     assert.ok(cpu.id.startsWith('cpu'));
     assert.ok(cpu.totalMemory > 0);
+    assert.ok(Number(cpu.capabilities.threads) > 0, JSON.stringify(cpu.capabilities)); // #2395
     assert.equal((await engine.selectDevice('cpu')).id, cpu.id);
   });
 

@@ -62,7 +62,7 @@ internal static partial class WgslGridFold
         }
 
         int open = entry.Index + entry.Length - 1;
-        int close = Closing(wgsl, open);
+        int close = WgslBrackets.ClosingParenthesis(wgsl, open);
         int body = close < 0 ? -1 : wgsl.IndexOf('{', close);
         if (body < 0)
         {
@@ -159,24 +159,6 @@ internal static partial class WgslGridFold
 
         parts.Add(text[start..]);
         return parts;
-    }
-
-    private static int Closing(string text, int open)
-    {
-        int depth = 0;
-        for (int i = open; i < text.Length; i++)
-        {
-            if (text[i] == '(')
-            {
-                depth++;
-            }
-            else if (text[i] == ')' && --depth == 0)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     [GeneratedRegex(@"var<storage,\s*read>\s*(?<name>sl_params_[A-Za-z0-9_]*)\s*:\s*array<u32>;")]

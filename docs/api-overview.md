@@ -710,7 +710,8 @@ MiniMax H3 (`minimax_h3`, video with stereo sound) has a generator of its own, `
 `VideoClip.Audio` of the result, first / last frames go into `VideoGenerationRequest.Image` / `LastImage` (fl2va checkpoint) and reference
 pictures, videos and sound into `VideoGenerationRequest.References` (`VideoReference.FromImage` / `FromVideo` / `FromAudio`, ref2va checkpoint;
 the caller keeps ownership of the media). `Capabilities` reports the limits (`MaxReferences`, `MaxReferenceImages` / `Videos` / `Audio`,
-`GeneratesAudio`, `SupportsLastImageAlone`) and the valid frame counts (`FrameBase + k · FrameStep`).
+`GeneratesAudio`, `SupportsLastImageAlone`), the valid frame counts (`FrameBase + k · FrameStep`) and what a front end should not offer
+(`UsesGuidance` false: guidance scale and negative prompt are ignored; `FixedSampler`: only the default sampler runs).
 
 ```csharp
 var services = new ServiceCollection()
@@ -1207,6 +1208,15 @@ Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#106
 smart-resized to multiples of 28 within a pixel budget; the clip's rate is the sampled one) and the audio track as mono. Models with audio in
 video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video": false` (also accepted in vLLM's `mm_processor_kwargs`;
 `VideoData.UseAudio` per part in .NET).
+
+Image token budgets (#2115): `image_url.detail` (and `input_image.detail` on `/v1/responses`) sets how many tokens an image may become —
+`low` (`ModelServiceOptions.LowDetailImageTokens`, 256), `auto` or absent (`ModelServiceOptions.DefaultImageTokens`; unset = the compiled
+bound) or `high` (the vision encoder's compiled bound, `LlmLoadOptions.ImageTokens`, default 1,024; `VisionEncoder.MaxImageTokens`); other
+values answer 400. Larger images are scaled down to the budget, smaller ones keep their size, and no budget exceeds the compiled bound. In .NET
+it is `ImageData.Detail`, or an exact `ImageData.MaxTokens`; the MEAI chat client reads `DataContent.AdditionalProperties["detail"]`
+(`ServingChatClient.ImageDetailProperty`, the key Microsoft.Extensions.AI's OpenAI client uses: `"low"` / `"high"` / `"auto"` or an
+`ImageDetail`); `ImagePrompts.WithImages(..., imageTokens)` takes the budgets per image. Towers with a fixed image size or tile grid (CogVLM,
+PaliGemma, Idefics3, InternVL, MiniCPM-V, LFM2-VL, Llama 4, DeepSeek-OCR views) ignore them.
 
 ### OpenAI Responses API
 
