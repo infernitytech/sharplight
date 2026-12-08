@@ -1,0 +1,25 @@
+base oss step ms (mean over sequences 2..8, by depth): 31.6 31.3 31.8 31.7; sum 126.4 ms
+new oss step ms (mean over sequences 2..8, by depth): 31.9 31.6 31.9 32.0; sum 127.3 ms
+base q30 step ms (mean over sequences 2..8, by depth): 34.3 34.2 35.3 36.7; sum 140.4 ms
+new q30 step ms (mean over sequences 2..8, by depth): 34.2 33.9 34.9 36.5; sum 139.5 ms
+base q35 step ms (mean over sequences 2..8, by depth): 7.0 7.5 7.7 8.0; sum 30.1 ms
+new q35 step ms (mean over sequences 2..8, by depth): 6.8 7.1 7.5 7.7; sum 29.1 ms
+base e4b step ms (mean over sequences 2..8, by depth): 17.8 18.6 18.7 18.9; sum 74.1 ms
+new e4b step ms (mean over sequences 2..8, by depth): 18.1 18.6 18.9 19.0; sum 74.5 ms
+base oss step ms (mean over sequences 2..8, by depth): 31.6 31.2 31.7 31.7; sum 126.3 ms
+new oss step ms (mean over sequences 2..8, by depth): 31.8 31.5 31.9 31.8; sum 127.0 ms
+base q30 step ms (mean over sequences 2..8, by depth): 34.4 34.1 35.1 36.5; sum 140.1 ms
+new q30 step ms (mean over sequences 2..8, by depth): 34.1 34.0 35.0 36.4; sum 139.5 ms
+base q35 step ms (mean over sequences 2..8, by depth): 7.1 7.4 7.8 8.0; sum 30.4 ms
+new q35 step ms (mean over sequences 2..8, by depth): 7.2 7.6 7.8 8.2; sum 30.9 ms
+base e4b step ms (mean over sequences 2..8, by depth): 17.9 18.3 18.7 18.9; sum 73.7 ms
+new e4b step ms (mean over sequences 2..8, by depth): 18.2 18.8 18.9 19.2; sum 75.0 ms
+base oss step ms (mean over sequences 2..8, by depth): 31.9 31.5 31.7 31.7; sum 126.9 ms
+new oss step ms (mean over sequences 2..8, by depth): 31.8 31.5 31.8 31.9; sum 127.1 ms
+base q30 step ms (mean over sequences 2..8, by depth): 34.3 34.1 35.0 36.5; sum 140.0 ms
+new q30 step ms (mean over sequences 2..8, by depth): 34.2 34.0 34.8 36.6; sum 139.7 ms
+base q35 step ms (mean over sequences 2..8, by depth): 6.8 7.1 7.4 7.8; sum 29.2 ms
+new q35 step ms (mean over sequences 2..8, by depth): 6.8 7.2 7.4 7.7; sum 29.1 ms
+base e4b step ms (mean over sequences 2..8, by depth): 18.3 18.8 19.0 19.3; sum 75.4 ms
+new e4b step ms (mean over sequences 2..8, by depth): 18.0 18.6 18.8 19.0; sum 74.4 ms
+PF-DONE
