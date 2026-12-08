@@ -1,0 +1,8 @@
+--- rendered prompt ---
+<|im_start|>user
+Explain in two sentences why the sky is blue.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+<think>
+Okay, the user wants a two-sentence explanation of why the sky is blue. Let me start by recalling the basic concept. The sky appears blue because of Rayleigh scattering. When sunlight enters the Earth's atmosphere, the shorter

@@ -662,6 +662,8 @@ class ImageGenerationInfo(_Struct):
         ("sampler", c_char_p),
         ("control_mode_count", c_size_t),
         ("control_modes", POINTER(c_int32)),
+        ("size_multiple", c_int32),
+        ("reserved", c_uint32),
     ]
 
 

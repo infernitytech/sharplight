@@ -251,15 +251,16 @@ internal sealed class LatentDiffusionAdapter : IModelAdapter
                         : new Dictionary<string, string>(),
                 },
             ],
-            Config = ModelConfig(src, s, nativeSize, unet),
+            Config = ModelConfig(src, s, nativeSize, unet, vae.Downscale << (unet.BlockChannels.Length - 1)),
         };
     }
 
-    private static IReadOnlyDictionary<string, JsonElement> ModelConfig(ModelSource src, string s, int nativeSize, UNetHyperParameters unet)
+    private static IReadOnlyDictionary<string, JsonElement> ModelConfig(ModelSource src, string s, int nativeSize, UNetHyperParameters unet, int sizeMultiple)
     {
         var config = new ComponentConfigBuilder()
             .Add(DiffusionConfigKeys.Width, nativeSize)
             .Add(DiffusionConfigKeys.Height, nativeSize)
+            .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
             .Add(DiffusionConfigKeys.Steps, src.Get(s + "default_steps", 25))
             .Add(DiffusionConfigKeys.GuidanceScale, src.Get(s + "default_guidance", 7.5f));
         if (unet.ConditionChannels == 4)

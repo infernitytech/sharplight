@@ -153,4 +153,68 @@ public sealed class ChatTemplate
 
         return _template.Render(ctx);
     }
+
+    /// <summary>
+    /// Renders the prompt so that the model continues the last message, an unfinished assistant answer (#2281; HF transformers'
+    /// <c>continue_final_message=True</c>, vLLM's <c>continue_final_message</c>): the template runs with <c>add_generation_prompt</c> off and the text
+    /// is cut after the last occurrence of the final message's text, which drops the end-of-turn token(s) the template wrote after it. The final
+    /// message's trailing whitespace stays when the template kept it, else the cut is after its trimmed text (templates that strip contents).
+    /// Whatever the template writes in front of an assistant answer stays: reasoning templates (Qwen3) put an answer after a closed (empty, or
+    /// the message's <see cref="ChatMessage.ReasoningContent"/>) <c>&lt;think&gt;</c> block, so the continuation is answer text, not reasoning.
+    /// </summary>
+    /// <param name="messages">The conversation; the last message must be an <c>assistant</c> message with text (its last text part when it has parts).</param>
+    /// <param name="extraContext">As in <see cref="Render"/>.</param>
+    /// <param name="tools">As in <see cref="Render"/>.</param>
+    /// <returns>The prompt, ending with the final message's text.</returns>
+    /// <exception cref="ArgumentException">The last message is not an assistant message, or it has no text.</exception>
+    /// <exception cref="InvalidOperationException">The template does not render the final message's text (it rewrites or drops it).</exception>
+    public string RenderContinuation(
+        IReadOnlyList<ChatMessage> messages,
+        IReadOnlyDictionary<string, object?>? extraContext = null,
+        IReadOnlyList<ToolDefinition>? tools = null)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        string final = FinalText(messages);
+        string rendered = Render(messages, addGenerationPrompt: false, extraContext, tools);
+        return CutAfter(rendered, final);
+    }
+
+    /// <summary>The text a continuation goes after: the final message's content, or its last text part (as HF transformers does).</summary>
+    private static string FinalText(IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages.Count == 0 || messages[^1].Role != "assistant")
+        {
+            throw new ArgumentException("Continuing the final message needs an assistant message last.", nameof(messages));
+        }
+
+        var last = messages[^1];
+        string? text = last.Parts is null ? last.Content : last.Parts.LastOrDefault(p => p.Type == "text")?.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("Continuing the final message needs text in it.", nameof(messages));
+        }
+
+        return text;
+    }
+
+    /// <summary>The rendered text up to the end of the last occurrence of <paramref name="final"/> (whole, else trimmed).</summary>
+    internal static string CutAfter(string rendered, string final)
+    {
+        string trimmed = final.Trim();
+        int at = rendered.LastIndexOf(trimmed, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException("The chat template does not render the final message's text, so it cannot be continued.");
+        }
+
+        // The whole text with its whitespace when the template kept it (an answer cut after "is " continues without a leading space).
+        int lead = final.Length - final.TrimStart().Length;
+        int start = at - lead;
+        if (start >= 0 && string.CompareOrdinal(rendered, start, final, 0, final.Length) == 0)
+        {
+            return rendered[..(start + final.Length)];
+        }
+
+        return rendered[..(at + trimmed.Length)];
+    }
 }
