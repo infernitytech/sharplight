@@ -771,7 +771,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
         return;
     }
 
-        decode_combine_row(p.part, p.o, DC_OH_ARG(p) p.sinks, h, t, ns, p.T, tid);
+    decode_combine_row(p.part, p.o, DC_OH_ARG(p) p.sinks, h, t, ns, p.T, tid);
 }
 #endif
 
