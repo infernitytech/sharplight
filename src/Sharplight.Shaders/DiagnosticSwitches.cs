@@ -2618,6 +2618,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? RowNormSubgroupRows { get; } = ReadInt("SHARPLIGHT_NORM_SUBGROUP_ROWS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_FP8_THREADS=n</c>: threads per workgroup of the CUDA row norms with an E4M3 copy that take neither the subgroup
+    /// rows nor the wide workgroups, where the row's quads (4 values) fill whole rounds of n threads (#2436, <c>GraphLowerer.RowNormFp8Threads</c>;
+    /// 0 keeps the usual 256 threads), or null for the default (a thread per quad where 256 threads leave a partial round).
+    /// </summary>
+    public static int? RowNormFp8Threads { get; } = ReadInt("SHARPLIGHT_NORM_FP8_THREADS");
+
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");
 

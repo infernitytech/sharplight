@@ -411,6 +411,27 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Threads per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows with an E4M3 copy (<paramref name="fp8Copy"/>)
+    /// in the one-workgroup-per-row form (no subgroup rows, no wide workgroups), or 0 for <see cref="RowNormThreadsFor"/>: the copy's
+    /// quantization codes four values (a quad) per thread and round, so a row whose quads leave the last round of the usual workgroup
+    /// partly idle takes a thread per quad instead and codes in one round (#2436: 2560-value rows, 640 quads, 2.5 rounds on 256 threads →
+    /// 640 threads; RTX 4090, Gemma 4 E4B FP8 64-row decode step -0.04-0.06 ms, 16 rows unchanged, docs/benchmarks/2436.md). Where the target
+    /// compiles CUDA C++, for 257 to 1024 quads, a multiple of 32; <c>SHARPLIGHT_NORM_FP8_THREADS=n</c> takes n threads where they divide
+    /// the quads (0: none). One form at every row count, so a row's norm does not change with the step (another sum order than the
+    /// 256-thread form).
+    /// </summary>
+    private int RowNormFp8Threads(long rowLength, bool fp8Copy, int subgroupRows, int wideThreads)
+    {
+        long quads = rowLength / 4;
+        int usual = RowNormThreadsFor(rowLength);
+        long threads = DiagnosticSwitches.RowNormFp8Threads ?? (quads % usual != 0 && quads > usual ? quads : 0);
+        return fp8Copy && subgroupRows == 0 && wideThreads == 0 && threads > 0 && threads % 32 == 0 && threads <= 1024 && rowLength % 4 == 0
+            && quads % threads == 0 && DiagnosticSwitches.RowNormThreads is null && _compiler.CompilesCuda(_opt.Target)
+            ? (int)threads
+            : 0;
+    }
+
+    /// <summary>
     /// Threads per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows for steps whose rows fit in one wave
     /// (one workgroup per row, so a decode step leaves most of each SM idle and the row's latency is the launch's time), or 0 for the
     /// <see cref="RowNormThreads"/> workgroups at every step: 1024 threads (four or more values each) for rows of 4096 values and
@@ -469,7 +490,8 @@ internal sealed partial class GraphLowerer
         var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
         // The integer q8_1 rows' direct stores also work on subgroup rows (rows up to 256 values).
         int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, (q8Output is not null && integerQ8 is null) || fp4Output is not null || splitOutput is not null);
-        int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
+        int fp8Threads = RowNormFp8Threads(rowLength, fp8Output is not null, subgroupRows, wideThreads);
+        int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : fp8Threads > 0 ? fp8Threads : RowNormThreadsFor(rowLength);
         // Both forms of rows that take the wide workgroups sum in the wide form's order (#1453), so a row's norm does not change with the step's rows.
         int reductionLanes = wideThreads > 0 && subgroupRows == 0 && _opt.Has(DeviceFeatures.SubgroupOps) && wideThreads % normalThreads == 0 && DiagnosticSwitches.RowNormInvariant
             ? wideThreads : 0;

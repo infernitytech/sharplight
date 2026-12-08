@@ -1,0 +1,11 @@
+| 64 | 27.2 | 609 / 0 | 14.51 / 14.56, 14.45; mean 14.60 ± 0.10 | 14.80 / 14.87, 14.71; mean 14.91 ± 0.15 |
+GPU time 301.37 ms
+     3.440 ms   1.1%    840x  min      2.9 us  RmsNorm+fused[Add]+RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.223 ms   1.1%    820x  min      2.8 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     2.585 ms   0.9%    840x  min      2.7 us  RmsNorm+fused[Add] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     2.333 ms   0.8%    840x  min      1.7 us  matmul [10240→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.319 ms   0.4%    700x  min      0.8 us  matmul [2048→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.308 ms   0.1%    140x  min      1.7 us  matmul [4096→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.296 ms   0.1%    100x  min      1.8 us  RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.050 ms   0.0%     20x  min      1.8 us  RmsNorm+fused[Add,Mul] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+profile scale: profiled 15.07 ms GPU per step (mean of 20; min 15.02); unprofiled before 14.45 min / 14.47 median (30 steps), after 14.61 min / 14.62 median (5 steps): profile / unprofiled 1.041 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.

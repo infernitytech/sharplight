@@ -5,6 +5,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
 
+- Slang's `WaveActiveMax` / `WaveActiveSum` on CUDA are loops over the active mask (`shfl.idx`), not butterflies. In hot code use `wave_max_f` /
+  `wave_sum_f` (common.slang, bit-identical with a full warp). #2436: `e4m3_group_scale` (row norms' E4M3 copies, `quantize_fp8`); the other uses
+  are surveyed in #2441. Row norms with an E4M3 copy take one thread per quad where 256 threads leave a partial round (2560-value rows: 640,
+  `GraphLowerer.RowNormFp8Threads`). Registers instead of the shared row lost: one butterfly per value is 4x the shuffles (benchmarks/2436.md §2436.6).
 - Cross-block steps inside one launch are no cheaper than a launch boundary (#2422, benchmarks/2422.md). On the RTX 4090, in a CUDA graph,
   a grid barrier round (an atomic arrival plus an acquire poll, 40-120 blocks) costs ~0.8 µs, and a second round ~0.6 µs. A second launch costs ~0.9 µs.
   So fusing a whole-row step (a post-norm before the residual add) into a split GEMM's store only saves the next kernel's own work.
