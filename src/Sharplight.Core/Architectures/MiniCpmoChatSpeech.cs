@@ -138,28 +138,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
 
     /// <inheritdoc/>
     public void Dispose()
-    {
-        Task<Loaded>? load;
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            load = _loadTask;
-        }
-
-        // A load still running is released when it ends.
-        load?.ContinueWith(t =>
-        {
-            if (t.IsCompletedSuccessfully)
-            {
-                t.Result.Dispose();
-            }
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-    }
+        => LoadedModelLifetime.Dispose(_gate, ref _disposed, in _loadTask);
 
     /// <summary>
     /// The audio of an answer: the TTS model's tokens (seeded by nothing: the release's sampling) stream into token2wav through a channel, with the silence prefix

@@ -149,20 +149,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        if (serviceType == typeof(IVoiceCloner) && !_cloning)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(_llm) ? _llm : null;
-    }
+        => serviceType == typeof(IVoiceCloner) && !_cloning ? null : TaskServices.Resolve(serviceType, serviceKey, this, _model, _llm);
 
     /// <inheritdoc/>
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)

@@ -60,7 +60,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     public bool SupportsCovariates => true;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -140,34 +140,11 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        foreach (var (compiled, _) in _multivariate.Values)
-        {
-            compiled.Dispose();
-        }
-
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _multivariate.Values.Select(entry => entry.Compiled), _gate);
 
     private float[] Window(float[] history) => history.Length <= ContextLength ? history : history[^ContextLength..];
 
-    private int CheckHorizon(int horizon)
-    {
-        ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, "options");
-        if (horizon > _maxHorizon)
-        {
-            throw new ArgumentOutOfRangeException("options", $"The horizon {horizon} exceeds the model's longest horizon {_maxHorizon}.");
-        }
-
-        return horizon;
-    }
+    private int CheckHorizon(int horizon) => TimeSeriesHorizon.Check(horizon, _maxHorizon);
 
     // The model has one patch size; AutoPatchSize picks it.
     private void CheckPatchSize(int? size)

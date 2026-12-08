@@ -35,7 +35,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     public int Scale { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<RgbImage> UpscaleAsync(RgbImage image, ImageUpscalingOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)

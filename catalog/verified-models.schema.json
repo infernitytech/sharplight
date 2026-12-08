@@ -340,6 +340,7 @@
                     "text-recognizer",
                     "audio",
                     "text-line-orientation",
+                    "audio-vae",
                     "tokenizer",
                     "files"
                   ]

@@ -224,7 +224,8 @@ internal sealed class DecoderAdapter : IModelAdapter
         }
 
         // Chat audio input (MiniCPM-o's pooled Whisper tower, #777): in an auxiliary "audio" source (openbmb's audio GGUF) or the primary (a package
-        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) and E2B / E4B's conformer (#1337) come with the mmproj, whose other half is the vision tower.
+        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) and E2B / E4B's conformer (#1337) come with the mmproj, whose other half is the vision tower,
+        // or with the safetensors checkpoint itself (#2154); an mmproj's audio half replaces the checkpoint's.
         // The tower's graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
         var metadata = src.Metadata;
         var attachments = src.Attachments;
@@ -241,7 +242,7 @@ internal sealed class DecoderAdapter : IModelAdapter
                     throw new NotSupportedException($"The audio tower source '{towerSrc.Path}' belongs to architecture '{towerSrc.Architecture}', not '{src.Architecture}'.");
                 }
 
-                if (AudioTowerParameters.From(src) is not null)
+                if (chatAudioSrc is not null && AudioTowerParameters.From(src) is not null)
                 {
                     throw new NotSupportedException($"{src.Architecture}: the model has an audio tower of its own besides the audio tower source '{towerSrc.Path}'.");
                 }
@@ -495,6 +496,12 @@ internal sealed class DecoderAdapter : IModelAdapter
     private static (IReadOnlyDictionary<string, object> Metadata, IReadOnlyDictionary<string, IWeightSource> Attachments) MergeAudioSource(
         ModelSource src, ModelSource audio, Dictionary<string, WeightInfo> weights)
     {
+        // An mmproj's audio half replaces the checkpoint's own tower (a Gemma 4 safetensors checkpoint has one since #2154), as its vision half does.
+        foreach (var name in weights.Keys.Where(k => k.StartsWith(AudioTowerParameters.WeightPrefix, StringComparison.Ordinal)).ToList())
+        {
+            weights.Remove(name);
+        }
+
         foreach (var (name, w) in audio.Weights)
         {
             if (name.StartsWith(AudioTowerParameters.WeightPrefix, StringComparison.Ordinal))
@@ -503,8 +510,8 @@ internal sealed class DecoderAdapter : IModelAdapter
             }
         }
 
-        var metadata = new Dictionary<string, object>(src.Metadata, StringComparer.Ordinal);
         string prefix = audio.Architecture + ".audio.";
+        var metadata = src.Metadata.Where(p => !p.Key.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(StringComparer.Ordinal);
         foreach (var (key, value) in audio.Metadata)
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal))

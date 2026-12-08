@@ -49,15 +49,7 @@ internal sealed class LoopSegment : ICompiledSegment
     /// <summary>Whether the body can run (false when compiled for a device profile without the device).</summary>
     public bool CanExecute => _body.CanExecute;
 
-    public void SetInput(Value value, ReadOnlySpan<byte> data)
-    {
-        if (!_inputs.TryGetValue(value, out var buffer) || buffer.Length != data.Length)
-        {
-            _inputs[value] = buffer = new byte[data.Length];
-        }
-
-        data.CopyTo(buffer);
-    }
+    public void SetInput(Value value, ReadOnlySpan<byte> data) => HostBuffers.Store(_inputs, value, data);
 
     public void Execute(RunParameters parameters)
     {

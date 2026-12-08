@@ -82,7 +82,7 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator, IAudioLatentG
     public TimeSpan MaxDuration => TimeSpan.FromSeconds(_frames / LatentFrameRate);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     /// <inheritdoc/>
     /// <remarks>The latents cover the model's whole window (<see cref="MaxDuration"/>); the requested duration conditions them and cuts the decoded audio.</remarks>

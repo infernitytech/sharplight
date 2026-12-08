@@ -101,7 +101,7 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
     public TimeSpan MaxDuration { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     /// <inheritdoc/>
     /// <remarks>The latents cover the duration plus the model's headroom (<see cref="Frames"/>); the decoded audio is cut to the duration.</remarks>
