@@ -13,6 +13,12 @@ internal sealed record GenerateVideoSettings
 
     public string? Vae { get; init; }
 
+    public string? TextEncoder { get; init; }
+
+    public string? AudioVae { get; init; }
+
+    public IReadOnlyList<string> References { get; init; } = [];
+
     public float? Guidance2 { get; init; }
 
     public bool? DynamicGuidance { get; init; }

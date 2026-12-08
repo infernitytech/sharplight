@@ -126,7 +126,7 @@ internal sealed class TextRerankerClient : ITextReranker
     internal PackedBatchRunner Runner => _runner;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model, _tokenizer);
 
     /// <inheritdoc/>
     /// <remarks>Scores one short pair (#1468): the first run of the graph happens at load.</remarks>

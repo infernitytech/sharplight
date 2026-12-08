@@ -84,15 +84,5 @@ internal sealed unsafe class NativeAudioOutput : IAudioOutput
     }
 
     /// <inheritdoc />
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _stream.Dispose();
-        _context.DangerousRelease();
-    }
+    public void Dispose() => NativeStreamLifetime.Release(ref _disposed, _stream, _context);
 }

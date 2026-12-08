@@ -123,6 +123,9 @@ internal static class Env
     /// <summary>The tiny random MiniMax H3 transformers and their diffusers references (tools/make-tiny-minimax-h3.py).</summary>
     public static readonly string TinyMiniMaxH3 = Path.Combine(Home, "models/video/tiny-random-minimax-h3");
 
+    /// <summary>The complete tiny random MiniMax H3 pipeline and its diffusers reference runs (tools/make-tiny-minimax-h3-pipeline.py).</summary>
+    public static readonly string TinyMiniMaxH3Pipeline = Path.Combine(Home, "models/video/tiny-random-minimax-h3-pipeline");
+
     /// <summary>
     /// The tiny random MiniMax H3 text encoder (a Qwen3-VL language model cut after two of three layers, as safetensors and as a metadata-free
     /// K-quant GGUF), a tiny transformer of its width and transformers' hidden states (tools/make-tiny-minimax-h3-text-encoder.py).
