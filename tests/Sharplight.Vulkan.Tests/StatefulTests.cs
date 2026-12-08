@@ -193,6 +193,8 @@ public sealed class StatefulTests
     [InlineData(512, 32, 4, 0, 0f, true, "q8_0")]
     [InlineData(512, 16, 2, 40, 30f, true, "q8_0")]
     [InlineData(256, 24, 4, 0, 0f, false, "f8e4m3_b32")]
+    [InlineData(128, 16, 4, 0, 0f, true)]   // #2425: Metal's register form of fm (head sizes up to 128) with per-head sinks
+    [InlineData(64, 8, 2, 0, 0f, true, "q8_0")]
     public void CachedAttentionWideDecode(int D, int Hq, int Hkv, int window, float softcap, bool sinks, string cacheType = "f16")
     {
         Gpu.Require();
