@@ -80,7 +80,7 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
             var text = tensors.Tensors
                 .Where(t => t.Key.StartsWith("model.", StringComparison.Ordinal))
                 .ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
-            using var config = HfConfig.Parse(ConfigJson(text), Path.Combine(AppContext.BaseDirectory, "minimax-h3-text-encoder"));
+            using var config = HfConfig.Parse(ConfigJson(text), Qwen3VlVocabulary.NoFolder);
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 [CanonicalKeys.Architecture] = "decoder",

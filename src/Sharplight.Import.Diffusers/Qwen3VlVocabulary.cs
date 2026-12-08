@@ -12,6 +12,12 @@ internal static class Qwen3VlVocabulary
 {
     private const string Resource = "Sharplight.Import.Diffusers.qwen3-vl-tokenizer.json.gz";
 
+    /// <summary>
+    /// A directory that cannot exist, given where the Hugging Face readers take a checkpoint folder, so they find no companion files
+    /// (<c>tokenizer_config.json</c>, ...) for a configuration or vocabulary built in memory.
+    /// </summary>
+    public static string NoFolder { get; } = Path.Combine(AppContext.BaseDirectory, "embedded-qwen3-vl-vocabulary");
+
     /// <summary>Writes the canonical tokenizer keys of the embedded vocabulary.</summary>
     /// <param name="metadata">The canonical metadata.</param>
     /// <param name="config">The encoder's configuration (vocabulary size and special-token fallbacks).</param>
@@ -22,7 +28,6 @@ internal static class Qwen3VlVocabulary
         using var gzip = new GZipStream(stream, CompressionMode.Decompress);
         using var buffer = new MemoryStream();
         gzip.CopyTo(buffer);
-        // No companion files: a directory that cannot exist keeps the translator from looking at the current one.
-        HfTokenizerTranslator.AddFromJson(metadata, buffer.ToArray(), Path.Combine(AppContext.BaseDirectory, "embedded-qwen3-vl-vocabulary"), config);
+        HfTokenizerTranslator.AddFromJson(metadata, buffer.ToArray(), NoFolder, config);
     }
 }
