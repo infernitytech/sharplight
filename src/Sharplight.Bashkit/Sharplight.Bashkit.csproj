@@ -37,7 +37,7 @@
     <BashkitArchive Update="$(RuntimeIdentifier)" Local="true" Condition="'$(RuntimeIdentifier)' != ''" />
     <!-- dotnet publish -r <rid> of an application does not pass its RID to referenced library projects, but global properties reach them:
          -p:BashkitRuntimeIdentifier=<rid> (several: separated by %3B) adds those archives' libraries to the output too (#2295). -->
-    <BashkitArchive Update="$(BashkitRuntimeIdentifier)" Local="true" Condition="'$(BashkitRuntimeIdentifier)' != ''" />
+    <BashkitArchive Update="$([MSBuild]::Unescape($(BashkitRuntimeIdentifier)))" Local="true" Condition="'$(BashkitRuntimeIdentifier)' != ''" />
     <_BashkitLocal Include="@(BashkitArchive->WithMetadataValue('Local', 'true'))" Condition="'$(BashkitFetch)' == 'true'" />
     <_BashkitOther Include="@(BashkitArchive)" Exclude="@(_BashkitLocal)" />
   </ItemGroup>
@@ -72,7 +72,7 @@
 
   <Target Name="CheckBashkitRuntimeIdentifier" BeforeTargets="FetchBashkit" Condition="'$(BashkitRuntimeIdentifier)' != ''">
     <ItemGroup>
-      <_BashkitRequested Include="$(BashkitRuntimeIdentifier)" />
+      <_BashkitRequested Include="$([MSBuild]::Unescape($(BashkitRuntimeIdentifier)))" />
       <_BashkitUnknown Include="@(_BashkitRequested)" Exclude="@(BashkitArchive)" />
     </ItemGroup>
     <Error Condition="'@(_BashkitUnknown)' != ''"
