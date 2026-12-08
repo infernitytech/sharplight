@@ -28,6 +28,12 @@
 // 65,535 workgroups CUDA (and many Vulkan devices) allow along y and z. Workgroups of the last z plane past the T rows leave at once.
 #define ROW_FOLD 65535u
 #define FOLDED_ROW(gid) ((gid).y + (gid).z * ROW_FOLD)
+// Batched flash forms (SEQ_ROWS; `fa` / `fe` / `fes`, #2472): grid z holds sequences x key ranges. Past 65,535 of them the z planes
+// fold onto y (Grid.Sequences: y = query block + plane * blocks of a sequence, `br` rows per block), which the kernel unfolds into
+// the unfolded grid's (x, block, z) at its start; workgroups of the last plane past the sequences' units leave at once.
+#define SEQ_BLOCKS(br) ((SEQ_ROWS + (br) - 1) / (br))
+#define SEQ_UNFOLD(gid, br) uint3((gid).x, (gid).y % SEQ_BLOCKS(br), (gid).z + (gid).y / SEQ_BLOCKS(br) * ROW_FOLD)
+#define SEQ_UNITS(p) ((p).T / SEQ_ROWS * FA_KSPLIT)
 // MIX_RUN > 0 (multi-sequence steps that mix short and long runs): `decode` / `decode_combine` skip the rows of runs with at
 // least MIX_RUN rows and `fa` skips the runs with fewer, so the two kernels split one step's queries between them.
 #ifndef MIX_RUN
@@ -1793,6 +1799,10 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 [numthreads(FA_T, 1, 1)]
 void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+#if FULL_ATTN && SEQ_ROWS
+    gid = SEQ_UNFOLD(gid, FA_BR);
+    if (gid.z >= SEQ_UNITS(p)) return;
+#endif
     KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
@@ -4195,6 +4205,10 @@ void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
 [numthreads(FE_T, 1, 1)]
 void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+#if SEQ_ROWS && !FE_CAUSAL
+    gid = SEQ_UNFOLD(gid, FE_BR);
+    if (gid.z >= SEQ_UNITS(p)) return;
+#endif
     KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FE_BR;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
@@ -5066,6 +5080,10 @@ groupshared float4 fsV[FS_BC * DV / 4];
 [numthreads(FS_T, 1, 1)]
 void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+#if SEQ_ROWS
+    gid = SEQ_UNFOLD(gid, FS_BR);
+    if (gid.z >= SEQ_UNITS(p)) return;
+#endif
     KV_PT_BIND(p)
     uint h = gid.x, tid = ltid.x;
     uint sub = tid % FS_DS;
@@ -5395,10 +5413,16 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 #if PAGED
     g_pages = p.pages;
 #endif
-    uint hk = gid.x / FM_TILES;
-    uint g0 = gid.x % FM_TILES * FM_BR;   // first head of the tile within the group
-    uint t = gid.y + p.row0;
+    // Rows past 65,535 (#2472): grid x holds DEC_GROUPS workgroups per plane of 65,535 rows (Grid.DecodeRows), so z stays the key ranges.
+    uint gx = gid.x % DEC_GROUPS;
+    uint hk = gx / FM_TILES;
+    uint g0 = gx % FM_TILES * FM_BR;   // first head of the tile within the group
+    uint t = gid.y + gid.x / DEC_GROUPS * ROW_FOLD + p.row0;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
+    if (t >= p.T)
+    {
+        return;   // the last plane's rows past the launch
+    }
 #if MULTI_SEQ && MIX_RUN > 0
     if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {

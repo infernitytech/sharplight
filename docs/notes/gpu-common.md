@@ -596,4 +596,8 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   grids, `WgslGridFold`). A kernel with one workgroup per row on y must fold: `Grid.Rows(x, rows)` puts rows past 65,535 into z and the
   kernel reads `FOLDED_ROW(gid)` (attention.slang: `main` without SPLITS, `combine`, `decode_combine`) and returns past its row count.
   Video transformers reach this at default sizes (Wan 1280x720x81: 75,600 rows); `LongRowsAttentionTests` covers 70,000 / 119,056 rows.
-  Not folded yet: `fa_mqa` (rows on y), the batched forms' z (sequences × key ranges).
+  #2472: `fa_mqa` folds its row planes onto x instead (`Grid.DecodeRows`: x = group + plane · `DEC_GROUPS`; z stays the key ranges,
+  which a mixed step's decode half also splits at many rows), and the batched flash forms (`fa` / `fe` / `fes` with `SEQ_ROWS`) fold
+  their z (sequences × key ranges) onto y (`Grid.Sequences`, unfolded by `SEQ_UNFOLD` at the kernel's start: blocks per sequence are
+  a compile-time constant). Still on y unfolded: `main` with SPLITS (few rows, asserted) and `decode` (its rows are bounded by the decode
+  row limit or the step's rows; the hand-written CUDA decode kernels have their own grids).
