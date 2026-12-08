@@ -1,0 +1,11 @@
+phase              ms/dispatch  GB/s GPU idle ms     W active  state  residency
+streamW32:sus            9.961   108       0.236   6.0   100%   P7.0  P7 97% P8 3%
+streamW64:sus           10.394   103       0.227  15.6   100%  P13.0  P13 100%
+streamW128:sus          19.249    56       0.218  15.9   100%  P13.0  P13 100%
+streamW256:sus          38.215    28       0.220  15.5   100%  P13.0  P13 100%
+streamW1024:sus        151.972     7       0.217  15.3   100%  P13.0  P13 100%
+stream:gap1000           9.820   109       1.172   1.6   100%   P7.0  P7 99%
+stream:gap2000           9.823   109       2.431   1.6    99%   P7.1  P7 96%
+stream:gap5000           9.883   109       5.487   1.4    92%   P7.0  P7 89%
+stream:gap20000          9.865   109      20.498   1.1    69%   P7.1  P7 65%
+alu:gap2000              9.717             2.415  14.3    99%  P13.0  P13 98%

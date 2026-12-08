@@ -2414,8 +2414,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=0|1|2</c> (#2348, GraphLowerer.Fp8DecodeStoreMaxRows): which decode forms of the dual gate / up FP8 GEMM
     /// store the readers' E4M3 rows beside their f32 rows instead of leaving them to a quantize_fp8 launch. 0: none; 1: the rows of
-    /// <c>gemm_fp8_decode.cu</c> (up to 16); 2: also <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to 64 rows; slower on the RTX
-    /// 4090, benchmarks/2348.md). Null: 1.
+    /// <c>gemm_fp8_decode.cu</c> (up to 16); 2: also <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to 64 rows; on the RTX
+    /// 4090 level at 24-32 rows and +0.02-0.03 ms per step at 40-64, benchmarks/2421.md). Null: 1.
     /// </summary>
     public static int? Fp8DecodeStore { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_QSTORE");
 

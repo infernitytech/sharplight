@@ -27,6 +27,6 @@ What to know before comparing numbers on this machine:
 - The M6 GPU holds its top state (P13, ~26.7 W) for roughly 20 s of full load from idle, then steps down to P10-P11 (~20.5 W) and
   the same pass takes 8-10 % longer. A measurement's place in a sequence of runs decides which state it sees. `thermal` (the system's
   thermal pressure level) stays 0 throughout: no warning is raised.
-- A decode run at depth draws ~9 W (P7-P8): 64 decode steps between two prefills are a rest. `bench/s2236/mlx_bench.py` decodes
+- A decode run at depth draws ~9 W (P7-P8; memory-bound and no faster in a higher state: `bench/s2445`): 64 decode steps between two prefills are a rest. `bench/s2236/mlx_bench.py` decodes
   after every timed prefill, `sharplight --bench` runs its timed prefills back to back.
 - Compare engines alternated and with the same run on both sides (`ab.sh`), or per-kernel sums taken in the same minutes.

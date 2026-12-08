@@ -451,6 +451,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   steps between prefills are a rest: `mlx_bench.py` decodes after each timed prefill, `--bench` times its prefills back to back.
   `SHARPLIGHT_MTL_CB_LOG=1` prints each command buffer's commit / kernel / GPU times on the host's clock (`bench/s2435/cb_passes.py`),
   `bench/s2435/gpu_power.c` samples watts and P-states without root, `bench/s2435/ab.sh` alternates the engines with the same run.
+  Decode is the other case (#2445, benchmarks/2445.md, tools `bench/s2445`): a step is bound by memory (every weight matvec and the attention
+  over the cached K / V stream their bytes at 142-150 GB/s; Qwen3-4B 4-bit at 16K depth: 4.68 GB in 33 ms), the governor puts it at P7-P8
+  within 50 ms after a prompt, and the per-launch profile, which runs at P13, sums to the same step time. The M6's governor follows how busy
+  the cores are, not the queue: a sustained streaming kernel stays at P7 with no gap at all between command buffers (also committed ahead),
+  a clock-bound one gets P13 under the same pattern, and sub-ms command buffers each followed by a host wait get P13 either way. So no
+  submission pattern speeds decode up; mlx-lm's decode sits at P7 as well, drawing 5-6 W where Sharplight draws 9-11 W (#2465).
   The opposite holds for microsecond layers (#1046, benchmarks/1046.md): executions of a few µs, each followed by a host wait, leave the
   M6 at a lower clock. The same kernel then times 1.4-3x slower, and which clock a case gets depends on the cases before it (128 → 128 k3
   Conv1d at 1 row: 16 or 5 µs). Even 300 ms of warmup runs doesn't fix it, and 64 layers per execution still runs at the low clock.
