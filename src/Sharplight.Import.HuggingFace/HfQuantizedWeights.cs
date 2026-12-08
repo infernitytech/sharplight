@@ -48,7 +48,9 @@ internal static class HfQuantizedWeights
         }
 
         var schemes = HfActivationSchemes.From(config, modelOpt);
-        return resolved.Where(pair => !s_ignoredSuffixes.Any(suffix => pair.Key.EndsWith(suffix, StringComparison.Ordinal)))
+        HfKvCacheScheme.RequireZeroAttentionZeroPoints(resolved);
+        return resolved.Where(pair => !s_ignoredSuffixes.Any(suffix => pair.Key.EndsWith(suffix, StringComparison.Ordinal))
+                && !HfKvCacheScheme.IsAttentionZeroPoint(pair.Key))
             .ToDictionary(pair => pair.Key, pair => WithScheme(pair.Value, schemes), StringComparer.Ordinal);
     }
 

@@ -28,7 +28,7 @@ internal static unsafe partial class IntDot
     /// <summary>Whether <paramref name="f"/> has an Arm64 fused dot (<see cref="FusedDotSdot{TOps}"/>).</summary>
     public static bool HasSdotFusedDot(WeightFormat f) =>
         f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q5_0 or WeightFormat.Q4_K or WeightFormat.Q6_K or WeightFormat.Q4_1
-            or WeightFormat.Q5_1 or WeightFormat.Q5_K or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS;
+            or WeightFormat.Q5_1 or WeightFormat.Q5_K or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS or WeightFormat.Q4_1_G64;
 
     /// <summary>Whether this process runs the sdot-form fused dots (the <c>neon</c> / <c>neondot</c> tiers, their x86 emulation, <see cref="IntDotSdotV128"/>).</summary>
     public static bool UsesSdotFusedDot => s_sdotKind != SdotNone;
@@ -43,7 +43,7 @@ internal static unsafe partial class IntDot
     /// <param name="f">The weight format.</param>
     /// <param name="row">The weight row, <paramref name="k"/> values.</param>
     /// <param name="x">The activation row.</param>
-    /// <param name="k">Row length, a multiple of the format's block (32; 256 for Q4_K / Q5_K / Q6_K / IQ4_XS).</param>
+    /// <param name="k">Row length, a multiple of the format's block (32; 64 for Q4_1_G64; 256 for Q4_K / Q5_K / Q6_K / IQ4_XS).</param>
     public static float FusedDotSdot<TOps>(WeightFormat f, byte* row, Q8Row x, int k)
         where TOps : struct, IIntDotSdotOps => f switch
         {
@@ -53,6 +53,7 @@ internal static unsafe partial class IntDot
             WeightFormat.Q4_K => DotQ4KSdot<TOps>(row, x, k),
             WeightFormat.Q6_K => DotQ6KSdot<TOps>(row, x, k),
             WeightFormat.Q4_1 => DotBlocks32Sdot<TOps, Q4_1SdotBlock>(row, x, k),
+            WeightFormat.Q4_1_G64 => DotQ4_1G64Sdot<TOps>(row, x, k),
             WeightFormat.Q5_1 => DotQ5_1Sdot<TOps>(row, x, k),
             WeightFormat.IQ4_NL => DotBlocks32Sdot<TOps, Iq4NlSdotBlock>(row, x, k),
             WeightFormat.Q5_K => DotQ5KSdot<TOps>(row, x, k),
@@ -86,6 +87,9 @@ internal static unsafe partial class IntDot
                 break;
             case WeightFormat.Q4_1:
                 DotBlocks32Sdotx2<TOps, Q4_1SdotBlock>(row0, row1, x, k, out r0, out r1);
+                break;
+            case WeightFormat.Q4_1_G64:
+                DotQ4_1G64Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);
                 break;
             case WeightFormat.Q5_1:
                 DotQ5_1Sdotx2<TOps>(row0, row1, x, k, out r0, out r1);

@@ -4,6 +4,10 @@
 //  * nvfp4_gs: { f32 g; u8 d[4]; u8 qs[32] } (40 bytes): an NVFP4 block after its global scale g.
 //  * q4z_g32 / q4z_g128: { f16 d; f16 z; u8 qs[G / 2] } (20 / 68 bytes), 32-value runs of 16 bytes laid out like Q4_0 (value j
 //    in the low nibble of byte j, j + 16 in the high one); value = (q - z) * d.
+//  * q4z_g32c (#2344, ShaderTypes.Q4Z_G32C: q4z_g32 repacked on the CUDA provider): 148-byte blocks of 8 groups of 32
+//    { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] } (0.578 instead of 0.625 bytes per value): group i's 16 code bytes at
+//    q4zc_codes_offset(i) laid out as q4z_g32's, its scale d[i], its integer zero point (0..15) in nibble i % 2 of z[i / 2]. Each half of 4
+//    groups is one contiguous 84-byte range (codes, scales, zeros), the int8 GEMM's 128-value K step.
 //  * q8z_g32 / q8z_g128: { f16 d; f16 z; u8 q[G] } (36 / 132 bytes); value = (q - z) * d.
 //  * fp4_b64: nf4_b64 with the FP4 code book; q8a_g32: { f32 d; i8 q[32] } (36 bytes), value = q * d * (1/127);
 //    q2s_g128: { f32 d; u8 qs[32] } (36 bytes), byte j holds values j, 32 + j, 64 + j, 96 + j in bits 6, 4, 2, 0, value = (code - 1) * d.
@@ -51,6 +55,31 @@ void load8_q4z(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint runs, ou
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = (float(code4(q, shift, i)) - z) * d;
+}
+
+// Byte offset of group i's codes in a q4z_g32c block.
+uint q4zc_codes_offset(uint i)
+{
+    return 16 * i + (i >= 4 ? 20 : 0);
+}
+
+// The integer zero point of group i of the q4z_g32c block at blk.
+uint q4zc_zero(uint64_t blk, uint i)
+{
+    return (uint(*(uint8_t*)(blk + 80 + (i >> 1))) >> (4 * (i & 1))) & 0xFu;
+}
+
+void load8_q4zc(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
+{
+    uint i = (g >> 2) & 7, sub = g & 3;
+    uint64_t blk = uint64_t(base) + rowBytes * row + uint64_t(g >> 5) * 148;
+    float d = f16tof32(uint(*(uint16_t*)(blk + 64 + 2 * i)));
+    float z = float(q4zc_zero(blk, i));
+    uint2 q = load8_bytes((uint8_t*)(blk + q4zc_codes_offset(i) + (sub & 1) * 8));
+    uint shift = (sub >> 1) * 4;
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+        v[j] = (float(code4(q, shift, j)) - z) * d;
 }
 
 // Q8Z with groups of `group` values (32 or 128).

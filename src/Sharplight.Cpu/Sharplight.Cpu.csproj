@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Native CPU kernels (#1803): the SME int8 GEMM of Apple M4 and later is C (native/sharplight_cpu, libsharplight_cpu.dylib), because .NET 11
-    has no SME intrinsics. The binary is not committed: on macOS hosts this project builds it with the system clang
-    (native/sharplight_cpu/build.sh, one C file, about a second) into native/sharplight_cpu/out/osx-arm64/, CI builds it in native.yml for the
-    packages built on Linux, and it is packed as runtimes/osx-arm64/native/ and copied next to the output. Without it (or on CPUs without SME)
-    the managed kernels run (SmeInt8.Available). SharplightCpuNativeDirectory overrides the directory; SharplightCpuNativeBuild=false skips
+    Native CPU kernels: the SME int8 GEMM of Apple M4 and later (#1803, libsharplight_cpu.dylib) and the AMX int8 / bf16 GEMMs of Intel Xeon
+    4th gen and later (#2036, libsharplight_cpu.so) are C (native/sharplight_cpu), because .NET 11 has neither SME nor AMX intrinsics. The
+    binaries are not committed: on macOS / Linux x64 hosts this project builds its host's library (native/sharplight_cpu/build.sh, one C
+    file, about a second) into native/sharplight_cpu/out/<rid>/, CI builds the dylib in native.yml for the packages built on Linux, and they
+    are packed as runtimes/<rid>/native/ and copied next to the output. Without them (or on CPUs without SME / AMX) the managed kernels run
+    (SmeInt8.Available, AmxGemm.Int8Available). SharplightCpuNativeDirectory overrides the directory; SharplightCpuNativeBuild=false skips
     the build.
   -->
   <PropertyGroup>
@@ -12,10 +13,13 @@
     <SharplightCpuNativeDirectory Condition="'$(SharplightCpuNativeDirectory)' == ''">$(MSBuildThisFileDirectory)../../native/sharplight_cpu/out/</SharplightCpuNativeDirectory>
     <SharplightCpuNativeSource>$(MSBuildThisFileDirectory)../../native/sharplight_cpu/</SharplightCpuNativeSource>
     <SharplightCpuNativeDylib>$(SharplightCpuNativeDirectory)osx-arm64/libsharplight_cpu.dylib</SharplightCpuNativeDylib>
+    <SharplightCpuNativeSo>$(SharplightCpuNativeDirectory)linux-x64/libsharplight_cpu.so</SharplightCpuNativeSo>
     <!-- Next to the output: in runtimes/osx-arm64/native/ without a runtime identifier, flat in an osx-arm64 build / publish (as NuGet places
          runtime assets; NativeAOT applications and the C API library load it from their own folder). -->
     <_SharplightCpuNativeLink>runtimes/osx-arm64/native/libsharplight_cpu.dylib</_SharplightCpuNativeLink>
     <_SharplightCpuNativeLink Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">libsharplight_cpu.dylib</_SharplightCpuNativeLink>
+    <_SharplightCpuNativeSoLink>runtimes/linux-x64/native/libsharplight_cpu.so</_SharplightCpuNativeSoLink>
+    <_SharplightCpuNativeSoLink Condition="'$(RuntimeIdentifier)' == 'linux-x64'">libsharplight_cpu.so</_SharplightCpuNativeSoLink>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
@@ -24,6 +28,8 @@
     <None Include="buildTransitive/Sharplight.Cpu.targets" Pack="true" PackagePath="buildTransitive/" />
     <None Include="$(SharplightCpuNativeDylib)" Condition="Exists('$(SharplightCpuNativeDylib)') And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == 'osx-arm64')"
           Link="$(_SharplightCpuNativeLink)" Pack="true" PackagePath="runtimes/osx-arm64/native/" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(SharplightCpuNativeSo)" Condition="Exists('$(SharplightCpuNativeSo)') And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == 'linux-x64')"
+          Link="$(_SharplightCpuNativeSoLink)" Pack="true" PackagePath="runtimes/linux-x64/native/" Visible="false" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildSharplightCpuNative" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
           Condition="'$(SharplightCpuNativeBuild)' != 'false' And $([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == 'osx-arm64')"
@@ -36,6 +42,19 @@
     <Message Importance="high" Condition="'$(_SharplightCpuNativeExit)' != '0'" Text="Sharplight.Cpu: native/sharplight_cpu/build.sh failed (exit $(_SharplightCpuNativeExit)); the SME int8 kernel is left out and the managed kernels run." />
     <ItemGroup Condition="'$(_SharplightCpuNativeExit)' == '0' And '@(None->WithMetadataValue('Link', '$(_SharplightCpuNativeLink)'))' == ''">
       <None Include="$(SharplightCpuNativeDylib)" Link="$(_SharplightCpuNativeLink)" Pack="true" PackagePath="runtimes/osx-arm64/native/" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+  <!-- linux-x64 (#2036): the AMX kernels with the host's cc (gcc 11+ / clang 12+); a compiler without AMX intrinsics keeps the build going. -->
+  <Target Name="BuildSharplightCpuNativeLinux" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(SharplightCpuNativeBuild)' != 'false' And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64' And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == 'linux-x64')"
+          Inputs="$(SharplightCpuNativeSource)src/amx.c;$(SharplightCpuNativeSource)include/sharplight_cpu.h;$(SharplightCpuNativeSource)build.sh"
+          Outputs="$(SharplightCpuNativeSo)">
+    <Exec Command="SLCPU_OUT=&quot;$(SharplightCpuNativeDirectory)&quot; bash &quot;$(SharplightCpuNativeSource)build.sh&quot; linux-x64" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_SharplightCpuNativeSoExit" />
+    </Exec>
+    <Message Importance="high" Condition="'$(_SharplightCpuNativeSoExit)' != '0'" Text="Sharplight.Cpu: native/sharplight_cpu/build.sh failed (exit $(_SharplightCpuNativeSoExit)); the AMX kernels are left out and the managed kernels run." />
+    <ItemGroup Condition="'$(_SharplightCpuNativeSoExit)' == '0' And '@(None->WithMetadataValue('Link', '$(_SharplightCpuNativeSoLink)'))' == ''">
+      <None Include="$(SharplightCpuNativeSo)" Link="$(_SharplightCpuNativeSoLink)" Pack="true" PackagePath="runtimes/linux-x64/native/" Visible="false" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>

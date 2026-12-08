@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -171,6 +172,9 @@ struct Device {
     bool free_memory_is_exact = false;
     /// Detected optional features, sorted.
     std::vector<std::string> features;
+    /// Provider-specific details by name (#2395), e.g. the CPU device's "native_cpu_library" ("loaded" or why not); empty with a library
+    /// older than the fields. Informational: names and values may change between versions.
+    std::map<std::string, std::string> capabilities;
 };
 
 /// A device loss that needs a process restart (sharplight_restart_required).
@@ -440,6 +444,12 @@ inline Device device(const sharplight_device *d) {
     out.free_memory = d->free_memory;
     out.free_memory_is_exact = d->free_memory_is_exact != 0;
     out.features = strs(field(d, &sharplight_device::features), field(d, &sharplight_device::feature_count));
+    uint32_t capabilities = field(d, &sharplight_device::capability_count);
+    std::vector<std::string> names = strs(field(d, &sharplight_device::capability_names), capabilities);
+    std::vector<std::string> values = strs(field(d, &sharplight_device::capability_values), capabilities);
+    for (size_t i = 0; i < names.size() && i < values.size(); ++i) {
+        out.capabilities.emplace(std::move(names[i]), std::move(values[i]));
+    }
     return out;
 }
 

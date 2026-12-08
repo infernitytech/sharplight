@@ -96,7 +96,7 @@ false); the decode tier's bank ranges are `WebGpuDevice.AddressOf` (2^40 bytes p
 The pointer emulation made every load a relaxed atomic word load inside a `switch` over the slots. On NVIDIA (wgpu-native → Vulkan)
 relaxed atomics bypass L1, so a matvec re-read its activation vector from L2 once per output row: SmolLM2-135M's logits matvec
 (576 → 49,152) took 1.46 ms, ~50x its weight-read time. `WebGpuDevice.Pipeline(kernel, readOnlySlots, pointerSlots, foldedGrid)` now
-compiles one pipeline per launch shape from text passes over Slang's WGSL (`WgslSlotSpecialization`, `WgslGridFold`):
+compiles one pipeline per launch shape from text passes over Slang's WGSL (`WgslSlotSpecialization`, `WgslGridFold`; the passes share `WgslBrackets` for matching `)` / `}`, #2372):
 
 - **Plain access** (`SHARPLIGHT_WEBGPU_PLAIN_ACCESS`, default on): a kernel whose only accesses through pointers are whole-word loads and
   stores (no narrow stores, which `atomicAnd` / `atomicOr` their word, and no `Interlocked*`) gets `array<u32>` slots with plain `s[i]`

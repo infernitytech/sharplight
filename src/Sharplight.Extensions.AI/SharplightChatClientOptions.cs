@@ -41,8 +41,15 @@ public sealed class SharplightChatClientOptions
     /// </summary>
     public IList<IToolCallParser>? ToolCallParsers { get; set; }
 
-    /// <summary>Decodes image bytes (PNG/JPEG/...) to RGB. Default uses StbImageSharp.</summary>
-    public Func<DataContent, RgbImage> ImageDecoder { get; set; } = ImageDecoding.DecodeWithStb;
+    /// <summary>
+    /// Decodes the image files of image contents (PNG, JPEG, ...) to RGB. Null (the default): the package carries no codecs, so a client
+    /// registered with <c>AddSharplightChatClient</c> uses the container's <see cref="Sharplight.Runtime.IImageDecoder"/>
+    /// (<c>services.AddImageCodecs()</c> of <c>Sharplight.ImageCodecs</c>, part of <c>services.AddSharplight()</c>), and without one only PNG
+    /// images are read (other formats throw <see cref="NotSupportedException"/>). By hand, e.g.
+    /// <c>content => ImageCodec.Decode(content.Data.Span)</c> or <c>content => decoder.DecodeRgb(content.Data.Span)</c>. The client disposes
+    /// the decoded images when the request ends (pooled pixels return to their pool; an image over the caller's memory is unaffected).
+    /// </summary>
+    public Func<DataContent, RgbImage>? ImageDecoder { get; set; }
 
     /// <summary>Extra variables passed to the chat template for every request.</summary>
     public IDictionary<string, object?> TemplateVariables { get; set; } = new Dictionary<string, object?>();
