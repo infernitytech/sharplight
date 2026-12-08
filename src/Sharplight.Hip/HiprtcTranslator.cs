@@ -12,14 +12,16 @@ namespace Sharplight.Hip;
 /// Compiles the CUDA C++ Slang generates into an AMD GPU code object for one architecture (<c>gfx1100</c>, ...) with hiprtc, the code of
 /// the HIP provider. Slang's CUDA prelude is replaced by <see cref="HipPrelude"/> first; the block size header of the source
 /// (<see cref="SlangCompiler.CudaThreadsHeader"/>) is kept as the first line, followed by the code object (an ELF image). Kernels of
-/// more than 256 threads get <c>__launch_bounds__</c> of their block size. The kernels assume 32-lane subgroups, as on CUDA: RDNA
-/// targets compile for wave32, CDNA targets (wave64 only) run them as two logical 32-lane warps per wavefront (hip_compat.h). Needs no
+/// more than 256 threads get <c>__launch_bounds__</c> of their block size. Each kernel gets only the prelude declarations it reaches
+/// (<see cref="HipPreludeIndex"/>); one hiprtc rejects with them is compiled again with the whole prelude (counted in
+/// <see cref="Statistics"/>), so the selection costs time when it misses, never a kernel. The kernels assume 32-lane subgroups, as on
+/// CUDA: RDNA targets compile for wave32, CDNA targets (wave64 only) run them as two logical 32-lane warps per wavefront (hip_compat.h). Needs no
 /// GPU. Thread-safe.
 /// </summary>
 internal sealed partial class HiprtcTranslator : KernelTranslator
 {
     /// <summary>Version of the options and the source rewriting; part of every cache key.</summary>
-    private const string OptionsVersion = "2";
+    private const string OptionsVersion = "3";
 
     /// <summary>Headers Slang's prelude includes, all served by hiprtc's built-in runtime header or the HIP prelude.</summary>
     private static readonly (string Name, string Text)[] s_headers =
@@ -32,8 +34,15 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
         ("stdio.h", "// no stdio in device code\n"),
     ];
 
+    /// <summary>
+    /// hiprtc compiles one program at a time per process (#2078: 8 threads take as long as one, 8 processes 6.7x less); calls wait
+    /// here instead of inside hiprtc, so <see cref="Statistics"/> times the compiles themselves.
+    /// </summary>
+    private static readonly Lock s_compileLock = new();
+
     private static long s_ticks;
     private static int s_compiled;
+    private static int s_rescued;
 
     /// <param name="architecture">The AMD GPU architecture (<c>gfx1100</c>), as <see cref="HipCodeGenerator.TryParseCodeTarget"/> returns it.</param>
     public HiprtcTranslator(string architecture)
@@ -53,8 +62,13 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
     /// <inheritdoc />
     public override string Id => $"hiprtc{HiprtcVersion}|{Architecture}|{OptionsVersion}|{HipPrelude.Digest}";
 
-    /// <summary>Kernels this process compiled with hiprtc and the time spent (diagnostics).</summary>
-    public static (int Kernels, TimeSpan Time) Statistics => (Volatile.Read(ref s_compiled), Stopwatch.GetElapsedTime(0, Volatile.Read(ref s_ticks)));
+    /// <summary>
+    /// Kernels this process compiled with hiprtc, the time hiprtc spent compiling them (one at a time) and the kernels that compiled
+    /// only with the whole prelude, not with their selection (diagnostics; a nonzero count means the index misses a dependency, see
+    /// tools/hip/make-hip-prelude.py).
+    /// </summary>
+    public static (int Kernels, TimeSpan Time, int WholePrelude) Statistics =>
+        (Volatile.Read(ref s_compiled), Stopwatch.GetElapsedTime(0, Volatile.Read(ref s_ticks)), Volatile.Read(ref s_rescued));
 
     /// <summary>The hiprtc version, or null when hiprtc is not installed.</summary>
     public static unsafe Version? HiprtcVersion
@@ -84,7 +98,6 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
     /// <exception cref="KernelCompilationException">hiprtc rejected the source, or hiprtc is not installed.</exception>
     public override byte[] Translate(string name, string entryPoint, byte[] code)
     {
-        long start = Stopwatch.GetTimestamp();
         string source = Encoding.UTF8.GetString(code);
         int headerEnd = source.IndexOf('\n');
         string threadsLine = source.StartsWith(SlangCompiler.CudaThreadsHeader, StringComparison.Ordinal) && headerEnd > 0 ? source[..(headerEnd + 1)] : "";
@@ -93,23 +106,34 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
             throw new KernelCompilationException($"Kernel {name}:{entryPoint} is a CUDA C++ kernel with dynamic shared memory or tensor maps, which the HIP provider does not take.");
         }
 
-        source = WithLaunchBounds(HipPrelude.Apply(source), threadsLine);
+        string fileName = $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}.hip";
+        string original = source;
+        source = WithLaunchBounds(HipPrelude.Apply(original, select: !DiagnosticSwitches.FullPrelude), threadsLine);
         byte[] binary;
         try
         {
-            binary = Compile(source, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}.hip", Options(Architecture));
+            try
+            {
+                binary = Compile(source, fileName, Options(Architecture));
+            }
+            catch (KernelCompilationException) when (!DiagnosticSwitches.FullPrelude)
+            {
+                // The selection missed something the kernel needs (or the kernel is wrong: then the whole prelude fails too, with its log).
+                source = WithLaunchBounds(HipPrelude.Apply(original), threadsLine);
+                binary = Compile(source, fileName, Options(Architecture));
+                Interlocked.Increment(ref s_rescued);
+            }
         }
         catch (DllNotFoundException e)
         {
             throw new KernelCompilationException($"Kernel {name}:{entryPoint} needs hiprtc, which is not installed (ROCm / the HIP SDK, or SHARPLIGHT_HIP_RUNTIME_DIR): {e.Message}");
         }
 
-        Interlocked.Add(ref s_ticks, Stopwatch.GetTimestamp() - start);
         Interlocked.Increment(ref s_compiled);
         if (DiagnosticSwitches.DumpSourceDirectory is { } dump)
         {
             Directory.CreateDirectory(dump);
-            string stem = Path.Combine(dump, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}_{Environment.CurrentManagedThreadId}_{start}");
+            string stem = Path.Combine(dump, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}_{Environment.CurrentManagedThreadId}_{Stopwatch.GetTimestamp()}");
             File.WriteAllText(stem + ".hip", source);
             File.WriteAllBytes(stem + ".hsaco", binary);
         }
@@ -172,7 +196,14 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
                     opts[i] = Utf8(options[i]);
                 }
 
-                int result = HiprtcApi.hiprtcCompileProgram(program, options.Length, opts);
+                int result;
+                lock (s_compileLock)
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    result = HiprtcApi.hiprtcCompileProgram(program, options.Length, opts);
+                    Interlocked.Add(ref s_ticks, Stopwatch.GetTimestamp() - start);
+                }
+
                 if (result != 0)
                 {
                     throw new KernelCompilationException($"hiprtc rejected {fileName} ({result}):\n{Log(program)}");

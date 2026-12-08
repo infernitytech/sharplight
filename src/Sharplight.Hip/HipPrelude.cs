@@ -8,19 +8,27 @@ namespace Sharplight.Hip;
 /// prelude without the declarations hiprtc rejects (PTX inline assembly, textures, surfaces, CUDA-only types), behind a compatibility
 /// layer (fixed-width integers, wave32 <c>*_sync</c> intrinsics, <c>__dp4a</c>) and followed by HIP forms of what the kernels use
 /// (atomic reductions, <c>threadIdx</c> / <c>blockIdx</c> as <c>uint3</c>). <see cref="Apply"/> puts it in place of the prelude Slang
-/// emitted in front of a kernel.
+/// emitted in front of a kernel, by default only the declarations of Slang's part the kernel reaches (<see cref="HipPreludeIndex"/>, #2078).
 /// </summary>
 internal static class HipPrelude
 {
     private const string Guard = "#ifndef SLANG_CUDA_PRELUDE_H";
 
-    private static readonly Lazy<string> s_text = new(Load);
+    private static readonly Lazy<string> s_text = new(() => Load("Sharplight.Hip.hip_prelude.h"));
+    private static readonly Lazy<string> s_indexText = new(() => Load("Sharplight.Hip.hip_prelude.index"));
+    private static readonly Lazy<HipPreludeIndex> s_index = new(() => new HipPreludeIndex(s_text.Value, s_indexText.Value));
 
-    /// <summary>The prelude text.</summary>
+    /// <summary>The whole prelude text.</summary>
     public static string Text => s_text.Value;
 
-    /// <summary>The first 16 hex digits of the prelude's SHA-256: part of the translator identity, so a regenerated prelude recompiles kernels.</summary>
-    public static string Digest { get; } = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s_text.Value)))[..16];
+    /// <summary>The declaration index of the prelude.</summary>
+    internal static HipPreludeIndex Index => s_index.Value;
+
+    /// <summary>
+    /// The first 16 hex digits of the SHA-256 of the prelude and its index: part of the translator identity, so a regenerated prelude
+    /// recompiles kernels.
+    /// </summary>
+    public static string Digest { get; } = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s_text.Value + "\n" + s_indexText.Value)))[..16];
 
     /// <summary>
     /// <paramref name="source"/> with Slang's CUDA prelude (from <c>#ifndef SLANG_CUDA_PRELUDE_H</c> to its matching <c>#endif</c>) replaced
@@ -28,9 +36,10 @@ internal static class HipPrelude
     /// <c>// sharplight-</c> header.
     /// </summary>
     /// <param name="source">CUDA C++ as Slang generated it.</param>
+    /// <param name="select">Only the declarations of Slang's part the kernel reaches (<see cref="HipPreludeIndex.Select"/>); false: the whole prelude.</param>
     /// <returns>The HIP C++ source.</returns>
     /// <exception cref="FormatException">The prelude's conditionals are unbalanced.</exception>
-    public static string Apply(string source)
+    public static string Apply(string source, bool select = false)
     {
         int start = source.IndexOf(Guard, StringComparison.Ordinal);
         if (start < 0)
@@ -41,11 +50,12 @@ internal static class HipPrelude
                 body = eol + 1;
             }
 
-            return string.Concat(source.AsSpan(0, body), Text, "\n", source.AsSpan(body));
+            return string.Concat(source.AsSpan(0, body), select ? Index.Select(source) : Text, "\n", source.AsSpan(body));
         }
 
         int end = MatchingEndif(source, start);
-        return string.Concat(source.AsSpan(0, start), Text, source.AsSpan(end));
+        string prelude = select ? Index.Select(string.Concat(source.AsSpan(0, start), "\n", source.AsSpan(end))) : Text;
+        return string.Concat(source.AsSpan(0, start), prelude, source.AsSpan(end));
     }
 
     /// <summary>The index just past the <c>#endif</c> that closes the conditional opened at <paramref name="start"/>.</summary>
@@ -77,10 +87,10 @@ internal static class HipPrelude
         throw new FormatException("Slang's CUDA prelude has no matching #endif.");
     }
 
-    private static string Load()
+    private static string Load(string resource)
     {
-        using var stream = typeof(HipPrelude).Assembly.GetManifestResourceStream("Sharplight.Hip.hip_prelude.h")
-            ?? throw new InvalidOperationException("The HIP prelude resource is missing.");
+        using var stream = typeof(HipPrelude).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"The HIP prelude resource {resource} is missing.");
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }

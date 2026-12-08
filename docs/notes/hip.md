@@ -10,7 +10,7 @@ Agent notes for `src/Sharplight.Hip` (#2065, first part). User-facing state: doc
   `HipCodeGenerator`, compile-only `HipProfileDevice`). `CompilePortableAsync` compiles whole models for RDNA targets without a GPU.
 - What does not: running anything. `CheckAvailability` is always unavailable (its reason lists runtime, hiprtc and GPUs), `OpenDevice` throws
   `NotSupportedException`, the project is not packable and no host registers it. Next steps: #2075 (HipDevice / HipSegment, execution),
-  #2076 (WMMA matrix forms), #2077 (wave64 / CDNA), #2078 (hiprtc compile time).
+  #2076 (WMMA matrix forms), #2077 (wave64 / CDNA), #2399 (hiprtc in parallel processes).
 - Targets: RDNA (wave32: gfx10xx / gfx11xx / gfx12xx) and CDNA (AMD Instinct, wave64: gfx908 / gfx90a / gfx942 / gfx950, #2034); code
   target `hsaco_<gfx>`, subgroup 32, 64 KiB LDS. The kernels' CUDA forms (`SL_TARGET_CUDA` in common.slang etc.) assume 32-lane warps;
   on wave64 they run as **two logical 32-lane warps per wavefront** (see "Wave64" below). Older GCN (gfx906 and before) is unsupported
@@ -39,6 +39,28 @@ parts, never the generated file; rerun after a Slang upgrade (the translator id 
 - hiprtc options (`HiprtcTranslator.Options`, mirrored in the generator): `--offload-arch=<gfx> -O3 -std=c++17 -w`, `-mno-wavefrontsize64`
   (RDNA) or `-mwavefrontsize64` (CDNA), and the three `SLANG_CUDA_ENABLE_*` defines. No `__CUDACC_RTC__`: Slang's RTC branch redefines `make_int2` etc., which hiprtc already has.
 
+### Per-kernel selection and compile time (#2078)
+
+hiprtc parsed the whole ~8,700-line prelude in every kernel: ~0.13 s of ~0.3 s for a small kernel (an empty kernel costs ~0.17 s:
+hiprtc's own runtime header). The generator also writes `Prelude/hip_prelude.index` (embedded; `--index-only` rewrites it from the
+checked-in prelude): per top-level declaration of Slang's part, the names it defines and refers to. `HipPreludeIndex.Select` keeps
+what the kernel reaches — declarations defining a name the kernel (every identifier of its text), the epilogue or a kept declaration
+uses; operator overloads when all prelude names they mention are kept; every preprocessor conditional — and blanks the rest (line
+numbers stay those of the whole prelude). Rules the analysis needs: a function-like macro invocation (`SLANG_MAKE_VECTOR_FROM_SCALAR(int)`)
+defines what its expansion defines, `##` pasted (`make_int4`); a member defined outside its class (`WaveOpMax<T>::getInitial`) belongs
+to the class. Kernels get ~1,000 of the 8,774 lines. When hiprtc rejects a selection, `HiprtcTranslator` compiles the kernel again
+with the whole prelude and counts it in `Statistics.WholePrelude` (HipCodeTests asserts 0), so a miss costs time, never a kernel;
+`SHARPLIGHT_HIP_FULL_PRELUDE=1` turns selection off (A/B). After regenerating, check the index with
+`SHARPLIGHT_HIP_PRELUDE_CHECK_DIR=<dir of .cu kernels with Slang's prelude> HipPreludeSelectionTests.SelectionCompilesToTheCodeOfTheWholePrelude`:
+each kernel's `.text` / `.rodata` must equal the whole prelude's (the code objects differ elsewhere by a source hash); 166 kernels
+(HIP workload, the #402 Parakeet Vulkan dump through census.sh, a CUDA dump) are equal on gfx1100 and gfx942. Numbers: docs/benchmarks/2078.md.
+
+- hiprtc compiles **one program at a time per process** (comgr's lock): 8 threads take as long as one, 8 processes 6.7x less.
+  `HiprtcTranslator.Compile` locks around `hiprtcCompileProgram` (so `Statistics.Time` is compile time, not waiting). Parallel
+  compiles need processes: #2399.
+- `-O2` / `-O1` instead of `-O3` change nothing measurable in compile time; hiprtc does not link device code (`-fgpu-rdc` is off).
+- comgr caches code objects in `~/.cache/comgr` (on by default, keyed by the LLVM input): set `AMD_COMGR_CACHE=0` when timing.
+
 ## Wave64 (CDNA)
 
 The CUDA forms of the kernels hard-code 32-lane warps: `WaveGetLaneCount()` is `32u` (common.slang), Slang's `_getLaneId()` is
@@ -55,7 +77,7 @@ unchanged), `__syncwarp` is a wavefront barrier. Code that reads the hardware la
 `tools/hip/census.sh <dump dir>` compiles every Slang kernel of a `SHARPLIGHT_DUMP_KERNELS` dump (any provider's run; library kernels
 against today's library with the dumped macros, generated sources as dumped) for the HIP targets and counts failures by first error
 (`HipKernelCensusTests.CompilesTheKernelsOfADumpDirectory`, opt-in through `SHARPLIGHT_HIP_CENSUS_*`). hiprtc compiles one kernel at a time
-per process (~1-2 s each with the prelude, #2078), so the script runs shards as parallel processes. The dump includes kernels only the
+per process (#2078, #2399), so the script runs shards as parallel processes. The dump includes kernels only the
 CUDA lowering chooses (cooperative-matrix forms on mma.sync / ldmatrix PTX, `cuda_mma.slang`): the HIP profiles have no `matrix_*`
 features, so the HIP lowering never selects them (WMMA / MFMA forms: #2076); count those apart from real failures.
 
@@ -85,4 +107,4 @@ No agent machine has ROCm or an AMD GPU. AMD's ROCm SDK pip packages carry `liba
     dotnet run --project tests/Sharplight.Hip.Tests -c Release --no-build
 
 Without hiprtc the hiprtc tests skip (no evidence). With the runtime but no GPU, `hipInit` returns `hipErrorNoDevice` (100) and the provider
-reports "no AMD GPU". The whole suite with hiprtc took ~230 s (ROCm 7.13): hiprtc spends seconds per kernel on the big prelude (#2078).
+reports "no AMD GPU". The whole suite with hiprtc takes ~2 min on fedora-ws (ROCm 7.13; HipCodeTests 141 → ~110 s with the per-kernel prelude, #2078).
