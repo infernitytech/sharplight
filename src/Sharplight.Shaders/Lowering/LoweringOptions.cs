@@ -60,6 +60,13 @@ internal sealed record LoweringOptions
     /// that runs launches by their conflicts can overlap sibling matmuls.
     /// </summary>
     public bool OrdersEveryDispatch { get; init; }
+    /// <summary>
+    /// Bytes of sibling output cells (#2460; 0, the default: none): the outputs of the units of a dependency level that holds several go
+    /// to buffers of their own instead of the activation arena (<c>GraphLowerer.SiblingCells</c>), up to this many bytes in all. WebGPU
+    /// sets it: wgpu orders two dispatches whenever one binds a buffer read-write that the other binds, so sibling launches writing the one
+    /// arena never run together.
+    /// </summary>
+    public long SiblingCellBytes { get; init; }
     /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>
     internal MatvecTuning Matvec { get; init; } = MatvecTuning.Default;
     /// <summary>

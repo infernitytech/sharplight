@@ -7,7 +7,7 @@
 //   BL_TIMELINE  1 timestamps at the start / end of every command buffer of the last device created; prints per cluster of command
 //                buffers (split at GPU gaps > 40 us, i.e. one decode step) its span, busy and idle time; 2 also the command buffers of a few
 //   BL_DUMP=dir  writes every shader module's SPIR-V to dir/<fnv1a-64>.spv; BL_SUBST=dir replaces a module by dir/<same name>.spv
-//   BL_COUNT=1   prints barrier counts at vkDestroyDevice
+//   BL_COUNT=1   prints barrier and dispatch counts at vkDestroyDevice or process exit (barriers between two dispatches apart)
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
 #include <stdlib.h>
@@ -52,8 +52,14 @@ static unsigned tl_next; static struct { VkCommandBuffer cb; unsigned idx; } tl_
 static unsigned tl_order[TL_PAIRS]; static unsigned tl_submitted; static unsigned tl_reported;
 static double tl_period = 1.0;
 static void tl_report(int final);
+// Barriers between two dispatches and dispatches recorded per timed command buffer (BL_TIMELINE; the cluster lines sum them, #2460).
+static unsigned tl_barriers[TL_PAIRS / 2], tl_dispatches[TL_PAIRS / 2];
+static unsigned tl_idx_of(VkCommandBuffer cb);
 
-static long n_in, n_rewritten;
+static long n_in, n_rewritten, n_dispatch, n_empty, n_ordered;
+// BL_COUNT also reports at process exit: wgpu-native does not destroy its device before the process ends (#2460). A barrier that
+// directly follows a dispatch (n_ordered) is one between two dispatches; the others start a command buffer or follow a copy.
+static int bl_last_dispatch;
 
 static int get_mode(void) { if (mode < 0) { const char* m = getenv("BL_MODE"); mode = m ? atoi(m) : 0; } return mode; }
 
@@ -65,6 +71,8 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdPipelineBarrier(VkCommandBuffer cb, VkPi
 {
     int m = get_mode();
     n_in++;
+    if (bl_last_dispatch) { n_ordered++; if (tl_on > 0 && tl_pool) { unsigned idx = tl_idx_of(cb); if (idx != ~0u) tl_barriers[idx]++; } }
+    bl_last_dispatch = 0;
     int computeOnly = ic == 0 && (src & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) && (dst & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
         && !(src & VK_PIPELINE_STAGE_TRANSFER_BIT) && !(dst & VK_PIPELINE_STAGE_TRANSFER_BIT) && !(dst & VK_PIPELINE_STAGE_HOST_BIT);
     if (m == 0 || !computeOnly) { next_barrier(cb, src, dst, dep, mc, mb, bc, bb, ic, ib); return; }
@@ -84,6 +92,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_BeginCommandBuffer(VkCommandBuffer cb, 
         unsigned idx = tl_next++ % (TL_PAIRS / 2);
         next_reset(cb, tl_pool, 2 * idx, 2);
         next_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, tl_pool, 2 * idx);
+        tl_barriers[idx] = tl_dispatches[idx] = 0;
         int k; for (k = 0; k < tl_nopen && tl_open[k].cb != cb; k++) {}
         if (k == tl_nopen && tl_nopen < 4096) tl_nopen++;
         tl_open[k].cb = cb; tl_open[k].idx = idx;
@@ -113,6 +122,7 @@ static void tl_report(int final)
     unsigned from = tl_reported, to = tl_submitted - (final ? 0 : 300);
     if (to <= from) return;
     static uint64_t prevEnd = 0; static double span = 0, busy = 0; static int ncb = 0; static uint64_t clusterStart = 0;
+    static unsigned nbar = 0, ndis = 0;
     static int printed = 0;
     for (unsigned k = from; k < to; k++) {
         unsigned idx = tl_order[k % TL_PAIRS]; uint64_t t[2];
@@ -120,11 +130,11 @@ static void tl_report(int final)
         if (t[1] < t[0]) continue;
         double gapUs = prevEnd ? ((double)(int64_t)(t[0] - prevEnd)) * tl_period / 1000.0 : 1e9;
         if (gapUs > 40.0) {
-            if (ncb > 0 && printed < 4000) { printf("[tl] cluster: %d cbs, span %.1f us, busy %.1f us, idle %.1f us\n", ncb, span, busy, span - busy); printed++; }
-            clusterStart = t[0]; busy = 0; ncb = 0;
+            if (ncb > 0 && printed < 4000) { printf("[tl] cluster: %d cbs, span %.1f us, busy %.1f us, idle %.1f us, %u dispatches, %u barriers between dispatches\n", ncb, span, busy, span - busy, ndis, nbar); printed++; }
+            clusterStart = t[0]; busy = 0; ncb = 0; nbar = 0; ndis = 0;
         }
         if (tl_on == 2 && printed >= 60 && printed < 63) printf("[tlcb] +%.1f us: %.1f us\n", (double)(t[0] - clusterStart) / 1000.0, (double)(t[1] - t[0]) / 1000.0);
-        busy += (double)(t[1] - t[0]) * tl_period / 1000.0; ncb++;
+        busy += (double)(t[1] - t[0]) * tl_period / 1000.0; ncb++; nbar += tl_barriers[idx]; ndis += tl_dispatches[idx];
         span = (double)(t[1] - clusterStart) * tl_period / 1000.0;
         prevEnd = t[1];
     }
@@ -132,10 +142,25 @@ static void tl_report(int final)
     tl_reported = to;
 }
 
+// Prints the counts since the last report and starts over (a report per destroyed device, the rest at exit).
+static void bl_print_counts(void)
+{
+    if (getenv("BL_COUNT") && (n_in > 0 || n_dispatch > 0)) {
+        fprintf(stderr, "[barrier_layer] mode %d: %ld barriers (%ld between dispatches), %ld rewritten; %ld dispatches (%ld empty)\n",
+            get_mode(), n_in, n_ordered, n_rewritten, n_dispatch, n_empty);
+    }
+    n_in = n_ordered = n_rewritten = n_dispatch = n_empty = 0;
+}
+__attribute__((destructor)) static void bl_at_exit(void) { bl_print_counts(); }
+
 static PFN_vkCmdDispatch next_dispatch;
 static VKAPI_ATTR void VKAPI_CALL bl_CmdDispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z)
 {
     static int force = -1; if (force < 0) { force = getenv("BL_FORCE") ? atoi(getenv("BL_FORCE")) : 0; }
+    n_dispatch++;
+    if (tl_on > 0 && tl_pool) { unsigned idx = tl_idx_of(cb); if (idx != ~0u) tl_dispatches[idx]++; }
+    if (x == 0 || y == 0 || z == 0) { n_empty++; }
+    bl_last_dispatch = 1;
     if (force) {
         VkMemoryBarrier g = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT };
         next_barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &g, 0, NULL, 0, NULL);
@@ -146,7 +171,7 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdDispatch(VkCommandBuffer cb, uint32_t x,
 static VKAPI_ATTR void VKAPI_CALL bl_DestroyDevice(VkDevice dev, const VkAllocationCallbacks* a)
 {
     if (tl_on > 0 && tl_pool) { next_wait(dev); tl_report(1); }
-    if (getenv("BL_COUNT")) { fprintf(stderr, "[barrier_layer] mode %d: %ld barriers, %ld rewritten\n", get_mode(), n_in, n_rewritten); }
+    bl_print_counts();
     next_destroy_device(dev, a);
 }
 

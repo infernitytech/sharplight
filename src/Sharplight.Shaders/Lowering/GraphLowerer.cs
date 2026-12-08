@@ -256,6 +256,7 @@ internal sealed partial class GraphLowerer
     private void LowerUnits(List<LoweringUnit> units)
     {
         IndexUnitInputs(units);
+        IndexSiblings(units);
         _alloc.Settled = SettledFor(_rule);
         _alloc.Probes = [.. _probeRules.Select(SettledFor)];
         // Memory of dead values is only recycled once a later dependency level starts: reusing it within the
@@ -270,10 +271,12 @@ internal sealed partial class GraphLowerer
                 // The generated kernels of one level share a launch (GraphLowerer.LaunchBatch.cs); the next level's may read them.
                 FlushBatch();
                 batchLevel = unit.Level;
+                _levelLaunchStart = _launches.Count;
             }
 
             _alloc.Level = unit.Level;
             _unitIndex = index;
+            _currentUnit = unit;
             _recentAncestors = null;
             FreeDeadValues(deferred, unit.Level);
             CollectInputStatistics(unit, after: false);
@@ -296,6 +299,7 @@ internal sealed partial class GraphLowerer
 
         FlushBatch();
         _unitIndex = -1;
+        _currentUnit = null;
     }
 
     /// <summary>The allocator's <see cref="ActivationAllocator.Settled"/> function under <paramref name="rule"/> (null: every fresh range counts).</summary>
@@ -422,6 +426,7 @@ internal sealed partial class GraphLowerer
             }
 
             _alloc.Free(entry.Root, entry.Root);
+            FreeCell(entry.Root, level);
             ReleaseRootScratch(entry.Root);
             return true;
         });
@@ -833,8 +838,9 @@ internal sealed partial class GraphLowerer
         {
             var shape = BoundShape(v.Shape);
             long bytes = v.Type.ByteSize(shape.Aggregate(1L, (a, b) => a * b));
-            long off = _alloc.Allocate(v, Math.Max(bytes, 16));
-            r = new TensorRef(_arena, off, v.Type, shape, TensorRef.DenseStrides(shape), v.Shape.Symbol);
+            r = TakeCell(v, bytes) is { } cell
+                ? new TensorRef(cell, 0, v.Type, shape, TensorRef.DenseStrides(shape), v.Shape.Symbol)
+                : new TensorRef(_arena, _alloc.Allocate(v, Math.Max(bytes, 16)), v.Type, shape, TensorRef.DenseStrides(shape), v.Shape.Symbol);
         }
         _refs[v] = r;
         return r;
