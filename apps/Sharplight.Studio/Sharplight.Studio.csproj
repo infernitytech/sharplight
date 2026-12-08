@@ -75,6 +75,9 @@
     <PackageReference Include="DocumentFormat.OpenXml" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="System.CommandLine" />
+    <!-- Sharplight.ImageCodecs brings Skia's dependency-free Linux native (#2296); Studio keeps Avalonia's, which renders fonts through
+         fontconfig, so both packages never compete for runtimes/linux-*/native/libSkiaSharp.so. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" ExcludeAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />

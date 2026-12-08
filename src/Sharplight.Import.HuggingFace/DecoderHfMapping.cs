@@ -394,6 +394,11 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
 
             if (extended)
             {
+                if (IsGemma4(c.ModelType))
+                {
+                    name = MlxVlmName(name);
+                }
+
                 if (IsGemma4(c.ModelType) && Gemma4VisionHfMapping.IsVisionTensor(name) && Gemma4VisionHfMapping.HasTower(c))
                 {
                     // The Gemma 4 image tower (#2136), the same canonical tower as the gemma4v / gemma4uv mmproj.

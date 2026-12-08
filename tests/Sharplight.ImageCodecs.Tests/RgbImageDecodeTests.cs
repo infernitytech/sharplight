@@ -32,11 +32,9 @@ public sealed class RgbImageDecodeTests
     }
 
     [Fact]
-    public void OwnDecoderFormat_DecodesToTheRgbSamples()
+    public void OpaqueWebP_DecodesToTheRgbSamples_WithoutAlphaPlane()
     {
-        string folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "webp");
-        Assert.SkipUnless(Directory.Exists(folder), "no WebP fixtures");
-        string path = Directory.GetFiles(folder, "*.webp").Order(StringComparer.Ordinal).First();
+        string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "webp", "lossy-q80-32x32.webp");
         byte[] data = File.ReadAllBytes(path);
         var samples = ImageCodec.DecodeSamples(data, ImagePixelFormat.Rgb);
         var image = ImageCodec.Decode(data, out byte[]? alpha);
