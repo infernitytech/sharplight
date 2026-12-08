@@ -2218,7 +2218,7 @@ internal static class DiagnosticSwitches
     /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
     /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before. Also
     /// Q4Z_G32's (AWQ / compressed-tensors int4, #1652): its 5-8 rows go back to the int-dot matvec, 9-32 to the skinny GEMM / split-K gemm_cm2,
-    /// and Blackwell's int8 MMA GEMM starts at 96 (above 128 SMs) or 65 rows again instead of 33.
+    /// and Blackwell's int8 MMA GEMM starts at 65 rows again instead of 33.
     /// </summary>
     public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 
