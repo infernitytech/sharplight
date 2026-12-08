@@ -54,9 +54,14 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     // SHARPLIGHT_WEBGPU_READONLY_WEIGHTS=0 binds weights read-write with atomic loads like every other buffer (#2132; an A/B switch).
     private static readonly bool s_readOnlyWeights = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_READONLY_WEIGHTS") ?? true;
 
-    // Launches per submission (#2132; SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES, 0 = one submission per execution): an execution is submitted
-    // in pieces so the GPU overlaps the recording of the rest.
-    private static readonly int s_submitDispatches = Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES") ?? 64);
+    // Launches of an execution's first submission (#2132; SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES, 0 = one submission per execution): an
+    // execution is submitted in pieces so the GPU overlaps the recording of the rest.
+    private static readonly int s_submitDispatches = Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES") ?? 32);
+
+    // Growth of the pieces after the first (#2461; SHARPLIGHT_WEBGPU_SUBMIT_GROWTH, 1 = even pieces as before #2461): every submission
+    // costs the GPU ~19 µs on an RTX 4090 (wgpu adds two command buffers and the driver idles between submissions), and the host records
+    // a launch faster than the GPU runs it, so later pieces can be larger while the GPU still never waits for the host.
+    private static readonly double s_submitGrowth = Math.Max(1, FeatureToggles.ReadDouble("SHARPLIGHT_WEBGPU_SUBMIT_GROWTH") ?? 1.5);
 
     // SHARPLIGHT_WEBGPU_CONSTANT_SLOTS=0 leaves the pointer arguments' slots to the parameters instead of compiling them in (#2132; A/B).
     private static readonly bool s_constantSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_CONSTANT_SLOTS") ?? true;
@@ -837,6 +842,8 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         long started = Stopwatch.GetTimestamp();
         // Each execution starts a compute pass (the last one flushed), and so does every submission below.
         _passEpoch++;
+        double piece = s_submitDispatches;
+        int submitAt = s_submitDispatches > 0 ? NextSubmission(0, piece, count) : count;
         for (int i = 0; i < count; i++)
         {
             var (launch, variant) = selected[i];
@@ -870,11 +877,13 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             else
             {
                 ctx.Dispatch(pipeline.Pipeline, group, g.X, g.Y, g.Z, Immediates(pipeline, i));
-                if (s_submitDispatches > 0 && (i + 1) % s_submitDispatches == 0 && i + 1 < count)
+                if (i + 1 == submitAt && submitAt < count)
                 {
                     // The GPU starts on the first launches while the rest are recorded.
                     ctx.Flush();
                     _passEpoch++;
+                    piece *= s_submitGrowth;
+                    submitAt = NextSubmission(submitAt, piece, count);
                 }
             }
         }
@@ -883,6 +892,14 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         ctx.Flush();
         _lastRunTimings = new SegmentRunTimings(_profileMs, Stopwatch.GetElapsedTime(started, recorded).TotalMilliseconds,
             Stopwatch.GetElapsedTime(recorded).TotalMilliseconds, 0, false, false);
+    }
+
+    // The launch count after which the next piece of a run is submitted (#2461): `piece` launches after the last submission, or the end of
+    // the run when less than half a piece would follow (a short last piece costs a submission and saves little recording time).
+    internal static int NextSubmission(int submitted, double piece, int count)
+    {
+        long next = submitted + Math.Max(1, (long)Math.Round(piece));
+        return next + piece / 2 >= count ? count : (int)next;
     }
 
     // The launch's pipeline for a variant, created on first use.
