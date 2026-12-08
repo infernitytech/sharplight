@@ -1,5 +1,5 @@
 #!/bin/bash
-# #1292 benchmark matrix: Qwen3.8-27B (dense) and Gemma 4 E4B at 4-bit, 8-bit and NVFP4, on every backend of this host, Sharplight
+# #1292 benchmark matrix: Qwen3.8-27B (dense) and Gemma 4 E4B (Qwen4-35B-A3B, MoE, since #2330: MODELS=qwen4) at 4-bit, 8-bit and NVFP4, on every backend of this host, Sharplight
 # against llama.cpp and vLLM, at several context sizes. One host runs its backends; bench/s1292/table.py merges the hosts.
 #
 # usage: bench/s1292/run.sh <backend...>        backend: cuda | vulkan | metal
@@ -13,7 +13,7 @@
 # are: sharplight-<backend> (rows with "sl", not mlx), llama-<backend> (GGUF rows with "llama"), vllm (CUDA, hf rows),
 # vllm-metal (metal, mlx rows). vLLM has no Vulkan backend: those cells are recorded as n/a.
 #
-# env: MODELS ("qwen27b e4b"), ROWS (all rows; e.g. "q4_k_m fp8"), ENGINES (all; e.g. "sharplight-cuda vllm"),
+# env: MODELS ("qwen27b e4b"; "qwen4" is not in the default set), ROWS (all rows; e.g. "q4_k_m fp8"), ENGINES (all; e.g. "sharplight-cuda vllm"),
 #      CTXS (default "512 4096 16384 32768"; CTXS_<model> overrides it per model, e.g. CTXS_qwen27b="512 4096 16384"),
 #      MODELS_DIR (~/models/s1292: <repo name>/ per checkpoint), DELETE_AFTER (0; 1 deletes each checkpoint after its runs,
 #      for small disks), OUT_DIR (bench/results/s1292/<host>), DRY_RUN (1: print the plan only),
@@ -118,7 +118,12 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
     echo "   -> $st ($n/$want points) ${note:-}"
   done
   if [ "${DELETE_AFTER:-0}" = 1 ] && [ "${DRY_RUN:-0}" != 1 ]; then
-    if [ "$file" = - ]; then rm -rf "$dest"; else rm -f "$dest/$file"; rmdir "$dest" 2> /dev/null; fi
+    if [ "$file" = - ]; then rm -rf "$dest"
+    else
+      # a split GGUF (<stem>-00001-of-0000N.gguf, fetch.py) goes with all of its shards
+      case $file in *-00001-of-[0-9][0-9][0-9][0-9][0-9].gguf) rm -f "$dest/${file%-00001-of-*}"-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf ;; esac
+      rm -f "$dest/$file"; rmdir "$dest" 2> /dev/null
+    fi
   fi
 done
 echo "status: $STATUS; tables: python3 bench/s1292/table.py $(dirname "$OUT_DIR")"
