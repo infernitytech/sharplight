@@ -1,0 +1,6 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 97 %, 93460 MiB, 299.40 W, 1785 MHz, 13365 MHz, 88, P1
+3766, kwin_wayland, 554 MiB
+12143, chrome
+1758581, code
+3200296, 
+3202007, S:\steamapps\common\EVERSPACE™, 2074 MiB

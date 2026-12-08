@@ -65,7 +65,10 @@ public sealed class WebGpuProvider : IExecutionProvider
             using (context)
             {
                 var (min, max) = context!.ProbeSubgroupSize();
-                return (new WebGpuAdapterSummary(context.AdapterInfo, context.Limits, context.HasF16, context.HasSubgroups, min, max), null);
+                return (new WebGpuAdapterSummary(context.AdapterInfo, context.Limits, context.HasF16, context.HasSubgroups, min, max)
+                {
+                    PackedIntDot = context.HasPackedIntDot,
+                }, null);
             }
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)

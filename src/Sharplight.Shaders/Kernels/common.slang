@@ -238,7 +238,17 @@ float gelu_erf(float x) { return 0.5 * x * (1.0 + erf_approx(x * 0.7071067811865
 
 // Address `bytes` past `base`, computed on integers: NVIDIA's driver truncates a 64-bit OpPtrAccessChain index to 32 bits, so
 // element or byte offsets into a tensor of 4 GiB or more (large KV caches, embedding tables) must not go through pointer indexing.
-uint8_t* byteAt(uint8_t* base, uint64_t bytes) { return (uint8_t*)(uint64_t(base) + bytes); }
+// WGSL (#2462): pointer arithmetic. Offsets there are 32 bits anyway, and an integer address (slot << SL_WG_OFFSET_BITS | offset,
+// wgsl_ptr.slang) hides the pointer's slot from the compiler: the constant slot is not folded and every load through the result
+// branches over the slots (SmolLM2-135M decode: the Q8_0 matvecs' binaries 1.4x as large, 3 % of the step's GPU time).
+uint8_t* byteAt(uint8_t* base, uint64_t bytes)
+{
+#if SL_TARGET_WGSL
+    return base + bytes;
+#else
+    return (uint8_t*)(uint64_t(base) + bytes);
+#endif
+}
 
 // ---- 16-bit float helpers ----------------------------------------------------------------
 float h2f(uint16_t h) { return f16tof32(uint(h)); }
@@ -1070,7 +1080,12 @@ uint2 load_u2_aligned(uint8_t* p, uint align)
 
 uint8_t* rowStart(uint8_t* base, uint64_t rowBytes, uint row)
 {
+#if SL_TARGET_WGSL
+    // As byteAt: keeps the slot a constant on WGSL.
+    return base + rowBytes * row;
+#else
     return (uint8_t*)(uint64_t(base) + rowBytes * row);
+#endif
 }
 
 #if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C \

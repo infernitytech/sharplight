@@ -72,7 +72,10 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
     if (!live) return;
     uint8_t* row = p.q + uint64_t(t) * QROW;
     *(uint*)(row + k4 * 4) = (uint(q.x) & 0xFF) | ((uint(q.y) & 0xFF) << 8) | ((uint(q.z) & 0xFF) << 16) | (uint(q.w) << 24);
-    if ((k4 & 7) == 0) *(float2*)(row + K + (k4 / 8) * 8) = float2(d, d * float(s));
+    if ((k4 & 7) == 0)
+    {
+        *(float2*)(row + K + (k4 / 8) * 8) = float2(d, d * float(s));
+    }
 }
 #endif
 

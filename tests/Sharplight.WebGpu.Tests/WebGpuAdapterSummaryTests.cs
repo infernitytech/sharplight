@@ -55,4 +55,22 @@ public sealed class WebGpuAdapterSummaryTests
         Assert.NotNull(Summary(true, 32, 32, requested: 12).Unsupported);
         Assert.NotNull(Summary(false, 0, 0, requested: 8).Unsupported);
     }
+
+    [Fact]
+    public void PackedIntDotIsAFeatureOfGpusBehindVulkanOrD3D12Only()
+    {
+        static WebGpuAdapterSummary Of(WgpuBackendType backend, WgpuAdapterType type, bool packed = true, bool subgroups = true) => new(
+            new WebGpuAdapterInfo("test", "", "Test GPU", "", backend, type, 0, 0, 0, 0), default, Float16: false, subgroups, 32, 32)
+        {
+            PackedIntDot = packed,
+        };
+
+        Assert.Contains(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.DiscreteGPU).Features());
+        Assert.Contains(DeviceFeatures.IntDot, Of(WgpuBackendType.D3D12, WgpuAdapterType.IntegratedGPU).Features());
+        // Apple's GPUs have no packed int8 dot product; lavapipe (the test adapter) is a CPU; the int-dot matvec needs subgroups.
+        Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Metal, WgpuAdapterType.IntegratedGPU).Features());
+        Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.CPU).Features());
+        Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.DiscreteGPU, subgroups: false).Features());
+        Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.DiscreteGPU, packed: false).Features());
+    }
 }

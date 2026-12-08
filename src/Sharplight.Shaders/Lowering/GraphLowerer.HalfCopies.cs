@@ -491,11 +491,14 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The row length of the int-dot matvecs (dense or expert) that read <paramref name="value"/> as x, when there are some and every one
     /// reads rows of one length (a multiple of <paramref name="rowLength"/>); else null. Other readers (f32 weights, other kernels) read
-    /// the f32 rows.
+    /// the f32 rows. <paramref name="firstRow"/>: the smallest step row count from which one of them takes the int-dot matvec
+    /// (<see cref="IntDotFirstRow"/>; 1 for expert readers), so a norm writes no q8_1 rows for single rows that all of them read in f32
+    /// (#2462: Q8_0 on WebGPU, CUDA, Metal).
     /// </summary>
-    private long? Q8ReaderRow(Value value, long rowLength)
+    private long? Q8ReaderRow(Value value, long rowLength, out long firstRow)
     {
         long? row = null;
+        firstRow = long.MaxValue;
         foreach (var node in _seg.Nodes)
         {
             if (node.Op.Name is not ("MatMul" or "MatMulId") || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value
@@ -519,6 +522,7 @@ internal sealed partial class GraphLowerer
             }
 
             row = k;
+            firstRow = Math.Min(firstRow, node.Op.Name == "MatMul" ? IntDotFirstRow(type) : 1);
         }
 
         return row;
@@ -563,11 +567,14 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            long? decodeRow = Q8ReaderRow(value, rowLength);
+            long? decodeRow = Q8ReaderRow(value, rowLength, out long firstRow);
             long k = decodeRow ?? rowLength;
             long? from = NormQ8PrefillFrom(value, k, prefillMinRows);
             long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
-            if ((decodeRow is null && from is null) || elements % k != 0)
+            // Decode steps from the readers' first int-dot row count on (none where every reader keeps up to 8 rows in f32).
+            long firstDecode = Math.Max(1, firstRow);
+            long upTo = decodeRow is not null && firstDecode <= NormQ8CopyMaxRows ? NormQ8CopyMaxRows : 0;
+            if ((upTo == 0 && from is null) || elements % k != 0)
             {
                 continue;
             }
@@ -584,16 +591,17 @@ internal sealed partial class GraphLowerer
             list.Add(allocation);
             long[] shape = [rows, rowBytes];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
-            long upTo = decodeRow is null ? 0 : NormQ8CopyMaxRows;
             long fromRows = from ?? long.MaxValue;
-            _q8Copies[value] = (copy, k, r => r <= upTo || r >= fromRows);
+            _q8Copies[value] = (copy, k, r => (r >= firstDecode && r <= upTo) || r >= fromRows);
             long[] words = [rows, rowBytes / 4];
             pass2Outputs.Add((new TensorRef(_arena, offset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
             long normRowsPerReaderRow = k / rowLength;
             var guards = new List<string>();
             if (upTo > 0)
             {
-                guards.Add($"p.rows <= {upTo * normRowsPerReaderRow}u");
+                guards.Add(firstDecode > 1
+                    ? $"(p.rows >= {firstDecode * normRowsPerReaderRow}u && p.rows <= {upTo * normRowsPerReaderRow}u)"
+                    : $"p.rows <= {upTo * normRowsPerReaderRow}u");
             }
 
             if (from is { } f)

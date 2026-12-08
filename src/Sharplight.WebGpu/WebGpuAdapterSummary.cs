@@ -94,8 +94,23 @@ internal sealed record WebGpuAdapterSummary(
         _ => DeviceKind.DiscreteGpu,
     };
 
-    /// <summary>The engine features of the device: subgroup operations (when the kernels use subgroups of more than one lane), and 16-bit
-    /// floats with WebGPU's <c>shader-f16</c>.</summary>
+    /// <summary>Whether the shader compiler takes WGSL's <c>packed_4x8_integer_dot_product</c> (<see cref="WebGpuContext.HasPackedIntDot"/>).</summary>
+    public bool PackedIntDot { get; init; }
+
+    /// <summary>
+    /// Whether the kernels may use packed int8 dot products (<see cref="DeviceFeatures.IntDot"/>, the integer-dot matvec of quantized
+    /// weights, #2462): the compiler takes <c>dot4I8Packed</c> and the adapter is a GPU behind Vulkan or D3D12, whose compilers map it to
+    /// the hardware's dot product (naga emits SPIR-V's <c>OpSDot</c>). Not behind Metal: Apple's GPUs have no packed int8 dot product
+    /// (benchmarks §302 for the Metal provider), so the instruction would be emulated. Single rows of Q8_0 weights stay on the f32 matvec
+    /// as on every non-SPIR-V target (<c>ExactSingleRowActivations</c>): there the int-dot matvec's extra activation quantization launch,
+    /// one more barrier per matmul input on wgpu, costs more than it saves (SmolLM2-135M / Qwen3-0.6B Q8_0 decode 4-9 % slower,
+    /// benchmarks/2462.md). K-quant weights gain: Qwen3-0.6B Q4_K_M decode on an RTX 4090 551-557 → 600-615 tok/s (median).
+    /// </summary>
+    public bool IntDot => PackedIntDot && KernelSubgroupSize > 1 && Kind != DeviceKind.Cpu
+                          && Info.BackendType is WgpuBackendType.Vulkan or WgpuBackendType.D3D12;
+
+    /// <summary>The engine features of the device: subgroup operations (when the kernels use subgroups of more than one lane), 16-bit
+    /// floats with WebGPU's <c>shader-f16</c>, and packed int8 dot products where <see cref="IntDot"/>.</summary>
     public HashSet<string> Features()
     {
         var features = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -107,6 +122,11 @@ internal sealed record WebGpuAdapterSummary(
         if (Float16)
         {
             features.Add(DeviceFeatures.Float16);
+        }
+
+        if (IntDot)
+        {
+            features.Add(DeviceFeatures.IntDot);
         }
 
         return features;
