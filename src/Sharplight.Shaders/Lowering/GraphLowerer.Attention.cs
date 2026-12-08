@@ -421,6 +421,8 @@ internal sealed partial class GraphLowerer
         var arrivals = decodeFused || fewFused ? DecodeArrivals(Math.Max(counters, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
+        // #2370: the decode forms write the o projection's plain f16 rows (a launch of its own: one more pointer).
+        var decodeHalf = PlanDecodeHalfOutput(plan, decode, decodeFused, fewFused, slices);
 
         if (mixed is not null)
         {
@@ -592,7 +594,18 @@ internal sealed partial class GraphLowerer
             bool splitLaunch = split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch;
             var launchArrivals = slice == 0 ? tailArrivals ?? arrivals : null;
             var queryForms = queryHalf is null ? null : QueryHalfForms(plan, queryHalf, queryWhen!, keySplits, ref variants, splitOut);
+            if (decodeHalf is not null)
+            {
+                var stores = decodeHalf.Stores;
+                variants = [.. variants.Select(v => v with { When = b => v.When(b) && !stores(b) })];
+            }
+
             EmitAttentionLaunch(plan, variants, part, firstRow, splitLaunch, launchArrivals, readsPart: fmConverted);
+            if (decodeHalf is not null)
+            {
+                EmitAttentionLaunch(plan, decodeHalf.Variants, part, firstRow, splitLaunch, launchArrivals, splitRows: decodeHalf.Copy);
+            }
+
             if (queryForms is not null)
             {
                 EmitAttentionLaunch(queryHalf!, queryForms.Value.Plain, part, firstRow, splitLaunch, launchArrivals);
@@ -643,16 +656,21 @@ internal sealed partial class GraphLowerer
             }
             else if (decode is not null)
             {
-                EmitDecodeCombines(plan, part, decode, decodeFused, fewFused);
+                EmitDecodeCombines(plan, part, decode, decodeFused, fewFused, decodeHalf);
             }
         }
         else if (decode is not null && (!decodeFused || (few is not null && !fewFused)))
         {
-            EmitDecodeCombines(plan, part, decode, decodeFused, fewFused);
+            EmitDecodeCombines(plan, part, decode, decodeFused, fewFused, decodeHalf);
         }
         else if (split)
         {
             EmitAttentionCombine(plan, part, splitMacros);
+        }
+
+        if (decodeHalf is not null)
+        {
+            EmitDecodeHalfConversion(plan, decodeHalf);
         }
     }
 
@@ -2789,33 +2807,49 @@ internal sealed partial class GraphLowerer
     /// The combine launches of the decode forms that leave partials (<paramref name="decodeFused"/> / <paramref name="fewFused"/> false): the
     /// few-row form's for its rows, the full form's for the others.
     /// </summary>
-    private void EmitDecodeCombines(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, bool decodeFused, bool fewFused)
+    private void EmitDecodeCombines(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, bool decodeFused, bool fewFused, DecodeHalfStore? half = null)
     {
         var few = decode.FewRows;
         if (few is not null && !fewFused)
         {
-            EmitDecodeCombine(plan, part, few, few.When);
+            EmitDecodeCombine(plan, part, few, few.When, half);
         }
 
         if (!decodeFused)
         {
-            EmitDecodeCombine(plan, part, decode, few is null ? decode.When : b => decode.When(b) && !few.When(b));
+            EmitDecodeCombine(plan, part, decode, few is null ? decode.When : b => decode.When(b) && !few.When(b), half);
         }
     }
 
-    /// <summary>Merges the partials of the rows that the decode form <paramref name="decode"/> ran in more than one key range, in launches where <paramref name="when"/> holds.</summary>
-    private void EmitDecodeCombine(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, Func<Bindings, bool> when)
+    /// <summary>
+    /// Merges the partials of the rows that the decode form <paramref name="decode"/> ran in more than one key range, in launches where <paramref name="when"/> holds;
+    /// at the steps the decode forms write the o projection's plain f16 rows (<paramref name="half"/>, #2370) in a launch of its own that writes them too (<c>DC_H16</c>).
+    /// </summary>
+    private void EmitDecodeCombine(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, Func<Bindings, bool> when, DecodeHalfStore? half = null)
     {
         var q = plan.Q;
         var o = plan.Output;
         var sinks = plan.Sinks;
         var seq = plan.Seq;
         var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
+        Func<Bindings, bool> combines = b => when(b) && decode.Combines(Rows(b, q)) && !(decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0);
+        var stores = half?.Stores;
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => when(b) && decode.Combines(Rows(b, q)) && !(decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0),
+            [new KernelVariant(stores is null ? combines : b => combines(b) && !stores(b),
                 Lib("attention.slang", "decode_combine", decode.Macros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
             [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);
+        if (half is null || stores is null)
+        {
+            return;
+        }
+
+        Emit($"attention {plan.Node.Output.Name} combine →f16", [plan.Node],
+            [new KernelVariant(b => combines(b) && stores(b),
+                Lib("attention.slang", "decode_combine", new Dictionary<string, string>(decode.Macros) { ["DC_H16"] = "1" }),
+                b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), Pointer(half.Copy), TokenArg(q)],
+            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o, half.Copy]);
     }
 }

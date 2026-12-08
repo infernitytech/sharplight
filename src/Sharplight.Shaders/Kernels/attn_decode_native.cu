@@ -36,6 +36,10 @@
 // Macros: HQ, HKV, D (= DV, 64 or 128), VRS, QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP, HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED,
 // PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, HPW (heads per block, at most 8), DEC_BC, DEC_MIN_KEYS, DEC_MAX_SPLITS, DEC_TARGET_WG,
 // DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS, DEC_ONE_RANGE_WG, DEC_MIX_PARTS, DEC_MIX_ONE_RANGE_WG (the split rule of decode_split_keys / DEC_SPLIT_KEYS), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
+//
+// O_H16 (#2370, f16 caches): the direct store (one key range) also writes the row as plain f16 (p.oh, HQ * D halves per row) for the o
+// projection's f16 GEMM, as attention.slang's decode_combine does for split rows: each value is a convex combination of f16 V values, so
+// it lies in f16's range (no range scales or flags).
 #ifndef WINDOW
 #define WINDOW 0
 #endif
@@ -59,6 +63,12 @@
 #endif
 #ifndef VRS
 #define VRS D
+#endif
+#ifndef O_H16
+#define O_H16 0
+#endif
+#if O_H16 && (ND_KVF8 || ND_KVQ8)
+#error "O_H16 takes f16 caches (their outputs lie in f16's range)"
 #endif
 #ifndef ND_WARPS
 #define ND_WARPS 4
@@ -128,6 +138,9 @@ struct NdParams
     const int* pages;
 #endif
     nd_u32* arrivals;
+#if O_H16
+    unsigned short* oh;   // O_H16: the output's plain f16 rows
+#endif
     nd_u32 T;
     nd_u32 row0;
 #ifdef DEC_MIX_PARTS
@@ -153,6 +166,16 @@ __device__ __forceinline__ nd_u32 nd_trans(nd_u32 x)
     asm volatile("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;\n" : "=r"(r) : "r"(x));
     return r;
 }
+
+#if O_H16
+// A float as f16 bits, round to nearest.
+__device__ __forceinline__ unsigned short nd_half(float x)
+{
+    unsigned short r;
+    asm("cvt.rn.f16.f32 %0, %1;\n" : "=h"(r) : "f"(x));
+    return r;
+}
+#endif
 
 // Two floats as f16x2 (lo in the low half), round to nearest.
 __device__ __forceinline__ nd_u32 nd_pack(float lo, float hi)
@@ -764,7 +787,11 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
             lsum = lsum * cf + __expf(sk - mf);
             num *= cf;
 #endif
-            p.o[((nd_u64)t * HQ + h) * D + d] = lsum > 0.0f ? num / lsum : 0.0f;
+            const float r = lsum > 0.0f ? num / lsum : 0.0f;
+            p.o[((nd_u64)t * HQ + h) * D + d] = r;
+#if O_H16
+            p.oh[((nd_u64)t * HQ + h) * D + d] = nd_half(r);
+#endif
         }
         else
         {
@@ -1123,6 +1150,14 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
             {
                 *(float2*)(dst + 8 * f) = make_float2(o[f][0] * inv, o[f][1] * inv);
             }
+#if O_H16
+            nd_u32* dh = (nd_u32*)(p.oh + ((nd_u64)t * HQ + h) * D + warp * NWD_DVW + 2 * c4);
+#pragma unroll
+            for (int f = 0; f < NWD_NO; f++)
+            {
+                dh[4 * f] = nd_pack(o[f][0] * inv, o[f][1] * inv);
+            }
+#endif
         }
         else
         {
