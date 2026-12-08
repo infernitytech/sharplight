@@ -45,7 +45,7 @@ internal static partial class WgslSwitchLowering
             }
 
             int open = text.IndexOf('{', m.Index + m.Length);
-            int close = open < 0 ? -1 : ClosingBrace(text, open);
+            int close = open < 0 ? -1 : WgslBrackets.ClosingBrace(text, open);
             if (close < 0)
             {
                 break;
@@ -76,7 +76,7 @@ internal static partial class WgslSwitchLowering
     // The if / else chain of a switch with this selector and clause text (its inner switches already rewritten), or null for another shape.
     private static string? Chain(string selector, string clauses, string indent)
     {
-        if (selector.Length > 1 && selector[0] == '(' && ClosingParenthesis(selector, 0) == selector.Length - 1)
+        if (selector.Length > 1 && selector[0] == '(' && WgslBrackets.ClosingParenthesis(selector, 0) == selector.Length - 1)
         {
             selector = selector[1..^1].Trim();
         }
@@ -136,7 +136,7 @@ internal static partial class WgslSwitchLowering
                 return null;
             }
 
-            int end = ClosingBrace(clauses, i);
+            int end = WgslBrackets.ClosingBrace(clauses, i);
             if (end < 0)
             {
                 return null;
@@ -230,43 +230,6 @@ internal static partial class WgslSwitchLowering
         }
 
         return start > 0 && text[start - 1] != '\n' ? "" : text[start..at];
-    }
-
-    // The matching '}' of the brace at `open`, or -1.
-    private static int ClosingBrace(string text, int open)
-    {
-        int depth = 0;
-        for (int i = open; i < text.Length; i++)
-        {
-            if (text[i] == '{')
-            {
-                depth++;
-            }
-            else if (text[i] == '}' && --depth == 0)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static int ClosingParenthesis(string text, int open)
-    {
-        int depth = 0;
-        for (int i = open; i < text.Length; i++)
-        {
-            if (text[i] == '(')
-            {
-                depth++;
-            }
-            else if (text[i] == ')' && --depth == 0)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     [GeneratedRegex(@"\bswitch\b")]
