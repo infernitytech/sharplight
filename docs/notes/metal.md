@@ -103,7 +103,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   llama.cpp (same GGUF) per checkpoint, twice, with a PPL gate and `mem_guard.py`'s memory record (pressure level, swap-outs, wired peak; it kills
   a run past 14 GB wired). On the M6 Sharplight leads llama.cpp everywhere and mlx-lm on 512-token prefills; mlx-lm leads long prefills (its attention
   costs 31 vs 52 ms per 1,000 cached tokens per 2,048-row pass on Qwen3-1.7B, #2277) and led shallow decode on its 4-bit files until #2278 kept their
-  group-64 blocks (`q4_1_g64`, 4.5 bits per weight; as `q4_1` they took 5.0: benchmarks/2278.md). 8-bit MLX files decode to BF16 (#2279), mlx-community's Gemma 4 files do not load (#2280), and a Q8_0 GGUF keeps ~8 GB in the
+  group-64 blocks (`q4_1_g64`, 4.5 bits per weight; as `q4_1` they took 5.0: benchmarks/2278.md). 8-bit MLX files decoded to BF16 until #2279 (now `q8_1_g64`, 8.5 bits per weight: benchmarks/2279.md), mlx-community's Gemma 4 files did not load until #2280, and a Q8_0 GGUF keeps ~8 GB in the
   compressor next to its Metal buffers (#2283). Split an mlx-lm prefill into its depth-0 cost and its per-key slope with `bench/s2236/mlx_chunks.py`,
   Sharplight's profile into launch classes with `bench/s2236/sharplight_profile.sh`. Single passes dip 10-15 % on the shared machine: take the faster of two.
 

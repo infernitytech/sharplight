@@ -87,6 +87,16 @@ internal static partial class BlockDecoder
                 y[2 * run + (j & 15) + 16] = (block[4 + j] >> 4) * d + m;
             }
         }
+        else if (type == DataType.Q8_1_G64)
+        {
+            // { d, m, 64 unsigned codes }: q·d + m.
+            float d = Half16(block);
+            float m = Half16(block[2..]);
+            for (int j = 0; j < 64; j++)
+            {
+                y[j] = block[4 + j] * d + m;
+            }
+        }
         else if (type == DataType.Q5_0 || type == DataType.Q5_1)
         {
             DecodeQ5(type == DataType.Q5_1, block, y);

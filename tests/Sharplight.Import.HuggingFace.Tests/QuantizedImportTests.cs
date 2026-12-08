@@ -49,7 +49,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-quark-mxfp4", "mxfp4" },
         { "tiny/tiny-llama-mlx-4bit-g64", "q4_1_g64" },
         { "tiny/tiny-llama-mlx-4bit-g32", "q4_1" },
-        { "tiny/tiny-llama-mlx-8bit-g64", "bf16" },
+        { "tiny/tiny-llama-mlx-8bit-g64", "q8_1_g64" },
         { "NVFP4_Qwen3-0.6B-FP4", "nvfp4_gs" },
         { "mgoin_Qwen3-0.6B-NVFP4", "nvfp4_gs" },
     };

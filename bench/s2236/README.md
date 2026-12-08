@@ -3,7 +3,7 @@
 Gemma 4 E4B and Qwen3-1.7B / 4B / 8B at 4 and 8 bits on the 16 GB Mac mini, each engine on files it shares with Sharplight:
 
 - **MLX rows**: mlx-community's affine group quantizations (group 64, 4 or 8 bits), run by mlx-lm and by Sharplight from the same
-  safetensors. Sharplight reads 4-bit bit-exactly (as `q4_1_g64` since #2278, `q4_1` before) and decodes 8-bit to BF16 (docs/model-support.md, "MLX quantization").
+  safetensors. Sharplight reads 4-bit bit-exactly (as `q4_1_g64` since #2278, `q4_1` before) and 8-bit too (as `q8_1_g64` since #2279, decoded to BF16 before; docs/model-support.md, "MLX quantization").
 - **GGUF rows**: Q4_K_M / Q8_0, run by llama.cpp Metal and by Sharplight from the same file.
 
 Report: docs/benchmarks/2236.md. The #1292 matrix (bench/s1292) covers llama.cpp and vllm-metal for Gemma 4 E4B on every backend.

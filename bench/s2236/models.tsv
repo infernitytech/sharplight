@@ -2,7 +2,7 @@
 #   model   family  row   format  repo   file (GGUF only)   engines
 # family: q4 (4-bit) / 8bit; engines: sl (Sharplight Metal), mlx (mlx-lm, MLX rows), llama (llama.cpp Metal, GGUF rows).
 # MLX rows are mlx-community's affine group quantizations (group 64, 4 or 8 bits); Sharplight loads the same safetensors (4-bit as q4_1_g64
-# bit-exactly; q4_1 until #2278, 8-bit decoded to BF16, docs/model-support.md "MLX quantization"). Smallest first: run.sh runs in manifest order.
+# bit-exactly; q4_1 until #2278, 8-bit as q8_1_g64, decoded to BF16 until #2279, docs/model-support.md "MLX quantization"). Smallest first: run.sh runs in manifest order.
 qwen17b	q4	mlx-4bit	mlx	mlx-community/Qwen3-1.7B-4bit	-	sl,mlx
 qwen17b	q4	q4_k_m	gguf	unsloth/Qwen3-1.7B-GGUF	Qwen3-1.7B-Q4_K_M.gguf	sl,llama
 qwen17b	8bit	mlx-8bit	mlx	mlx-community/Qwen3-1.7B-8bit	-	sl,mlx
