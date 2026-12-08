@@ -29,4 +29,7 @@ internal enum CompanionFamily
 
     /// <summary>Krea 2: a Qwen3-VL-4B language model (GGUF or Hugging Face folder), the Qwen-Image VAE.</summary>
     Krea2,
+
+    /// <summary>MiniMax H3: the cut Qwen3-VL-32B text encoder (the video and audio VAEs are listed, not looked for yet).</summary>
+    MiniMaxH3,
 }
