@@ -13,6 +13,9 @@ internal sealed class FakeImageGenerator : IImageGenerator
 
     public ImageGenerationOptions? LastOptions { get; private set; }
 
+    /// <summary>The request image's size and pixels, copied during the call (the adapter disposes the decoded image afterwards, #2335).</summary>
+    public (int Width, int Height, byte[] Rgb)? LastImage { get; private set; }
+
     public TaskClientMetadata Metadata { get; } = new(ModelKinds.ImageGeneration, "fake-sd", "fake");
 
     public ImageGenerationDefaults Defaults { get; } = new(64, 64, 20, 7.5f, "euler");
@@ -26,6 +29,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
     {
         LastRequest = request;
         LastOptions = options;
+        LastImage = request.Image is { } image ? (image.Width, image.Height, image.Rgb.ToArray()) : null;
         int width = options?.Width ?? 8;
         int height = options?.Height ?? 8;
         long seed = options?.Seed ?? 1;

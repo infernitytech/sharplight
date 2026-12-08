@@ -161,7 +161,7 @@ class Project:
         self.dir = path.parent
         self.name = path.stem
         self.refs = set()  # repository-relative .csproj paths
-        self.linked = set()  # repository-relative paths of linked sources (tests/Shared/*.cs)
+        self.linked = set()  # repository-relative paths of linked sources (tests/Shared/*.cs, bench/Shared/*.cs)
         self.is_test = path.parts[0] == "tests"
 
 
@@ -409,12 +409,18 @@ def main():
                 plan.build.add(project.name if project.is_test else str(project.path))
             plan.reasons.append(f"{text}: comments only -> build, no tests")
             continue
-        if path in linked_by:  # tests/Shared/*.cs
-            suites = {projects[p].name for p in linked_by[path]}
+        if path in linked_by:  # tests/Shared/*.cs, bench/Shared/*.cs
+            linking = [projects[p] for p in linked_by[path]]
+            suites = {p.name for p in linking if p.is_test}
+            others = sorted(str(p.path) for p in linking if not p.is_test)  # bench tools, samples: no suite of their own (#2406)
             plan.reached |= suites
-            if not select_for_type(type_name(path), suites, None, None):
+            if suites and not select_for_type(type_name(path), suites, None, None):
                 plan.note(f"{text}: linked into {', '.join(sorted(suites))}; no test class uses {type_name(path)}")
             plan.build |= suites
+            if others:
+                plan.reasons.append(f"{text}: linked into {', '.join(Path(o).stem for o in others)} (no test project) -> build "
+                                    f"{'it' if len(others) == 1 else 'them'}")
+                plan.build |= set(others)
             continue
         project = owner(path, by_dir)
         if project is None:
@@ -612,7 +618,9 @@ def commands(plan, test_classes):
         solution = next(iter(sorted(p.name for p in ROOT.glob("*.slnx"))), "Sharplight.slnx")
         builds.append((f"dotnet build {solution} -c Release", {}, BUILD_MINUTES_SLNX))
     else:
-        for index, target in enumerate(sorted(plan.build)):
+        # A suite name without a project under tests/ is no build target (#2406).
+        targets = [t for t in sorted(plan.build) if t.endswith(".csproj") or (ROOT / suite_path(t)).is_dir()]
+        for index, target in enumerate(targets):
             path = target if target.endswith(".csproj") else suite_path(target)
             builds.append((f"dotnet build {path} -c Release", {}, BUILD_MINUTES_FIRST if index == 0 else BUILD_MINUTES_MORE))
     runs = []

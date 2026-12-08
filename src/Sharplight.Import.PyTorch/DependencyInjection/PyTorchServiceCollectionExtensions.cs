@@ -2,7 +2,7 @@ using Sharplight.Import.PyTorch;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the PyTorch checkpoint importers (super-resolution <c>.pth</c> files, TripoSR and Evo 2).</summary>
+/// <summary>Registers the PyTorch checkpoint importers (super-resolution <c>.pth</c> files, TripoSR, Evo 2 and ESM3).</summary>
 public static class PyTorchServiceCollectionExtensions
 {
     extension(IServiceCollection services)
@@ -30,5 +30,13 @@ public static class PyTorchServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddEvo2Importer() => services.AddTorchModelImporter(torch => new Evo2Importer(torch));
+
+        /// <summary>
+        /// Adds the ESM3 importer (<see cref="Esm3Importer"/>: ESM3-open protein models from the esm package, <c>esm3_*.pth</c>; the sequence track). Idempotent.
+        /// The pickle limits are the <see cref="TorchCheckpointOptions"/> from Microsoft.Extensions.Options; configure them with
+        /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
+        /// </summary>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddEsm3Importer() => services.AddTorchModelImporter(torch => new Esm3Importer(torch));
     }
 }

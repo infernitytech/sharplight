@@ -145,7 +145,7 @@ internal sealed partial class ImageInputViewModel : ObservableObject
     [RelayCommand]
     private async Task ChooseAsync()
     {
-        var files = await _platform.PickFilesAsync($"Choose {Title.ToLowerInvariant()}", [ImageFiles.Filter, new FileFilter("All files", ["*"])], allowMultiple: false);
+        var files = await _platform.PickFilesAsync($"Choose {Title.ToLowerInvariant()}", [ImageFiles.Filter, FileFilter.All], allowMultiple: false);
         if (files.Count > 0)
         {
             await SetFileAsync(files[0]);

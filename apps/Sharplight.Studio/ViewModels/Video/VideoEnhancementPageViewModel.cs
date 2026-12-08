@@ -281,7 +281,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         var media = CanReadVideos
             ? new FileFilter("Videos and images", [.. _decoders.FileExtensions.Concat(ImageFiles.Extensions).Distinct(StringComparer.OrdinalIgnoreCase).Select(extension => $"*{extension}")])
             : ImageFiles.Filter;
-        IReadOnlyList<string> files = await Services.Platform.PickFilesAsync("Choose a video or image to enhance", [media, new FileFilter("All files", ["*"])], allowMultiple: false);
+        IReadOnlyList<string> files = await Services.Platform.PickFilesAsync("Choose a video or image to enhance", [media, FileFilter.All], allowMultiple: false);
         if (files.Count == 1)
         {
             await SetInputAsync(files[0]);

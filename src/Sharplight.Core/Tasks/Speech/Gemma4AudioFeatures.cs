@@ -6,7 +6,8 @@ namespace Sharplight.Speech;
 /// The log-mel front end of Gemma 4 E2B / E4B's audio conformer (llama.cpp's <c>mtmd_audio_preprocessor_gemma4a</c>, transformers'
 /// <c>Gemma4AudioFeatureExtractor</c>): 16 kHz mono in frames of <see cref="FftSize"/> samples every <see cref="HopLength"/> samples, a periodic Hann window of
 /// <see cref="WindowLength"/> samples (20 ms) at the start of each frame (the rest zero), the magnitude spectrum, an HTK mel filter bank (0 … 8 kHz, no area
-/// normalization) and ln(max(mel, 0.001)), no normalization. A segment is padded semicausally: <see cref="WindowLength"/> / 2 zeros before the samples,
+/// normalization) and ln(mel + 0.001) as transformers computes it (llama.cpp's ln(max(mel, 0.001)) differs by up to 0.69 in quiet frames, 2.6e-2 relative
+/// rms in the tower's rows on jfk.wav, #2379), no normalization. A segment is padded semicausally: <see cref="WindowLength"/> / 2 zeros before the samples,
 /// zeros after, and has <c>(samples + 160 − 321) / 160 + 1</c> frames (torch's <c>unfold</c> of the padded waveform). Thread-safe.
 /// </summary>
 internal sealed class Gemma4AudioFeatures
@@ -90,7 +91,7 @@ internal sealed class Gemma4AudioFeatures
                     sum += magnitude[k] * filter[k];
                 }
 
-                result[((long)t * MelBins) + m] = MathF.Log(Math.Max((float)sum, MelFloor));
+                result[((long)t * MelBins) + m] = (float)Math.Log(sum + MelFloor);
             }
         }
 

@@ -5,7 +5,6 @@ using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Speech;
 using Sharplight.Studio.Models;
-using Sharplight.Studio.Services.Threading;
 using Sharplight.Tasks;
 using Sharplight.Vision;
 
@@ -25,11 +24,9 @@ internal sealed class EngineLoadedModel : IEngineModel
 
     private readonly ModelHost _host;
     private readonly Action _changed;
-    private readonly UpdateThrottle _publish;
+    private readonly LoadStatusPublisher _load;
     private bool _reasoningTemplate;
     private Func<string, int>? _countTokens;
-    private LoadProgressTracker _tracker = new();
-    private bool _hasProgress;
 
     public EngineLoadedModel(ModelLoadRequest request, ComputeDeviceOption device, ModelHost host, bool pinned, ModelCapabilities capabilities, Action changed)
     {
@@ -43,7 +40,7 @@ internal sealed class EngineLoadedModel : IEngineModel
         ContextLength = request.Settings.ContextLength;
         _host = host;
         _changed = changed;
-        _publish = new UpdateThrottle(PublishNow);
+        _load = new LoadStatusPublisher(changed);
         LoadedAt = DateTimeOffset.UtcNow;
     }
 
@@ -75,10 +72,14 @@ internal sealed class EngineLoadedModel : IEngineModel
     public DateTimeOffset LoadedAt { get; }
 
     /// <inheritdoc/>
-    public LoadStatus? LoadStatus { get; private set; }
+    public LoadStatus? LoadStatus => _load.Status;
 
     /// <summary>Receives load progress while <see cref="EngineModelRuntime.LoadAsync"/> waits for this model.</summary>
-    public IProgress<LoadStatus>? LoadListener { get; set; }
+    public IProgress<LoadStatus>? LoadListener
+    {
+        get => _load.Listener;
+        set => _load.Listener = value;
+    }
 
     /// <summary>Cancelled to abandon a load in progress (the model is being removed).</summary>
     public CancellationTokenSource Abandon { get; } = new();
@@ -330,72 +331,38 @@ internal sealed class EngineLoadedModel : IEngineModel
         KvCacheType = instance.Model is { } built ? FootprintEstimator.BuiltKvCacheType(built.Definition) : null;
         var tokenizer = instance.Service.Tokenizer;
         _countTokens = text => tokenizer.Encode(text, addSpecial: false, parseSpecial: false).Length;
-        LoadStatus = null;
-        _tracker = new LoadProgressTracker();
-        _hasProgress = false;
+        _load.Clear();
         _changed();
     }
 
     /// <summary>A load log line: shown until structured progress arrives.</summary>
     internal void OnLoadMessage(string message)
     {
-        if (_hasProgress)
+        if (_load.HasProgress)
         {
             return;
         }
 
-        Publish(Runtime.LoadStatus.Message(message));
+        _load.Message(message);
     }
 
     /// <summary>A structured progress report of the engine.</summary>
     internal void OnLoadProgress(Sharplight.Runtime.LoadProgress progress)
     {
-        _hasProgress = true;
-        Publish(_tracker.Report(progress));
-    }
-
-    /// <summary>
-    /// Shows a load status: the engine reports per kernel and per uploaded tensor, so listeners and <see cref="IModelRuntime.ModelsChanged"/>
-    /// hear about it at most about 15 times a second (the latest status), and at once when the load is done.
-    /// </summary>
-    private void Publish(LoadStatus status)
-    {
-        LoadStatus = status;
-        _publish.Request();
-        if (status.IsDone)
-        {
-            _publish.Flush();
-        }
-    }
-
-    private void PublishNow()
-    {
-        if (LoadStatus is { } status)
-        {
-            LoadListener?.Report(status);
-        }
-
-        _changed();
+        _load.Progress(progress);
     }
 
     /// <summary>Clears the load status when the instance is gone.</summary>
     public void OnHostChanged()
     {
-        if (State is ResidentState.Ready or ResidentState.Busy or ResidentState.Loading)
-        {
-            return;
-        }
-
-        LoadStatus = null;
-        _tracker = new LoadProgressTracker();
-        _hasProgress = false;
+        _load.OnHostChanged(State);
     }
 
     /// <summary>Abandons a load in progress.</summary>
     public void Dispose()
     {
         Abandon.Cancel();
-        _publish.Dispose();
+        _load.Dispose();
     }
 
     private async IAsyncEnumerable<ChatStreamUpdate> StreamAsync(ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)

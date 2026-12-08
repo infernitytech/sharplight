@@ -39,6 +39,11 @@
 // (value i in the low nibble of qs[i % 16] for i < 16, the high one above), so a K step is eight blocks (160 bytes; rows are multiples
 // of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
 //
+// KQ_FMT 161 (#2344): Q4Z_G32 in the compact layout (ShaderTypes.Q4Z_G32C, WeightRepack.Q4zG32Compact): a K step is one 148-byte block
+// { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] } (group i's codes as KQ_FMT 61's qs, its integer zero point in nibble i % 2 of z[i / 2]),
+// 4-byte aligned, copied as the 10 chunks around it: 7.5 % fewer weight bytes than KQ_FMT 61, the same values bit for bit. RTX 4090,
+// bench_kq 16 rows, sustained µs: [4096 → 12288] 41.0 → 37.2, dual [5120 → 17408] x 2 170.1 → 164.0, [17408 → 5120] 79.0 → 77.9.
+//
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, KQ_WM, KQ_FN, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
 // y = weight tiles (KQ_BN rows), z = K splits.
@@ -85,8 +90,10 @@
 #define KQ_BB 160
 #elif KQ_FMT == 62
 #define KQ_BB 136
+#elif KQ_FMT == 161
+#define KQ_BB 148
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61, 62 or 161"
 #endif
 #define KQ_THREADS 256
 // KQ_WM: warps along the token rows (1 or 2). With 2, each warp takes half the token rows and 16 weight rows (two B fragments per
@@ -138,7 +145,8 @@
 #if KQ_STB % 16 == 0 && (KQ_SB * KQ_BB) % 16 == 0
 #define KQ_WCH (KQ_STB / 16)
 #else
-#define KQ_WCH ((KQ_STB + 14 + 15) / 16)
+// 12 bytes for 4-byte aligned blocks (Q4Z_G128, Q4Z_G32C), 14 for Q6_K's 2-byte aligned ones (GraphLowerer.NativeKQuantStageBytes).
+#define KQ_WCH ((KQ_STB + (KQ_STB % 4 == 0 ? 12 : 14) + 15) / 16)
 #endif
 #define KQ_XBYTES (KQ_BM * 512)
 #define KQ_WBYTES (KQ_BN * KQ_WCH * 16)
@@ -701,6 +709,47 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                 for (int o = 0; o < 2; o++)
                 {
                     qs[j][o] = kq_spread(kq_ld16(b + 4 + 2 * c4 + 8 * o));
+                }
+            }
+#pragma unroll
+            for (int hi = 0; hi < 2; hi++)
+            {
+                kq_u32 b[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                    }
+                }
+                mma(2 * bi + hi, b);
+            }
+        }
+#elif KQ_FMT == 161
+        // The block (Q4Z_G32C): groups 0..3's codes (16 bytes each, laid out as KQ_FMT 61's qs), the 8 f16 scales at 64, the 4-bit zeros
+        // at 80 (group bi in bits 4 bi ..), groups 4..7's codes at 84. Same decode as KQ_FMT 61.
+        kq_u32 zw[KQ_FN];
+#pragma unroll
+        for (int j = 0; j < KQ_FN; j++)
+        {
+            zw[j] = *(const kq_u32*)(blk[j] + 80);
+        }
+#pragma unroll
+        for (int bi = 0; bi < 8; bi++)
+        {
+            kq_u32 d2[KQ_FN], z2[KQ_FN], qs[KQ_FN][2];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                const unsigned char* b = blk[j] + 16 * bi + (bi >= 4 ? 20 : 0);
+                d2[j] = kq_ld16(blk[j] + 64 + 2 * bi) * 0x10001u;
+                z2[j] = (((zw[j] >> (4 * bi)) & 0xFu) | 0x6400u) * 0x10001u;   // 1024 + z, exact
+#pragma unroll
+                for (int o = 0; o < 2; o++)
+                {
+                    qs[j][o] = kq_spread(kq_ld16(b + 2 * c4 + 8 * o));
                 }
             }
 #pragma unroll

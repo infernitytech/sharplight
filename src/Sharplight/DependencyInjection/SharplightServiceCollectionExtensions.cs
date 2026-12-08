@@ -78,6 +78,7 @@ public static class SharplightServiceCollectionExtensions
                 .AddSuperResolutionImporter()
                 .AddTripoSrImporter()
                 .AddEvo2Importer()
+                .AddEsm3Importer()
                 .AddOnnxImporter()
                 .AddWhisperCppImporter()
                 .AddKokoroImporter()

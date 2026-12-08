@@ -29,7 +29,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static int NativeMmqFormat(DataType type)
         => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q6_K ? 6 : type == ShaderTypes.Q8_0R ? 8
-           : type == DataType.IQ4_NL ? 20 : type == DataType.IQ4_XS ? 23 : type == DataType.Q4Z_G32 ? 61 : type == DataType.Q4Z_G128 ? 62 : 0;
+           : type == DataType.IQ4_NL ? 20 : type == DataType.IQ4_XS ? 23 : type == DataType.Q4Z_G32 ? 61 : type == DataType.Q4Z_G128 ? 62
+           : type == ShaderTypes.Q4Z_G32C ? 161 : 0;
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
@@ -58,7 +59,7 @@ internal sealed partial class GraphLowerer
             8 => "q8_0",
             20 => "iq4_nl",
             23 => "iq4_xs",
-            61 => "q4z_g32",
+            61 or 161 => "q4z_g32",
             62 => "q4z_g128",
             _ => $"q{format}_k",
         });
@@ -92,7 +93,8 @@ internal sealed partial class GraphLowerer
     {
         var (activationStages, weightStages) = NativeMmqRawStages(tileRows, raw, type);
         return raw && type == DataType.Q6_K ? 2 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 80) + 2 * NativeMmqColumns * 112 + 2 * NativeMmqColumns * 4 * 8
-               : raw ? activationStages * (tileRows * 128 + tileRows * 32) + weightStages * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
+               : raw ? activationStages * (tileRows * 128 + tileRows * 32) + weightStages * NativeMmqColumns * (type == ShaderTypes.Q4Z_G32C ? 112 : 64 + 16)
+                       + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
                        + 2 * NativeMmqColumns * 4 * 8
                : 2 * NativeMmqStageBytes(tileRows) + (type == ShaderTypes.Q8_0R ? 2 * NativeMmqColumns * 8 : 0);
     }
@@ -107,7 +109,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static (int Activation, int Weight) NativeMmqRawStages(int tileRows, bool raw, DataType type)
     {
-        bool deep = raw && tileRows == 64 && (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128);
+        bool deep = raw && tileRows == 64 && (IsQ4zG32(type) || type == DataType.Q4Z_G128);
         var extra = DiagnosticSwitches.NativeMmqExtraMacros;
         int activation = extra.TryGetValue("MQN_RXN", out var rxn) ? (rxn == "3" ? 3 : 2) : deep ? 3 : 2;
         int weight = extra.TryGetValue("MQN_RWN", out var rwn) ? (rwn == "4" && deep ? 4 : 3) : deep ? 4 : 3;
@@ -142,7 +144,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static bool NativeMmqIntegerZero(params TensorRef[] weights)
         => DiagnosticSwitches.NativeMmqZint
-           && weights.All(w => (w.Type == DataType.Q4Z_G32 || w.Type == DataType.Q4Z_G128) && w.Buffer.Weight is { IntegerZero: true });
+           && weights.All(w => (IsQ4zG32(w.Type) || w.Type == DataType.Q4Z_G128) && w.Buffer.Weight is { IntegerZero: true });
 
     /// <summary>
     /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
@@ -152,7 +154,7 @@ internal sealed partial class GraphLowerer
     /// memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
     /// </summary>
     private bool NativeMmqRaw(DataType type)
-        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || IsQ4zG32(type) || type == DataType.Q4Z_G128) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>
@@ -174,7 +176,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
         => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? Math.Min(MmqMinRows, NativeQ8DecodeMinRows) : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
-            : (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && DiagnosticSwitches.NativeKQuantQ4z ? NativeQ4zMinRows
+            : (IsQ4zG32(type) || type == DataType.Q4Z_G128) && DiagnosticSwitches.NativeKQuantQ4z ? NativeQ4zMinRows
             : 65);
 
     /// <summary>
@@ -705,7 +707,7 @@ internal sealed partial class GraphLowerer
     private bool NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split)
     {
         long sms = Math.Max(1, _opt.ComputeUnits);
-        return (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && NativeMmqRaw(type) && rows <= tileRows && split == 1
+        return (IsQ4zG32(type) || type == DataType.Q4Z_G128) && NativeMmqRaw(type) && rows <= tileRows && split == 1
                && columns > sms && columns <= sms * NativeMmqStreamKMaxTiles
                && !(DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_SK", out var sk) && sk == "0");
     }

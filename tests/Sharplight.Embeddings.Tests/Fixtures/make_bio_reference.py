@@ -8,6 +8,8 @@ masked-marginal / wild-type-marginal variant scores (ESM-1v's scoring), computed
 contact maps of EsmModel.predict_contacts (eager attention) for CONTACT_SEQUENCES when the checkpoint has a contact head (not ESM-1v).
 ESM C (config model_type "esmc", biohub/ESMC-300M / -600M) runs through the esm package's own EsmcForMaskedLM (pip install esm; the
 reference implementation, transformers has no ESM C) on the same inputs; it has no contact head.
+ESM3-open (a folder holding data/weights/esm3_sm_open_v1.pth, biohub/esm3-sm-open-v1) runs through the esm package's ESM3 with the sequence track
+only (the package's defaults for every other track, no coordinates), float32; its embeddings are the final-norm output, like ESM C's last_hidden_state.
 Classifiers (EsmForSequenceClassification / EsmForTokenClassification fine-tunes): token ids and logits of SEQUENCES (per sequence /
 per token, special tokens included) and the label names.
 """
@@ -78,11 +80,56 @@ def variant_scores(model, tokenizer, sequence, masked):
 
 def trunk(model):
     """The encoder of a masked-LM model: EsmForMaskedLM.esm or the esm package's EsmcForMaskedLM.esmc."""
+    if isinstance(model, Esm3SequenceTrack):
+        return model
     return model.esmc if hasattr(model, "esmc") else model.esm
+
+
+class Esm3SequenceTrack(torch.nn.Module):
+    """esm.models.esm3.ESM3 behind the masked-LM interface used here: logits = sequence_logits, last_hidden_state = the final-norm output."""
+
+    def __init__(self, checkpoint):
+        super().__init__()
+        from types import SimpleNamespace
+
+        from esm.models.esm3 import ESM3
+        from esm.tokenization.sequence_tokenizer import EsmSequenceTokenizer
+
+        tokenizers = SimpleNamespace(sequence=EsmSequenceTokenizer())
+        self.model = ESM3(d_model=1536, n_heads=24, v_heads=256, n_layers=48, structure_encoder_fn=None, structure_decoder_fn=None,
+                          function_decoder_fn=None, tokenizers=tokenizers)
+        self.model.load_state_dict(torch.load(checkpoint, map_location="cpu"))
+        self.model.float().eval()
+
+    def forward(self, input_ids, attention_mask=None, **_):
+        from types import SimpleNamespace
+
+        captured = {}
+        hook = self.model.transformer.register_forward_hook(lambda _m, _i, out: captured.update(hidden=out[0]))
+        try:
+            out = self.model(sequence_tokens=input_ids)
+        finally:
+            hook.remove()
+        return SimpleNamespace(logits=out.sequence_logits, last_hidden_state=captured["hidden"])
+
+
+def esm3_checkpoint(folder):
+    path = os.path.join(folder, "data", "weights", "esm3_sm_open_v1.pth")
+    return path if os.path.exists(path) else None
+
+
+def load_tokenizer(folder):
+    if esm3_checkpoint(folder):
+        from esm.tokenization.sequence_tokenizer import EsmSequenceTokenizer
+
+        return EsmSequenceTokenizer()
+    return AutoTokenizer.from_pretrained(folder)
 
 
 def load_masked_lm(folder):
     """The masked-LM model and whether it has a contact head."""
+    if checkpoint := esm3_checkpoint(folder):
+        return Esm3SequenceTrack(checkpoint).eval(), False
     with open(os.path.join(folder, "config.json")) as f:
         model_type = json.load(f).get("model_type")
     if model_type == "esmc":
@@ -100,7 +147,7 @@ def main():
     torch.manual_seed(0)
     for folder in sys.argv[1:]:
         folder = os.path.expanduser(folder)
-        tokenizer = AutoTokenizer.from_pretrained(folder)
+        tokenizer = load_tokenizer(folder)
         with open(os.path.join(folder, "config.json")) as f:
             architecture = (json.load(f).get("architectures") or ["EsmForMaskedLM"])[0]
         if "Classification" in architecture:

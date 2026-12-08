@@ -226,7 +226,11 @@ TEST(devices_list_the_cpu) {
     std::vector<sl::Device> devices = engine().devices();
     bool cpu = false;
     for (const sl::Device &d : devices) {
-        cpu = cpu || d.provider == "cpu";
+        if (d.provider == "cpu") {
+            cpu = true;
+            // #2395: capabilities by name.
+            CHECK(d.capabilities.count("threads") == 1 && std::stoi(d.capabilities.at("threads")) > 0);
+        }
     }
     CHECK(cpu);
     sl::Device selected = engine().select_device("cpu");

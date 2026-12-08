@@ -78,8 +78,7 @@ internal static class ChatRequestMapper
             throw new ArgumentException("The image has no inline data.", nameof(image));
         }
 
-        var decoded = StbImageSharp.ImageResult.FromMemory(image.Bytes.ToArray(), StbImageSharp.ColorComponents.RedGreenBlue);
-        return new Vision.RgbImage(decoded.Width, decoded.Height, decoded.Data);
+        return ImageCodecs.ImageCodec.Decode(image.Bytes.Span);
     }
 
     /// <summary>Statistics from the engine's usage and timings.</summary>

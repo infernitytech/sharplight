@@ -7,6 +7,29 @@ namespace Sharplight.Samples;
 /// <summary>Builds typed <c>System.CommandLine</c> options with the validation the samples share.</summary>
 public static class OptionFactory
 {
+    /// <summary>The repeatable <c>--shape NAME=DIMxDIM...</c> option (<see cref="InputShapeParser"/>); every value must parse.</summary>
+    /// <param name="description">The help text.</param>
+    public static Option<string[]> InputShapes(string description)
+    {
+        var option = new Option<string[]>("--shape")
+        {
+            HelpName = "NAME=DIMxDIM...",
+            Description = description,
+            DefaultValueFactory = _ => [],
+        };
+        option.Validators.Add(result =>
+        {
+            foreach (var text in result.GetValueOrDefault<string[]>() ?? [])
+            {
+                if (!InputShapeParser.TryParse(text, out _, out _, out var error))
+                {
+                    result.AddError(error!);
+                }
+            }
+        });
+        return option;
+    }
+
     /// <summary>An integer option that must be at least <paramref name="minimum"/>.</summary>
     public static Option<int> Integer(string name, string description, int defaultValue, int minimum = 1, string? helpName = null, params string[] aliases)
     {
