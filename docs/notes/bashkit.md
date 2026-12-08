@@ -49,7 +49,9 @@ cargo). Third-party licenses in the archive: MIT, Apache-2.0, Lucent.
   License texts (#2259): `licenses/bashkit/` reaches a consumer's output like the library does — project references through the `None` items
   of the csproj (from the build machine's archive), NuGet consumers through `buildTransitive/Sharplight.Bashkit.targets`. A project
   reference carries the library of the build machine (or of the Bashkit project's own `RuntimeIdentifier`): `dotnet publish -r <other rid>`
-  of an application does not pass its RID down, so publish on the target platform. First product use: Sharplight Server's `bash` tool
+  of an application does not pass its RID down, so a cross-platform publish adds the global property `-p:BashkitRuntimeIdentifier=<rid>`
+  (#2295; marks that archive `Local` too, so the output has the host's and the target's library; an RID without a prebuilt archive is an
+  error, `CheckBashkitRuntimeIdentifier`). Licenses still come from the host archive (identical in all five). First product use: Sharplight Server's `bash` tool
   kind (sharplight-server docs/tools.md "Bash sandbox": per-conversation shells, files copied to and from the conversation's storage).
   MSBuild pitfalls met here: item metadata cannot be named `Extension` / `Target`, and conditions on items outside targets cannot
   read metadata (use `WithMetadataValue`).

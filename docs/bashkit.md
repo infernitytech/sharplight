@@ -89,7 +89,10 @@ musl, Android, iOS) need one built from bashkit's sources (`./scripts/build-c-ap
 
 In this repository the library is not committed: building `src/Sharplight.Bashkit` downloads the archive of the build machine from
 bashkit's release, `dotnet pack` all five, each checked against the SHA-256 pinned in the project file
-(`-p:BashkitFetch=false` builds without downloading). bashkit's license texts are in the package under `licenses/bashkit/` and are copied to
+(`-p:BashkitFetch=false` builds without downloading). An application that references the project (rather than the package) gets the
+build machine's library, because `dotnet publish -r <rid>` does not pass its RID to referenced projects: to publish for another
+platform, add `-p:BashkitRuntimeIdentifier=<rid>` (global properties do reach referenced projects; several RIDs separated by `%3B`),
+which puts that platform's library under `runtimes/<rid>/native/` as well. bashkit's license texts are in the package under `licenses/bashkit/` and are copied to
 `licenses/bashkit/` of an application's build and publish output, next to the library (`SharplightCopyBashkitLicenses=false` leaves
 them out when you ship the texts another way).
 
