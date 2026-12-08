@@ -9,6 +9,8 @@ internal sealed class FakeLoader : IHostedModelLoader
     private readonly bool _offload;
     /// <summary>What <see cref="IPreparedModel.ShrinkableTo"/> reports (null: the model cannot shrink its caches).</summary>
     public long? ShrinkableTo { get; init; }
+    /// <summary>What <see cref="IPreparedModel.PlacementReserveBytes"/> reports (the reserve the load's compilations keep free).</summary>
+    public long PlacementReserve { get; init; }
     public int Prepares, Loads;
     public long? LastLimit;
     public Func<FakeBatchDecoder>? MakeDecoder;
@@ -42,6 +44,7 @@ internal sealed class FakeLoader : IHostedModelLoader
         public IReadOnlyList<MemoryRequirement> Requirements => [new MemoryRequirement(o._pool, o._bytes)];
         public bool CanOffload => o._offload;
         public long? ShrinkableTo => o.ShrinkableTo;
+        public long PlacementReserveBytes => o.PlacementReserve;
 
         public LoadedModel Load(long? limit, CancellationToken cancellationToken = default)
         {
