@@ -58,7 +58,7 @@ impl ModelOptions {
         self
     }
 
-    /// Tokens of the KV pool all slots share; 0 = every slot's full context.
+    /// KV budget of a batching engine (the open sequential engine ignores it); 0 = every slot's full context.
     pub fn kv_tokens(mut self, tokens: i64) -> Self {
         self.kv_tokens = tokens;
         self
@@ -70,7 +70,7 @@ impl ModelOptions {
         self
     }
 
-    /// Sequences served at once (fixed at load); 0 = 4.
+    /// Concurrent requests (independent sessions, the rest queued; fixed at load); 0 = 1.
     pub fn slots(mut self, slots: i32) -> Self {
         self.slots = slots;
         self
@@ -221,7 +221,8 @@ impl Drop for ModelInner {
 }
 
 /// A model of an engine, loaded or not (`sharplight_model`). Cheap to clone (shared); unloaded and released when the last clone is
-/// dropped. `Send` and `Sync`: any number of threads may send requests at once (the model batches them over its slots).
+/// dropped. `Send` and `Sync`: any number of threads may send requests at once (the model runs one per slot,
+/// an independent session, one slot by default, and queues the rest).
 #[derive(Clone)]
 pub struct Model {
     pub(crate) inner: Arc<ModelInner>,

@@ -78,7 +78,8 @@ await model.close();                          // engine.close() closes the engin
 ```
 
 `engine.createModel(options)` creates a model without loading it (`model.load({ onProgress, signal })` later). Engines and models also
-work with `await using` (`Symbol.asyncDispose`). Any number of requests may run on one model at once: the model batches them over its slots.
+work with `await using` (`Symbol.asyncDispose`). Any number of requests may be sent to one model at once: it runs one per slot (an
+independent session; one slot by default) and queues the rest in order.
 
 ## Chat
 

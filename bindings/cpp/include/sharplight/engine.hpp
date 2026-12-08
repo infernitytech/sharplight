@@ -249,11 +249,11 @@ struct ModelOptions {
     std::optional<std::string> kv_type;
     /// The vision projector file (mmproj); nullopt = the one next to the model.
     std::optional<std::string> projector;
-    /// Tokens of the KV pool all slots share; 0 = every slot's full context.
+    /// KV budget of a batching engine (the open sequential engine ignores it); 0 = every slot's full context.
     int64_t kv_tokens = 0;
     /// Tokens per sequence; 0 = 4096.
     int32_t context_length = 0;
-    /// Sequences served at once (fixed at load); 0 = 4.
+    /// Concurrent requests (independent sessions, the rest queued; fixed at load); 0 = 1.
     int32_t slots = 0;
     /// Prompt tokens per step; 0 = automatic.
     int32_t batch_tokens = 0;

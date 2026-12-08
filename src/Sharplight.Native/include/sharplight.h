@@ -274,9 +274,9 @@ typedef struct sharplight_model_options {
     const char *device;     /* a device selection (see sharplight_engine_select_device); NULL = "auto" */
     const char *kv_type;    /* KV cache type: "f16", "bf16", "q8_0", ...; NULL = the model's default */
     const char *projector;  /* vision projector file (mmproj); NULL = the one found next to the model, if any */
-    int64_t kv_tokens;      /* tokens of the KV pool all slots share; 0 = every slot's full context */
+    int64_t kv_tokens;      /* KV budget of a batching engine (the open sequential engine ignores it); 0 = every slot's full context */
     int32_t context_length; /* tokens per sequence; 0 = 4096 */
-    int32_t slots;          /* sequences served at once; fixed at load; 0 = 4 */
+    int32_t slots;          /* concurrent requests (independent sessions, the rest queued); fixed at load; 0 = 1 */
     int32_t batch_tokens;   /* prompt tokens per step; 0 = automatic */
     uint32_t reserved;      /* 0 */
 } sharplight_model_options;
@@ -766,7 +766,7 @@ typedef struct sharplight_chat_result {
     const char *text;      /* the answer (warm-up: ""); with json_schema a JSON value matching it */
     const char *reasoning; /* the reasoning (SHARPLIGHT_CHAT_THINKING), else NULL */
     uint32_t prompt_tokens;    /* the rendered prompt (warm-up: the prefilled prefix) */
-    uint32_t cached_tokens;    /* of the prompt, served from the prefix cache instead of being computed */
+    uint32_t cached_tokens;    /* of the prompt, reused from the session's context instead of being computed */
     uint32_t generated_tokens;
     uint32_t tool_call_size; /* stride of `tool_calls` (#1492; 0 from libraries before it): use sharplight_chat_tool_call_at() */
     /* The tool calls of the answer (#1492; SHARPLIGHT_FINISH_TOOL_CALLS), in order; NULL when it made none. `text` holds what the model
@@ -782,8 +782,9 @@ static inline const sharplight_tool_call *sharplight_chat_tool_call_at(const sha
 
 /*
  * Answers a chat request on a loaded model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded: this call does not load it). Blocks
- * until the answer is complete. Any number of threads may call it at once: the model batches the requests over its slots, queues the
- * rest, and reuses the KV of prompt prefixes it has computed before. Cancelling ends the request at once and frees its slot
+ * until the answer is complete. Any number of threads may call it at once: the model runs them on its `slots` sessions (one by default,
+ * so one request at a time), queues the rest in order, and reuses the KV of the prompt start an idle session still holds from its
+ * previous request (docs/c-api.md, "Chat requests"). Cancelling ends the request at once and frees its slot
  * (SHARPLIGHT_ERROR_CANCELLED, no result). A generation that fails (device error, invalid numbers) is an error, never an empty answer.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharplight_model *model, const sharplight_chat_request *request,
@@ -791,9 +792,10 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharpligh
 
 /*
  * Prefills the prompt prefix that requests starting with these messages share (e.g. the system message, with the schema's instruction)
- * into the prefix cache, without an answer. Later sharplight_model_chat() calls whose messages start with the same ones, with the same
- * json_schema and flags, reuse it (their cached_tokens). The messages are those before the first user message (or ending with an
- * assistant message); sampling fields, max_tokens, on_text, on_audio and voice are ignored. The schema's grammar is compiled too.
+ * into an idle session's context, without an answer. Later sharplight_model_chat() calls whose messages start with the same ones, with the
+ * same json_schema and flags, reuse it (their cached_tokens) while that session still holds it. The messages are those before the first
+ * user message (or ending with an assistant message); sampling fields, max_tokens, on_text, on_audio and voice are ignored. The schema's
+ * grammar is compiled too.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
                                                                           sharplight_chat_result **result, char **error);
