@@ -24,7 +24,7 @@ ran right after the `q6_1_g64` and mlx-lm ones (`bench/s2412/run.sh`; results in
 |---|---:|---:|---:|
 | Qwen3-4B loaded weights | 3.27 GB | 4.27 GB | 0.77 |
 | Qwen3-4B weights + state on the GPU | 3.06 GiB | 4.00 GiB | 0.77 |
-| Qwen3-4B GPU ms per decode step at depth 0, best (pass 1 / 2) | 22.85 / 22.78 | 29.46 / 29.36 | 0.78 |
+| Qwen3-4B GPU ms per decode step at depth 0, best (pass 1 / 2) | 22.85 / 22.78 | 29.36 / 29.46 | 0.78 |
 | Qwen3-4B bytes on the GPU per step time | 144 GB/s | 146 GB/s | |
 | Qwen3-4B peak wired memory, 16K point | 7.7 GiB | 9.1 GiB | |
 | Qwen3-8B loaded weights | 6.85 GB | 8.70 GB | 0.79 |
@@ -47,7 +47,7 @@ ran right after the `q6_1_g64` and mlx-lm ones (`bench/s2412/run.sh`; results in
   2.55676 and 2.23336; mlx-lm 12.915 and 9.340), and the greedy chat answers (48 tokens) are byte-identical.
 - **Memory**: 1.4 GiB (4B) and 1.7 GiB (8B) less wired memory at the 16K point. The 8B file as `q8_1_g64` peaks at 12.8 GiB on the
   16 GB machine, as `q6_1_g64` at 11.1 GiB (mlx-lm: 12.3 GiB, pressure level 2 and 17,856 pages swapped out in its first pass; no
-  Sharplight run left pressure level 1).
+  timed Sharplight run left pressure level 1, the `q8_1_g64` perplexity run of the 8B reached level 2).
 
 **Decision: `q6_1_g64` stays the read of MLX 6-bit weights**; `SHARPLIGHT_MLX_Q6=0` remains for A/B runs.
 
