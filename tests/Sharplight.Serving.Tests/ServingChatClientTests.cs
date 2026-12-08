@@ -52,6 +52,21 @@ public sealed class ServingChatClientTests
     }
 
     [Fact]
+    public void ContinueFinalMessage_ContinuesTheAssistantPrefix()
+    {
+        // #2281: the continue_final_message property reaches ChatRequest.ContinueFinalMessage, and the prompt ends with the unfinished answer.
+        var (engine, service, _) = Create();
+        using var _e = engine;
+        using var client = new ServingChatClient(service);
+        List<ChatMessage> messages = [new(ChatRole.User, "hi"), new(ChatRole.Assistant, "The capital is")];
+        Assert.False(client.CreateRequest(messages, null).ContinueFinalMessage);
+        var request = client.CreateRequest(messages, new ChatOptions { AdditionalProperties = new() { [ServingChatClient.ContinueFinalMessageProperty] = true } });
+        Assert.True(request.ContinueFinalMessage);
+        Assert.EndsWith("<|im_start|>assistant\nThe capital is", service.BuildPrompt(request).Text);
+        Assert.EndsWith("<|im_start|>assistant\nThe capital is<|im_end|>\n<|im_start|>assistant\n\u0001", service.BuildPrompt(request with { ContinueFinalMessage = false }).Text);
+    }
+
+    [Fact]
     public async Task AnswersThroughTheEngineWithUsage()
     {
         var (engine, service, tenants) = Create();

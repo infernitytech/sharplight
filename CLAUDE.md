@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, not registered by the hosts). Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, registered by the CLI (`--provider webgpu`) and the C API on request only). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -222,6 +222,13 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   idle slots' bin/obj (~38 GB) and `~/scratch/<issue>` folders of done issues (~35 GB). The machine is shared with other projects
   (`~/r260`, `~/vr_*`, `~/*22*`, g3max / stockly / vidrestore workspaces, `~/.local/share/Steam`) — leave those alone; `~/scratch/nightly`
   belongs to the nightly timer.
+  Housekeeping (#2228, after the disk filled up again): `tools/infra/disk-guard.sh` runs hourly as the systemd user timer
+  `sharplight-disk-guard.timer` (install / update: `DISK_GUARD_MIN_FREE_GB=300 DISK_GUARD_WARN_GB=100 DISK_GUARD_DELETE_MODELS=0
+  DISK_GUARD_WORKSPACES=~/.multiclaude/workspaces/sharplight~multi:~/scratch/nightly tools/infra/disk-guard-install.sh`; log
+  `~/.local/state/sharplight-disk-guard/deleted.log`). It never deletes models here (the nightly cpu run reads most of `~/models`):
+  put new checkpoints in `~/models` only when a test needs them, delete one-off downloads / HF hub copies / scratch yourself, and
+  keep `~/scratch/<issue>` for one issue. `du` overstates on this btrfs (compression, reflinked build outputs): measure with
+  `btrfs filesystem du -s` or `df`. Podman test databases leave anonymous volumes; the guard prunes unused ones after a day.
 - fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (vLLM comparisons belong to the serving benchmarks of sharplight-server); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
@@ -260,6 +267,7 @@ Read the note of every area your change touches before you start:
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
+| [bashkit.md](docs/notes/bashkit.md) | `Sharplight.Bashkit` (bashkit, a sandboxed in-process bash for agent tools): C ABI v1 and its gaps, native library fetch, session renewal, what bashkit keeps between runs |
 
 Open-core split (#1946, #1947): the batching engine (continuous batching, step pricing, wave hold, micro-batches, the paged KV block /
 prefix cache, speculative decoding) is a Sharplight Server feature in the private sharplight-server repository; its scheduler notes, tests

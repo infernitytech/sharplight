@@ -32,6 +32,7 @@
     <ProjectReference Include="../Sharplight.Metal/Sharplight.Metal.csproj" />
     <ProjectReference Include="../Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <ProjectReference Include="../Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
     <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeCuda)' == 'true'">

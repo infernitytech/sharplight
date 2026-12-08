@@ -20,8 +20,7 @@ internal sealed class SpeechEncoder : IDisposable
     private readonly Value? _positions;
     private readonly Value? _spans;
     private readonly Value? _prompt;
-    private readonly int _chunkRows;
-    private readonly int _leftChunks;
+    private readonly int _leftContext;
     private float[]? _promptValues;
     private readonly SpeechLanguagePrompt _languagePrompt;
     private int[] _promptMixture = [];
@@ -60,8 +59,9 @@ internal sealed class SpeechEncoder : IDisposable
             _positionRows = _positions?.Shape[0] ?? Dim.Of(0);
             var component = model.Description.Component(ModelComponentRoles.Encoder);
             _spans = _encoder.Graph.TryInput(InputRole.RowSpans);
-            _chunkRows = Math.Max(component.ConfigValue("chunkRows", 1), 1);
-            _leftChunks = component.ConfigValue("leftContext", 0) / _chunkRows;
+            ChunkChoices = ChunkChoicesOf(component);
+            ChunkRows = ChunkChoices[^1];
+            _leftContext = component.ConfigValue("leftContext", 0);
             _prompt = _encoder.Graph.Inputs.FirstOrDefault(v => v.Input!.Name == "prompt");
             PromptCount = _prompt is null ? 0 : (int)_prompt.Shape[1].Fixed;
             _languagePrompt = SpeechLanguagePrompt.From(component);
@@ -79,6 +79,36 @@ internal sealed class SpeechEncoder : IDisposable
             _encoder.Dispose();
             throw;
         }
+    }
+
+    /// <summary>The chunk sizes (rows, ascending) of the chunk-limited attention the model was trained with (one unless it has several lookaheads).</summary>
+    public IReadOnlyList<int> ChunkChoices { get; }
+
+    /// <summary>
+    /// Rows per attention chunk of the model's own chunk limits (encoders with an <see cref="InputRole.RowSpans"/> input whose model is chunk-limited): the
+    /// largest of <see cref="ChunkChoices"/> unless set, i.e. the longest lookahead, the offline setting of transcribe.cpp. Nemotron 3.5 ASR misses the last
+    /// word or period of recordings that end right after the speech at its 0.32 s streaming chunks, at 1.12 s it keeps them (#2252).
+    /// </summary>
+    public int ChunkRows { get; set; }
+
+    /// <summary>The chunk sizes (rows, ascending) of a chunk-limited encoder component: its <c>chunkChoices</c>, or its <c>chunkRows</c> alone.</summary>
+    /// <param name="component">The encoder component.</param>
+    public static int[] ChunkChoicesOf(ModelComponent component)
+    {
+        int own = Math.Max(component.ConfigValue("chunkRows", 1), 1);
+        var choices = new SortedSet<int> { own };
+        if (component.Config.TryGetValue("chunkChoices", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (var choice in value.EnumerateArray())
+            {
+                if (choice.GetInt32() > 0)
+                {
+                    choices.Add(choice.GetInt32());
+                }
+            }
+        }
+
+        return [.. choices];
     }
 
     /// <summary>The size of the language prompt one-hot of the encoder (0 when it has no prompt).</summary>
@@ -240,11 +270,13 @@ internal sealed class SpeechEncoder : IDisposable
     private int[] ChunkSpans(int rows)
     {
         var spans = new int[2 * rows];
+        int size = ChunkRows;
+        int leftChunks = _leftContext / size;
         for (int i = 0; i < rows; i++)
         {
-            int chunk = i / _chunkRows;
-            int first = Math.Max(0, chunk - _leftChunks) * _chunkRows;
-            int last = Math.Min(rows, (chunk + 1) * _chunkRows);
+            int chunk = i / size;
+            int first = Math.Max(0, chunk - leftChunks) * size;
+            int last = Math.Min(rows, (chunk + 1) * size);
             spans[2 * i] = first;
             spans[(2 * i) + 1] = last - first;
         }

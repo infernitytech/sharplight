@@ -61,7 +61,9 @@ public sealed class Fp8StoreWaveRuleCodeTests
         Assert.NotEmpty(dual);
         var downFp8 = program.Launches.Where(l => l.Name.Contains($"[{Inner}→{K}]", StringComparison.Ordinal) && l.Name.Contains(" fp8", StringComparison.Ordinal)
             && !l.Name.Contains("x→", StringComparison.Ordinal)).ToList();
-        Assert.True(downQuantize.Count == 1, all);
+        // Down quantizes x for its prompt-sized FP8 GEMM and, since #2193, for the 2-8-row skinny batches on gemm_fp8_decode (its own
+        // x→fp8 launch); the row walk below checks that some quantize_fp8 runs wherever down reads E4M3 codes the store did not write.
+        Assert.True(downQuantize.Count is 1 or 2, all);
         Assert.NotEmpty(downFp8);
 
         // The rule: P = ceil(rows / 128) · N / 128 pairs on S SMs take 2 · ceil(P / S) f32-unit waves against the f32 walk's ceil(2 P / S);

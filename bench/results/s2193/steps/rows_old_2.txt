@@ -1,0 +1,11 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 2 | 35.7 | 694 / 0 | 20.89 / 20.92, 20.83; mean 20.97 ± 0.17 |
+| 3 | 30.8 | 902 / 0 | 21.88 / 22.06, 21.84; mean 22.11 ± 0.21 |
+| 4 | 28.6 | 902 / 0 | 22.30 / 22.41, 22.26; mean 22.44 ± 0.16 |
+| 6 | 29.6 | 902 / 0 | 22.93 / 23.11, 22.87; mean 23.17 ± 0.24 |
+| 8 | 28.9 | 902 / 0 | 23.70 / 23.89, 23.68; mean 23.92 ± 0.19 |
+clock warm-ups: 1, 1.0 s

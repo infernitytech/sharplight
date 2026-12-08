@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A local model as an agent with a sandboxed "bash" tool: Sharplight.Bashkit (bashkit's C ABI, #2167 / #2258) behind
+       Microsoft.Extensions.AI function invocation. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>sharplight-bash-agent</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Extensions.AI/Sharplight.Extensions.AI.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Bashkit/Sharplight.Bashkit.csproj" />
+  </ItemGroup>
+</Project>

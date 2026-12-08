@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 38.8 | 1238 / 0 | 19.69 / 19.73, 19.66; mean 19.73 ± 0.02 |
+--- profile batch 4 (greedy)
+GPU time 414.07 ms
+   160.886 ms  38.9%   1280x  min    122.9 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    77.388 ms  18.7%   1280x  min     59.2 us  matmul [17408→5120] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    35.302 ms   8.5%    960x  min     35.5 us  matmul [5120→10240] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    30.159 ms   7.3%   1280x  min     21.6 us  matmul [6144→5120] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    21.321 ms   5.1%    960x  min     21.4 us  matmul [5120→6144] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    17.235 ms   4.2%     20x  min    854.8 us  matmul [5120→248320] q8_0r int-dot mmvq T=4,U=4,R=4,empty_runs=0|2,3
+    15.693 ms   3.8%    320x  min     48.2 us  matmul [5120→12288] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+    13.235 ms   3.2%    960x  min     12.7 us  delta_rule delta_rule T=4,U=4,R=4,empty_runs=0|2,3
+     7.577 ms   1.8%   2560x  min      2.4 us  fused[Add]+RmsNorm main T=4,U=4,R=4,empty_runs=0|2,3
+     4.217 ms   1.0%    960x  min      3.7 us  matmul [5120→96] f16 matvec_sk T=4,U=4,R=4,empty_runs=0|2,3
+     4.206 ms   1.0%   1280x  min      2.8 us  matmul [17408→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4,empty_runs=0|2,3
+     3.538 ms   0.9%    640x  min      4.8 us  matmul [5120→1024] f8e4m3_b128g fp8 decode gemm_fp8_decode T=4,U=4,R=4,empty_runs=0|2,3
+     2.403 ms   0.6%   1280x  min      1.3 us  matmul [6144→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4,empty_runs=0|2,3
+     2.303 ms   0.6%    320x  min      6.6 us  attention attn_decode_native T=4,U=4,R=4,empty_runs=0|2,3
+
+profile scale: profiled 20.70 ms GPU per step (mean of 20; min 20.65); unprofiled before 19.66 min / 19.69 median (20 steps), after 19.57 min / 19.58 median (5 steps): profile / unprofiled 1.052 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

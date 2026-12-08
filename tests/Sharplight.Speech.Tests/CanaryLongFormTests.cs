@@ -81,6 +81,36 @@ public sealed partial class CanaryLongFormTests
         Assert.True(errors <= 1, $"{errors} word errors: {result.Text}");
     }
 
+    /// <summary>
+    /// whisper.cpp's sample gb0 (127 s, five chunks) in one call with the imported chunking (#2251): the cut at 79 s lies in the pause between
+    /// "… guardians of our democracy." and "All of us owe them …", where the chunks share no word; the join once took the "of" of both for
+    /// one word and dropped "our democracy. All". Every word of the address is there (against its text, Fixtures/gb0.txt: canary-1b-v2 0
+    /// word errors of 375, canary-180m-flash 3, e.g. "boosts" for "booths"), and none is doubled at a seam.
+    /// </summary>
+    /// <param name="file">The model file under <c>~/models/speech-gguf</c>.</param>
+    /// <param name="allowed">The word errors allowed against the address's text.</param>
+    [Theory]
+    [InlineData("canary-180m-flash-Q8_0.gguf", 6)]
+    [InlineData("canary-1b-v2-Q8_0.gguf", 3)]
+    public async Task Gb0_keeps_the_words_at_a_cut_between_sentences(string file, int allowed)
+    {
+        string path = SpeechEnvironment.SpeechGguf(file);
+        Skip(path, SpeechEnvironment.Gb0Name);
+        var ct = TestContext.Current.CancellationToken;
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] }, ct);
+        using var recognizer = new EncoderDecoderSpeechRecognizer(model);
+        Assert.NotNull(recognizer.Chunking);
+        string reference = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "gb0.txt"));
+        var result = await recognizer.TranscribeAsync(Audio(Read(SpeechEnvironment.Gb0Name)), new SpeechRecognitionOptions { Language = "en" }, ct);
+        int errors = WordErrors(reference, result.Text);
+        int words = Keys(result.Text).Length;
+        TestContext.Current.TestOutputHelper?.WriteLine($"{errors} word errors, {words} words (reference {Keys(reference).Length}): {result.Text}");
+        Assert.Contains("guardians of our democracy all of us owe them", string.Join(' ', Keys(result.Text)));
+        Assert.DoesNotMatch(Glued(), result.Text);
+        Assert.True(errors <= allowed, $"{errors} word errors (allowed {allowed}): {result.Text}");
+        Assert.InRange(words, Keys(reference).Length - allowed, Keys(reference).Length + allowed);
+    }
+
     private static WaveformChunking Chunking(double seconds, double search, double overlap) => WaveformChunking.From(new Dictionary<string, object>
     {
         [SpeechKeys.ChunkSeconds] = seconds,

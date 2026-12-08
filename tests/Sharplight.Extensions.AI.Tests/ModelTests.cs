@@ -44,6 +44,19 @@ public class ModelTests(QwenFixture fx) : IClassFixture<QwenFixture>
     }
 
     [Fact]
+    public async Task ContinueFinalMessageContinuesTheAnswerText()
+    {
+        // #2281: the unfinished answer is the prompt's end, so the model writes the words that follow it, not a new answer.
+        List<ChatMessage> messages = [new(ChatRole.User, "Complete the sentence about France."), new(ChatRole.Assistant, "The capital of France is")];
+        var options = new ChatOptions { MaxOutputTokens = 4, Temperature = 0, AdditionalProperties = new() { [ServingChatClient.ContinueFinalMessageProperty] = true } };
+        var r = await Client.GetResponseAsync(messages, options, TestContext.Current.CancellationToken);
+        // Qwen3.5-0.8B writes " **Paris**."; a new answer would start over ("The capital of France is Paris").
+        Assert.Contains("Paris", r.Text, StringComparison.Ordinal);
+        Assert.True(r.Text.StartsWith(' '), r.Text);
+        Assert.DoesNotContain("capital", r.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ToolCallIsRenderedIntoTemplateAndRoundTrips()
     {
         var weather = AIFunctionFactory.Create(([Description("City name")] string city) => $"Sunny, 21C in {city}", "get_weather", "Get the current weather for a city");

@@ -1,0 +1,47 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 51.1 | 758 / 0 | 35.80 / 35.97, 35.70; mean 35.95 ± 0.06 |
+--- profile batch 64 (greedy)
+GPU time 710.05 ms
+   223.944 ms  31.5%    960x  min    226.7 us  delta_rule delta_rule T=64,U=64,R=64,empty_runs=0|2,3
+   169.542 ms  23.9%   1280x  min    122.8 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 gemm_fp8_native T=64,U=64,R=64,empty_runs=0|2,3
+    90.601 ms  12.8%   1280x  min     65.5 us  matmul [17408→5120] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,R=64,empty_runs=0|2,3
+    69.187 ms   9.7%    960x  min     62.5 us  matmul [5120→10240+6144] f8e4m3_b128g native gemm_fp8_native T=64,U=64,R=64,empty_runs=0|2,3
+    37.621 ms   5.3%   1280x  min     26.6 us  matmul [6144→5120] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,R=64,empty_runs=0|2,3
+    22.965 ms   3.2%    320x  min     66.5 us  matmul [5120→12288+1024+1024] f8e4m3_b128g native gemm_fp8_native T=64,U=64,R=64,empty_runs=0|2,3
+    22.418 ms   3.2%     20x  min   1043.0 us  matmul [5120→248320] q8_0r mmq gemm_mmq T=64,U=64,R=64,empty_runs=0|2,3
+    19.252 ms   2.7%    320x  min     55.7 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    17.434 ms   2.5%   2560x  min      4.1 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+    11.332 ms   1.6%    960x  min      8.4 us  conv1d conv1d T=64,U=64,R=64,empty_runs=0|2,3
+     8.353 ms   1.2%    960x  min      6.3 us  matmul [5120→96] f16 native 20 slices gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     5.335 ms   0.8%    960x  min      3.9 us  RmsNorm+fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     4.908 ms   0.7%   1280x  min      3.1 us  matmul [17408→5120] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     1.983 ms   0.3%    320x  min      5.3 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     1.840 ms   0.3%    960x  min      1.2 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=64,U=64,R=64,empty_runs=0|2,3
+     1.289 ms   0.2%     20x  min     60.8 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     0.922 ms   0.1%    320x  min      2.3 us  fused[Sigmoid,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     0.134 ms   0.0%     40x  min      2.4 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.090 ms   0.0%     20x  min      4.4 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.055 ms   0.0%     20x  min      2.3 us  layers.19.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.4 us  layers.15.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.3 us  layers.7.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.3 us  layers.27.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.4 us  layers.35.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.4 us  layers.47.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.3 us  layers.23.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.4 us  layers.43.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.4 us  layers.39.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.2 us  layers.63.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.053 ms   0.0%     20x  min      2.3 us  layers.59.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.053 ms   0.0%     20x  min      2.2 us  layers.3.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.053 ms   0.0%     20x  min      2.4 us  layers.55.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.052 ms   0.0%     20x  min      2.2 us  layers.11.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.051 ms   0.0%     20x  min      2.2 us  layers.31.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+     0.050 ms   0.0%     20x  min      2.0 us  matmul [5120→248320] q8_0r x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+     0.047 ms   0.0%     20x  min      2.1 us  layers.51.attn_gated quantize_fp8 T=64,U=64,R=64,empty_runs=0|2,3
+
+profile scale: profiled 35.50 ms GPU per step (mean of 20; min 34.30); unprofiled before 35.70 min / 35.88 median (20 steps), after 34.95 min / 35.22 median (5 steps): profile / unprofiled 0.989 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

@@ -480,7 +480,8 @@ internal sealed partial class GraphLowerer
             EmitSkinnyGemm(dualSkinnyMin, $"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead,
                 [weightA, weightB], y, N, K, macros,
                 skinnyMacros => _compiler.Compile("matmul_dual.slang", source, "gemm_sk", _opt.Target,
-                    new Dictionary<string, string>(skinnyMacros) { ["KERNEL_GEMM_SK"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken));
+                    new Dictionary<string, string>(skinnyMacros) { ["KERNEL_GEMM_SK"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken),
+                cudaEpilogue: weightB.Type == weightA.Type ? DualEpilogueCudaSource(a, bNode, group, output) : null);
             _launchCondition = b => (beforeSkinny?.Invoke(b) ?? true) && !InSkinnyRange(rows(b), N, weightA, dualSkinnyMin);
             fusedMaxRows = Math.Max(fusedMaxRows, SkinnyMaxRowsFor(N, weightA));
         }

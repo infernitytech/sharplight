@@ -154,6 +154,7 @@ public sealed class SharplightChatClient : IChatClient
             ToolCallFormats = formats,
             ToolNames = request.HasTools ? request.Tools.Names : [],
             StartsInReasoning = request.StartsInReasoning,
+            ContinuesText = request.ContinuesText,
             ReasoningStart = reasoning.Start,
             ReasoningEnd = reasoning.End,
             // Gemma 4 may start a call inside its open thought channel (#703, #733).

@@ -2907,7 +2907,7 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Canary as GGUF (canary-1b-v2, canary-1b-flash, canary-180m-flash: the `canary2` prompt format; canary-1b: the older `canary` format) | transcribe.cpp GGUF (`general.architecture = canary`, `stt.canary.*` keys, `enc.*` / `dec.*` tensors: the handy-computer/canary-*-gguf repositories, F16, Q8_0, ...) | **supported** (CPU and Metal; #943, #975) | canary-1b-v2 F16: encoder output within 2.5e-3 (CPU) / 5.5e-3 (Metal) relative of transformers, greedy ids identical to transformers on jfk and LibriSpeech on both (NeMo's since #1100, CPU); Q8_0, canary-1b-flash Q8_0, canary-180m-flash Q8_0 (encoder projection) and canary-1b Q8_0: text equal to transcribe.cpp's CPU run on both clips up to one near-tie word in 50 (canary-180m-flash LibriSpeech on the CPU: "an" for "and"; canary-1b-flash on Metal: "up guards" for "Up Guards"); canary-1b identical on CPU and Metal | speech-gguf/canary-1b-v2-{F16,Q8_0}.gguf, speech-gguf/canary-{1b,180m}-flash-Q8_0.gguf, speech-gguf/canary-1b-Q8_0.gguf |
 | Cohere Transcribe (cohere-transcribe-03-2026, 14 languages) | Hugging Face `cohere_asr` (the Hub layout with NeMo tensor names and transformers' own `save_pretrained` layout); `.slm` | **supported** (CPU, Vulkan, CUDA; transcription with punctuation, recordings over 35 s split on the waveform, no timestamps; section 13.5) | transformers' native `cohere_asr` (features, projected encoder output, token-exact greedy ids on 7 recordings in 5 languages incl. chunked 45-60 s recordings) | hf/cohere-transcribe-03-2026, hf/tiny-random-cohere-asr |
 | Qwen3-ASR (1.7B), Voxtral Mini 3B: audio language models | Hugging Face (`qwen3_asr` original and `-hf` layouts, `voxtral` with `tekken.json`); transcribe.cpp `qwen3_asr` GGUF | **supported** (CPU and Vulkan), section 13.2 | transformers (token-exact greedy ids) | hf/Qwen3-ASR-1.7B[-hf], speech-gguf/Qwen3-ASR-1.7B-F16.gguf, hf/Voxtral-Mini-3B-2507 |
-| Nemotron 3.5 ASR streaming 0.6B (`nemotron3_5_asr`) | Hugging Face (transformers format); GGUF (transcribe.cpp `parakeet`, NVIDIA `asr` q8_0, #1464); `.slm` | **supported** (CPU and Vulkan; offline, default lookahead of 3 rows, 128 language prompts); round 5, section 13.3 | transformers (log-mel, encoder output, token-exact greedy RNN-T ids); the Q8_0 GGUFs vs the F32 release (encoder 1.3-1.4 % relative RMS, same text offline and live, CPU) | hf/nemotron-3.5-asr-streaming-0.6b, speech-gguf/nemotron-3.5-asr-streaming-0.6b{-Q8_0,.q8_0}.gguf |
+| Nemotron 3.5 ASR streaming 0.6B (`nemotron3_5_asr`) | Hugging Face (transformers format); GGUF (transcribe.cpp `parakeet`, NVIDIA `asr` q8_0, #1464); `.slm` | **supported** (CPU and Vulkan; offline at the longest trained lookahead (13 rows, #2252; parity checks at the default 3), 128 language prompts); round 5, section 13.3 | transformers (log-mel, encoder output, token-exact greedy RNN-T ids); the Q8_0 GGUFs vs the F32 release (encoder 1.3-1.4 % relative RMS, same text offline and live, CPU) | hf/nemotron-3.5-asr-streaming-0.6b, speech-gguf/nemotron-3.5-asr-streaming-0.6b{-Q8_0,.q8_0}.gguf |
 | Voxtral Mini 4B Realtime (`voxtral_realtime`) | Hugging Face (`tekken.json`; the `consolidated.safetensors` copy is ignored); `.slm` | **supported** (CPU and Vulkan; offline mode, one window of up to about 55 s per request); round 5, section 13.3 | transformers (projected audio embeddings, token-exact greedy ids incl. pad / word markers) | hf/Voxtral-Mini-4B-Realtime-2602 |
 | VibeVoice-ASR 7B (`vibevoice` original layout with `VibeVoiceForASRTraining`; two speech tokenizers and connectors feeding a Qwen2 7B decoder), speaker-diarized long-form transcripts with timestamps | Hugging Face (Microsoft's original layout; the tokenizer files of `microsoft/VibeVoice-ASR-HF` next to it); `.slm` | **supported** (CPU and Vulkan); 2026-11-18, section 13.4 | transformers 5.23 `VibeVoiceAsrForConditionalGeneration` (audio rows, token-exact greedy ids) | vibevoice/VibeVoice-ASR, jfk.wav, a 17 s two-speaker conversation |
 
@@ -4152,15 +4152,21 @@ drops modulation modules, so that file has none); it does not read kohya files i
 image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
 
 Real LoRAs (2026-12-02, #719; tools/make-transformer-lora-references.py: diffusers' pipelines in f32 on CUDA (no TF32, model CPU offload),
-`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA, the image without the LoRA 9.6-15.2 dB away):
+`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA and (2026-12-07, #769) on NVIDIA Vulkan (RTX PRO 6000), the image
+without the LoRA 9.6-15.2 dB away):
 
-| LoRA | Base | Names | Setting | PSNR |
+| LoRA | Base | Names | Setting | PSNR CUDA / Vulkan |
 |---|---|---|---|---|
-| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 dB** |
-| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 dB** |
-| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 dB** |
-| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 dB** |
-| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 dB** |
+| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 / 53.0 dB** |
+| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 / 41.9 dB** |
+| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 / 42.6 dB** |
+| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 / 45.4 dB** |
+| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 / 45.4 dB** |
+
+CUDA figures from #719 (RTX PRO 4500), Vulkan from #769 (RTX PRO 6000). CUDA on the RTX PRO 6000 (#769, same files) gives 42.2 / 37.4 / 35.1 /
+46.3 / 46.3 dB: after 4-20 steps the GPUs' rounding differences move these images by a few dB either way, so Vulkan's spread (41.9-53.0 dB)
+is no better or worse than CUDA's. The #769 runs loaded the SD3.5 folder's plain (non-`.fp16`) text encoder files, its `vae copy` folder renamed
+`vae` (the ungated mirror's spelling).
 
 Two differences from diffusers that the references work around (flags of the script): diffusers has no converter for SD3 kohya files
 (the Tomboy file loads nothing there; `--convert-sd3-kohya` writes the diffusers names: q / k / v split, α / r folded, the last context
@@ -4306,8 +4312,9 @@ Real checkpoint (2026-12-02, #719; catalog entry `flux.1-dev-controlnet-canny`):
 before it refused it), against diffusers' `FluxControlNetPipeline` on the very same files (tools/make-flux-controlnet-real-references.py: the GGUF
 transformer and T5 dequantized by diffusers, f32 without TF32, the VAE's mean as control latents; a Canny map (cv2 100 / 200) of a cathedral
 picture, `FluxDevControlNetTests`): one ControlNet + transformer evaluation at 512×512 (scale 0.6, the transformer alone 0.195 away) **3.3e-4**
-relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA (the same picture; the uncontrolled
-image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
+relative RMS on CUDA, **6.2e-3** on NVIDIA Vulkan (RTX PRO 6000, #769; CUDA on the same machine 3.3e-4 again; the same with
+`SHARPLIGHT_MATRIX_PRECISION=strict`); the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA, **37.6 dB** on
+Vulkan (the same picture; the uncontrolled image is 10.2 dB away). diffusers dequantizes a GGUF on every call: on the CPU a
 768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
 images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
 
@@ -4434,7 +4441,7 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
 | CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`); transformer-only single safetensors / GGUF in diffusers (Kijai's CogVideoX-comfy), ComfyUI-native or original SAT names with a CogVideoX folder as companion (`AuxiliaryRoles.TextEncoder` / `Vae`, #767; also for the I2V / 1.5 models below) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames, in diffusers' spatial tiles when the full frame does not fit; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; dynamic guidance; latent RGB previews; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines (also single files, tiles, dynamic guidance); 2B and 5B below |
 | Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU, Vulkan, CUDA); real model against diffusers f32 on Vulkan and CUDA (#824: worst frame 39.8 / 39.6 dB at 848×480×19) |
-| CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines; real checkpoints: #826 |
+| CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines (also NVIDIA Vulkan, RADV, llvmpipe); real checkpoints on Vulkan and CUDA (#826, below; 1.5 at 720×480 × 49 frames) |
 | HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers | - | missing (LTX 0.9.1's decoder is rejected by name) | |
 
 Design notes:
@@ -4627,6 +4634,26 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   (transformer, encode and every video run pass; the VAE decode graph check misses 1e-4 nondeterministically on MoltenVK for the old 2b / 5b
   variants too, 1.1e-4 to 1.8e-3: #827). `CogVideoXTests` takes the real 5b-I2V / 1.5 / 1.5-I2V folders and their references; dry-run on
   the tiny folders (MoltenVK Vulkan): graphs 2e-7 to 3e-6, videos ≥ 52 dB.
+  #826: all `TinyCogVideoXTests` cases of the #765 variants (`GraphsMatchDiffusers`, `TextToVideoMatchesDiffusers`; the VAE decode graph
+  check included) pass on NVIDIA Vulkan (RTX PRO 6000), RADV (Raphael iGPU) and llvmpipe; real checkpoints in the next items.
+- #826, the #765 models on real checkpoints (RTX PRO 6000, 96 GB; THUDM/CogVideoX-5b-I2V, CogVideoX1.5-5B, CogVideoX1.5-5B-I2V, bf16
+  transformers, f32 VAE; tools/make-cogvideox-references.py f32 on CUDA, TF32 off, 20 DDIM steps, guidance 6; start image: frame 0 of the
+  CogVideoX-5B reference video, the panda; references without weights: artifact `references/cogvideox-i2v-15-references-issue-826.tar.gz`).
+  5b-I2V at its only size, 720×480 × 49 frames; 1.5 and 1.5-I2V at 720×480 × 49 frames as well (13 latent frames, denoised as 14 with the
+  leading padding frame): diffusers' f32 decode at the release size 1360×768 runs out of the 95 GB (86 GB allocated at the failing 4 GB
+  request, with `expandable_segments`), so no f32 reference exists there. `CogVideoXTests`, Vulkan / CUDA:
+
+  | Model | T5 | VAE encode | transformer (t = 999) | video, worst / mean frame | time (incl. compilation) |
+  | --- | --- | --- | --- | --- | --- |
+  | 5b-I2V | 1.6e-5 / 7.0e-3 | 2.4e-6 / 2.4e-6 | 1.07e-4 / 1.06e-4 | 61.8 / 62.9 dB, 45.6 / 56.9 dB | 149 s / 189 s (diffusers f32: 18.8 s per step) |
+  | 1.5-5B | 1.6e-5 / 1.6e-5 | — | 4.08e-3 / 4.07e-3 | 28.8 / 33.7 dB, 28.9 / 34.3 dB | 86 s / 76 s (diffusers f32: 226 s in all) |
+  | 1.5-5B-I2V | 1.6e-5 / 1.6e-5 | 2.4e-6 / 2.4e-6 | 3.48e-3 / 3.48e-3 | 45.2 / 56.6 dB, 50.4 / 58.3 dB | 85 s / 78 s (diffusers f32: 207 s in all) |
+
+  (CUDA's T5 on the 5b-I2V folder, bf16 weights: its native f16 prompt GEMM, as for the 2B / 5B above; the 1.5 folders store T5 in f32,
+  whose products keep f32 accuracy, 1.6e-5.) The 1.5 transformers' 4e-3 is the default `MatrixPrecision` (activations of bf16-weight products rounded to f16): an additive,
+  uncorrelated error of 2.6e-3 absolute in every channel, latent frame and position (no padding-frame, RoPE or patch pattern);
+  `MatrixPrecision.Full` gives 4.1e-5 and lifts the 1.5 text-to-video run to 37.5 / 39.4 dB (Vulkan, 111 s), `strict` changes nothing (#2264).
+  The 1.0 5B / 5b-I2V transformers lose only 1.1e-4 under the same rounding. Not run: the release size 1360×768 × 81 (no reference, see above).
 - CogVideoX-2B (fp16 files) against diffusers f32 on CUDA (TF32 off; tools/make-cogvideox-references.py, `CogVideoXTests`), 720×480,
   49 frames, 20 DDIM steps, guidance 6, the same initial latents: token ids equal; T5 states 1.6e-5 (Vulkan) / 6.8e-3 (CUDA: its native
   f16 prompt GEMM rounds T5-XXL's large activations; 2.0e-5 with `MatrixPrecision.Full`), transformer 1.5e-4 / 1.8e-4 relative RMS;

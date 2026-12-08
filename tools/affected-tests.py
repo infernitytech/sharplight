@@ -49,6 +49,7 @@ import gpu_lock  # tools/gpu_lock.py
 SUITE_MINUTES = {
     "Sharplight.Audio.Tests": 0.1,
     "Sharplight.AudioModels.Tests": 0.1,
+    "Sharplight.Bashkit.Tests": 0.1,
     "Sharplight.Core.Tests": 0.2,
     "Sharplight.Cpu.Tests": 0.3,
     "Sharplight.Cuda.Tests": 7.6,  # NVRTC code generation of every kernel family (CPU)

@@ -75,6 +75,40 @@ public sealed class ChatTemplateTests
     }
 
     [Fact]
+    public void Continuation_ends_with_the_final_assistant_text()
+    {
+        // #2281 (HF continue_final_message): no end of turn after the answer, no new assistant turn; Qwen3 puts the answer after a closed think block.
+        var t = new ChatTemplate(TestData.ReadTemplate("Qwen-Qwen3-0.6B"), "", "<|im_end|>", TestData.ChatEnv());
+        var off = new Dictionary<string, object?> { ["enable_thinking"] = false };
+        ChatMessage[] msgs = [new("user", "Complete: the capital of France"), new("assistant", "The capital of France is")];
+        Assert.EndsWith("<|im_start|>user\nComplete: the capital of France<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nThe capital of France is",
+            t.RenderContinuation(msgs, off));
+
+        // The stored reasoning stays in its closed block; trailing whitespace the template keeps stays too.
+        ChatMessage[] withReasoning = [msgs[0], new("assistant", "The capital of France is ", ReasoningContent: "Easy.")];
+        Assert.EndsWith("<|im_start|>assistant\n<think>\nEasy.\n</think>\n\nThe capital of France is ", t.RenderContinuation(withReasoning, off));
+
+        Assert.Throws<ArgumentException>(() => t.RenderContinuation([msgs[0]], off));
+        Assert.Throws<ArgumentException>(() => t.RenderContinuation([msgs[0], new("assistant", " ")], off));
+    }
+
+    [Fact]
+    public void Continuation_cuts_after_the_trimmed_text_when_the_template_strips_it()
+    {
+        var t = new ChatTemplate("{% for m in messages %}<s>{{ m.role }}: {{ m.content | trim }}</s>{% endfor %}{% if add_generation_prompt %}<s>assistant: {% endif %}", "", "</s>");
+        Assert.Equal("<s>user: hi</s><s>assistant: Hello the", t.RenderContinuation([new("user", "hi"), new("assistant", "\nHello the  ")]));
+
+        // A message with parts is continued after its last text part.
+        var parts = new ChatTemplate("{% for m in messages %}{% if m.content is string %}{{ m.content }}{% else %}{% for p in m.content %}[{{ p.text }}]{% endfor %}{% endif %}|{% endfor %}", "", "");
+        Assert.Equal("hi|[The capital][ of France is", parts.RenderContinuation(
+            [new("user", "hi"), new("assistant", Parts: [ChatContentPart.FromText("The capital"), ChatContentPart.FromText(" of France is")])]));
+
+        // A template that rewrites the answer cannot continue it.
+        var upper = new ChatTemplate("{% for m in messages %}{{ m.content | upper }}{% endfor %}", "", "");
+        Assert.Throws<InvalidOperationException>(() => upper.RenderContinuation([new("user", "hi"), new("assistant", "hello")]));
+    }
+
+    [Fact]
     public void Multimodal_parts_render_vision_tokens()
     {
         var msgs = new ChatMessage[]

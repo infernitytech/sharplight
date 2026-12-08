@@ -48,19 +48,19 @@
 <text x="208.7" y="581" text-anchor="middle" font-size="10.5" fill="#666666">16K</text>
 <text x="276.0" y="581" text-anchor="middle" font-size="10.5" fill="#666666">32K</text>
 <text x="175.0" y="595" text-anchor="middle" font-size="10" fill="#666666">context (tokens)</text>
-<polyline points="74.0,463.8 141.3,465.0 208.7,469.7 276.0,469.9" fill="none" stroke="#00b894" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><path d="M74.0 458.3L79.5 463.8L74.0 469.3L68.5 463.8Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 512: 48.1 tok/s</title></g>
-<g><path d="M141.3 459.5L146.8 465.0L141.3 470.5L135.8 465.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 4K: 47.5 tok/s</title></g>
-<g><path d="M208.7 464.2L214.2 469.7L208.7 475.2L203.2 469.7Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 16K: 45.3 tok/s</title></g>
+<polyline points="74.0,462.6 141.3,464.0 208.7,468.1 276.0,469.9" fill="none" stroke="#00b894" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><path d="M74.0 457.1L79.5 462.6L74.0 468.1L68.5 462.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 512: 48.7 tok/s</title></g>
+<g><path d="M141.3 458.5L146.8 464.0L141.3 469.5L135.8 464.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 4K: 48.0 tok/s</title></g>
+<g><path d="M208.7 462.6L214.2 468.1L208.7 473.6L203.2 468.1Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 16K: 46.1 tok/s</title></g>
 <g><path d="M276.0 464.4L281.5 469.9L276.0 475.4L270.5 469.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 32K: 45.2 tok/s</title></g>
-<polyline points="74.0,464.7 141.3,465.7 208.7,468.3 276.0,471.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><circle cx="74.0" cy="464.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 512: 47.6 tok/s</title></g>
-<g><circle cx="141.3" cy="465.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 4K: 47.2 tok/s</title></g>
-<g><circle cx="208.7" cy="468.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 16K: 46.0 tok/s</title></g>
-<g><circle cx="276.0" cy="471.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 32K: 44.5 tok/s</title></g>
+<polyline points="74.0,462.4 141.3,464.6 208.7,469.2 276.0,473.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="74.0" cy="462.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 512: 48.8 tok/s</title></g>
+<g><circle cx="141.3" cy="464.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 4K: 47.7 tok/s</title></g>
+<g><circle cx="208.7" cy="469.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 16K: 45.5 tok/s</title></g>
+<g><circle cx="276.0" cy="473.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 32K: 43.5 tok/s</title></g>
 <text x="284.0" y="473.9" font-size="11" font-weight="600" fill="#191919">45.2</text>
-<text x="284.0" y="486.9" font-size="11" font-weight="600" fill="#191919">44.5</text>
-<text x="66" y="409" font-size="10" fill="#666666">Sharplight at 26244d75d</text>
+<text x="284.0" y="486.9" font-size="11" font-weight="600" fill="#191919">43.5</text>
+<text x="66" y="409" font-size="10" fill="#666666">Sharplight at 74f7df26a</text>
 <text x="515.0" y="114" text-anchor="middle" font-size="13" font-weight="700" fill="#191919">Vulkan · RTX PRO 6000</text>
 <text x="400" y="142" font-size="12" font-weight="600" fill="#333333">GGUF: Sharplight vs llama.cpp</text>
 <line x1="400" y1="322.0" x2="630" y2="322.0" stroke="#bbbbbb"/><text x="394" y="326.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>

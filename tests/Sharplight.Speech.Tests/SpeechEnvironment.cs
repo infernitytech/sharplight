@@ -33,6 +33,12 @@ internal static class SpeechEnvironment
     /// <summary>The name of the longer recording: LibriSpeech dev-clean 1272-128104-0004 (29.4 s, 16 kHz mono, CC BY 4.0).</summary>
     public const string LibriSpeechName = "librispeech-1272-128104-0004";
 
+    /// <summary>
+    /// The name of whisper.cpp's sample gb0 as 16 kHz mono (127 s; a 2008 weekly radio address of the US president, public domain): several
+    /// chunks for recognizers without timestamp tokens, with cuts in the pauses between sentences (#2251; docs/notes/speech.md).
+    /// </summary>
+    public const string Gb0Name = "gb0";
+
     /// <summary>The JFK sample (11 s, 16 kHz mono).</summary>
     public static string Jfk => Audio(JfkName);
 
