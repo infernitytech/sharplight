@@ -386,7 +386,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   for 33-48 rows since [§79](benchmarks.md)) x 64 weight rows, eight warps of 8 weight rows each; a 2-4 stage `cp.async` ring of 256-value superblocks
   holds the swizzled f16 activation rows and the raw blocks (16-byte windows, so Q6_K's 210-byte blocks may start at any even byte);
   each thread decodes its `mma.sync.m16n8k16` B fragments from the raw codes in registers. K split only for small grids or a nearly
-  empty last wave (`SHARPLIGHT_NATIVE_KQ_SPLIT`), reduced in the last block per tile. 1.6-2.1x gemm_cm2 per kernel at 32 rows, Qwen3-8B
+  empty last wave (`SHARPLIGHT_NATIVE_KQ_SPLIT`), reduced in the last block per tile. Q4Z weights with K a multiple of 512 are copied in superblock pairs where that
+  tiling's grid fills the SMs (`KQ_SS` 2, #2055: one contiguous 272- / 320-byte window per row and pair in a ring of its own, K splits
+  cut at pairs, [benchmarks/2055.md](benchmarks/2055.md); `SHARPLIGHT_NATIVE_KQ_PAIRS=0` keeps single windows). 1.6-2.1x gemm_cm2 per kernel at 32 rows, Qwen3-8B
   Q4_K_M decode steps 1.32-1.79x at 9-64 sequences ([benchmarks.md §77](benchmarks.md)). At 64 rows the kernel is bound by the
   `mma.sync` issue rate (about 46 µs of a [4096 → 12288] Q4_K product's 82 µs with no copies at all, §79), not by its copy ring.
 
