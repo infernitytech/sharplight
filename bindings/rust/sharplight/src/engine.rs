@@ -1,4 +1,5 @@
 //! Engines and devices (docs/c-api.md, "Engine", "Devices", "Plan-fit", "Precompile").
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
@@ -380,6 +381,9 @@ pub struct Device {
     pub free_memory_is_exact: bool,
     /// Detected optional features, sorted.
     pub features: Vec<String>,
+    /// Provider-specific details by name (#2395), e.g. the CPU device's `native_cpu_library` ("loaded" or why not); empty with a
+    /// library older than the fields. Informational: names and values may change between versions.
+    pub capabilities: BTreeMap<String, String>,
 }
 
 impl Device {
@@ -405,6 +409,12 @@ impl Device {
             free_memory: field!(p, T, free_memory),
             free_memory_is_exact: field!(p, T, free_memory_is_exact) != 0,
             features: util::strings(field!(p, T, features, ptr::null()), field!(p, T, feature_count) as usize),
+            capabilities: {
+                let count = field!(p, T, capability_count) as usize;
+                let names = util::strings(field!(p, T, capability_names, ptr::null()), count);
+                let values = util::strings(field!(p, T, capability_values, ptr::null()), count);
+                names.into_iter().zip(values).collect()
+            },
         }
     }
 }

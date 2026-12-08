@@ -81,6 +81,10 @@ export const Device = koffi.struct('sharplight_device', {
   free_memory_is_exact: 'int32_t',
   feature_count: 'uint32_t',
   features: 'void *',
+  capability_names: 'void *',
+  capability_values: 'void *',
+  capability_count: 'uint32_t',
+  reserved: 'uint32_t',
 });
 
 export const DeviceList = koffi.struct('sharplight_device_list', {
