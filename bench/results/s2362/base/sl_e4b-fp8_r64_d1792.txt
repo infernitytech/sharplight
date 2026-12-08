@@ -1,0 +1,44 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 262144, device sampling: True, KV paged 8192 x 16, window pool 2272 blocks (35 per slot)
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | sampled |
+|---|---|---|---|---|
+| 64 | 27.5 | 651 / 0 | 14.53 / 14.58, 14.47; mean 14.60 ± 0.14 | 14.81 / 14.91, 14.75; mean 14.93 ± 0.11 |
+--- profile batch 64 (greedy)
+GPU time 302.12 ms
+   134.762 ms  44.6%    840x  min     79.4 us  attention attn_decode_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+    55.890 ms  18.5%    840x  min     64.3 us  matmul2 [2560→10240]x2 f8e4m3_b128g fused[GeluTanh,Mul] fp8 native tail-split gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+    33.042 ms  10.9%    840x  min     37.6 us  matmul [10240→2560] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+    20.436 ms   6.8%     20x  min   1017.7 us  matmul [2560→262144] q8_0r fused[Scale,Tanh,Scale] native mmq gemm_mmq_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     7.749 ms   2.6%    700x  min      9.8 us  matmul [2048→2560] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     6.052 ms   2.0%    840x  min      6.6 us  matmul [2560→256] f16 native 10 slices fused[GeluTanh,Mul] f16 copy gemm_f16_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     5.796 ms   1.9%    400x  min     13.8 us  matmul [2560→2048+512+512] f8e4m3_b128g native gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.878 ms   1.3%    840x  min      3.5 us  attention combine decode_combine T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.693 ms   1.2%    840x  min      3.5 us  RmsNorm+fused[Add]+RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.657 ms   1.2%    840x  min      3.5 us  matmul [256→2560] f16 native 1 slices gemm_f16_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.419 ms   1.1%    820x  min      2.8 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     3.333 ms   1.1%    300x  min     10.0 us  matmul [2560→2048] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     2.410 ms   0.8%    840x  min      1.5 us  RmsNorm+fused[Add] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     2.374 ms   0.8%    840x  min      1.5 us  matmul [10240→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     2.293 ms   0.8%    140x  min     15.1 us  matmul [4096→2560] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.923 ms   0.6%    440x  min      3.5 us  rope+qkv+cache_write rope_qkv T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.674 ms   0.6%     80x  min     19.9 us  matmul [2560→4096+1024+1024] f8e4m3_b128g native gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.632 ms   0.5%     20x  min     80.6 us  sample sample T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.435 ms   0.5%    840x  min      0.6 us  matmul [2560→256] f16 native 10 slices fused[GeluTanh,Mul] f16 copy f16 range f16_range_fixup T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.428 ms   0.5%     20x  min     70.4 us  matmul [2560→10752] f16 native 1 slices fused[Scale] gemm_f16_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.356 ms   0.4%    700x  min      0.8 us  matmul [2048→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     1.272 ms   0.4%    400x  min      1.8 us  rope+norm rope_row T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.986 ms   0.3%     60x  min     15.2 us  matmul [2560→4096] f8e4m3_b128g fp8 native split-k gemm_fp8_native T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.545 ms   0.2%    100x  min      1.8 us  gather gather T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.327 ms   0.1%    140x  min      1.6 us  matmul [4096→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.312 ms   0.1%    100x  min      1.8 us  RmsNorm main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.143 ms   0.0%     40x  min      2.8 us  rope+norm+cache_write rope_row T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.074 ms   0.0%     20x  min      2.8 us  fused[Scale,Add,Scale] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.069 ms   0.0%     40x  min      0.8 us  cache_write cache_write T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.047 ms   0.0%     20x  min      1.8 us  RmsNorm+fused[Add,Mul] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.040 ms   0.0%     20x  min      1.6 us  matmul [2560→10752] f16 x→ranged f16 to_f16_ranged T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.037 ms   0.0%     20x  min      1.8 us  matmul [2560→262144] q8_0r x→q8 quantize_q8_1 T=64,U=64,P=64,R=64,empty_runs=0|2,3
+     0.035 ms   0.0%     20x  min      0.8 us  fused[Scale] main T=64,U=64,P=64,R=64,empty_runs=0|2,3
+
+profile scale: profiled 15.11 ms GPU per step (mean of 20; min 15.06); unprofiled before 14.47 min / 14.50 median (30 steps), after 14.65 min / 14.65 median (5 steps): profile / unprofiled 1.041 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

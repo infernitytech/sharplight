@@ -1571,37 +1571,40 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         }
 
         __threadfence();
-        for (h_u32 t = warp; t < p.T; t += H_THREADS / 32)
+        // A row per lane (all flags read at once; nearly all rows have none and only get their zero scale word), then the flagged rows
+        // of the warp's 32 one after another by the whole warp.
+        for (h_u32 base = warp * 32; base < p.T; base += H_THREADS)
         {
-            const h_u32 flag = __ldcg(p.rflags + t);
-            h_u32* word = (h_u32*)((unsigned char*)p.y16 + H_EPI_F16_FIX_RS + (h_u64)t * 4);
-            if (flag == 0)
+            const h_u32 own = base + lane;
+            const h_u32 ownFlag = own < p.T ? __ldcg(p.rflags + own) : 0u;
+            if (own < p.T && ownFlag == 0)
             {
+                *(h_u32*)((unsigned char*)p.y16 + H_EPI_F16_FIX_RS + (h_u64)own * 4) = 0u;
+            }
+
+            for (h_u32 flagged = __ballot_sync(0xffffffffu, ownFlag != 0); flagged != 0; flagged &= flagged - 1)
+            {
+                const h_u32 l = __ffs(flagged) - 1, t = base + l;
+                const h_u32 flag = __shfl_sync(0xffffffffu, ownFlag, l);
+                // f16_range_scale of the row's largest magnitude (from 2^15 on: split_scale, a power of two).
+                const float s = __uint_as_float((h_u32)min(max(268 - (int)((flag >> 23) & 0xffu), 1), 253) << 23);
+                unsigned short* yh = p.y16 + (h_u64)t * Y_STRIDE;
+                const float* yr = p.y + (h_u64)t * Y_STRIDE;
+                for (h_u32 c = lane * 2; c < N; c += 64)
+                {
+                    const h_u32 pair = __ldcg((const unsigned int*)(yh + c));
+                    float v0 = h_h2f((unsigned short)(pair & 0xffffu));
+                    float v1 = h_h2f((unsigned short)(pair >> 16));
+                    v0 = fabsf(v0) >= 32768.0f ? __ldcg(yr + c) : v0;
+                    v1 = fabsf(v1) >= 32768.0f ? __ldcg(yr + c + 1) : v1;
+                    *(unsigned int*)(yh + c) = h_f2h(v0 * s) | (h_f2h(v1 * s) << 16);
+                }
+
                 if (lane == 0)
                 {
-                    *word = 0u;
+                    *(h_u32*)((unsigned char*)p.y16 + H_EPI_F16_FIX_RS + (h_u64)t * 4) = s == 1.0f ? 0u : __float_as_uint(1.0f / s);
+                    p.rflags[t] = 0u;
                 }
-                continue;
-            }
-
-            // f16_range_scale of the row's largest magnitude (from 2^15 on: split_scale, a power of two).
-            const float s = __uint_as_float((h_u32)min(max(268 - (int)((flag >> 23) & 0xffu), 1), 253) << 23);
-            unsigned short* yh = p.y16 + (h_u64)t * Y_STRIDE;
-            const float* yr = p.y + (h_u64)t * Y_STRIDE;
-            for (h_u32 c = lane * 2; c < N; c += 64)
-            {
-                const h_u32 pair = __ldcg((const unsigned int*)(yh + c));
-                float v0 = h_h2f((unsigned short)(pair & 0xffffu));
-                float v1 = h_h2f((unsigned short)(pair >> 16));
-                v0 = fabsf(v0) >= 32768.0f ? __ldcg(yr + c) : v0;
-                v1 = fabsf(v1) >= 32768.0f ? __ldcg(yr + c + 1) : v1;
-                *(unsigned int*)(yh + c) = h_f2h(v0 * s) | (h_f2h(v1 * s) << 16);
-            }
-
-            if (lane == 0)
-            {
-                *word = s == 1.0f ? 0u : __float_as_uint(1.0f / s);
-                p.rflags[t] = 0u;
             }
         }
     }
