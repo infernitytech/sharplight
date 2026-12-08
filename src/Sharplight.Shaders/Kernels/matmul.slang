@@ -2096,11 +2096,11 @@ using namespace linalg;
 #endif
 // Token tiles per group of form 2's tile order (see gemm_sg): 2, and 4 for weights of a byte or more per value (#2444: their W tile
 // is the larger share of what a tile reads, so more token tiles share one; Q8_0 / bf16 down projections -3 to -5 %, 4-bit ones are
-// 3-5 % faster with 2).
+// 3-5 % faster with 2). The split-f16 form of f32 weights (GEMM_SPLIT without SPLIT_W16: x rows of 4K bytes) keeps 2: not measured.
 #ifndef SG_TM2_G
 #if !SG_TM2_ORD
 #define SG_TM2_G 8
-#elif defined(ROW_BYTES)
+#elif defined(ROW_BYTES) && !(GEMM_SPLIT && !SPLIT_W16)
 #define SG_TM2_G (uint64_t(ROW_BYTES) >= uint64_t(K) ? 4 : 2)
 #else
 #define SG_TM2_G 2
