@@ -1,0 +1,3 @@
+phase              ms/dispatch  GB/s GPU idle ms     W active  state  residency
+stream:sus              11.350    95       0.223   2.7   100%  P12.9  P13 93% P12 6%
+stream:burst40          12.911    83       1.357   1.5   100%  P13.0  P13 100%

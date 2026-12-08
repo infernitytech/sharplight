@@ -1,0 +1,4 @@
+qwen4b-mlx-6bit sharplight-metal ppl	8005	771	3571	1	795	795	0	12	15	
+qwen4b-mlx-6bit sharplight-metal chat	6348	576	5485	1	795	795	0	0	9	
+qwen8b-mlx-6bit sharplight-metal ppl	12261	1895	875	2	942	934	0	352	41	
+qwen8b-mlx-6bit sharplight-metal chat	10506	622	2455	1	934	927	40	325	26	

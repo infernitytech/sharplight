@@ -1,0 +1,12 @@
+# steps.py --summary: base (100 ms power samples, 3 decode runs at 16K), then depth 0 (--bench 1) / 4096 / 16384 (2 runs each)
+decode run 3: 64 steps, GPU ms median 33.43 (first 33.52, min 33.32, max 33.99), wall 33.71 ms/step = 29.66 tok/s, host gap 0.064 ms, GPU idle 0.243 ms, 9.2 W, state P7.5
+decode run 4: 64 steps, GPU ms median 33.39 (first 33.39, min 33.31, max 33.69), wall 33.68 ms/step = 29.69 tok/s, host gap 0.057 ms, GPU idle 0.237 ms, 9.2 W, state P7.5
+decode run 5: 64 steps, GPU ms median 33.42 (first 33.38, min 33.31, max 33.81), wall 33.69 ms/step = 29.68 tok/s, host gap 0.057 ms, GPU idle 0.231 ms, 9.2 W, state P7.5
+## --bench 1
+decode run 0: 133 steps, GPU ms median 16.20 (first 22.64, min 16.08, max 22.64), wall 16.51 ms/step = 60.57 tok/s, host gap 0.097 ms, GPU idle 0.267 ms, 11.0 W, state P7.7
+## --bench 4096
+decode run 3: 64 steps, GPU ms median 20.46 (first 20.39, min 20.38, max 20.84), wall 20.75 ms/step = 48.20 tok/s, host gap 0.061 ms, GPU idle 0.249 ms, 10.7 W, state P7.7
+decode run 4: 64 steps, GPU ms median 20.55 (first 20.66, min 20.41, max 21.47), wall 20.91 ms/step = 47.82 tok/s, host gap 0.057 ms, GPU idle 0.254 ms, 10.0 W, state P7.6
+## --bench 16384
+decode run 3: 64 steps, GPU ms median 33.21 (first 33.36, min 33.12, max 33.60), wall 33.51 ms/step = 29.84 tok/s, host gap 0.063 ms, GPU idle 0.247 ms, 9.3 W, state P7.5
+decode run 4: 64 steps, GPU ms median 33.21 (first 33.16, min 33.12, max 33.86), wall 33.49 ms/step = 29.86 tok/s, host gap 0.056 ms, GPU idle 0.226 ms, 9.3 W, state P7.5

@@ -136,7 +136,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   projection (80 tiles) had run on gemm_cm2 + `f16_range_unscale`. An f32 `H_EPI1` argument that is a row-strided view (one layer's
   per-layer-input slice of the [T, layers · 256] tensor) is read in place at its row stride; the `dense_f32` copy `MatMulEpilogueSource`
   made then runs only for the batches the form leaves (`MatMulEpilogueCode.CopySkips`). Not kept: converting f32 x inside the GEMM
-  (each column tile re-reads x as f32, which doubles the L2 traffic).
+  (each column tile re-reads x as f32, which doubles the L2 traffic). #2423: that unsplit form chains the whole K in the MMA accumulator
+  (no `H_KCHUNK`, `NativeF16SliceKChunk`) like the decode / prompt forms and gemm_cm2's deep K blocks, so plain compiles' 17-64-row batches
+  stay bit-identical to their prompt batches (`BatchInvariantHeadTests`); only K-split launches (2+ slices) keep 4-step chunks.
 - Producer-written ranged f16 copies (#2056, docs/benchmarks/2056.md): the dual K-quant decode GEMM (`gemm_kq_native.cu` `KQ_Y16`) stores
   the down projection's f16 copy unscaled with range flags (`red.max` of |v| ≥ 2^15) and `f16_range_fixup` completes it. Completing a
   ranged copy in the producer's last-arriving block costs ~2.5 µs per launch even with no flagged row (fence + counter + flag reads after

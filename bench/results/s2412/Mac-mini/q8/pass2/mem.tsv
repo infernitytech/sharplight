@@ -1,0 +1,8 @@
+qwen4b-mlx-6bit sharplight-metal 0	6544	551	6031	1	803	803	0	0	12	
+qwen4b-mlx-6bit sharplight-metal 512	6605	551	5699	1	803	803	0	0	14	
+qwen4b-mlx-6bit sharplight-metal 4096	7109	548	4944	1	803	803	0	0	27	
+qwen4b-mlx-6bit sharplight-metal 16384	9368	841	2876	1	803	795	0	46	107	
+qwen8b-mlx-6bit sharplight-metal 0	10726	587	2389	1	956	956	12	317	34	
+qwen8b-mlx-6bit sharplight-metal 512	10838	626	2316	1	956	950	132	292	38	
+qwen8b-mlx-6bit sharplight-metal 4096	11335	653	2053	1	950	942	0	339	66	
+qwen8b-mlx-6bit sharplight-metal 16384	13080	710	1150	1	942	942	0	88	184	

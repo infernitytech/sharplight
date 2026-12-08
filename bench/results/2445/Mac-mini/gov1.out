@@ -1,0 +1,7 @@
+# 1 GiB, 262144 threads of 1024 words; stream dispatch 10.31 ms; alu chain 8976 steps per thread
+phase stream:sus 440619938.1 440623948.7 dispatches 400 ms/dispatch median 9.958 min 9.903 first 10.002 idle 0.231 108 GB/s
+phase alu:sus 440623948.8 440627951.3 dispatches 764 ms/dispatch median 5.172 min 5.172 first 5.243 idle 0.256
+phase stream:burst40 440627951.4 440632059.1 dispatches 29 ms/dispatch median 11.307 min 10.943 first 9.939 idle 129.833 95 GB/s
+phase alu:burst40 440632059.2 440636176.6 dispatches 29 ms/dispatch median 13.511 min 7.615 first 13.548 idle 128.350
+phase stream:ahead 440636176.8 440640241.4 dispatches 404 ms/dispatch median 9.974 min 9.950 first 10.389 idle 0.007 108 GB/s
+phase stream:sus 440640241.5 440644247.7 dispatches 400 ms/dispatch median 9.959 min 9.878 first 9.982 idle 0.228 108 GB/s

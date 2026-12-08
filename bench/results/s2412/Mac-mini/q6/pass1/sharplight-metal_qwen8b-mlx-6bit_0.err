@@ -1,0 +1,10 @@
+Graph optimization (sharplight-ir/9): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [49 ms]
+Loaded Qwen3-8B-6bit (decoder, text-generation, components decoder): 399 tensors, 6.85 GB [1938 ms]
+Compiling 79 / 79, 17 cached (Apple M6)
+Uploading weights 6.85 / 6.85 GB (Apple M6)
+Compiled 'decode' in 25698 ms
+slot 0 Apple M6: 38 groups, 6.40 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 407 dispatches, 331 barriers per step (metal)
+device memory, slot 0 Apple M6: holds 7028 MiB of 9963 MiB (weights+state 6550 MiB, beyond 478 MiB; total 12124 MiB, budget 9963 MiB, used 7028 MiB (ours 7025 MiB), available 2935 MiB)

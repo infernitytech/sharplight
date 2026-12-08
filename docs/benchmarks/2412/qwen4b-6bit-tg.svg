@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="996" height="392" viewBox="0 0 996 392" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<title>Qwen3-4B, 6-bit: Writing the answer</title>
+<rect width="996" height="392" rx="8" fill="#ffffff" stroke="#d8d8d8"/>
+<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">Qwen3-4B, 6-bit: Writing the answer</text>
+<text x="16" y="43" fill="#666666">Tokens/sec generated, with N tokens already in the context, one chart per context size N. Apple M6 Mac mini (16 GB), Metal.</text>
+<rect x="16" y="58" width="14" height="10" rx="2" fill="#257de0"/><text x="36" y="67" fill="#191919">Sharplight</text>
+<rect x="134" y="58" width="14" height="10" rx="2" fill="#00b894"/><text x="154" y="67" fill="#191919">mlx-lm</text>
+<rect x="220" y="58" width="14" height="10" rx="2" fill="#f47230"/><text x="240" y="67" fill="#191919">llama.cpp</text>
+<text x="338" y="67" font-size="11" fill="#666666">Longer bar = faster. Bold value = fastest on the file.</text>
+<text x="16" y="106" font-size="13" font-weight="700" fill="#191919">0 tokens of context</text>
+<line x1="108.0" y1="118" x2="108.0" y2="192" stroke="#bbbbbb"/><text x="108.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="189.5" y1="118" x2="189.5" y2="192" stroke="#ececec"/><text x="189.5" y="206" text-anchor="middle" font-size="10.5" fill="#666666">15</text>
+<line x1="271.0" y1="118" x2="271.0" y2="192" stroke="#ececec"/><text x="271.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">30</text>
+<line x1="352.5" y1="118" x2="352.5" y2="192" stroke="#ececec"/><text x="352.5" y="206" text-anchor="middle" font-size="10.5" fill="#666666">45</text>
+<line x1="434.0" y1="118" x2="434.0" y2="192" stroke="#ececec"/><text x="434.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">60</text>
+<text x="271.0" y="219" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="16" y="136" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">MLX 6-bit file<tspan font-weight="400" fill="#666666"> · mlx-community</tspan></text>
+<text x="100" y="158" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 147.0H337.3Q341.3 147.0 341.3 151.0V157.0Q341.3 161.0 337.3 161.0H108.0Z" fill="#257de0"/><title>Sharplight, MLX 6-bit file (mlx-community), 0: 42.9 tok/s</title></g>
+<text x="346.3" y="158" font-size="11" font-weight="700" fill="#191919">42.9</text>
+<text x="100" y="178" text-anchor="end" fill="#191919">mlx-lm</text>
+<g><path d="M108.0 167.0H318.5Q322.5 167.0 322.5 171.0V177.0Q322.5 181.0 318.5 181.0H108.0Z" fill="#00b894"/><title>mlx-lm, MLX 6-bit file (mlx-community), 0: 39.5 tok/s</title></g>
+<text x="327.5" y="178" font-size="11" font-weight="400" fill="#191919">39.5</text>
+<text x="510" y="106" font-size="13" font-weight="700" fill="#191919">4K tokens of context</text>
+<line x1="602.0" y1="118" x2="602.0" y2="192" stroke="#bbbbbb"/><text x="602.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="683.5" y1="118" x2="683.5" y2="192" stroke="#ececec"/><text x="683.5" y="206" text-anchor="middle" font-size="10.5" fill="#666666">15</text>
+<line x1="765.0" y1="118" x2="765.0" y2="192" stroke="#ececec"/><text x="765.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">30</text>
+<line x1="846.5" y1="118" x2="846.5" y2="192" stroke="#ececec"/><text x="846.5" y="206" text-anchor="middle" font-size="10.5" fill="#666666">45</text>
+<line x1="928.0" y1="118" x2="928.0" y2="192" stroke="#ececec"/><text x="928.0" y="206" text-anchor="middle" font-size="10.5" fill="#666666">60</text>
+<text x="765.0" y="219" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="510" y="136" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">MLX 6-bit file<tspan font-weight="400" fill="#666666"> · mlx-community</tspan></text>
+<text x="594" y="158" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 147.0H795.0Q799.0 147.0 799.0 151.0V157.0Q799.0 161.0 795.0 161.0H602.0Z" fill="#257de0"/><title>Sharplight, MLX 6-bit file (mlx-community), 4K: 36.2 tok/s</title></g>
+<text x="804.0" y="158" font-size="11" font-weight="700" fill="#191919">36.2</text>
+<text x="594" y="178" text-anchor="end" fill="#191919">mlx-lm</text>
+<g><path d="M602.0 167.0H778.5Q782.5 167.0 782.5 171.0V177.0Q782.5 181.0 778.5 181.0H602.0Z" fill="#00b894"/><title>mlx-lm, MLX 6-bit file (mlx-community), 4K: 33.2 tok/s</title></g>
+<text x="787.5" y="178" font-size="11" font-weight="400" fill="#191919">33.2</text>
+<text x="16" y="254" font-size="13" font-weight="700" fill="#191919">16K tokens of context</text>
+<line x1="108.0" y1="266" x2="108.0" y2="340" stroke="#bbbbbb"/><text x="108.0" y="354" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="189.5" y1="266" x2="189.5" y2="340" stroke="#ececec"/><text x="189.5" y="354" text-anchor="middle" font-size="10.5" fill="#666666">15</text>
+<line x1="271.0" y1="266" x2="271.0" y2="340" stroke="#ececec"/><text x="271.0" y="354" text-anchor="middle" font-size="10.5" fill="#666666">30</text>
+<line x1="352.5" y1="266" x2="352.5" y2="340" stroke="#ececec"/><text x="352.5" y="354" text-anchor="middle" font-size="10.5" fill="#666666">45</text>
+<line x1="434.0" y1="266" x2="434.0" y2="340" stroke="#ececec"/><text x="434.0" y="354" text-anchor="middle" font-size="10.5" fill="#666666">60</text>
+<text x="271.0" y="367" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="16" y="284" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">MLX 6-bit file<tspan font-weight="400" fill="#666666"> · mlx-community</tspan></text>
+<text x="100" y="306" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 295.0H239.1Q243.1 295.0 243.1 299.0V305.0Q243.1 309.0 239.1 309.0H108.0Z" fill="#257de0"/><title>Sharplight, MLX 6-bit file (mlx-community), 16K: 24.9 tok/s</title></g>
+<text x="248.1" y="306" font-size="11" font-weight="700" fill="#191919">24.9</text>
+<text x="100" y="326" text-anchor="end" fill="#191919">mlx-lm</text>
+<g><path d="M108.0 315.0H230.3Q234.3 315.0 234.3 319.0V325.0Q234.3 329.0 230.3 329.0H108.0Z" fill="#00b894"/><title>mlx-lm, MLX 6-bit file (mlx-community), 16K: 23.2 tok/s</title></g>
+<text x="239.3" y="326" font-size="11" font-weight="400" fill="#191919">23.2</text>
+</svg>
