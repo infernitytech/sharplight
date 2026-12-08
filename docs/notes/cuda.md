@@ -5,6 +5,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
 
+- Cross-block steps inside one launch are no cheaper than a launch boundary (#2422, benchmarks/2422.md). On the RTX 4090, in a CUDA graph,
+  a grid barrier round (an atomic arrival plus an acquire poll, 40-120 blocks) costs ~0.8 µs, and a second round ~0.6 µs. A second launch costs ~0.9 µs.
+  So fusing a whole-row step (a post-norm before the residual add) into a split GEMM's store only saves the next kernel's own work.
+  It also needs a co-resident grid (a cooperative launch). Measure the kernel's own cost first (skip its launch: `bench/results/s2422/skip_launches.patch`).
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
   (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch), and `LaunchWithEdges` chains them. The workspace is one per sharing scope
