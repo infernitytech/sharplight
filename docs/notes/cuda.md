@@ -284,7 +284,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (92 KiB). The steps' 6-chunk windows copied 12 chunks per pair and needed 104 KiB on 128-row tiles. A slot's stage reuse is the
   windows', counted in blocks; a range starting at an odd step copies its first block whole. Bit-identical; `MQN_WBLK=0` keeps the
   windows. RTX 4090, `q4z_g32c` with slots against the stored blocks with pairs: 64 rows 3-16 % faster per GEMM, 2,048 rows level
-  or ahead. Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
+  or ahead. Q4Z_G128 / Q4_K / Q5_K and the MoE form: #2405, below.
+- Step-pair copies for Q4_K / Q5_K / Q4Z_G128 and the MoE form (#2405, docs/benchmarks/2405.md): the same `MQN_WPAIR` 2 issue order
+  (a pair = one K-quant superblock, 144 / 176 contiguous bytes; two 68-byte Q4Z_G128 blocks), 2 / 4 stages wherever they fit (128-row
+  tiles: Q4_K / Q4Z_G128 88 KiB, Q5_K 96 KiB). Q5_K's two high-bit slots are overwritten by superblock sb + 2's copy, so it takes pairs
+  with 4 weight stages only (the weights may lead by 2 steps at most; the kernel `#error`s otherwise). RTX 4090: decode-sized tiles
+  10-20 % faster (Q4_K 80 rows dual gate / up 107 → 100 µs, down split 4 69 → 60; Q4Z_G128 64 rows 110 → 88), prompt sizes even.
+  The expert-grouped form takes pairs for its dual gate / up launch only: the down launch (K = 768, 6 steps) lost 2-5 %.
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
   narrowest tile, whose grid fills half to all of the SMs in one round, then the largest split of that tile still in one round (#2375:
