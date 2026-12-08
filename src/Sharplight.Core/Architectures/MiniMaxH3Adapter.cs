@@ -1,3 +1,4 @@
+using Sharplight.Audio;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
@@ -16,7 +17,8 @@ namespace Sharplight.Architectures;
 /// and reference pictures (<see cref="MiniMaxH3Presentation"/>) when the encoder file has one; and with the video VAE companion (weights <c>vae.*</c>, metadata <c>minimax_h3.vae.*</c>,
 /// <see cref="MiniMaxH3VideoVaeHyperParameters"/>) its per-tile encoder and decoder graphs <see cref="VideoDiffusionGraphs.VaeEncodeFrame"/>,
 /// <see cref="VideoDiffusionGraphs.VaeEncodeClip"/> and <see cref="VideoDiffusionGraphs.VaeDecodeClip"/> (<see cref="MiniMaxH3VideoVaeGraphBuilder"/>;
-/// the host side is <see cref="MiniMaxH3VideoVae"/>). The audio VAE is not built yet, so no video generator serves the model.
+/// the host side is <see cref="MiniMaxH3VideoVae"/>). With the audio VAE companion its
+/// <see cref="ModelComponentRoles.AudioVae"/> component (<see cref="MiniMaxH3AudioVaeGraphBuilder"/>). No video generator serves the model yet.
 /// </summary>
 /// <remarks>
 /// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:
@@ -47,6 +49,11 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
     /// <summary>Scheduler config key: the shift of the audio stream's sigma schedule.</summary>
     public const string AudioShiftKey = "audioShift";
 
+    /// <summary>
+    /// Audio VAE config key: the decoder's upsampling rates, comma-separated (the decode graph's edge indices are <see cref="BigVganBlocks.Edges"/> of them).
+    /// </summary>
+    public const string AudioVaeRatesKey = "rates";
+
     /// <summary>The canonical weight prefix of the text encoder (a decoder language model).</summary>
     public const string TextEncoderPrefix = "text_encoder.";
 
@@ -60,6 +67,10 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
     private const string TransformerPrefix = "transformer.";
     private const string VaePrefix = "vae.";
     private const int DefaultContextLength = 128;
+    private const string AudioVaePrefix = Prefix + "audio_vae.";
+
+    // Stereo: the mono audio VAE codes each channel on its own.
+    private const int AudioChannels = 2;
 
     /// <inheritdoc/>
     public string Name => "MiniMax H3 (packed audio-video DiT)";
@@ -104,6 +115,13 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
         {
             [VideoDiffusionGraphs.Denoise] = MiniMaxH3TransformerGraphBuilder.Build(src.Weight, transformer, sequence),
         };
+        var audioVae = HasAudioVae(src) ? MiniMaxH3AudioVaeParameters.Read(src, AudioVaePrefix) : null;
+        if (audioVae is not null)
+        {
+            graphs[MiniMaxH3AudioVaeGraphBuilder.DecodeGraph] = MiniMaxH3AudioVaeGraphBuilder.BuildDecoder(src.Weight, audioVae);
+            graphs[MiniMaxH3AudioVaeGraphBuilder.EncodeGraph] = MiniMaxH3AudioVaeGraphBuilder.BuildEncoder(src.Weight, audioVae);
+        }
+
         var vae = MiniMaxH3VideoVaeHyperParameters.Present(src, Prefix) ? MiniMaxH3VideoVaeHyperParameters.Read(src, Prefix) : null;
         if (vae is not null)
         {
@@ -129,7 +147,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Properties = properties,
-            Description = Describe(src, transformer, vae, multiple, defaultFrames, hasTextEncoder, hasVision),
+            Description = Describe(src, transformer, vae, multiple, defaultFrames, hasTextEncoder, hasVision, audioVae),
         };
     }
 
@@ -176,8 +194,11 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
         return true;
     }
 
+    // The audio VAE (a companion file, MiniMaxH3CompanionAdapter) is there.
+    private static bool HasAudioVae(ModelSource src) => src.Weights.ContainsKey(MiniMaxH3AudioVaeGraphBuilder.WeightPrefix + "dec_in_proj.weight");
+
     private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, MiniMaxH3VideoVaeHyperParameters? vae, int multiple, int defaultFrames,
-        bool hasTextEncoder, bool hasVision)
+        bool hasTextEncoder, bool hasVision, MiniMaxH3AudioVaeParameters? audioVae)
     {
         string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
         var scheduler = new ComponentConfigBuilder()
@@ -209,6 +230,20 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                 WeightPrefixes = [TextEncoderPrefix],
             });
             components.Add(new ModelComponent { Role = ModelComponentRoles.Tokenizer });
+        }
+
+        List<ModelComponent> audioComponents = [];
+        if (audioVae is not null)
+        {
+            audioComponents.Add(new ModelComponent
+            {
+                Role = ModelComponentRoles.AudioVae,
+                Graphs = [MiniMaxH3AudioVaeGraphBuilder.DecodeGraph, MiniMaxH3AudioVaeGraphBuilder.EncodeGraph],
+                WeightPrefixes = [MiniMaxH3AudioVaeGraphBuilder.WeightPrefix],
+                Config = ComponentConfig.Of((AudioGenerationGraphs.SampleRateKey, audioVae.SampleRate), (AudioGenerationGraphs.ChannelsKey, AudioChannels),
+                    (AudioGenerationGraphs.SamplesPerFrameKey, audioVae.Hop), (DiffusionConfigKeys.LatentChannels, audioVae.LatentChannels),
+                    (AudioVaeRatesKey, string.Join(',', audioVae.DecoderRates))),
+            });
         }
 
         return new ModelDescription
@@ -245,6 +280,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                     ]
                     : Array.Empty<ModelComponent>()),
                 new ModelComponent { Role = ModelComponentRoles.Scheduler, Config = scheduler.Build() },
+                .. audioComponents,
             ],
             Config = model.Build(),
         };

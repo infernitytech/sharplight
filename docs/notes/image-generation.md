@@ -118,3 +118,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ReleasedVaeMatchesDiffusers` compares with Comfy-Org's f16 file there (CPU, minutes). The graphs are per spatial tile and temporal chunk;
   tiling / chunking / blends live in `MiniMaxH3VideoVae` (host), so the generator compiles the three graphs once per tile size. Tiling changes
   the output (the decoder attends over the whole tile), so it is on by default, as in the release.
+- MiniMax H3 audio VAE (#2337, docs/model-support/2337.md): a companion file (role `audio-vae`, `MiniMaxH3CompanionAdapter`), mono graphs —
+  stereo is two runs. Tiny VAE + references from `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-audio-vae.py` (own tool and test class
+  `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`
+  writes references of the released fp32 file. Loading the released file in diffusers needs its folded weights split back into `weight_g` = ‖w‖ /
+  `weight_v` = w (the tool does it). The decode graph's `edges` and the encode graph's `spans` are inputs the caller fills.

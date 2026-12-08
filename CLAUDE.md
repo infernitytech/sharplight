@@ -141,7 +141,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
   Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
   `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
-  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
+  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `BigVganBlocks` (anti-aliased SnakeBeta, AMP block,
+  Kaiser filter, edge indices), `Window.Hann` / `Hamming` instead of private
   wrappers.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Bio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,

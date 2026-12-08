@@ -61,7 +61,7 @@ internal static class Qwen25OmniToken2WavGraphs
 
     private const string Dit = "dit.";
     private const string Big = "bigvgan.";
-    private const int FilterTaps = 12;
+    private const string Constants = "t2w";
 
     /// <summary>The span input of the attention variant that looks <paramref name="back"/> blocks back and <paramref name="ahead"/> blocks ahead [R, 2].</summary>
     /// <param name="back">Blocks seen before the row's block.</param>
@@ -174,14 +174,14 @@ internal static class Qwen25OmniToken2WavGraphs
             Value? sum = null;
             for (int j = 0; j < blocks; j++)
             {
-                var y = AmpBlock(b, x, channels, p.ResblockKernels[j], p.ResblockDilations.AsSpan(3 * j, 3), last, doubledLast, $"{Big}resblocks.{(s * blocks) + j}.");
+                var y = BigVganBlocks.AmpBlock(b, x, channels, p.ResblockKernels[j], p.ResblockDilations.AsSpan(3 * j, 3), last, doubledLast, $"{Big}resblocks.{(s * blocks) + j}.", Constants);
                 sum = sum is null ? y : b.Add(sum, y);
             }
 
             x = b.Scale(sum!, 1f / blocks);
         }
 
-        x = AntiAliasedSnake(b, x, channels, Big + "activation_post.act", b.Slice(edges, 0, 2 * (stages - 1), 1), b.Slice(edges, 0, (2 * stages) - 1, 1));
+        x = BigVganBlocks.AntiAliasedSnake(b, x, channels, Big + "activation_post.act", b.Slice(edges, 0, 2 * (stages - 1), 1), b.Slice(edges, 0, (2 * stages) - 1, 1), Constants);
         x = Conv(b, x, Big + "conv_post", 7, 1, bias: false);
         b.Output(AudioOutput, b.Emit1("Clip", [x], Attributes.From(("min", -1f), ("max", 1f)), AudioOutput));
         return b.Build();
@@ -190,55 +190,6 @@ internal static class Qwen25OmniToken2WavGraphs
     /// <summary>The samples per mel frame (the product of the upsampling rates: 240).</summary>
     /// <param name="p">The hyper-parameters.</param>
     public static int SamplesPerFrame(Qwen25OmniToken2WavParameters p) => p.UpsampleRates.Aggregate(1, (a, r) => a * r);
-
-    /// <summary>
-    /// transformers' <c>kaiser_sinc_filter1d(cutoff, half_width, kernel_size)</c>: a Kaiser-windowed sinc low-pass normalized to sum 1 (in double, then float32).
-    /// </summary>
-    /// <param name="cutoff">The normalized cutoff (0.25 for ×2).</param>
-    /// <param name="halfWidth">The transition half-width (0.3 for ×2).</param>
-    /// <param name="taps">The kernel size (12).</param>
-    public static float[] KaiserSinc(double cutoff, double halfWidth, int taps)
-    {
-        int halfSize = taps / 2;
-        double attenuation = (2.285 * (halfSize - 1) * Math.PI * 4 * halfWidth) + 7.95;
-        double beta = attenuation > 50 ? 0.1102 * (attenuation - 8.7)
-            : attenuation >= 21 ? (0.5842 * Math.Pow(attenuation - 21, 0.4)) + (0.07886 * (attenuation - 21))
-            : 0;
-        var filter = new double[taps];
-        double total = 0;
-        for (int i = 0; i < taps; i++)
-        {
-            // torch.kaiser_window(periodic=False): I0(β · sqrt(1 − (2i / (N − 1) − 1)²)) / I0(β).
-            double r = (2.0 * i / (taps - 1)) - 1;
-            double window = BesselI0(beta * Math.Sqrt(Math.Max(0, 1 - (r * r)))) / BesselI0(beta);
-            double time = taps % 2 == 0 ? i - halfSize + 0.5 : i - halfSize;
-            double argument = 2 * cutoff * time;
-            double sinc = argument == 0 ? 1 : Math.Sin(Math.PI * argument) / (Math.PI * argument);
-            filter[i] = 2 * cutoff * window * sinc;
-            total += filter[i];
-        }
-
-        return [.. filter.Select(v => (float)(v / total))];
-    }
-
-    // The modified Bessel function of the first kind, order 0 (power series).
-    private static double BesselI0(double x)
-    {
-        double sum = 1;
-        double term = 1;
-        double quarter = x * x / 4;
-        for (int k = 1; k < 64; k++)
-        {
-            term *= quarter / (k * (double)k);
-            sum += term;
-            if (term < sum * 1e-17)
-            {
-                break;
-            }
-        }
-
-        return sum;
-    }
 
     // DiTDecoderLayer: adaLN-zero modulated attention and MLP, each gated and added.
     private static Value Block(GraphBuilder b, Qwen25OmniToken2WavParameters p, Value x, Value activated, Value cos, Value sin, Value spans, string n)
@@ -279,63 +230,6 @@ internal static class Qwen25OmniToken2WavGraphs
 
     // x · (1 + scale) + shift.
     private static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
-
-    // AMPBlock: three (anti-aliased SnakeBeta, dilated convolution, anti-aliased SnakeBeta, convolution) residual units.
-    private static Value AmpBlock(GraphBuilder b, Value x, int channels, int kernel, ReadOnlySpan<int> dilations, Value last, Value doubledLast, string n)
-    {
-        for (int j = 0; j < 3; j++)
-        {
-            var h = AntiAliasedSnake(b, x, channels, $"{n}activations.{2 * j}.act", last, doubledLast);
-            h = Conv(b, h, $"{n}convs1.{j}", kernel, dilations[j], bias: true);
-            h = AntiAliasedSnake(b, h, channels, $"{n}activations.{(2 * j) + 1}.act", last, doubledLast);
-            h = Conv(b, h, $"{n}convs2.{j}", kernel, 1, bias: true);
-            x = b.Add(x, h);
-        }
-
-        return x;
-    }
-
-    // Qwen2_5OmniAntiAliasedActivation1d: UpSample1d(2, 12), SnakeBeta, DownSample1d(2, 12); replicate padding throughout.
-    private static Value AntiAliasedSnake(GraphBuilder b, Value x, int channels, string act, Value last, Value doubledLast)
-    {
-        // UpSample1d: 5 replicated rows on each side, a depthwise transposed convolution (stride 2) with 2 · the filter, 15 output rows cropped at either end.
-        var up = b.Constant($"t2w.upsample_filter.{channels}", DataType.F32, new Shape(channels, 1, FilterTaps), Filter(channels, 2f));
-        int pad = (FilterTaps / 2) - 1;
-        long crop = (pad * 2) + ((FilterTaps - 2) / 2);
-        var padded = Replicate(b, x, last, pad, pad);
-        var h = b.Emit1("ConvTranspose1d", [padded, up], Attributes.From(("stride", 2L), ("crop_left", crop), ("crop_right", crop), ("groups", (long)channels)));
-        h = SnakeActivation.ApplyBeta(b, h, act);
-
-        // DownSample1d: 5 replicated rows before, 6 after, a depthwise convolution with stride 2.
-        var down = b.Constant($"t2w.downsample_filter.{channels}", DataType.F32, new Shape(channels, 1, FilterTaps), Filter(channels, 1f));
-        h = Replicate(b, h, doubledLast, (FilterTaps / 2) - 1, FilterTaps / 2);
-        return b.Emit1("Conv1d", [h, down], Attributes.From(("stride", 2L), ("groups", (long)channels)));
-    }
-
-    // The signal with its first row repeated `before` times in front and the row at `lastIndex` repeated `after` times behind.
-    private static Value Replicate(GraphBuilder b, Value x, Value lastIndex, int before, int after)
-    {
-        // Gathers, not a prefix slice: a slice of the symbolic axis has the extent min(T, 1), which keeps the padded lengths from simplifying.
-        var first = b.Gather(x, b.Constant("t2w.first_row", DataType.I32, new Shape(1), new byte[4]));
-        var last = b.Gather(x, lastIndex);
-        return b.Concat(0, [.. Enumerable.Repeat(first, before), x, .. Enumerable.Repeat(last, after)]);
-    }
-
-    // The ×2 Kaiser filter for every channel [C, 1, 12], times a gain.
-    private static byte[] Filter(int channels, float gain)
-    {
-        var taps = KaiserSinc(0.25, 0.3, FilterTaps);
-        var values = new float[channels * FilterTaps];
-        for (int c = 0; c < channels; c++)
-        {
-            for (int i = 0; i < FilterTaps; i++)
-            {
-                values[(c * FilterTaps) + i] = gain * taps[i];
-            }
-        }
-
-        return WeightValues.ToBytes(values);
-    }
 
     // A convolution with "same" zero padding (dilation · (kernel − 1) / 2 on each side).
     private static Value Conv(GraphBuilder b, Value x, string n, int kernel, int dilation, bool bias)

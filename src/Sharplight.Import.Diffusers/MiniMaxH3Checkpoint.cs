@@ -6,7 +6,8 @@ namespace Sharplight.Import.Diffusers;
 /// <summary>
 /// A MiniMax H3 transformer as one file in the original names (safetensors, or GGUF with any ggml type): the first / last frame or the
 /// reference checkpoint, with a time embedder or in the pruned form with the time-embedding curve table (<c>adaln_t_table</c>). The video
-/// VAE file opens as a <c>minimax_h3</c> source too (<see cref="MiniMaxH3VideoVaeCheckpoint"/>).
+/// VAE file opens as a <c>minimax_h3</c> source too (<see cref="MiniMaxH3VideoVaeCheckpoint"/>), the audio VAE file as well
+/// (<see cref="MiniMaxH3AudioVaeCheckpoint"/>).
 /// </summary>
 internal static class MiniMaxH3Checkpoint
 {
@@ -23,6 +24,11 @@ internal static class MiniMaxH3Checkpoint
     /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
+        if (SingleFileCheckpoint.TensorNames(path, torch) is var names && MiniMaxH3AudioVaeCheckpoint.IsAudioVae(names))
+        {
+            return MiniMaxH3AudioVaeCheckpoint.Open(path, torch);
+        }
+
         var tensors = new CheckpointTensors(torch);
         try
         {
