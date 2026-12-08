@@ -438,6 +438,8 @@ internal static class OpenAiApi
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
             Logprobs = b.Bool("logprobs") ?? false, TopLogprobs = Math.Clamp(top, 0, 20),
             TemplateContext = kwargs,
+            // vLLM's extension (#2281): continue the trailing assistant message instead of opening a new turn (add_generation_prompt is implied off).
+            ContinueFinalMessage = b.Bool("continue_final_message") ?? false,
         };
     }
 

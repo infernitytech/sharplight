@@ -1183,7 +1183,10 @@ histograms, steps and step time; the KV gauges count the tokens the sessions hol
 speculation series are 0 on the sequential engine) and
 `/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the
 tenant for usage records; fair-share queueing is a Sharplight Server feature), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
-vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
+vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`), vLLM's
+`continue_final_message` on `/v1/chat/completions` (#2281: the trailing assistant message is continued, not answered — the prompt ends with
+its text, `ChatTemplate.RenderContinuation`, and the response holds the text after it, leading whitespace kept; `ChatRequest.ContinueFinalMessage`,
+in the MEAI clients `ChatOptions.AdditionalProperties["continue_final_message"] = true`, `ServingChatClient.ContinueFinalMessageProperty`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
 Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#1067) `video_url` as vLLM takes it, `{"type": "video_url",
