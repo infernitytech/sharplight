@@ -9,8 +9,11 @@ namespace Sharplight.Architectures;
 /// <see cref="ModelKinds.VideoGeneration"/> model. So far it builds the denoiser of both released checkpoints — the first / last frame
 /// one (<c>fl2va</c>: text and zero, one or two keyframes) and the reference one (<c>ref2va</c>: text and reference pictures, videos
 /// and audio), which differ only in their weights — as <see cref="VideoDiffusionGraphs.Denoise"/>
-/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>). The video VAE, the audio VAE and the Qwen3-VL text encoder are not built yet, so
-/// no video generator serves the model.
+/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>), and with the video VAE companion (weights <c>vae.*</c>, metadata <c>minimax_h3.vae.*</c>,
+/// <see cref="MiniMaxH3VideoVaeHyperParameters"/>) its per-tile encoder and decoder graphs <see cref="VideoDiffusionGraphs.VaeEncodeFrame"/>,
+/// <see cref="VideoDiffusionGraphs.VaeEncodeClip"/> and <see cref="VideoDiffusionGraphs.VaeDecodeClip"/> (<see cref="MiniMaxH3VideoVaeGraphBuilder"/>;
+/// the host side is <see cref="MiniMaxH3VideoVae"/>). The audio VAE and the Qwen3-VL text encoder are not built yet, so no video generator
+/// serves the model.
 /// </summary>
 /// <remarks>
 /// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:
@@ -42,6 +45,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
 
     private const string Prefix = Architecture + ".";
     private const string TransformerPrefix = "transformer.";
+    private const string VaePrefix = "vae.";
     private const int DefaultContextLength = 128;
 
     /// <inheritdoc/>
@@ -87,6 +91,18 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
         {
             [VideoDiffusionGraphs.Denoise] = MiniMaxH3TransformerGraphBuilder.Build(src.Weight, transformer, sequence),
         };
+        var vae = MiniMaxH3VideoVaeHyperParameters.Present(src, Prefix) ? MiniMaxH3VideoVaeHyperParameters.Read(src, Prefix) : null;
+        if (vae is not null)
+        {
+            // One spatial tile per graph: the frame up to the tile size (the host tiles larger frames, MiniMaxH3VideoVae).
+            int tileHeight = MiniMaxH3VideoVae.TileLength(vae, (int)height);
+            int tileWidth = MiniMaxH3VideoVae.TileLength(vae, (int)width);
+            graphs[VideoDiffusionGraphs.VaeEncodeFrame] = MiniMaxH3VideoVaeGraphBuilder.BuildEncoder(src.Weight, vae, 1, tileHeight, tileWidth);
+            graphs[VideoDiffusionGraphs.VaeEncodeClip] = MiniMaxH3VideoVaeGraphBuilder.BuildEncoder(src.Weight, vae, vae.ClipLength, tileHeight, tileWidth);
+            graphs[VideoDiffusionGraphs.VaeDecodeClip] = MiniMaxH3VideoVaeGraphBuilder.BuildDecoder(src.Weight, vae, MiniMaxH3VideoVae.DecodeLatentFrames(vae),
+                tileHeight / vae.SpatialDownscale, tileWidth / vae.SpatialDownscale);
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,
@@ -95,11 +111,11 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
-            Description = Describe(src, transformer, multiple, defaultFrames),
+            Description = Describe(src, transformer, vae, multiple, defaultFrames),
         };
     }
 
-    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, int multiple, int defaultFrames)
+    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, MiniMaxH3VideoVaeHyperParameters? vae, int multiple, int defaultFrames)
     {
         string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
         var scheduler = new ComponentConfigBuilder()
@@ -135,6 +151,22 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                         .Add(DiffusionConfigKeys.Downscale, multiple / transformer.PatchSize)
                         .Build(),
                 },
+                .. (vae is not null
+                    ?
+                    [
+                        new ModelComponent
+                        {
+                            Role = ModelComponentRoles.Vae,
+                            Graphs = [VideoDiffusionGraphs.VaeEncodeFrame, VideoDiffusionGraphs.VaeEncodeClip, VideoDiffusionGraphs.VaeDecodeClip],
+                            WeightPrefixes = [VaePrefix],
+                            Config = new ComponentConfigBuilder()
+                                .Add(DiffusionConfigKeys.LatentChannels, vae.LatentChannels)
+                                .Add(DiffusionConfigKeys.Downscale, vae.SpatialDownscale)
+                                .Add(VideoConfigKeys.TemporalDownscale, vae.TemporalDownscale)
+                                .Build(),
+                        },
+                    ]
+                    : Array.Empty<ModelComponent>()),
                 new ModelComponent { Role = ModelComponentRoles.Scheduler, Config = scheduler.Build() },
             ],
             Config = model.Build(),
