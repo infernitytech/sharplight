@@ -77,6 +77,32 @@ public class PromptMappingTests
     }
 
     [Fact]
+    public void WithoutADecoder_PngImagesDecodeAndOtherFormatsNameTheRegistration()
+    {
+        // #2335: the package carries no codecs; the default reads PNG only.
+        Assert.Null(Opts.ImageDecoder);
+        byte[] png = Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })).ToArray();
+        var images = new List<Sharplight.Vision.RgbImage>();
+        PromptBuilder.MapMessages([new(ChatRole.User, [new DataContent(png, "image/png")])], null, Opts, true, images);
+        Assert.Equal((2, 1), (images[0].Width, images[0].Height));
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, images[0].Rgb.ToArray());
+
+        var jpeg = new DataContent(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, "image/jpeg");
+        var ex = Assert.Throws<NotSupportedException>(() => PromptBuilder.MapMessages([new(ChatRole.User, [jpeg])], null, Opts, true, []));
+        Assert.Contains("image/jpeg", ex.Message);
+        Assert.Contains("AddImageCodecs()", ex.Message);
+    }
+
+    [Fact]
+    public void ThePackageReferencesNoImageCodecs()
+    {
+        var references = typeof(SharplightChatClient).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToArray();
+        Assert.DoesNotContain("StbImageSharp", references);
+        Assert.DoesNotContain("SkiaSharp", references);
+        Assert.DoesNotContain("Sharplight.ImageCodecs", references);
+    }
+
+    [Fact]
     public void ToolDefinitionsCarryNameDescriptionSchema()
     {
         var tool = AIFunctionFactory.Create(([Description("The city")] string city) => "x", "get_weather", "Gets weather");
