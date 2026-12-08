@@ -14,8 +14,8 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
     /// <summary>Checkpoint directory (under ~/models/hf/quant) and the type its linear weights must convert to.</summary>
     public static TheoryData<string, string> Checkpoints() => new()
     {
-        { "tiny/tiny-llama-mlx-2bit-g64", "q4_1" },
-        { "tiny/tiny-llama-mlx-3bit-g64", "q4_1" },
+        { "tiny/tiny-llama-mlx-2bit-g64", "q4_1_g64" },
+        { "tiny/tiny-llama-mlx-3bit-g64", "q4_1_g64" },
         { "tiny/tiny-llama-mlx-5bit-g64", "q5_1" },
         { "tiny/tiny-llama-mlx-6bit-g64", "bf16" },
         { "tiny/tiny-llama-mlx-mxfp4", "mxfp4" },
