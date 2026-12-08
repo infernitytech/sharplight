@@ -1041,6 +1041,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool GemmScaledCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SCALED_COPY");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NORM_COMPLETE_RANGE=0</c>) keeps the matmul readers' own <c>to_f16_ranged</c> launch for unbounded values of a row
+    /// norm launch (a post-norm's residual sum) that only f16-weight GEMMs read, instead of the norm writing the complete row-ranged f16 copy
+    /// from its registers (#2349, <c>RowNormKernelSource.CompleteRangedHalfOutputs</c>).
+    /// </summary>
+    public static bool NormCompleteRangedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_COMPLETE_RANGE");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 

@@ -212,6 +212,83 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, long> _prefillCopyMaxRows = [];
 
     /// <summary>
+    /// Adds a complete row-ranged f16 copy output (<see cref="RowNormKernelSource.CompleteRangedHalfOutputs"/>) to a row norm of
+    /// <paramref name="rowLength"/>-value rows for each pass-2 value that no norm bounds (an output of elementwise work after the norm, e.g.
+    /// the residual sum of a <c>RmsNorm+fused[Add]</c> post-norm) and whose matmul readers are all f16 tensor-core GEMMs over f16 / bf16 weights
+    /// (#2349: a Gemma 4 layer's per-layer-input gate [2560 → 256] read the post-FFN residual sum through its own <c>to_f16_ranged</c>
+    /// launch at every decode step). The copy is written from the first row count that converts x for an f16 GEMM on; it is
+    /// <see cref="ProducerHalfCopy"/>'s copy, so readers convert only the steps it is not written for. Only where the norm keeps its rows in
+    /// registers (one 256-thread workgroup per row, at most <see cref="RowNormKernelSource.MaxUnrolledIterations"/> values per thread, no
+    /// wide workgroups or subgroup rows) and not for a matmul's separate epilogue. <c>SHARPLIGHT_NORM_COMPLETE_RANGE=0</c> disables it.
+    /// Returns the outputs (by pass-2 index) with their scale word offsets and guards.
+    /// </summary>
+    private Dictionary<int, (long ScaleOffset, string Guard)> AddCompleteHalfCopyOutputs(IReadOnlyList<Value>? values,
+        List<(TensorRef Ref, string Expr)> pass2Outputs, long rowLength)
+    {
+        var result = new Dictionary<int, (long ScaleOffset, string Guard)>();
+        if (values is null || !DiagnosticSwitches.NormCompleteRangedCopy || !DiagnosticSwitches.NormHalfCopy || !DiagnosticSwitches.F16RangeGuard
+            || !NormCopyDevice || _launchCondition is not null || !_opt.Has(DeviceFeatures.SubgroupOps) || RowNormWideThreads(rowLength) > 0
+            || RowNormSubgroupRows(rowLength, fp8Copy: false, otherCopy: false) > 0
+            || (rowLength + RowNormThreadsFor(rowLength) - 1) / RowNormThreadsFor(rowLength) > RowNormKernelSource.MaxUnrolledIterations)
+        {
+            return result;
+        }
+
+        long minRows = Math.Min(SkinnyHalfMinRows, MatvecMaxRows + 1);
+        int count = pass2Outputs.Count;
+        for (int i = 0; i < count && i < values.Count; i++)
+        {
+            var value = values[i];
+            var y = pass2Outputs[i].Ref;
+            if (pass2Outputs[i].Expr.Trim() == "nrm" || value.Type != DataType.F32 || y.Shape.Length == 0 || y.Shape[^1] != rowLength
+                || RootOf(value) != value || _halfCopies.ContainsKey(value) || !F16WeightReadersOnly(value, rowLength)
+                || ProducerHalfCopy(value, y, rows => rows >= minRows) is not { } half || !_rangeScales.TryGetValue(half, out long scales))
+            {
+                continue;
+            }
+
+            result[pass2Outputs.Count] = (scales, $"p.rows >= {minRows}u");
+            pass2Outputs.Add((new TensorRef(_arena, half.ByteOffset, DataType.F16, y.Shape, TensorRef.DenseStrides(y.Shape), y.Symbol), pass2Outputs[i].Expr));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// True when <paramref name="value"/> is read as x by at least one matmul and every matmul reading it (or a view of it) as x has f16 or
+    /// bf16 weights (stored type), the products that read an f16 copy at every row count from the skinny GEMM's on, in rows of
+    /// <paramref name="rowLength"/> values (the copy's range scales are per norm row: a reader joining several norm rows into one of its
+    /// rows through a reshape, such as a per-head gated norm before an output projection, needs one scale per joined row).
+    /// </summary>
+    private bool F16WeightReadersOnly(Value value, long rowLength)
+    {
+        bool any = false;
+        foreach (var (node, i, _) in ReadersOfRoot(value))
+        {
+            if (node.Op.Name is not ("MatMul" or "MatMulId" or "CodebookMatMul"))
+            {
+                continue;
+            }
+
+            if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[0].Shape.Rank == 0 || node.Inputs[0].Shape[-1].IsSymbolic
+                || node.Inputs[0].Shape[-1].Fixed != rowLength)
+            {
+                return false;
+            }
+
+            var type = ReaderWeightType(node.Inputs[1]);
+            if (type != DataType.F16 && type != DataType.BF16)
+            {
+                return false;
+            }
+
+            any = true;
+        }
+
+        return any;
+    }
+
+    /// <summary>
     /// Adds an f16 copy output to a row norm for each pass-2 output that a tensor-core matmul reads as x: the norm stores the
     /// same value rounded to f16 next to the f32 row (bit-identical to the separate conversion) for steps of
     /// <see cref="NormHalfCopyMaxRows"/> rows or fewer where some GEMM reads an f16 copy, and from
