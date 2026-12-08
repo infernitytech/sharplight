@@ -4,7 +4,7 @@
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && ./b
 // PAST=<n> in the environment overrides NPAST at run time (one build for a sweep of depths).
 // Tail split of the hand-written kernel: add -DFN_TAIL=1 -DFN_SLOTS=<SM count> (one block per SM at head size 128).
-// f16-accumulated P · V (#1548): -DFN_PV16=<16-key steps per chunk>.
+// f16-accumulated P · V (#1548): -DFN_PV16=<16-key steps per chunk>. VSCALE=<x> in the environment: values in [-x, x] (default 1).
 // f8e4m3 caches (#1962): -DFN_KVF8=2 -DFN_F8REG=1 -DFN_STAGES=3 (the lowering's form; random E4M3 codes below 4 in magnitude, the
 // reference reads their exact values).
 #include <cstdio>
@@ -101,7 +101,9 @@ int main()
     auto rnd = [] { return (float)rand() / RAND_MAX * 2.0f - 1.0f; };
     for (auto& x : hq) x = rnd() * 3.0f;
     for (auto& x : hk) x = __float2half(rnd() * 3.0f);
-    for (auto& x : hv) x = __float2half(rnd());
+    // VSCALE=<x>: value rows uniform in [-x, x] (default 1; #2456 checks large and small value scales of FN_PV16).
+    const float vscale = getenv("VSCALE") ? (float)atof(getenv("VSCALE")) : 1.0f;
+    for (auto& x : hv) x = __float2half(rnd() * vscale);
     for (auto& x : hs) x = rnd() * 4.0f;
 #if FN_KVF8 == 2
     // Codes with exponent fields 0..8 (|v| < 4); the f16 copies hold their exact values for the reference.

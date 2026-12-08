@@ -57,7 +57,12 @@
 // (2 or 3, default 2), FN_BC (keys per tile, 16, 32 or 64; default 64 up to head size 128, 32 up to 256, else 16), FN_TAIL and
 // FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters),
 // FN_PV16 (#1548; 0: P · V summed in f32; n: in f16 chunks of n 16-key steps added to the f32 accumulators, for GPUs whose
-// f32-accumulating MMAs run at half the f16-accumulating rate).
+// f32-accumulating MMAs run at half the f16-accumulating rate). A chunk sums up to 16 n products of probabilities <= 1, so values above
+// ~65,504 / (16 n) can overflow it (#2456). The accumulators then hold inf or NaN after the key loop, and the block runs its key loop
+// once more with the chunks' probabilities scaled by 2^-FN_PVSH (pass 1: exp2(s - m - FN_PVSH); each chunk is added times 2^FN_PVSH and
+// the row sums take the unscaled probabilities, so l, the sinks, the tail partials and the epilogues are unchanged). A pass-1 chunk is
+// at most max|V| <= 65,504 (an f16 value cache's range) and cannot overflow; it rounds products below 2^(FN_PVSH - 24) in f16
+// subnormals, which is why pass 0 keeps the unscaled chunks (attention sinks: most of a row's probability on a value row near zero).
 // FN_Q16 (#1571): p.q holds f16 words, element e of the query tensor (its QS0 / QS1 element strides) as the 16-bit word e of its bytes,
 // already Q · SCALE rounded to nearest (rope_qkv's Q_F16 stores them so): the fragments load them as they are, the bits fn_pack(q * FN_SCALE)
 // would give.
@@ -172,6 +177,7 @@
 #define FN_NB (FN_BC / 8)           // 8-key score fragments of a tile
 #define FN_KK (FN_BC / 16)          // 16-key K steps of P · V
 #define FN_PVC (FN_PV16 < FN_KK ? FN_PV16 : FN_KK)   // FN_PV16: 16-key steps per f16 chunk of P · V
+#define FN_PVSH (FN_PVC <= 1 ? 4 : FN_PVC <= 2 ? 5 : FN_PVC <= 4 ? 6 : 7)   // FN_PV16 pass 1: log2 of a chunk's keys, rounded up
 #define FN_KCH (D / 8)              // 16-byte chunks per key row
 #define FN_VCH (DV / 8)
 #define FN_KT (FN_BC * D)           // halves of a K tile
@@ -1153,402 +1159,449 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 
     float o[FN_MR][FN_NO][4];
     float m[FN_MR][2], l[FN_MR][2];
-#pragma unroll
-    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+    // The key loop: O, m and l of the warp's rows over the block's key tiles. FN_PV16: pass 0 (pvShift 0, pvScale 1) sums P · V in unscaled
+    // f16 chunks, pass 1 (a chunk of pass 0 overflowed) with the chunks' probabilities times 2^-FN_PVSH. Two inlined copies: a jump back
+    // into one copy cost ~1.5 % (RTX 4090, 8,192 rows; the loop state stayed live across the jump, 175 -> 221 registers).
+    auto keyLoop = [&](const float pvShift, const float pvScale)
     {
-#pragma unroll
-        for (fn_u32 i = 0; i < FN_NO; i++)
-        {
-            o[mr][i][0] = o[mr][i][1] = o[mr][i][2] = o[mr][i][3] = 0.0f;
-        }
-        m[mr][0] = m[mr][1] = FN_NEG;
-        l[mr][0] = l[mr][1] = 0.0f;
-    }
-
-    fn_u32 stage = 0;
-    for (fn_u32 j0 = jFirst; j0 < jStop; j0 += FN_BC)
-    {
-        // Tile j0 complete (the FN_STAGES - 2 later tiles may still be in flight; FN_F8REG: tile j0 + FN_BC too, whose values this
-        // iteration converts); the slot of the previous tile, which every warp has finished reading, takes the tile FN_STAGES - 1 ahead.
-#if FN_F8REG
-        asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 3));
-#else
-        asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
-#endif
-        __syncthreads();
-        const fn_u32 ahead = j0 + (FN_STAGES - 1) * FN_BC;
-        if (ahead < jStop)
-        {
-            fn_load(p, sbase + ((stage + FN_STAGES - 1) % FN_STAGES) * FN_RSTAGE, kvBase, hk, ahead, jEnd, tid);
-        }
-        asm volatile("cp.async.commit_group;\n" ::);
-#if FN_F8REG
-        // The next tile's values into the other value tile (every warp takes part, also those that skip the tile).
-        if (j0 + FN_BC < jStop)
-        {
-            fn_convert(smem + ((stage + 1) % FN_STAGES) * FN_RSTAGE + FN_BC * FN_KRS, (unsigned short*)(smem + FN_TILE0) + (vbuf ^ 1) * FN_VT, DV,
-                       FN_VB, tid);
-        }
-#elif FN_RAW
-        // Tile j0's raw rows into the f16 tile (every warp takes part, also those that skip the tile).
-        {
-            const unsigned char* raw = smem + stage * FN_RSTAGE;
-            unsigned short* tile = (unsigned short*)(smem + FN_TILE0);
-            fn_convert(raw, tile, D, FN_RB, tid);
-            fn_convert(raw + FN_BC * FN_RB, tile + FN_KT, DV, FN_VB, tid);
-        }
-        __syncthreads();
-#endif
-
-        // Tiles none of the warp's rows sees: past the last row's end, or before the first row's window / chunk.
-        if (!warpLive || j0 >= warpEndMax || j0 + FN_BC <= warpBegMin)
-        {
-            stage = (stage + 1) % FN_STAGES;
-#if FN_F8REG
-            vbuf ^= 1;
-#endif
-            continue;
-        }
-
-#if FN_F8REG
-        const fn_u32 vbase = sbase + FN_TILE0 + vbuf * FN_VT * 2;
-#else
-#if FN_RAW
-        const fn_u32 kbase = sbase + FN_TILE0;
-#else
-        const fn_u32 kbase = sbase + stage * FN_STAGE * 2;
-#endif
-        const fn_u32 vbase = kbase + FN_KT * 2;
-#endif
-        float s[FN_MR][FN_NB][4];
 #pragma unroll
         for (fn_u32 mr = 0; mr < FN_MR; mr++)
         {
 #pragma unroll
-            for (fn_u32 i = 0; i < FN_NB; i++)
+            for (fn_u32 i = 0; i < FN_NO; i++)
             {
-                s[mr][i][0] = s[mr][i][1] = s[mr][i][2] = s[mr][i][3] = 0.0f;
+                o[mr][i][0] = o[mr][i][1] = o[mr][i][2] = o[mr][i][3] = 0.0f;
             }
+            m[mr][0] = m[mr][1] = FN_NEG;
+            l[mr][0] = l[mr][1] = 0.0f;
         }
+
+        fn_u32 stage = 0;
+        for (fn_u32 j0 = jFirst; j0 < jStop; j0 += FN_BC)
+        {
+            // Tile j0 complete (the FN_STAGES - 2 later tiles may still be in flight; FN_F8REG: tile j0 + FN_BC too, whose values this
+            // iteration converts); the slot of the previous tile, which every warp has finished reading, takes the tile FN_STAGES - 1 ahead.
 #if FN_F8REG
-        // S = Q · Kᵀ from the raw key rows: fragment nb's B operand is key nb * 8 + g, values 4 c4, 4 c4 + 1 (b0) and 4 c4 + 2, + 3 (b1)
-        // of each 16-value K step (one 32-bit load; the query fragments take the same order); its accumulators are keys nb * 8 + 2 c4
-        // (e = 0, 2) and + 1 (e = 1, 3), which take their block scales.
-        {
-            const unsigned char* kraw = smem + stage * FN_RSTAGE;
-#pragma unroll
-            for (fn_u32 nb = 0; nb < FN_NB; nb++)
+            asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 3));
+#else
+            asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
+#endif
+            __syncthreads();
+            const fn_u32 ahead = j0 + (FN_STAGES - 1) * FN_BC;
+            if (ahead < jStop)
             {
+                fn_load(p, sbase + ((stage + FN_STAGES - 1) % FN_STAGES) * FN_RSTAGE, kvBase, hk, ahead, jEnd, tid);
+            }
+            asm volatile("cp.async.commit_group;\n" ::);
+#if FN_F8REG
+            // The next tile's values into the other value tile (every warp takes part, also those that skip the tile).
+            if (j0 + FN_BC < jStop)
+            {
+                fn_convert(smem + ((stage + 1) % FN_STAGES) * FN_RSTAGE + FN_BC * FN_KRS, (unsigned short*)(smem + FN_TILE0) + (vbuf ^ 1) * FN_VT, DV,
+                           FN_VB, tid);
+            }
+#elif FN_RAW
+            // Tile j0's raw rows into the f16 tile (every warp takes part, also those that skip the tile).
+            {
+                const unsigned char* raw = smem + stage * FN_RSTAGE;
+                unsigned short* tile = (unsigned short*)(smem + FN_TILE0);
+                fn_convert(raw, tile, D, FN_RB, tid);
+                fn_convert(raw + FN_BC * FN_RB, tile + FN_KT, DV, FN_VB, tid);
+            }
+            __syncthreads();
+#endif
+
+            // Tiles none of the warp's rows sees: past the last row's end, or before the first row's window / chunk.
+            if (!warpLive || j0 >= warpEndMax || j0 + FN_BC <= warpBegMin)
+            {
+                stage = (stage + 1) % FN_STAGES;
+#if FN_F8REG
+                vbuf ^= 1;
+#endif
+                continue;
+            }
+
+#if FN_F8REG
+            const fn_u32 vbase = sbase + FN_TILE0 + vbuf * FN_VT * 2;
+#else
+#if FN_RAW
+            const fn_u32 kbase = sbase + FN_TILE0;
+#else
+            const fn_u32 kbase = sbase + stage * FN_STAGE * 2;
+#endif
+            const fn_u32 vbase = kbase + FN_KT * 2;
+#endif
+            float s[FN_MR][FN_NB][4];
+#pragma unroll
+            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+            {
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NB; i++)
+                {
+                    s[mr][i][0] = s[mr][i][1] = s[mr][i][2] = s[mr][i][3] = 0.0f;
+                }
+            }
+#if FN_F8REG
+            // S = Q · Kᵀ from the raw key rows: fragment nb's B operand is key nb * 8 + g, values 4 c4, 4 c4 + 1 (b0) and 4 c4 + 2, + 3 (b1)
+            // of each 16-value K step (one 32-bit load; the query fragments take the same order); its accumulators are keys nb * 8 + 2 c4
+            // (e = 0, 2) and + 1 (e = 1, 3), which take their block scales.
+            {
+                const unsigned char* kraw = smem + stage * FN_RSTAGE;
+#pragma unroll
+                for (fn_u32 nb = 0; nb < FN_NB; nb++)
+                {
 #if FN_F8V
-                {
-                    // FN_F8V: the lane's 32 codes of key nb * 8 + g in two 16-byte loads; word kc holds step kc's four.
-                    const uint4* kv = (const uint4*)(kraw + (nb * 8 + g) * FN_KRS + part * (D / FN_DS) + 32 * c4);
-                    const uint4 w0 = kv[0], w1 = kv[1];
-                    const fn_u32 x[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
-#pragma unroll
-                    for (fn_u32 kc = 0; kc < 8; kc++)
                     {
-                        const fn_u32 b0 = fn_e4m3x2<0>(x[kc]), b1 = fn_e4m3x2<1>(x[kc]);
+                        // FN_F8V: the lane's 32 codes of key nb * 8 + g in two 16-byte loads; word kc holds step kc's four.
+                        const uint4* kv = (const uint4*)(kraw + (nb * 8 + g) * FN_KRS + part * (D / FN_DS) + 32 * c4);
+                        const uint4 w0 = kv[0], w1 = kv[1];
+                        const fn_u32 x[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
 #pragma unroll
-                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        for (fn_u32 kc = 0; kc < 8; kc++)
                         {
-                            fn_mma(s[mr][nb], qa[mr][kc], b0, b1);
-                        }
-                    }
-                    continue;
-                }
-#endif
-                const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + FN_QSB + 4 * c4;
-                const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
+                            const fn_u32 b0 = fn_e4m3x2<0>(x[kc]), b1 = fn_e4m3x2<1>(x[kc]);
 #pragma unroll
-                for (fn_u32 kb = 0; kb < FN_ND / 2; kb++)
-                {
-                    const fn_u32 blk = part * (D / FN_DS / 32) + kb;
+                            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                            {
+                                fn_mma(s[mr][nb], qa[mr][kc], b0, b1);
+                            }
+                        }
+                        continue;
+                    }
+#endif
+                    const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + FN_QSB + 4 * c4;
+                    const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
+#pragma unroll
+                    for (fn_u32 kb = 0; kb < FN_ND / 2; kb++)
+                    {
+                        const fn_u32 blk = part * (D / FN_DS / 32) + kb;
 #if FN_KVF8 == 2 && FN_F8CVT
-                    // f8e4m3 (#1956): the codes are the values (no scale), so the MMAs accumulate into the scores directly.
-                    (void)srow;
+                        // f8e4m3 (#1956): the codes are the values (no scale), so the MMAs accumulate into the scores directly.
+                        (void)srow;
 #pragma unroll
-                    for (fn_u32 half = 0; half < 2; half++)
-                    {
-                        const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
-                        const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
-#pragma unroll
-                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        for (fn_u32 half = 0; half < 2; half++)
                         {
-                            fn_mma(s[mr][nb], qa[mr][kb * 2 + half], b0, b1);
+                            const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
+                            const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
+#pragma unroll
+                            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                            {
+                                fn_mma(s[mr][nb], qa[mr][kb * 2 + half], b0, b1);
+                            }
                         }
-                    }
 #else
-                    float t[FN_MR][4];
-#pragma unroll
-                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
-                    {
-                        t[mr][0] = t[mr][1] = t[mr][2] = t[mr][3] = 0.0f;
-                    }
-#pragma unroll
-                    for (fn_u32 half = 0; half < 2; half++)
-                    {
-                        const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
-                        const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
+                        float t[FN_MR][4];
 #pragma unroll
                         for (fn_u32 mr = 0; mr < FN_MR; mr++)
                         {
-                            fn_mma(t[mr], qa[mr][kb * 2 + half], b0, b1);
+                            t[mr][0] = t[mr][1] = t[mr][2] = t[mr][3] = 0.0f;
                         }
-                    }
+#pragma unroll
+                        for (fn_u32 half = 0; half < 2; half++)
+                        {
+                            const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
+                            const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
+#pragma unroll
+                            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                            {
+                                fn_mma(t[mr], qa[mr][kb * 2 + half], b0, b1);
+                            }
+                        }
 #if FN_KVF8 == 2
-                    const float d0 = FN_F8K, d1 = FN_F8K;
-                    (void)srow;
+                        const float d0 = FN_F8K, d1 = FN_F8K;
+                        (void)srow;
 #else
-                    const float d0 = *(const float*)(srow + blk * FN_QBB) * FN_F8K, d1 = *(const float*)(srow + FN_KRS + blk * FN_QBB) * FN_F8K;
+                        const float d0 = *(const float*)(srow + blk * FN_QBB) * FN_F8K, d1 = *(const float*)(srow + FN_KRS + blk * FN_QBB) * FN_F8K;
 #endif
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            s[mr][nb][0] = fmaf(d0, t[mr][0], s[mr][nb][0]);
+                            s[mr][nb][1] = fmaf(d1, t[mr][1], s[mr][nb][1]);
+                            s[mr][nb][2] = fmaf(d0, t[mr][2], s[mr][nb][2]);
+                            s[mr][nb][3] = fmaf(d1, t[mr][3], s[mr][nb][3]);
+                        }
+#endif
+                    }
+                }
+            }
+#else
+            // S = Q · Kᵀ: matrices of ldmatrix.x4 m = lane / 8: keys nb * 16 + (m / 2) * 8 + lane % 8, chunk kc * 2 + m % 2.
+#pragma unroll
+            for (fn_u32 nb = 0; nb < FN_KK; nb++)
+            {
+                const fn_u32 r = nb * 16 + ((lane >> 4) << 3) + (lane & 7);
+#pragma unroll
+                for (fn_u32 kc = 0; kc < FN_ND; kc++)
+                {
+                    const fn_u32 ch = part * (D / FN_DS / 8) + kc * 2 + ((lane >> 3) & 1);
+                    fn_u32 b0, b1, b2, b3;
+                    fn_ldsm4(kbase + (r * D + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
 #pragma unroll
                     for (fn_u32 mr = 0; mr < FN_MR; mr++)
                     {
-                        s[mr][nb][0] = fmaf(d0, t[mr][0], s[mr][nb][0]);
-                        s[mr][nb][1] = fmaf(d1, t[mr][1], s[mr][nb][1]);
-                        s[mr][nb][2] = fmaf(d0, t[mr][2], s[mr][nb][2]);
-                        s[mr][nb][3] = fmaf(d1, t[mr][3], s[mr][nb][3]);
+                        fn_mma(s[mr][2 * nb], qa[mr][kc], b0, b1);
+                        fn_mma(s[mr][2 * nb + 1], qa[mr][kc], b2, b3);
                     }
-#endif
                 }
             }
-        }
-#else
-        // S = Q · Kᵀ: matrices of ldmatrix.x4 m = lane / 8: keys nb * 16 + (m / 2) * 8 + lane % 8, chunk kc * 2 + m % 2.
-#pragma unroll
-        for (fn_u32 nb = 0; nb < FN_KK; nb++)
-        {
-            const fn_u32 r = nb * 16 + ((lane >> 4) << 3) + (lane & 7);
-#pragma unroll
-            for (fn_u32 kc = 0; kc < FN_ND; kc++)
-            {
-                const fn_u32 ch = part * (D / FN_DS / 8) + kc * 2 + ((lane >> 3) & 1);
-                fn_u32 b0, b1, b2, b3;
-                fn_ldsm4(kbase + (r * D + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
-#pragma unroll
-                for (fn_u32 mr = 0; mr < FN_MR; mr++)
-                {
-                    fn_mma(s[mr][2 * nb], qa[mr][kc], b0, b1);
-                    fn_mma(s[mr][2 * nb + 1], qa[mr][kc], b2, b3);
-                }
-            }
-        }
 #endif
 
 #if FN_DS == 2
-        // The pair's partial scores: this warp's into its slot of the tile's buffer, then the partner's added (a + b alike in both).
-        {
-            float* xch = (float*)(smem + FN_XCH0);
-            float* mine = xch + warp * (FN_MR * FN_NB * 4 * 32);
-            const float* other = xch + (warp ^ 1) * (FN_MR * FN_NB * 4 * 32);
-#pragma unroll
-            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+            // The pair's partial scores: this warp's into its slot of the tile's buffer, then the partner's added (a + b alike in both).
             {
-#pragma unroll
-                for (fn_u32 i = 0; i < FN_NB; i++)
-                {
-#pragma unroll
-                    for (fn_u32 e = 0; e < 4; e++)
-                    {
-                        mine[((mr * FN_NB + i) * 4 + e) * 32 + lane] = s[mr][i][e];
-                    }
-                }
-            }
-            asm volatile("bar.sync %0, 64;\n" :: "r"(1 + rowGroup));
-#pragma unroll
-            for (fn_u32 mr = 0; mr < FN_MR; mr++)
-            {
-#pragma unroll
-                for (fn_u32 i = 0; i < FN_NB; i++)
-                {
-#pragma unroll
-                    for (fn_u32 e = 0; e < 4; e++)
-                    {
-                        const float x = other[((mr * FN_NB + i) * 4 + e) * 32 + lane];
-                        s[mr][i][e] = part == 0 ? s[mr][i][e] + x : x + s[mr][i][e];
-                    }
-                }
-            }
-        }
-#endif
-
-        fn_u32 pf[FN_MR][FN_KK][4];   // probabilities as A fragments of P · V (16 keys per K step)
-        const bool masked = j0 + FN_BC > warpEndMin || j0 < warpBegMax;
-#pragma unroll
-        for (fn_u32 mr = 0; mr < FN_MR; mr++)
-        {
-#if HAS_SOFTCAP
-#pragma unroll
-            for (fn_u32 i = 0; i < FN_NB; i++)
-            {
-#pragma unroll
-                for (fn_u32 e = 0; e < 4; e++)
-                {
-                    s[mr][i][e] = FN_SOFTCAP * tanhf(s[mr][i][e] * (1.0f / FN_SOFTCAP));
-                }
-            }
-#endif
-            // Mask on tiles that cross a row's limits [beg, end).
-            if (masked)
-            {
-                fn_u32 endA = nPast + tw0 + mr * 16 + g + 1, endB = endA + 8;
-                fn_u32 begA = 0, begB = 0;
-#if WINDOW
-                begA = endA > WINDOW ? endA - WINDOW : 0;
-                begB = endB > WINDOW ? endB - WINDOW : 0;
-#endif
-#if CHUNK
-                begA = max(begA, (endA - 1) / CHUNK * CHUNK);
-                begB = max(begB, (endB - 1) / CHUNK * CHUNK);
-#endif
-#if LOOKAHEAD
-#if WINDOW && LOOK_BLOCK
-                begA = min(begA, endA - 1 - backA[mr]);
-                begB = min(begB, endB - 1 - backB[mr]);
-#endif
-                endA += aheadA[mr];
-                endB += aheadB[mr];
-#endif
-#pragma unroll
-                for (fn_u32 i = 0; i < FN_NB; i++)
-                {
-#pragma unroll
-                    for (fn_u32 e = 0; e < 2; e++)
-                    {
-                        fn_u32 j = j0 + i * 8 + 2 * c4 + e;
-                        if (j >= endA || j < begA)
-                        {
-                            s[mr][i][e] = FN_NEG;
-                        }
-                        if (j >= endB || j < begB)
-                        {
-                            s[mr][i][2 + e] = FN_NEG;
-                        }
-                    }
-                }
-            }
-
-            // Online softmax of rows a and b (the four lanes of a row hold its FN_BC scores).
-            float xa = s[mr][0][0], xb = s[mr][0][2];
-#pragma unroll
-            for (fn_u32 i = 0; i < FN_NB; i++)
-            {
-                xa = fmaxf(xa, fmaxf(s[mr][i][0], s[mr][i][1]));
-                xb = fmaxf(xb, fmaxf(s[mr][i][2], s[mr][i][3]));
-            }
-            xa = fmaxf(xa, __shfl_xor_sync(0xffffffffu, xa, 1));
-            xa = fmaxf(xa, __shfl_xor_sync(0xffffffffu, xa, 2));
-            xb = fmaxf(xb, __shfl_xor_sync(0xffffffffu, xb, 1));
-            xb = fmaxf(xb, __shfl_xor_sync(0xffffffffu, xb, 2));
-            const float nA = fmaxf(m[mr][0], xa), nB = fmaxf(m[mr][1], xb);
-            const float corrA = fn_exp2((m[mr][0] - nA) * FN_L2E), corrB = fn_exp2((m[mr][1] - nB) * FN_L2E);
-            m[mr][0] = nA;
-            m[mr][1] = nB;
-            // A row without a visible key so far keeps the sentinel maximum: its masked scores must still give 0.
-            const float sa = nA == FN_NEG ? 0.0f : nA * FN_L2E, sb = nB == FN_NEG ? 0.0f : nB * FN_L2E;
-            float pa = 0.0f, pb = 0.0f;
-#pragma unroll
-            for (fn_u32 i = 0; i < FN_NB; i++)
-            {
-                float p0 = fn_exp2(s[mr][i][0] * FN_L2E - sa);
-                float p1 = fn_exp2(s[mr][i][1] * FN_L2E - sa);
-                float p2 = fn_exp2(s[mr][i][2] * FN_L2E - sb);
-                float p3 = fn_exp2(s[mr][i][3] * FN_L2E - sb);
-                pa += p0 + p1;
-                pb += p2 + p3;
-                pf[mr][i / 2][(i & 1) * 2] = fn_pack(p0, p1);
-                pf[mr][i / 2][(i & 1) * 2 + 1] = fn_pack(p2, p3);
-            }
-            l[mr][0] = l[mr][0] * corrA + pa;
-            l[mr][1] = l[mr][1] * corrB + pb;
-            // Most tiles raise no row maximum of the warp: their factors are exactly 1 (ex2(0)), and the products are skipped.
-            if (__any_sync(0xffffffffu, corrA != 1.0f || corrB != 1.0f))
-            {
-#pragma unroll
-                for (fn_u32 i = 0; i < FN_NO; i++)
-                {
-                    o[mr][i][0] *= corrA;
-                    o[mr][i][1] *= corrA;
-                    o[mr][i][2] *= corrB;
-                    o[mr][i][3] *= corrB;
-                }
-            }
-        }
-
-        // O += P · V: ldmatrix.x4.trans matrices m = lane / 8: keys kk * 16 + (m % 2) * 8 + lane % 8, chunk dn * 2 + m / 2.
-#if FN_PV16
-        // FN_PV16: each output fragment sums FN_PV16 consecutive 16-key steps in an f16 accumulator (zeroed per chunk), then adds the
-        // chunk to its f32 accumulators.
-#pragma unroll
-        for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
-        {
-            const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
-#pragma unroll
-            for (fn_u32 k0 = 0; k0 < FN_KK; k0 += FN_PVC)
-            {
-                fn_u32 hc[FN_MR][2][2];
+                float* xch = (float*)(smem + FN_XCH0);
+                float* mine = xch + warp * (FN_MR * FN_NB * 4 * 32);
+                const float* other = xch + (warp ^ 1) * (FN_MR * FN_NB * 4 * 32);
 #pragma unroll
                 for (fn_u32 mr = 0; mr < FN_MR; mr++)
                 {
-                    hc[mr][0][0] = hc[mr][0][1] = hc[mr][1][0] = hc[mr][1][1] = 0u;
-                }
 #pragma unroll
-                for (fn_u32 kk = k0; kk < k0 + FN_PVC; kk++)
+                    for (fn_u32 i = 0; i < FN_NB; i++)
+                    {
+#pragma unroll
+                        for (fn_u32 e = 0; e < 4; e++)
+                        {
+                            mine[((mr * FN_NB + i) * 4 + e) * 32 + lane] = s[mr][i][e];
+                        }
+                    }
+                }
+                asm volatile("bar.sync %0, 64;\n" :: "r"(1 + rowGroup));
+#pragma unroll
+                for (fn_u32 mr = 0; mr < FN_MR; mr++)
                 {
-                    const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
+#pragma unroll
+                    for (fn_u32 i = 0; i < FN_NB; i++)
+                    {
+#pragma unroll
+                        for (fn_u32 e = 0; e < 4; e++)
+                        {
+                            const float x = other[((mr * FN_NB + i) * 4 + e) * 32 + lane];
+                            s[mr][i][e] = part == 0 ? s[mr][i][e] + x : x + s[mr][i][e];
+                        }
+                    }
+                }
+            }
+#endif
+
+            fn_u32 pf[FN_MR][FN_KK][4];   // probabilities as A fragments of P · V (16 keys per K step)
+            const bool masked = j0 + FN_BC > warpEndMin || j0 < warpBegMax;
+#pragma unroll
+            for (fn_u32 mr = 0; mr < FN_MR; mr++)
+            {
+#if HAS_SOFTCAP
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NB; i++)
+                {
+#pragma unroll
+                    for (fn_u32 e = 0; e < 4; e++)
+                    {
+                        s[mr][i][e] = FN_SOFTCAP * tanhf(s[mr][i][e] * (1.0f / FN_SOFTCAP));
+                    }
+                }
+#endif
+                // Mask on tiles that cross a row's limits [beg, end).
+                if (masked)
+                {
+                    fn_u32 endA = nPast + tw0 + mr * 16 + g + 1, endB = endA + 8;
+                    fn_u32 begA = 0, begB = 0;
+#if WINDOW
+                    begA = endA > WINDOW ? endA - WINDOW : 0;
+                    begB = endB > WINDOW ? endB - WINDOW : 0;
+#endif
+#if CHUNK
+                    begA = max(begA, (endA - 1) / CHUNK * CHUNK);
+                    begB = max(begB, (endB - 1) / CHUNK * CHUNK);
+#endif
+#if LOOKAHEAD
+#if WINDOW && LOOK_BLOCK
+                    begA = min(begA, endA - 1 - backA[mr]);
+                    begB = min(begB, endB - 1 - backB[mr]);
+#endif
+                    endA += aheadA[mr];
+                    endB += aheadB[mr];
+#endif
+#pragma unroll
+                    for (fn_u32 i = 0; i < FN_NB; i++)
+                    {
+#pragma unroll
+                        for (fn_u32 e = 0; e < 2; e++)
+                        {
+                            fn_u32 j = j0 + i * 8 + 2 * c4 + e;
+                            if (j >= endA || j < begA)
+                            {
+                                s[mr][i][e] = FN_NEG;
+                            }
+                            if (j >= endB || j < begB)
+                            {
+                                s[mr][i][2 + e] = FN_NEG;
+                            }
+                        }
+                    }
+                }
+
+                // Online softmax of rows a and b (the four lanes of a row hold its FN_BC scores).
+                float xa = s[mr][0][0], xb = s[mr][0][2];
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NB; i++)
+                {
+                    xa = fmaxf(xa, fmaxf(s[mr][i][0], s[mr][i][1]));
+                    xb = fmaxf(xb, fmaxf(s[mr][i][2], s[mr][i][3]));
+                }
+                xa = fmaxf(xa, __shfl_xor_sync(0xffffffffu, xa, 1));
+                xa = fmaxf(xa, __shfl_xor_sync(0xffffffffu, xa, 2));
+                xb = fmaxf(xb, __shfl_xor_sync(0xffffffffu, xb, 1));
+                xb = fmaxf(xb, __shfl_xor_sync(0xffffffffu, xb, 2));
+                const float nA = fmaxf(m[mr][0], xa), nB = fmaxf(m[mr][1], xb);
+                const float corrA = fn_exp2((m[mr][0] - nA) * FN_L2E), corrB = fn_exp2((m[mr][1] - nB) * FN_L2E);
+                m[mr][0] = nA;
+                m[mr][1] = nB;
+                // A row without a visible key so far keeps the sentinel maximum: its masked scores must still give 0.
+#if FN_PV16
+                const float sa = nA == FN_NEG ? 0.0f : nA * FN_L2E + pvShift, sb = nB == FN_NEG ? 0.0f : nB * FN_L2E + pvShift;
+#else
+                const float sa = nA == FN_NEG ? 0.0f : nA * FN_L2E, sb = nB == FN_NEG ? 0.0f : nB * FN_L2E;
+#endif
+                float pa = 0.0f, pb = 0.0f;
+#pragma unroll
+                for (fn_u32 i = 0; i < FN_NB; i++)
+                {
+                    float p0 = fn_exp2(s[mr][i][0] * FN_L2E - sa);
+                    float p1 = fn_exp2(s[mr][i][1] * FN_L2E - sa);
+                    float p2 = fn_exp2(s[mr][i][2] * FN_L2E - sb);
+                    float p3 = fn_exp2(s[mr][i][3] * FN_L2E - sb);
+                    pa += p0 + p1;
+                    pb += p2 + p3;
+                    pf[mr][i / 2][(i & 1) * 2] = fn_pack(p0, p1);
+                    pf[mr][i / 2][(i & 1) * 2 + 1] = fn_pack(p2, p3);
+                }
+#if FN_PV16
+                l[mr][0] = l[mr][0] * corrA + pa * pvScale;
+                l[mr][1] = l[mr][1] * corrB + pb * pvScale;
+#else
+                l[mr][0] = l[mr][0] * corrA + pa;
+                l[mr][1] = l[mr][1] * corrB + pb;
+#endif
+                // Most tiles raise no row maximum of the warp: their factors are exactly 1 (ex2(0)), and the products are skipped.
+                if (__any_sync(0xffffffffu, corrA != 1.0f || corrB != 1.0f))
+                {
+#pragma unroll
+                    for (fn_u32 i = 0; i < FN_NO; i++)
+                    {
+                        o[mr][i][0] *= corrA;
+                        o[mr][i][1] *= corrA;
+                        o[mr][i][2] *= corrB;
+                        o[mr][i][3] *= corrB;
+                    }
+                }
+            }
+
+            // O += P · V: ldmatrix.x4.trans matrices m = lane / 8: keys kk * 16 + (m % 2) * 8 + lane % 8, chunk dn * 2 + m / 2.
+#if FN_PV16
+            // FN_PV16: each output fragment sums FN_PV16 consecutive 16-key steps in an f16 accumulator (zeroed per chunk), then adds the
+            // chunk (times pvScale, pass 1) to its f32 accumulators.
+#pragma unroll
+            for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
+            {
+                const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
+#pragma unroll
+                for (fn_u32 k0 = 0; k0 < FN_KK; k0 += FN_PVC)
+                {
+                    fn_u32 hc[FN_MR][2][2];
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+                        hc[mr][0][0] = hc[mr][0][1] = hc[mr][1][0] = hc[mr][1][1] = 0u;
+                    }
+#pragma unroll
+                    for (fn_u32 kk = k0; kk < k0 + FN_PVC; kk++)
+                    {
+                        const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
+                        fn_u32 b0, b1, b2, b3;
+                        fn_ldsm4t(vbase + (r * DV + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            fn_mma16(hc[mr][0], pf[mr][kk], b0, b1);
+                            fn_mma16(hc[mr][1], pf[mr][kk], b2, b3);
+                        }
+                    }
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+#pragma unroll
+                        for (fn_u32 e = 0; e < 2; e++)
+                        {
+                            float x0, x1, y0, y1;
+                            fn_unpack(hc[mr][e][0], x0, x1);
+                            fn_unpack(hc[mr][e][1], y0, y1);
+                            o[mr][2 * dn + e][0] = fmaf(x0, pvScale, o[mr][2 * dn + e][0]);
+                            o[mr][2 * dn + e][1] = fmaf(x1, pvScale, o[mr][2 * dn + e][1]);
+                            o[mr][2 * dn + e][2] = fmaf(y0, pvScale, o[mr][2 * dn + e][2]);
+                            o[mr][2 * dn + e][3] = fmaf(y1, pvScale, o[mr][2 * dn + e][3]);
+                        }
+                    }
+                }
+            }
+#else
+#pragma unroll
+            for (fn_u32 kk = 0; kk < FN_KK; kk++)
+            {
+                const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
+#pragma unroll
+                for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
+                {
+                    const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
                     fn_u32 b0, b1, b2, b3;
                     fn_ldsm4t(vbase + (r * DV + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
 #pragma unroll
                     for (fn_u32 mr = 0; mr < FN_MR; mr++)
                     {
-                        fn_mma16(hc[mr][0], pf[mr][kk], b0, b1);
-                        fn_mma16(hc[mr][1], pf[mr][kk], b2, b3);
-                    }
-                }
-#pragma unroll
-                for (fn_u32 mr = 0; mr < FN_MR; mr++)
-                {
-#pragma unroll
-                    for (fn_u32 e = 0; e < 2; e++)
-                    {
-                        float x0, x1, y0, y1;
-                        fn_unpack(hc[mr][e][0], x0, x1);
-                        fn_unpack(hc[mr][e][1], y0, y1);
-                        o[mr][2 * dn + e][0] += x0;
-                        o[mr][2 * dn + e][1] += x1;
-                        o[mr][2 * dn + e][2] += y0;
-                        o[mr][2 * dn + e][3] += y1;
+                        fn_mma(o[mr][2 * dn], pf[mr][kk], b0, b1);
+                        fn_mma(o[mr][2 * dn + 1], pf[mr][kk], b2, b3);
                     }
                 }
             }
-        }
-#else
-#pragma unroll
-        for (fn_u32 kk = 0; kk < FN_KK; kk++)
-        {
-            const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
-#pragma unroll
-            for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
-            {
-                const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
-                fn_u32 b0, b1, b2, b3;
-                fn_ldsm4t(vbase + (r * DV + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
-#pragma unroll
-                for (fn_u32 mr = 0; mr < FN_MR; mr++)
-                {
-                    fn_mma(o[mr][2 * dn], pf[mr][kk], b0, b1);
-                    fn_mma(o[mr][2 * dn + 1], pf[mr][kk], b2, b3);
-                }
-            }
-        }
 #endif
-        stage = (stage + 1) % FN_STAGES;
+            stage = (stage + 1) % FN_STAGES;
 #if FN_F8REG
-        vbuf ^= 1;
+            vbuf ^= 1;
 #endif
+        }
+        asm volatile("cp.async.wait_group 0;\n" ::);
+    };
+    keyLoop(0.0f, 1.0f);
+#if FN_PV16
+    // An f16 chunk that overflowed left inf or NaN in the accumulators (the rescaling keeps them non-finite): the block reads its key tiles
+    // again with scaled chunks (pass 1, see FN_PV16). Every warp has read the last tile once all have passed the barrier.
+    {
+        fn_u32 bad = 0u;
+#pragma unroll
+        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+        {
+#pragma unroll
+            for (fn_u32 i = 0; i < FN_NO; i++)
+            {
+#pragma unroll
+                for (fn_u32 e = 0; e < 4; e++)
+                {
+                    bad |= (__float_as_uint(o[mr][i][e]) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
+                }
+            }
+        }
+        if (__syncthreads_or((int)bad))
+        {
+            fn_prologue(p, sbase, kvBase, hk, jFirst, jStop, jEnd, tid);
+#if FN_F8REG
+            asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
+            __syncthreads();
+            fn_convert(smem + FN_BC * FN_KRS, (unsigned short*)(smem + FN_TILE0), DV, FN_VB, tid);
+            vbuf = 0;
+#endif
+            keyLoop((float)FN_PVSH, (float)(1u << FN_PVSH));
+        }
     }
-    asm volatile("cp.async.wait_group 0;\n" ::);
+#endif
 #if FN_KVF8 == 2
     // f8e4m3 values hold v / v_scale (#1975): O times v_scale before any epilogue or partial (m and l are unchanged).
 #pragma unroll

@@ -44,7 +44,9 @@ internal sealed partial class GraphLowerer
     /// precision is <see cref="MatrixPrecision.Full"/>. Each chunk of 32 keys sums its products in an f16 accumulator and is then added to
     /// the f32 output accumulators. RTX 5090, 8,192 causal rows of 32 / 8 heads at head size 128 (bench/s58_attn): 2.46 → 2.08 ms; mean
     /// error 1.3e-5 → 5e-5 (the reference rounded to f16: 4.7e-5, to bf16: 3.7e-4; docs/benchmarks/1548.md). The bound of a chunk is
-    /// 32 times the largest value magnitude (probabilities ≤ 1), so values above ~2,000 could overflow it. <c>SHARPLIGHT_ATTN_PV16=n</c> sets it.
+    /// 32 times the largest value magnitude (probabilities ≤ 1), so values above ~2,000 can overflow it: a block whose accumulators turn
+    /// non-finite runs its key loop again with the chunks' probabilities times 2^-5 (#2456, docs/benchmarks/2456.md), so values up to
+    /// f16's 65,504 give finite outputs at no cost to the blocks that do not overflow. <c>SHARPLIGHT_ATTN_PV16=n</c> sets it.
     /// </summary>
     private int NativeAttentionHalfPv()
         => Math.Max(0, DiagnosticSwitches.NativeAttentionHalfPv
