@@ -110,7 +110,7 @@ internal sealed class QwenImageAdapter : IModelAdapter
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
             Properties = properties,
-            Description = Describe(src, transformer, vae, promptLength, promptSkip, schedulerAttachment, vision is not null),
+            Description = Describe(src, (int)multiple, transformer, vae, promptLength, promptSkip, schedulerAttachment, vision is not null),
         };
     }
 
@@ -135,7 +135,7 @@ internal sealed class QwenImageAdapter : IModelAdapter
         }
     }
 
-    private static ModelDescription Describe(ModelSource src, FluxHyperParameters transformer, WanVaeHyperParameters vae, int promptLength, int promptSkip,
+    private static ModelDescription Describe(ModelSource src, int sizeMultiple, FluxHyperParameters transformer, WanVaeHyperParameters vae, int promptLength, int promptSkip,
         bool hasSchedulerAttachment, bool edit)
     {
         var tokenizer = new ComponentConfigBuilder().Add(DiffusionConfigKeys.ContextLength, promptSkip + promptLength);
@@ -150,6 +150,7 @@ internal sealed class QwenImageAdapter : IModelAdapter
         var modelConfig = new ComponentConfigBuilder()
             .Add(DiffusionConfigKeys.Width, transformer.SampleSize)
             .Add(DiffusionConfigKeys.Height, transformer.SampleSize)
+            .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
             .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 50))
             .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", 4.0))
             .Add(DiffusionConfigKeys.ClassifierFreeGuidance, true);

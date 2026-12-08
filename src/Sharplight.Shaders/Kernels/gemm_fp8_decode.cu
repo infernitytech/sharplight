@@ -30,9 +30,19 @@
 // F8D_DEPTH K blocks of weights (and asks L2 for the next F8D_L2 K blocks of its rows) before griddepcontrol.wait, so the weight
 // stream starts while the launch that writes x still runs.
 //
+// F8D_SMEM (#2193): the weights go through a ring of F8D_STAGES stages in the warp's own part of the dynamic shared memory instead of
+// straight into registers. A stage holds F8D_SB K blocks of the warp's rows (and their scales), copied with 16-byte cp.async so that
+// one copy instruction reads F8D_SB * 128 contiguous bytes of each of 4 / F8D_SB weight rows (8 F8D_SB lanes per row) instead of
+// 64 bytes of each of 8 rows, which is what keeps DRAM streaming: copy-only, the fragment pattern reads [5120 → 2 x 17408] at
+// 1.26-1.32 TB/s on the RTX PRO 6000, whole 512-byte row pieces at 1.58-1.62 TB/s. The lanes then read the same fragment words from
+// shared memory that the register path loads from memory (rows padded by 64 bytes, so a quarter warp's two rows fall on different
+// banks), so both paths give the same bits. No block barrier: each warp waits for its own copies (cp.async.wait_group, __syncwarp).
+// The ring needs F8D_DYN_BYTES of dynamic shared memory.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, DUAL, F8D_EPI2 (DUAL), MULTI, MULTI_O1, MULTI_O2, F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
-// F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none). Requires
-// K % (128 * F8D_KS) == 0, N % 128 == 0, N % F8D_TILE_ROWS == 0. Grid: x = at most the block tiles.
+// F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none), F8D_SMEM, F8D_SB, F8D_STAGES.
+// Requires K % (128 * F8D_KS) == 0 (with F8D_SMEM: K % (128 * F8D_KS * F8D_SB) == 0), N % 128 == 0, N % F8D_TILE_ROWS == 0. Grid: x = at
+// most the block tiles.
 #ifndef DUAL
 #define DUAL 0
 #endif
@@ -76,6 +86,36 @@
 #define F8D_ROWS (16 * F8D_OUT_FRAGS)
 #define F8D_TILE_ROWS (F8D_ROWS * F8D_RT)
 #define F8D_TILES (N / F8D_TILE_ROWS)
+#ifndef F8D_SMEM
+#define F8D_SMEM 0
+#endif
+#if F8D_SMEM
+#ifndef F8D_SB
+#define F8D_SB 2
+#endif
+#ifndef F8D_STAGES
+#define F8D_STAGES 3
+#endif
+#if F8D_SB != 1 && F8D_SB != 2 && F8D_SB != 4
+#error "gemm_fp8_decode: F8D_SB must be 1, 2 or 4"
+#endif
+#if F8D_STAGES < 2
+#error "gemm_fp8_decode: F8D_STAGES must be at least 2"
+#endif
+#if F8D_NKB % F8D_SB != 0
+#error "gemm_fp8_decode: the K range of a warp must split into F8D_SB-block stages"
+#endif
+// Shared row stride of a stage (64 bytes of padding: rows g and g + 1 of a quarter warp's 16-byte reads fall on different banks), the
+// weight codes and the scales of one stage, one warp's ring and the block's dynamic shared memory.
+#define F8D_SRS (F8D_SB * 128 + 64)
+#define F8D_SW_BYTES (F8D_RF * 16 * F8D_SRS)
+#define F8D_STAGE_BYTES (F8D_SW_BYTES + F8D_SB * F8D_RF * 64)
+#define F8D_WARP_BYTES (F8D_STAGES * F8D_STAGE_BYTES)
+#define F8D_DYN_BYTES (F8D_RT * F8D_KS * F8D_WARP_BYTES)
+#define F8D_NST (F8D_NKB / F8D_SB)
+#else
+#define F8D_DYN_BYTES 0
+#endif
 
 typedef unsigned char f8d_u8;
 typedef unsigned int f8d_u32;
@@ -170,6 +210,32 @@ static __device__ __forceinline__ void f8d_prefetch_l2(const void* p, f8d_u32 by
     asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;\n" :: "l"(p), "r"(bytes) : "memory");
 #endif
 }
+
+#if F8D_SMEM
+// A 16-byte copy of weights into the warp's ring, through L2 only (cp.async.cg).
+static __device__ __forceinline__ void f8d_cp16(void* dst, const f8d_u8* src)
+{
+    const f8d_u32 d = (f8d_u32)__cvta_generic_to_shared(dst);
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(d), "l"(src) : "memory");
+}
+
+static __device__ __forceinline__ void f8d_cp_commit()
+{
+    asm volatile("cp.async.commit_group;\n" ::: "memory");
+}
+
+// Waits until at most Pending of this thread's copy groups are in flight.
+template <int Pending>
+static __device__ __forceinline__ void f8d_cp_wait()
+{
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(Pending) : "memory");
+}
+
+static __device__ __forceinline__ uint4 f8d_lds(const f8d_u8* p)
+{
+    return *(const uint4*)p;
+}
+#endif
 
 // One K block's operands of a lane: weight rows g and g + 8 of each fragment and token g + 8 j, both 64-value chunks; the scales of
 // rows g, g + 8 and of tokens 2 c, 2 c + 1 (+ 8 j).
@@ -272,11 +338,93 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
 #if F8D_KS > 1
     __shared__ float red[F8D_RT][F8D_KS - 1][F8D_RF * F8D_NT * 4][32];
 #endif
+    float acc[F8D_RF][F8D_NT][4];
+    // The MMAs of one K block (weights, x and scales in s), added to acc scaled by sx[t, block] * sw[n, block].
+    auto consume = [&](const F8dStage& s) {
+        float part[F8D_RF][F8D_NT][4];
+#pragma unroll
+        for (int f = 0; f < F8D_RF; f++)
+        {
+#pragma unroll
+            for (int j = 0; j < F8D_NT; j++)
+            {
+#pragma unroll
+                for (int e = 0; e < 4; e++)
+                {
+                    part[f][j][e] = 0.0f;
+                }
+#pragma unroll
+                for (int ch = 0; ch < 2; ch++)
+                {
+                    const uint4 lo = s.w[f][0][ch], hi = s.w[f][1][ch], xv = s.x[j][ch];
+                    f8d_mma(part[f][j], lo.x, hi.x, lo.y, hi.y, xv.x, xv.y);
+                    f8d_mma(part[f][j], lo.z, hi.z, lo.w, hi.w, xv.z, xv.w);
+                }
+            }
+        }
+#pragma unroll
+        for (int f = 0; f < F8D_RF; f++)
+        {
+#pragma unroll
+            for (int j = 0; j < F8D_NT; j++)
+            {
+                acc[f][j][0] = fmaf(part[f][j][0], s.sx[j][0] * s.sw[f][0], acc[f][j][0]);
+                acc[f][j][1] = fmaf(part[f][j][1], s.sx[j][1] * s.sw[f][0], acc[f][j][1]);
+                acc[f][j][2] = fmaf(part[f][j][2], s.sx[j][0] * s.sw[f][1], acc[f][j][2]);
+                acc[f][j][3] = fmaf(part[f][j][3], s.sx[j][1] * s.sw[f][1], acc[f][j][3]);
+            }
+        }
+    };
+
+#if F8D_SMEM
+    extern __shared__ __align__(16) f8d_u8 f8d_ring[];
+    f8d_u8* const ring = f8d_ring + warp * F8D_WARP_BYTES;
+    // Copy lanes: lane l copies bytes [16 (l % (8 F8D_SB)), +16) of the stage's K range of rows l / (8 F8D_SB) + 4 / F8D_SB i.
+    constexpr f8d_u32 rowLanes = 8 * F8D_SB, rowsPerCopy = 32 / rowLanes;
+    const f8d_u32 cr = lane / rowLanes, cb = (lane % rowLanes) * 16;
+    // Stage st's copies (K blocks kb0 + F8D_SB st ...) into ring slot st % F8D_STAGES, one commit group (empty past the range, so that
+    // the wait counts stay uniform).
+    auto issue = [&](f8d_u32 stage) {
+        if (stage < F8D_NST)
+        {
+            f8d_u8* buf = ring + (stage % F8D_STAGES) * F8D_STAGE_BYTES;
+            const f8d_u32 kb = kb0 + stage * F8D_SB;
+#pragma unroll
+            for (int f = 0; f < F8D_RF; f++)
+            {
+                // Row 0 of fragment f (wc[f] points at row g, byte 16 c).
+                const f8d_u8* w0 = wc[f] - (f8d_u64)g * K - c * 16 + (f8d_u64)kb * 128 + cb;
+#pragma unroll
+                for (int i = 0; i < 16 / rowsPerCopy; i++)
+                {
+                    const f8d_u32 r = i * rowsPerCopy + cr;
+                    f8d_cp16(buf + (f * 16 + r) * F8D_SRS + cb, w0 + (f8d_u64)r * K);
+                }
+            }
+            if (lane < F8D_SB * F8D_RF * 4)
+            {
+                // The scales of the 16 rows of fragment f in K block j: 64 contiguous bytes of the group's scale block.
+                const f8d_u32 j = lane / (F8D_RF * 4), f = (lane / 4) % F8D_RF, q = lane % 4;
+                f8d_cp16(buf + F8D_SW_BYTES + (j * F8D_RF + f) * 64 + q * 16, wsc[f] - g * 4 + (kb + j) * 512 + q * 16);
+            }
+        }
+        f8d_cp_commit();
+    };
+    F8dStage cur[F8D_SB], next[F8D_SB];
+#else
     F8dStage st[F8D_DEPTH];
+#endif
     bool first = true;
     for (f8d_u32 tile = blockIdx.x; tile < F8D_TILES; tile += gridDim.x)
     {
         rows(tile);
+#if F8D_SMEM
+#pragma unroll
+        for (int s = 0; s < F8D_STAGES - 1; s++)
+        {
+            issue(s);
+        }
+#else
 #pragma unroll
         for (int d = 0; d < F8D_DEPTH; d++)
         {
@@ -285,9 +433,10 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                 loadW(st[d], kb0 + d);
             }
         }
+#endif
         if (first)
         {
-#if F8D_L2 > 0
+#if F8D_L2 > 0 && !F8D_SMEM
             // Lane l < 16 F8D_RF asks L2 for K blocks [F8D_DEPTH, F8D_DEPTH + F8D_L2) of its range of weight row l of the warp.
             if (lane < 16 * F8D_RF && F8D_NKB > F8D_DEPTH)
             {
@@ -299,16 +448,7 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
             f8d_wait_previous();
             first = false;
         }
-#pragma unroll
-        for (int d = 0; d < F8D_DEPTH; d++)
-        {
-            if (d < F8D_NKB)
-            {
-                loadX(st[d], kb0 + d);
-            }
-        }
 
-        float acc[F8D_RF][F8D_NT][4];
 #pragma unroll
         for (int f = 0; f < F8D_RF; f++)
         {
@@ -323,6 +463,60 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
             }
         }
 
+#if F8D_SMEM
+#pragma unroll
+        for (int b = 0; b < F8D_SB; b++)
+        {
+            loadX(cur[b], kb0 + b);
+        }
+        for (f8d_u32 s = 0; s < F8D_NST; s++)
+        {
+            issue(s + F8D_STAGES - 1);
+            if (s + 1 < F8D_NST)
+            {
+#pragma unroll
+                for (int b = 0; b < F8D_SB; b++)
+                {
+                    loadX(next[b], kb0 + (s + 1) * F8D_SB + b);
+                }
+            }
+            f8d_cp_wait<F8D_STAGES - 1>();
+            __syncwarp();
+            const f8d_u8* buf = ring + (s % F8D_STAGES) * F8D_STAGE_BYTES;
+#pragma unroll
+            for (int b = 0; b < F8D_SB; b++)
+            {
+#pragma unroll
+                for (int f = 0; f < F8D_RF; f++)
+                {
+#pragma unroll
+                    for (int h = 0; h < 2; h++)
+                    {
+                        const f8d_u8* row = buf + (f * 16 + g + 8 * h) * F8D_SRS + b * 128 + c * 16;
+                        cur[b].w[f][h][0] = f8d_lds(row);
+                        cur[b].w[f][h][1] = f8d_lds(row + 64);
+                        cur[b].sw[f][h] = *(const float*)(buf + F8D_SW_BYTES + (b * F8D_RF + f) * 64 + (g + 8 * h) * 4);
+                    }
+                }
+                consume(cur[b]);
+            }
+            // Every lane has read the slot before the next iteration's copies overwrite it.
+            __syncwarp();
+#pragma unroll
+            for (int b = 0; b < F8D_SB; b++)
+            {
+                cur[b] = next[b];
+            }
+        }
+#else
+#pragma unroll
+        for (int d = 0; d < F8D_DEPTH; d++)
+        {
+            if (d < F8D_NKB)
+            {
+                loadX(st[d], kb0 + d);
+            }
+        }
         for (f8d_u32 i = 0; i < F8D_NKB; i += F8D_DEPTH)
         {
 #pragma unroll
@@ -331,39 +525,7 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                 if (i + d < F8D_NKB)
                 {
                     F8dStage& s = st[d];
-                    float part[F8D_RF][F8D_NT][4];
-#pragma unroll
-                    for (int f = 0; f < F8D_RF; f++)
-                    {
-#pragma unroll
-                        for (int j = 0; j < F8D_NT; j++)
-                        {
-#pragma unroll
-                            for (int e = 0; e < 4; e++)
-                            {
-                                part[f][j][e] = 0.0f;
-                            }
-#pragma unroll
-                            for (int ch = 0; ch < 2; ch++)
-                            {
-                                const uint4 lo = s.w[f][0][ch], hi = s.w[f][1][ch], xv = s.x[j][ch];
-                                f8d_mma(part[f][j], lo.x, hi.x, lo.y, hi.y, xv.x, xv.y);
-                                f8d_mma(part[f][j], lo.z, hi.z, lo.w, hi.w, xv.z, xv.w);
-                            }
-                        }
-                    }
-#pragma unroll
-                    for (int f = 0; f < F8D_RF; f++)
-                    {
-#pragma unroll
-                        for (int j = 0; j < F8D_NT; j++)
-                        {
-                            acc[f][j][0] = fmaf(part[f][j][0], s.sx[j][0] * s.sw[f][0], acc[f][j][0]);
-                            acc[f][j][1] = fmaf(part[f][j][1], s.sx[j][1] * s.sw[f][0], acc[f][j][1]);
-                            acc[f][j][2] = fmaf(part[f][j][2], s.sx[j][0] * s.sw[f][1], acc[f][j][2]);
-                            acc[f][j][3] = fmaf(part[f][j][3], s.sx[j][1] * s.sw[f][1], acc[f][j][3]);
-                        }
-                    }
+                    consume(s);
                     if (i + d + F8D_DEPTH < F8D_NKB)
                     {
                         loadW(s, kb0 + i + d + F8D_DEPTH);
@@ -372,7 +534,7 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                 }
             }
         }
-
+#endif
 #if F8D_KS > 1
         // The K split's partial sums, added in ascending K order by the row tile's first warp.
         if (ks > 0)

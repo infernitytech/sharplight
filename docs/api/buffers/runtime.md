@@ -9,6 +9,8 @@ The `PooledBuffer<T>` / `PooledBufferWriter<T>` rows are the owner types' own vi
 | Member | Type | Class | Note |
 | --- | --- | --- | --- |
 | `ArtifactSet.Entries` | `IReadOnlyDictionary<string, ReadOnlyMemory<byte>>` | keep | compiled kernels, immutable, cold path |
+| `BashkitExecution.Stdout` | `ReadOnlyMemory<byte>` | borrowed | The result's own copy of the script's stdout, valid as long as the result; bounded by the shell's output limit (`BashkitLimits.MaxOutputBytes`) or the capture limit. Large output: `ExecuteStreamingAsync` hands out bashkit's chunks as borrowed spans. Sharplight.Bashkit does not reference Core, so no `PooledBuffer<T>` (#2258) |
+| `BashkitShell.ReadFile(string)` | `byte[]` | keep | Convenience for small sandbox files (tool results); the caller-buffer form is `ReadFile(string, IBufferWriter<byte>)`, which copies bashkit's buffer once into the caller's writer (#2258) |
 | `CodeSet.Entries` | `IReadOnlyDictionary<string, ReadOnlyMemory<byte>>` | keep | compiled kernels, immutable, cold path |
 | `CompiledModel.OutputShape(string, RunParameters)` | `long[]` | keep | shape (rank-sized) |
 | `DflashDraftHead.TargetLayers(ModelSource)` | `int[]` | keep | a few layer indices |

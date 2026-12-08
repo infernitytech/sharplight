@@ -157,6 +157,7 @@ internal static unsafe class NativeGenerationResults
             Sampler = block.Put(sampler, d.Sampler),
             ControlModeCount = (nuint)c.ControlModes.Count,
             ControlModes = block.At<int>(modes),
+            SizeMultiple = c.SizeMultiple,
         };
         return info;
     }

@@ -614,6 +614,8 @@ export const ImageGenerationInfo = koffi.struct('sharplight_image_generation_inf
   sampler: 'const char *',
   control_mode_count: 'size_t',
   control_modes: 'void *',
+  size_multiple: 'int32_t',
+  reserved: 'uint32_t',
 });
 
 export const VideoGenerationOptions = koffi.struct('sharplight_video_generation_options', {

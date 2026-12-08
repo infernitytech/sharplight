@@ -4,7 +4,7 @@
 //  * `T*` becomes `SlPtr<SlE>`: a (storage buffer slot, byte offset) pair. E is T for 32-bit scalars and vectors (float, uint, int,
 //    float4, ...), a marker type for narrower ones (SlU8, SlI8, SlU16, SlI16, SlF16) whose loads return the 32-bit value type.
 //  * `(T*)x` becomes `SlPtr<SlE>(x)` (a reinterpretation: same slot and offset), `*x` of a pointer becomes `x[0]`.
-//  * uint64_t / int64_t become uint / int, uint8_t / uint16_t / int8_t / int16_t become uint / int (values are 32-bit; narrow
+//  * uint64_t / int64_t values become uint / int (pointers to them: SlU64 / SlI64, 8-byte elements), uint8_t / uint16_t / int8_t / int16_t become uint / int (values are 32-bit; narrow
 //    stores mask through the pointer).
 //  * The entry point's `uniform Params p` becomes a read-only byte address buffer at binding 0, read once: its layout (8-byte pointers
 //    first, then 4-byte scalars) is the one the Vulkan provider writes into push constants, with (slot, byte offset) in each pointer.
@@ -252,6 +252,13 @@ float sl_uniform(float v) { return asfloat(sl_uniform(asuint(v))); }
 
 #define SL_UNIFORM(x) sl_uniform(x)
 
+// SL_NAN / SL_INF (common.slang, #2176): Tint evaluates bitcast<f32>(u32(0x7FC00000)) as a constant expression and rejects the NaN; the
+// bitcast of a function parameter is no constant expression (a call of a user function never is).
+float sl_float_bits(uint bits) { return asfloat(bits); }
+
+#define SL_NAN sl_float_bits(0x7FC00000u)
+#define SL_INF (1.0 / 0.0)
+
 /// An element type of an emulated pointer: its size in bytes and how a value of type V is loaded and stored.
 interface ISlElem
 {
@@ -422,6 +429,27 @@ struct SlF16x4 : ISlElem
     static void slStore(uint b, uint o, half4 v) { SlF16x2.slStore(b, o, v.xy); SlF16x2.slStore(b, o + 4, v.zw); }
 }
 
+/// int64_t (#2179): values are int (the rewrite narrows int64_t to int; WGSL has no 64-bit integers). Loads read the low word of the
+/// little-endian element, so values outside the int range wrap; stores write the low word and its sign extension as the high word.
+/// Generated kernels index with int64 tensors (Gather, ScatterND, elementwise ops over i64 inputs), whose values fit in 32 bits.
+struct SlI64 : ISlElem
+{
+    typealias SlV = int;
+    static uint slSize() { return 8; }
+    static int slLoad(uint b, uint o) { return int(sl_wg_load(b, o)); }
+    static void slStore(uint b, uint o, int v) { sl_wg_store(b, o, uint(v)); sl_wg_store(b, o + 4, v < 0 ? 0xffffffffu : 0u); }
+}
+
+/// uint64_t (#2179): values are the element's two words (low, high), so the lowering's bit-exact 8-byte copies (RawType: concat,
+/// strided copies, scatter-gather) keep both halves. Kernels that compute with the value would need a uint; none uses uint64_t* so.
+struct SlU64 : ISlElem
+{
+    typealias SlV = uint2;
+    static uint slSize() { return 8; }
+    static uint2 slLoad(uint b, uint o) { return uint2.slLoad(b, o); }
+    static void slStore(uint b, uint o, uint2 v) { uint2.slStore(b, o, v); }
+}
+
 // Pointer types spelled with a type-valued kernel macro (`RAW* x` with RAW=uint8_t, #2141) become `SlPtr<SL_PTR_ELEM(RAW)>`: the
 // macro expands first, then SL_PE_<type> names the element (a `typealias X = T;` of the library gets its own `SL_PE_X` alias).
 #define SL_PTR_ELEM(t) SL_PTR_ELEM_(t)
@@ -443,6 +471,8 @@ struct SlF16x4 : ISlElem
 #define SL_PE_int8_t SlI8
 #define SL_PE_uint16_t SlU16
 #define SL_PE_int16_t SlI16
+#define SL_PE_int64_t SlI64
+#define SL_PE_uint64_t SlU64
 #define SL_PE_half SlF16
 #define SL_PE_float16_t SlF16
 #define SL_PE_half2 SlF16x2

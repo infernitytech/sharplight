@@ -3613,6 +3613,8 @@ groupshared float feX[(FE_T / 32) * (FE_BC / 16) * 8 * 32];   // partial scores 
 #define FE_XGET(i) feX[i]
 #elif FE_DS > 1
 // FE_KVSHARE: the exchange in feBuf, once every subgroup has read the K tile.
+// Component stores of shared uint4 from different threads (here and in the layout check of fe): never in MSL (docs/notes/metal.md
+// "Threadgroup vectors", #2182). FE_REG needs the MMA fragment layout (RegisterSoftmax), which Metal does not have.
 #define FE_XPUT(i, x) feBuf[(i) / 4][(i) % 4] = asuint(x)
 #define FE_XGET(i) asfloat(feBuf[(i) / 4][(i) % 4])
 #endif
@@ -4174,7 +4176,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         float2 f2 = float2(toPart ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), toPart ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
         if (!layoutOk)
         {
-            f2 = float2(asfloat(0x7FC00000u));
+            f2 = float2(SL_NAN);
         }
         uint c2 = 2 * (lane % 4);
 #if FA_KSPLIT > 1

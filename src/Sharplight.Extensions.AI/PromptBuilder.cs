@@ -49,7 +49,8 @@ internal static class PromptBuilder
             extra["enable_thinking"] = thinking.Enabled;
         }
 
-        string prompt = template.Render(msgs, addGenerationPrompt: true, extra, tools);
+        bool continues = ServingChatClient.ContinuesFinalMessage(options);
+        string prompt = continues ? RenderContinuation(template, msgs, extra, tools) : template.Render(msgs, addGenerationPrompt: true, extra, tools);
         return new PreparedRequest
         {
             Prompt = prompt,
@@ -58,7 +59,21 @@ internal static class PromptBuilder
             Tools = new ToolSchemas(useTools ? options!.Tools : null),
             HasTools = tools is { Count: > 0 },
             StartsInReasoning = ChatOutputParser.PromptEndsInReasoning(prompt, reasoning.Start),
+            ContinuesText = continues,
         };
+    }
+
+    // As ModelService (#2281): the last message, an unfinished assistant answer, is continued; a request that cannot be continued is an argument error.
+    private static string RenderContinuation(ChatTemplate template, List<TChatMessage> msgs, Dictionary<string, object?> extra, IReadOnlyList<ToolDefinition>? tools)
+    {
+        try
+        {
+            return template.RenderContinuation(msgs, extra, tools);
+        }
+        catch (InvalidOperationException e)
+        {
+            throw new ArgumentException(e.Message, "messages", e);
+        }
     }
 
     public static TextGenerationOptions MapOptions(ChatOptions? o, SharplightChatClientOptions client)

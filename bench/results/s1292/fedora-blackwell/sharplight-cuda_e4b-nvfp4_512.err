@@ -1,10 +1,11 @@
-KV cache: f8e4m3_b32 (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.
-Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [31 ms]
-Loaded gemma-4-E4B-it-NVFP4 (decoder, text-generation, components decoder): 666 tensors, 7.44 GB [665 ms]
-Compiling 456 / 456, 399 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-Uploading weights 7.44 / 7.44 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-Compiled 'decode' in 13871 ms
-slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 6.95 GiB weights+state
+KV cache: f8e4m3 (the checkpoint declares an FP8 KV cache with calibrated per-tensor k / v scales: E4M3 codes of the values divided by them, as vLLM stores them). Set the KV cache type (e.g. --kv-type f8e4m3_b32 or f16) to override.
+Graph optimization (sharplight-ir/9): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [97 ms]
+Loaded gemma-4-E4B-it-NVFP4 (decoder, text-generation, components decoder): 666 tensors, 6.81 GB [765 ms]
+Compiling 507 / 507, 507 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 6.66 / 6.66 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 14712 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 6.22 GiB weights+state
 1 segment(s): [0@0: 1328 nodes]
 Ready (decode)
-segment 0: 761 launches per step (cuda, one stream)
+segment 0: 737 launches per step (cuda, one stream)
+device memory, slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: holds 13153 MiB of 97312 MiB (weights+state 6367 MiB, beyond 6785 MiB; total 97286 MiB, budget 97312 MiB, used 13153 MiB (ours 7398 MiB), available 84159 MiB)

@@ -1,9 +1,10 @@
-Graph optimization (sharplight-ir/1): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes, decode_multimodal 2040 -> 2040 nodes, vision_encode 773 -> 773 nodes [49 ms]
-Loaded Qwen3.8-27B-FP8 (qwen3_5, text-generation, components decoder): 1199 tensors, 31.64 GB [488 ms]
-Compiling 298 / 298, 298 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-Uploading weights 30.23 / 30.23 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
-Compiled 'decode' in 14264 ms
-slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 28.56 GiB weights+state
+Graph optimization (sharplight-ir/9): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes, decode_multimodal 2037 -> 2037 nodes, vision_encode 773 -> 773 nodes [134 ms]
+Loaded Qwen3.8-27B-FP8 (qwen3_5, text-generation, components decoder): 1199 tensors, 30.45 GB [673 ms]
+Compiling 351 / 351, 351 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 29.04 / 29.04 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 20214 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 27.45 GiB weights+state
 1 segment(s): [0@0: 2085 nodes]
 Ready (decode)
 segment 0: 693 launches per step (cuda, one stream)
+device memory, slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: holds 35051 MiB of 97306 MiB (weights+state 28106 MiB, beyond 6944 MiB; total 97286 MiB, budget 97306 MiB, used 35051 MiB (ours 29322 MiB), available 62254 MiB)

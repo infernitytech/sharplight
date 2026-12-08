@@ -301,8 +301,10 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `storage_root` (required, absolute): the folder of everything the engine writes (compiled kernels in `cache/artifacts`, kernel sources
   in `cache/shaders`). `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE`, a portable marker and the `storage.json` of an installed Studio
   have no influence. Several engines and processes may share a root.
-- `providers`: which of `metal`, `vulkan`, `cuda` and `cpu` to register, all by default (`cuda` only in the linux-x64 and win-x64
-  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). A provider without a driver is not an error: it lists no
+- `providers`: which of `metal`, `vulkan`, `cuda`, `webgpu` and `cpu` to register, all but `webgpu` by default (`cuda` only in the linux-x64 and win-x64
+  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). `webgpu` (#2132) is registered only when named: it needs a `webgpu.h`
+  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; none ships) and lists the GPU Vulkan lists too, so select
+  `webgpu:0` for it ([notes/webgpu.md](notes/webgpu.md)). A provider without a driver is not an error: it lists no
   devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
   CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
   selection"). Select `cuda:N` (or `cuda`) for CUDA, or register `cuda` without `vulkan`.
@@ -922,7 +924,7 @@ sharplight_free(result);
   stabilityai/stable-diffusion-3.5-large-controlnet-canny, `ControlCondition.Encoding`); an inpainting ControlNet takes the request's `image` when its `image`
   is NULL). SDXL refiners: `aesthetic_score`, `negative_aesthetic_score`, `refiner_start`.
 - **Info**: `sharplight_model_get_image_generation_info` gives the defaults (size, steps, guidance, sampler, image guidance, aesthetic
-  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`), the same as
+  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`, `size_multiple`: what `width` / `height` must be a multiple of, 0 = not known; added in #2302, so read it only when `struct_size` covers it), the same as
   the server's `image_generation` model info.
 - Not exposed: explicit initial noise (`ImageGenerationOptions.InitialNoise`, for reproducing other implementations).
 

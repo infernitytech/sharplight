@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    License texts for NuGet consumers (#2259). The package's runtimes/<rid>/native/ bashkit library reaches every consumer's build and publish
+    output through NuGet's runtime assets, but its licenses/bashkit/ folder and THIRD-PARTY-NOTICES.md (bashkit's MIT license and the
+    licenses of the code inside the library) would stay in the package. These items copy them to licenses/bashkit/ of the output, as a
+    project reference of Sharplight.Bashkit does. SharplightCopyBashkitLicenses=false leaves them out (only when the application ships the
+    texts some other way).
+  -->
+  <ItemGroup Condition="'$(SharplightCopyBashkitLicenses)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)../licenses/bashkit/**/*" Link="licenses/bashkit/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          Pack="false" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../THIRD-PARTY-NOTICES.md" Link="licenses/bashkit/THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest"
+          Pack="false" Visible="false" />
+  </ItemGroup>
+</Project>

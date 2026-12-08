@@ -537,7 +537,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (#616, §377: PCI ids 2680-28FF, row-invariant 2-4-row steps -3 to -13 %); RADV and Hopper stay off (unchecked). Timing it with BatchBench needs
   `SHARPLIGHT_ROW_INVARIANT_STEPS=0` since #794 (`bench/results/s616/run.sh`), or its non-speculative steps take the plain kernels.
   Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %),
-  and on Blackwell with ≤ 128 SMs for f16 / bf16 too (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120);
+  and for f16 / bf16 on Blackwell with ≤ 128 SMs' rows on any SM count (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120;
+  #619 benchmarks/619.md: RTX PRO 6000 188 SMs, -3 to -7 % at 2-4 rows, the 14B's 3-4 rows level to -1 %);
+  plain Vulkan compiles on Blackwell (`subgroup_sum_tree` + `aligned_skinny_loads`) put FP8 up to 3 rows there, pairs and any K included (#617, benchmarks/617.md: 2 / 3 rows -8-9 / -4-9 %);
   `SHARPLIGHT_FP8_MATVEC_ROWS=0` / `SHARPLIGHT_HALF_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan

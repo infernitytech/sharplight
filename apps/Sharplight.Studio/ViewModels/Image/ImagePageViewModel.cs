@@ -723,6 +723,8 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsControlNet = capabilities.SupportsControl;
             InpaintingControlNet = capabilities.SupportsControl && capabilities.SupportsInpaintingControl;
             SupportsControlEncoding = capabilities.SupportsControlImageEncoding;
+            Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "size")
+                .SetChoices(SizeChoices(capabilities.SizeMultiple, defaults.Width, defaults.Height));
             UpdateControlEncodingDefault();
             Panel.SetVisible("imageGuidance", SupportsImageGuidance);
             if (SupportsImageGuidance)
@@ -756,6 +758,32 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Notice = "";
             }
         });
+    }
+
+    /// <summary>
+    /// The size choices for a model (#2302): the model's default, labelled with its size, and the fixed sizes that are multiples of the model's
+    /// <see cref="ImageGenerationCapabilities.SizeMultiple"/> (every one when it is 0, i.e. not known), so a size the model refuses with an
+    /// <see cref="ArgumentException"/> is never offered. A chosen size the model does not take falls back to the model's default.
+    /// </summary>
+    /// <param name="multiple">What the model's width and height must be a multiple of; 0 = not known.</param>
+    /// <param name="width">The model's default width; 0 = not known.</param>
+    /// <param name="height">The model's default height; 0 = not known.</param>
+    internal static IReadOnlyList<ParameterChoice> SizeChoices(int multiple, int width, int height)
+    {
+        var choices = new List<ParameterChoice>(s_sizes.Length)
+        {
+            width > 0 && height > 0 ? new("native", $"Model default ({width} × {height})") : s_sizes[0],
+        };
+        foreach (var choice in s_sizes.Skip(1))
+        {
+            if (multiple <= 0 || (choice.Value.Split('x') is [var w, var h] && int.Parse(w, CultureInfo.InvariantCulture) % multiple == 0
+                && int.Parse(h, CultureInfo.InvariantCulture) % multiple == 0))
+            {
+                choices.Add(choice);
+            }
+        }
+
+        return choices;
     }
 
     /// <inheritdoc/>

@@ -21,6 +21,9 @@ namespace Sharplight.Llm;
 /// (Gemma 4's KV-shared layers; by default they compute only the output rows, #1317). Read whenever a model's graphs are built.</item>
 /// <item><c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: Moshi conversations encode and decode with the windowed Mimi graphs (up to 128 frames of encoder context per
 /// chunk) instead of the streaming ones (#955), for A/B measurements. Read when a conversation starts.</item>
+/// <item><c>SHARPLIGHT_SPEECH_CHUNK_LOG=1</c> (#2251): encoder-decoder speech recognizers that cut long recordings into overlapping chunks
+/// (<see cref="Speech.WaveformChunking"/>) write each chunk's text and, per seam, the alignment chosen (words aligned, words kept of the earlier
+/// chunk, words skipped of the later one) to stderr. Diagnostics only. Read once per process.</item>
 /// <item><c>SHARPLIGHT_SPEECH_TIMING=1</c>: encoder-decoder speech recognizers (Whisper and its derivatives) write one report per request to
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind

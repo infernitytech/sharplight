@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 67514 MiB, 82.59 W, 2280 MHz, 13365 MHz, 63, P1
+3766, /usr/bin/kwin_wayland, 563 MiB
+12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+1758581, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+509925, /tmp/s2113/load3/sharplight-serve-bench, 61774 MiB

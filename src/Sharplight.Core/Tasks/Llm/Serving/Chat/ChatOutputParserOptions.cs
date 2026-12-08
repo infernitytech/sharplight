@@ -21,6 +21,12 @@ internal sealed record ChatOutputParserOptions
     /// </summary>
     public bool StartsInReasoning { get; init; }
 
+    /// <summary>
+    /// The output continues text of the prompt (#2281, <see cref="ChatRequest.ContinueFinalMessage"/>): the leading whitespace of the first block,
+    /// when it is the answer, stays (an answer cut after "is" continues with " Paris").
+    /// </summary>
+    public bool ContinuesText { get; init; }
+
     /// <summary>Marker that opens a reasoning block.</summary>
     public string ReasoningStart { get; init; } = DefaultReasoningStart;
 

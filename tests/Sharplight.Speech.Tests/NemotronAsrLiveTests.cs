@@ -31,7 +31,10 @@ public sealed class NemotronAsrLiveTests
         return cases;
     }
 
-    /// <summary>The streaming encoder's rows, run by run (one chunk, then several), equal the offline encoder's rows over the whole recording.</summary>
+    /// <summary>
+    /// The streaming encoder's rows, run by run (one chunk, then several, the last one partial), equal the offline encoder's rows over the whole recording,
+    /// at every lookahead the model was trained with (#2252: the real checkpoint has chunks of 1, 4, 7 and 14 rows).
+    /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void StreamingEncoderGivesTheOfflineRows(string name, string clip, string device)
@@ -45,41 +48,107 @@ public sealed class NemotronAsrLiveTests
         int frames = Math.Min(features.Frames, samples.Length / 160);
         using var offline = new SpeechEncoder(model, WellKnown.EncoderOutput);
         offline.SelectLanguage(null);
-        var window = new float[features.Channels * frames];
-        features.CopyWindow(0, frames, window);
-        offline.Encode(window, frames);
-        var expected = offline.Output.ToArray();
+        using var stream = new ConformerStreamEncoder(model, TestContext.Current.CancellationToken);
+        Assert.Equal(offline.ChunkChoices, stream.ChunkChoices);
+        Assert.Equal(offline.ChunkChoices[^1], offline.ChunkRows);
+        if (name.StartsWith("nemotron", StringComparison.Ordinal))
+        {
+            Assert.Equal([1, 4, 7, 14], stream.ChunkChoices);
+            Assert.Equal(4, stream.DefaultChunkRows);
+        }
+
+        foreach (int chunkRows in stream.ChunkChoices)
+        {
+            offline.ChunkRows = chunkRows;
+            var window = new float[features.Channels * frames];
+            features.CopyWindow(0, frames, window);
+            offline.Encode(window, frames);
+            var expected = offline.Output.ToArray();
+            stream.Reset(chunkRows);
+            Assert.Equal(offline.Rows, stream.RowsOf(frames));
+            var rows = new List<float>();
+            int total = stream.RowsOf(frames);
+            int run = 0;
+            while (stream.Rows < total)
+            {
+                // Runs of 1, 2, 3, ... chunks, the last one partial.
+                int last = Math.Min(total, Math.Min(stream.RunEnd(total), stream.Rows + (++run * stream.ChunkRows)));
+                long start = stream.WindowStart(stream.Rows);
+                int count = (int)(Math.Min(frames, stream.FramesFor(last)) - start);
+                var part = new float[features.Channels * count];
+                features.CopyWindow((int)start, count, part);
+                rows.AddRange(stream.Encode(part, count, last, offline.PromptVector()).ToArray());
+            }
+
+            Assert.Equal(expected.Length, rows.Count);
+            double error = 0;
+            double scale = 0;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                error = Math.Max(error, Math.Abs(expected[i] - rows[i]));
+                scale = Math.Max(scale, Math.Abs(expected[i]));
+            }
+
+            TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device} chunks of {chunkRows}: {total} rows in {run} runs, max abs error {error:G3} of max abs {scale:G3}");
+            Assert.True(error <= 1e-4 * Math.Max(scale, 1), $"chunks of {chunkRows}: streaming rows differ from the offline rows by {error:G3} (max abs {scale:G3})");
+        }
+    }
+
+    /// <summary>The live chunk is the trained chunk nearest the update interval (#2252): 0.32 s → 4 rows, 1 s (the default) → 14 rows, 0.1 s → 1 row.</summary>
+    [Fact]
+    public void LiveChunkIsTheChoiceNearestTheUpdateInterval()
+    {
+        int[] choices = [1, 4, 7, 14];
+        Assert.Equal(4, ConformerStreamEncoder.ChooseChunkRows(choices, TimeSpan.FromMilliseconds(320), 0.08));
+        Assert.Equal(14, ConformerStreamEncoder.ChooseChunkRows(choices, new LiveTranscriptionOptions().UpdateInterval, 0.08));
+        Assert.Equal(1, ConformerStreamEncoder.ChooseChunkRows(choices, TimeSpan.FromMilliseconds(100), 0.08));
+        Assert.Equal(7, ConformerStreamEncoder.ChooseChunkRows(choices, TimeSpan.FromMilliseconds(600), 0.08));
+        Assert.Equal(4, ConformerStreamEncoder.ChooseChunkRows([4], TimeSpan.FromSeconds(5), 0.08));
+    }
+
+    /// <summary>
+    /// The end of the stream (#2252): the rows of the final partial chunk are not ready before the end, and at the end all of them are, so the last
+    /// run encodes the rows of the last frames (which equal the offline rows, <see cref="StreamingEncoderGivesTheOfflineRows"/>).
+    /// </summary>
+    [Fact]
+    public void FinalPartialChunkIsEncodedAtTheEnd()
+    {
+        string path = SpeechEnvironment.HuggingFace("tiny-random-nemotron-3.5-asr");
+        Skip(path, SpeechEnvironment.JfkName, "cpu");
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] }, TestContext.Current.CancellationToken);
+        var samples = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1).Samples.ToArray();
+        var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var stream = new ConformerStreamEncoder(model, TestContext.Current.CancellationToken);
         stream.Reset();
-        Assert.Equal(offline.Rows, stream.RowsOf(frames));
-        var rows = new List<float>();
+        // A frame count whose rows end two rows into a chunk.
+        int frames = (int)stream.FramesFor((5 * stream.ChunkRows) + 2);
         int total = stream.RowsOf(frames);
-        int run = 0;
-        while (stream.Rows < total)
+        Assert.NotEqual(0, total % stream.ChunkRows);
+        int ready = stream.ReadyRows(frames, end: false);
+        Assert.Equal(0, ready % stream.ChunkRows);
+        Assert.True(ready < total, $"{ready} rows ready of {total} before the end");
+        Assert.Equal(total, stream.ReadyRows(frames, end: true));
+        using var offline = new SpeechEncoder(model, WellKnown.EncoderOutput);
+        offline.SelectLanguage(null);
+        // The whole chunks first, as a live stream runs them before the end, then the final partial chunk alone.
+        foreach (int last in new[] { ready, total })
         {
-            // Runs of 1, 2, 3, ... chunks, the last one partial.
-            int last = Math.Min(total, Math.Min(stream.RunEnd(total), stream.Rows + (++run * stream.ChunkRows)));
-            long start = stream.WindowStart(stream.Rows);
+            int first = stream.Rows;
+            long start = stream.WindowStart(first);
             int count = (int)(Math.Min(frames, stream.FramesFor(last)) - start);
             var part = new float[features.Channels * count];
             features.CopyWindow((int)start, count, part);
-            rows.AddRange(stream.Encode(part, count, last, offline.PromptVector()).ToArray());
+            var rows = stream.Encode(part, count, last, offline.PromptVector());
+            Assert.Equal((last - first) * stream.Width, rows.Length);
         }
 
-        Assert.Equal(expected.Length, rows.Count);
-        double error = 0;
-        double scale = 0;
-        for (int i = 0; i < expected.Length; i++)
-        {
-            error = Math.Max(error, Math.Abs(expected[i] - rows[i]));
-            scale = Math.Max(scale, Math.Abs(expected[i]));
-        }
-
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: {total} rows in {run} runs, max abs error {error:G3} of max abs {scale:G3}");
-        Assert.True(error <= 1e-4 * Math.Max(scale, 1), $"streaming rows differ from the offline rows by {error:G3} (max abs {scale:G3})");
+        Assert.Equal(total, stream.Rows);
     }
 
-    /// <summary>Live transcription with audio arriving in pieces gives the offline transcription's words and times, partly before the audio ends.</summary>
+    /// <summary>
+    /// Live transcription with audio arriving in pieces gives the words and times of the file transcription at the same attention chunk, partly before the
+    /// audio ends: at 0.32 s updates the 0.32 s chunk, at the default 1 s the longest (#2252), which file transcription takes anyway.
+    /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task LiveTranscriptionGivesTheOfflineWords(string name, string clip, string device)
@@ -97,8 +166,20 @@ public sealed class NemotronAsrLiveTests
         Assert.True(recognizer.GetService(typeof(FrameSpeechRecognizer)) is FrameSpeechRecognizer { StreamsNatively: true });
         var audio = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1);
         var samples = audio.Samples.ToArray();
+        var frame = (FrameSpeechRecognizer)recognizer.GetService(typeof(FrameSpeechRecognizer))!;
+        var choices = SpeechEncoder.ChunkChoicesOf(((TaskModel)recognizer.GetService(typeof(TaskModel))!).Description.Component(ModelComponentRoles.Encoder));
+        foreach (var interval in new[] { TimeSpan.FromMilliseconds(320), new LiveTranscriptionOptions().UpdateInterval })
+        {
+            frame.FileChunkRows = ConformerStreamEncoder.ChooseChunkRows(choices, interval, 0.08);
+            await LiveEqualsFile(recognizer, audio, samples, interval, $"{name} {clip} {device} {interval.TotalSeconds} s (chunks of {frame.FileChunkRows})");
+        }
+    }
+
+    // Live transcription at the interval against the file transcription (at the live chunk, FileChunkRows).
+    private static async Task LiveEqualsFile(ISpeechRecognizer recognizer, AudioBuffer audio, float[] samples, TimeSpan interval, string label)
+    {
         var whole = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word }, TestContext.Current.CancellationToken);
-        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(320) } };
+        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = interval } };
         var updates = new List<SpeechRecognitionUpdate>();
         var progress = new Progress();
         await foreach (var update in recognizer.TranscribeLiveAsync(Pieces(samples, 2731, progress), options, TestContext.Current.CancellationToken))
@@ -111,7 +192,7 @@ public sealed class NemotronAsrLiveTests
         var words = finals.SelectMany(f => f.Words).ToList();
         var expected = whole.Segments.SelectMany(s => s.Words).ToList();
         var duration = TimeSpan.FromSeconds(samples.Length / 16000.0);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: {finals.Count} final / {updates.Count - finals.Count} partial updates, "
+        TestContext.Current.TestOutputHelper?.WriteLine($"{label}: {finals.Count} final / {updates.Count - finals.Count} partial updates, "
             + $"{finals.Count(f => f.Received < duration)} final before the audio ended; offline: {whole.Text}");
         Assert.Equal(expected.Select(w => w.Text.Trim()), words.Select(w => w.Text.Trim()));
         for (int i = 0; i < words.Count; i++)

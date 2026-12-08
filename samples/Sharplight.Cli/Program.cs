@@ -16,7 +16,9 @@ if (args.Length > 0 && args[0] is "serve" or "run")
 }
 
 // The CUDA provider is registered after Vulkan: Vulkan stays the default GPU provider, CUDA runs with --provider cuda (docs/cuda.md).
-using var runtime = new SampleRuntime(services => services.AddCudaProvider());
+// WebGPU (#2132) comes last and runs only with --provider webgpu: it needs a webgpu.h library (wgpu-native / Dawn, SHARPLIGHT_WEBGPU_LIBRARY)
+// and stays slower than the native providers on the same GPU (docs/notes/webgpu.md).
+using var runtime = new SampleRuntime(services => services.AddCudaProvider().AddWebGpuProvider());
 var options = new CliOptionSet(runtime);
 var command = options.BuildCommand((settings, cancellationToken) => CliApplication.RunAsync(runtime, settings, cancellationToken));
 return await CommandRunner.RunAsync(command, args);
