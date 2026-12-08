@@ -347,3 +347,26 @@ AMX_TARGET void slcpu_amx_gemm_bf16(const uint16_t *a, int32_t m, int32_t k, con
 
     _tile_release();
 }
+
+// Scalar form of slcpu_amx_gemm_s8 over the same packed layouts (no AMX needed): lets the managed callers' packing, row / column slicing
+// and offsets be tested on every x64 CPU (AmxGemm.UseReferenceKernel, tests only). Not a fallback for real work.
+void slcpu_amx_reference_gemm_s8(const int8_t *a, int32_t m, int32_t k, const int8_t *b, int32_t n0, int32_t n1, float *c, int64_t ldc)
+{
+    int64_t kp = round_up(k, 64);
+    for (int32_t i = 0; i < m; i++)
+    {
+        const int8_t *row = a + (int64_t)i * kp;
+        for (int32_t j = n0; j < n1; j++)
+        {
+            const int8_t *panel = b + (int64_t)(j / 16) * 16 * kp + (j % 16) * 4;
+            int32_t sum = 0;
+            for (int64_t q = 0; q < kp; q += 4)
+            {
+                const int8_t *w = panel + (q / 4) * 64;
+                sum += row[q] * w[0] + row[q + 1] * w[1] + row[q + 2] * w[2] + row[q + 3] * w[3];
+            }
+
+            c[(int64_t)i * ldc + j] = (float)sum;
+        }
+    }
+}
