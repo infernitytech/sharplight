@@ -968,7 +968,7 @@ public static class PlacementPlanner
     /// <paramref name="kvCacheRows"/> &gt; 0 sizes the KV caches of a paged multi-sequence compilation instead (rows shared by all slots; with
     /// one slot, a session's one-slot paged form);
     /// <paramref name="windowCacheRows"/> &gt; 0 sizes the caches only sliding-window attention reads (<see cref="MultiSequence.WindowedCaches"/>)
-    /// at that many rows. Weights count their stored bytes (<see cref="WeightInfo.ByteSize"/>).
+    /// at that many rows. Weights count their stored bytes (<see cref="WeightInfo.ByteSize"/>) and the graph's constants.
     /// </summary>
     public static ModelFootprint Estimate(ComputeGraph graph, CompileOptions options, int slots = 1, long kvCacheRows = 0, long windowCacheRows = 0)
         => Estimate(graph, options, [], slots, kvCacheRows, windowCacheRows);
@@ -996,6 +996,7 @@ public static class PlacementPlanner
         long kvStates = 0;
         var seenW = new HashSet<WeightInfo>();
         var seenS = new HashSet<StateDefinition>();
+        var seenC = new HashSet<Value>();
         foreach (var n in graph.Nodes)
         {
             foreach (var v in n.Inputs)
@@ -1003,6 +1004,13 @@ public static class PlacementPlanner
                 if (v.Weight is { } w && seenW.Add(w))
                 {
                     weights += resident(w);
+                }
+
+                // Graph constants (position tables, attention masks) are uploaded as buffers of their own next to the weights: OneFormer
+                // swin-large's sine tables and Swin shift masks are 55 MiB (#2468).
+                if (v.Kind == ValueKind.Constant && v.ConstantData is { } data && seenC.Add(v))
+                {
+                    weights += data.Length;
                 }
 
                 if (v.State is { } st && seenS.Add(st))
@@ -1041,13 +1049,20 @@ public static class PlacementPlanner
 
     /// <summary>
     /// Bytes of the activation arena a GPU lowering of <paramref name="graph"/> allocates with <paramref name="options"/> (one buffer: on a device
-    /// with a small largest allocation it bounds the rows per pass), from the peak of the values alive at once in graph order
-    /// (<see cref="ActivationLiveness"/>). The lowered arena holds kernel scratch next to the values (half-precision and dense copies of GEMM
+    /// with a small largest allocation it bounds the rows per pass), from the peak of the values alive at once in the lowering's
+    /// dependency-level order (<see cref="ActivationLiveness"/>; graph order counted 1.7-2.6 times less than the CUDA arenas of Swin and
+    /// DiNAT segmenters, whose bias gathers and branches the level order hoists: OneFormer swin-large 544 MiB against 267 live in graph
+    /// order, 370 in level order, #2468). The lowered arena holds kernel scratch next to the values (half-precision and dense copies of GEMM
     /// inputs, split-K workspace) and reuses freed bytes a dependency level late: on the Q4_K_M GGUFs of Llama-3.2-3B, Qwen3-4B and Gemma 3 1B
     /// at 512 and 2048 rows it measured 1.21-1.33 times the live peak on the Android Adreno Vulkan profile, 1.21-1.37 on Apple family 10 and
     /// 1.41-1.43 on the RTX 4090 CUDA profile (#1153; the earlier bound of four largest outputs counted 4-30 times the arena), so 1.5 times
     /// covers them. Routed experts add sorted expert rows: 2.5-2.8 times on CUDA (<see cref="ArenaPerLiveBytesTenths"/>), so such graphs count
     /// three times. Two largest intermediate values are the floor for graphs with one dominant node (a node's input and output plus a dense copy).
+    /// Mask2Former / OneFormer (Swin tiny / large, DiNAT large) at their built sizes: 1.22-1.57 times the level-order peak on the RTX 4090
+    /// CUDA profile (1.57: OneFormer dinat-large, whose placement alternatives grow the first lowering's 1.43), 1.18-1.43 on the Adreno
+    /// Vulkan profile (#2468). Not in this arena: the split-K partials of devices that do not order every launch, three rotating buffers of
+    /// the largest split GEMM's partials (twice its f32 output: 33-92 MiB on those segmenters), which the granule of
+    /// <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> covers.
     /// </summary>
     internal static long EstimateArena(ComputeGraph graph, CompileOptions options)
     {
