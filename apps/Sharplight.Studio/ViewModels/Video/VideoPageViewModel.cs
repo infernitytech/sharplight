@@ -23,8 +23,11 @@ using Sharplight.Vision;
 namespace Sharplight.Studio.ViewModels.Video;
 
 /// <summary>
-/// The Video page (kind <c>video-generation</c>): a prompt (and negative prompt, and for models that take one a start image) goes to
-/// the chosen model's <see cref="IVideoGenerator"/>. The streaming call reports the phases (prompt encoding, denoising steps, decoding);
+/// The Video page (kind <c>video-generation</c>): a prompt (and negative prompt, and for models that take them a start image, a last image
+/// or reference media, <see cref="References"/>) goes to the chosen model's <see cref="IVideoGenerator"/>. What the page shows follows the
+/// model's <see cref="VideoGenerationCapabilities"/>: MiniMax H3's first / last frame checkpoint shows the two keyframes, its reference
+/// checkpoint the reference list, and both (guidance-distilled, with sound) a duration in seconds instead of frames, frame rate, guidance,
+/// sampler and negative prompt. The streaming call reports the phases (prompt encoding, denoising steps, decoding);
 /// previews and the decoded frames are shown as they arrive, then the finished video plays in the <see cref="Player"/> and can be
 /// exported through the <see cref="VideoEncoderCatalog"/> with the format, codec and quality chosen in <see cref="Export"/> (MP4, WebM, MOV,
 /// MKV through the bundled FFmpeg; GIF, APNG). A frame of an existing video can be the start image (<see cref="VideoDecoderCatalog"/>).
@@ -38,6 +41,12 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     private const int DefaultSizeMultiple = 16;
     private const int DefaultFrameStep = 4;
 
+    /// <summary>The longest clip the duration slider offers.</summary>
+    private const double MaxDurationSeconds = 15;
+
+    /// <summary>How much more of a reference video than the generated length is decoded (the generator resamples it to its own frame rate).</summary>
+    private const double ReferenceVideoMarginSeconds = 0.5;
+
     private static readonly ParameterChoice[] s_samplers = [new("", "Model default"), new(Samplers.UniPc, "UniPC"), new(Samplers.Euler, "Euler")];
 
     /// <summary>CogVideoX's own schedulers (its shifted zero-terminal-SNR schedule takes no other).</summary>
@@ -47,6 +56,10 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     private readonly VideoEncoderCatalog _encoders;
     private readonly VideoDecoderCatalog _decoders;
     private VideoGenerationCapabilities? _capabilities;
+
+    /// <summary>The chosen model's length is set in seconds (a model with sound: its frame rate is fixed), not in frames and frames per second.</summary>
+    private bool _usesDuration;
+    private double _framesPerSecond = 16;
 
     /// <summary>The model whose defaults the panel was set to (they are applied once per model, not on every state change of it).</summary>
     private string? _defaultsOf;
@@ -79,6 +92,19 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         };
         Source = new ImageInputViewModel(services.Platform, text => Notice = text, "Start image", "Optional: the first frame of the video (image to video). Drop a file here or choose one.");
         LastSource = new ImageInputViewModel(services.Platform, text => Notice = text, "Last image", "Optional: the last frame of the video (first and last frame). Drop a file here or choose one.");
+        References = new VideoReferenceListViewModel(services.Platform, text => Notice = text, _decoders, services.Decoder);
+        References.Changed += (_, _) =>
+        {
+            OnPropertyChanged(nameof(RunHint));
+            RunCommand.NotifyCanExecuteChanged();
+        };
+        Number("duration").PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(NumberParameterViewModel.Value))
+            {
+                ShowDuration();
+            }
+        };
         Player = new VideoPlayerViewModel(services.Player);
         Player.PropertyChanged += (_, args) =>
         {
@@ -141,6 +167,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 Notice = "";
                 _result = null;
                 OnPropertyChanged(nameof(HasResult));
+                OnPropertyChanged(nameof(ResultHasAudio));
                 ExportCommand.NotifyCanExecuteChanged();
                 Player.Load([frame], entry.FramesPerSecond);
                 StepText = hasFile ? "Loading the video…" : "";
@@ -246,6 +273,9 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     /// <summary>The last image of a first-and-last-frame run (used when the model <see cref="SupportsLastImage"/>).</summary>
     public ImageInputViewModel LastSource { get; }
 
+    /// <summary>The reference media of a reference-to-video run (used when the model <see cref="SupportsReferences"/>).</summary>
+    public VideoReferenceListViewModel References { get; }
+
     /// <summary>The playback of the frames shown.</summary>
     public VideoPlayerViewModel Player { get; }
 
@@ -273,6 +303,23 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial bool SupportsLastImage { get; private set; }
 
+    /// <summary>The chosen model takes reference pictures, videos and audio (reference to video).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RunHint))]
+    [NotifyCanExecuteChangedFor(nameof(RunCommand))]
+    public partial bool SupportsReferences { get; private set; }
+
+    /// <summary>The chosen model uses a negative prompt (not a guidance-distilled model).</summary>
+    [ObservableProperty]
+    public partial bool ShowNegativePrompt { get; private set; } = true;
+
+    /// <summary>The chosen model generates a sound track with the video.</summary>
+    [ObservableProperty]
+    public partial bool GeneratesAudio { get; private set; }
+
+    /// <summary>The shown result has a sound track (the export writes it into the formats that carry sound).</summary>
+    public bool ResultHasAudio => _result?.Video.Audio is not null;
+
     /// <summary>The phase and step the run is at, or empty.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStepText))]
@@ -298,7 +345,10 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     public bool ShowPlaceholder => !Player.HasFrames;
 
     /// <summary>Why <see cref="RunCommand"/> cannot run, for the hint under the button; empty when it can.</summary>
-    public string RunHint => !HasModel ? "Load a video generation model first." : Prompt.Trim().Length == 0 ? "Type a prompt first." : "";
+    public string RunHint => !HasModel ? "Load a video generation model first."
+        : Prompt.Trim().Length == 0 ? "Type a prompt first."
+        : SupportsReferences ? References.Problem
+        : "";
 
     /// <summary>The latest reading of a model's defaults (for tests).</summary>
     internal Task ModelDefaults { get; private set; } = Task.CompletedTask;
@@ -308,10 +358,34 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
     /// <param name="multiple">The model's size multiple.</param>
     internal static int SnapSize(int value, int multiple) => Math.Max(multiple, (int)Math.Round(value / (double)multiple) * multiple);
 
-    /// <summary>Rounds <paramref name="value"/> to the nearest frame count of the form 1 + k * <paramref name="step"/>.</summary>
+    /// <summary>Rounds <paramref name="value"/> to the nearest frame count of the form <paramref name="frameBase"/> + k * <paramref name="step"/>.</summary>
     /// <param name="value">A frame count.</param>
     /// <param name="step">The model's frame step.</param>
-    internal static int SnapFrames(int value, int step) => 1 + Math.Max(0, (int)Math.Round((value - 1) / (double)step)) * step;
+    /// <param name="frameBase">The model's smallest frame count (1 for most models, 22 for MiniMax H3: 17n + 5 frames).</param>
+    internal static int SnapFrames(int value, int step, int frameBase = 1) => frameBase + Math.Max(0, (int)Math.Round((value - frameBase) / (double)step)) * step;
+
+    /// <summary>The frame count a duration maps to: the valid count nearest to <paramref name="seconds"/> at <paramref name="framesPerSecond"/>.</summary>
+    /// <param name="seconds">The wanted duration.</param>
+    /// <param name="framesPerSecond">The model's frame rate.</param>
+    /// <param name="step">The model's frame step.</param>
+    /// <param name="frameBase">The model's smallest frame count.</param>
+    internal static int FramesOf(double seconds, double framesPerSecond, int step, int frameBase)
+        => SnapFrames((int)Math.Round(seconds * framesPerSecond), step, frameBase);
+
+    private NumberParameterViewModel Number(string key) => Panel.Parameters.OfType<NumberParameterViewModel>().First(parameter => parameter.Key == key);
+
+    /// <summary>Writes under the duration slider which clip it gives: the frame count the model takes and its exact length.</summary>
+    private void ShowDuration()
+    {
+        if (!_usesDuration || _capabilities is not { } capabilities)
+        {
+            return;
+        }
+
+        int frames = FramesOf(Number("duration").Value, _framesPerSecond, capabilities.FrameStep, capabilities.FrameBase);
+        Number("duration").Hint = string.Create(CultureInfo.InvariantCulture,
+            $"{frames} frames = {frames / _framesPerSecond:0.0} s at {_framesPerSecond:0.#} fps (the model takes {capabilities.FrameBase} + {capabilities.FrameStep}k frames; the nearest count is used).");
+    }
 
     /// <inheritdoc/>
     protected override void OnModelChanged(ILoadedModel? model)
@@ -355,8 +429,25 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             bool cogVideoX = Samplers.CogVideoX.Contains(defaults.Sampler);
             Panel.Parameters.OfType<ChoiceParameterViewModel>().First(candidate => candidate.Key == "sampler")
                 .SetChoices(cogVideoX ? s_cogVideoXSamplers : s_samplers);
+            // A model with sound has one frame rate, so its length is a duration; a guidance-distilled model has neither guidance nor a
+            // negative prompt, and a model with one sampler offers no choice.
+            _usesDuration = capabilities.GeneratesAudio;
+            _framesPerSecond = defaults.FramesPerSecond > 0 ? defaults.FramesPerSecond : 16;
+            Panel.SetVisible("frames", !_usesDuration);
+            Panel.SetVisible("fps", !_usesDuration);
+            Panel.SetVisible("duration", _usesDuration);
+            Panel.SetVisible("guidance", capabilities.UsesGuidance);
+            Panel.SetVisible("sampler", !capabilities.FixedSampler);
+            if (_usesDuration)
+            {
+                double shortest = Math.Ceiling(capabilities.FrameBase / _framesPerSecond);
+                Number("duration").SetRange(shortest, Math.Max(shortest, MaxDurationSeconds), 0.5);
+            }
+
             Panel.Apply(new Dictionary<string, string>
             {
+                // In half seconds: MiniMax H3's 124 frames at 24 fps show as 5 s (and map back to 124 frames).
+                ["duration"] = (Math.Round(defaults.Frames / _framesPerSecond * 2, MidpointRounding.AwayFromZero) / 2).ToString(CultureInfo.InvariantCulture),
                 ["width"] = defaults.Width.ToString(CultureInfo.InvariantCulture),
                 ["height"] = defaults.Height.ToString(CultureInfo.InvariantCulture),
                 ["frames"] = defaults.Frames.ToString(CultureInfo.InvariantCulture),
@@ -377,10 +468,20 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 LastSource.Clear();
             }
 
-            if (!string.IsNullOrEmpty(defaults.NegativePrompt) && NegativePrompt.Length == 0)
+            Number("width").Hint = $"Pixels; rounded to a multiple of {capabilities.SizeMultiple}.";
+            Number("height").Hint = Number("width").Hint;
+            SupportsReferences = capabilities.MaxReferences > 0;
+            References.SetLimits(capabilities);
+            GeneratesAudio = capabilities.GeneratesAudio;
+            ShowNegativePrompt = capabilities.UsesGuidance;
+            ShowDuration();
+            if (capabilities.UsesGuidance && !string.IsNullOrEmpty(defaults.NegativePrompt) && NegativePrompt.Length == 0)
             {
                 NegativePrompt = defaults.NegativePrompt;
             }
+
+            OnPropertyChanged(nameof(RunHint));
+            RunCommand.NotifyCanExecuteChanged();
         });
     }
 
@@ -409,6 +510,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         _last = file;
         _result = null;
         OnPropertyChanged(nameof(HasResult));
+        OnPropertyChanged(nameof(ResultHasAudio));
         ExportCommand.NotifyCanExecuteChanged();
         string stillPath = Archive.PathOf(record, StillName);
         if (File.Exists(stillPath))
@@ -424,7 +526,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         ResultSummary = string.Join(" · ", record.Metadata.Select(pair => $"{pair.Key}: {pair.Value}"));
     }
 
-    private bool CanRun() => HasModel && Prompt.Trim().Length > 0;
+    private bool CanRun() => HasModel && Prompt.Trim().Length > 0 && (!SupportsReferences || References.Problem.Length == 0);
 
     /// <summary>Generates the video with the chosen model and the current parameters.</summary>
     [RelayCommand(CanExecute = nameof(CanRun))]
@@ -444,7 +546,17 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         values["frames"] = options.Frames!.Value.ToString(CultureInfo.InvariantCulture);
         var image = SupportsImage ? Source.Image : null;
         var lastImage = SupportsLastImage ? LastSource.Image : null;
-        var plan = new GenerationPlan(Prompt.Trim(), NegativePrompt.Trim(), options, seed, image, lastImage, values, Panel.GetBool("preview"));
+        if (lastImage is not null && image is null && _capabilities is { SupportsLastImageAlone: false })
+        {
+            Notice = "This model takes a last image only together with a start image.";
+            return;
+        }
+
+        // The pictures and sounds are the list's own (decoded when they were added); a video is read when the run starts.
+        IReadOnlyList<ReferencePlan> references = SupportsReferences
+            ? [.. References.Items.Select(item => new ReferencePlan(item.Kind, item.Path, item.Image, item.Audio))]
+            : [];
+        var plan = new GenerationPlan(Prompt.Trim(), ShowNegativePrompt ? NegativePrompt.Trim() : "", options, seed, image, lastImage, values, Panel.GetBool("preview"), references);
         string title = plan.Prompt.Length > PromptTitleLength ? plan.Prompt[..PromptTitleLength] + "…" : plan.Prompt;
         Panel.Persist();
         Notice = "";
@@ -455,16 +567,23 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>The options with width and height on the model's size multiple and the frame count on 1 + k * frame step.</summary>
+    /// <summary>
+    /// The options with width and height on the model's size multiple and the frame count on frame base + k * frame step (from the duration
+    /// for a model with sound, which also keeps its own frame rate); guidance and sampler are left to a model that takes none.
+    /// </summary>
     private VideoGenerationOptions SnapToModel(VideoGenerationOptions options)
     {
         int multiple = _capabilities?.SizeMultiple ?? DefaultSizeMultiple;
         int step = _capabilities?.FrameStep ?? DefaultFrameStep;
+        int frameBase = _capabilities?.FrameBase ?? 1;
         return options with
         {
             Width = SnapSize(options.Width ?? DefaultSizeMultiple, multiple),
             Height = SnapSize(options.Height ?? DefaultSizeMultiple, multiple),
-            Frames = SnapFrames(options.Frames ?? 1, step),
+            Frames = _usesDuration ? FramesOf(Panel.GetNumber("duration"), _framesPerSecond, step, frameBase) : SnapFrames(options.Frames ?? 1, step, frameBase),
+            FramesPerSecond = _usesDuration ? null : options.FramesPerSecond,
+            GuidanceScale = _capabilities is { UsesGuidance: false } ? null : options.GuidanceScale,
+            Sampler = _capabilities is { FixedSampler: true } ? null : options.Sampler,
         };
     }
 
@@ -475,6 +594,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         var received = new List<RgbImage>();
         RunOutcome outcome = RunOutcome.Completed;
         string? error = null;
+        var clips = new List<VideoClip>();
         try
         {
             context.Report(null, "Loading the model");
@@ -485,6 +605,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 NegativePrompt = plan.NegativePrompt.Length > 0 ? plan.NegativePrompt : null,
                 Image = plan.Image,
                 LastImage = plan.LastImage,
+                References = await ReadReferencesAsync(plan, clips, context).ConfigureAwait(false),
             };
             var options = plan.Options with { Seed = plan.Seed, PreviewInterval = plan.Preview ? Math.Max(1, (plan.Options.Steps ?? 20) / 5) : 0 };
             context.Report(0, "Starting");
@@ -502,6 +623,15 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         {
             outcome = RunOutcome.Failed;
             error = failure.GetBaseException().Message;
+        }
+        finally
+        {
+            // The reference videos were read for this run only.
+            foreach (VideoClip clip in clips)
+            {
+                clip.Audio?.Dispose();
+                clip.Dispose();
+            }
         }
 
         double seconds = watch.Elapsed.TotalSeconds;
@@ -529,6 +659,43 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         }
 
         await FinishAsync(model, plan, title, result!, seconds, context.CancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The request's references in list order. A reference video is decoded here, on the run's thread: only as much of it as the generated
+    /// clip is long (the generator cuts it to that length anyway), with its sound track; <paramref name="clips"/> receives the clips to
+    /// dispose after the run.
+    /// </summary>
+    private async Task<IReadOnlyList<VideoReference>> ReadReferencesAsync(GenerationPlan plan, List<VideoClip> clips, RunContext context)
+    {
+        if (plan.References.Count == 0)
+        {
+            return [];
+        }
+
+        var references = new List<VideoReference>(plan.References.Count);
+        double seconds = (plan.Options.Frames ?? 0) / _framesPerSecond;
+        foreach (ReferencePlan reference in plan.References)
+        {
+            switch (reference.Kind)
+            {
+                case VideoReferenceKind.Image:
+                    references.Add(VideoReference.FromImage(reference.Image!));
+                    break;
+                case VideoReferenceKind.Audio:
+                    references.Add(VideoReference.FromAudio(reference.Audio!));
+                    break;
+                default:
+                    context.Report(null, $"Reading {Path.GetFileName(reference.Path)}");
+                    var range = new VideoDecodeOptions { Duration = seconds > 0 ? TimeSpan.FromSeconds(seconds + ReferenceVideoMarginSeconds) : null };
+                    VideoClip clip = await _decoders.ReadClipAsync(reference.Path, range, context.CancellationToken).ConfigureAwait(false);
+                    clips.Add(clip);
+                    references.Add(VideoReference.FromVideo(clip));
+                    break;
+            }
+        }
+
+        return references;
     }
 
     private void ShowProgress(RunContext context, VideoGenerationUpdate update, List<RgbImage> received, int requestedFrames)
@@ -593,6 +760,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             Frames = video.Frames.Count,
             FramesPerSecond = video.FramesPerSecond,
             ImageToVideo = plan.Image is not null,
+            References = [.. plan.References.Select(reference => Path.GetFileName(reference.Path))],
+            HasAudio = video.Audio is not null,
             Options = new Dictionary<string, string>(plan.Values) { ["seed"] = finished.Seed.ToString(CultureInfo.InvariantCulture) },
         };
         var metadata = new Dictionary<string, string>
@@ -603,9 +772,27 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             ["seed"] = file.Seed.ToString(CultureInfo.InvariantCulture),
             ["time"] = $"{seconds:0.0} s",
         };
-        if (file.ImageToVideo)
+        if (plan.References.Count > 0)
+        {
+            metadata["mode"] = "reference to video";
+            metadata["references"] = string.Join(", ", file.References);
+        }
+        else if (plan.Image is not null && plan.LastImage is not null)
+        {
+            metadata["mode"] = "first and last frame";
+        }
+        else if (plan.LastImage is not null)
+        {
+            metadata["mode"] = "last frame";
+        }
+        else if (file.ImageToVideo)
         {
             metadata["mode"] = "image to video";
+        }
+
+        if (video.Audio is { } sound)
+        {
+            metadata["sound"] = $"{(sound.Channels == 2 ? "stereo" : sound.Channels == 1 ? "mono" : sound.Channels + " channels")}, {sound.SampleRate / 1000.0:0.#} kHz";
         }
 
         string summary = string.Join(" · ", metadata.Select(pair => $"{pair.Key}: {pair.Value}"));
@@ -613,11 +800,12 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         {
             _last = file;
             _result = finished;
-            Player.Load(video.Frames, video.FramesPerSecond);
+            Player.Load(video.Frames, video.FramesPerSecond, video.Audio);
             StepText = "";
             ResultSummary = summary;
             OnPropertyChanged(nameof(Result));
             OnPropertyChanged(nameof(HasResult));
+            OnPropertyChanged(nameof(ResultHasAudio));
             ExportCommand.NotifyCanExecuteChanged();
         });
 
@@ -672,6 +860,16 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         if (plan.Image is not null)
         {
             input["start image"] = $"{plan.Image.Width} × {plan.Image.Height}";
+        }
+
+        if (plan.LastImage is not null)
+        {
+            input["last image"] = $"{plan.LastImage.Width} × {plan.LastImage.Height}";
+        }
+
+        if (plan.References.Count > 0)
+        {
+            input["references"] = string.Join(", ", plan.References.Select(reference => Path.GetFileName(reference.Path)));
         }
 
         return new RunRecord
@@ -813,6 +1011,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         [
             new NumberParameterViewModel("width", "Width", "Pixels; rounded to the model's size multiple (16 for Wan 2.1, 32 for Wan 2.2 TI2V).", 16, 1920, 16, 512),
             new NumberParameterViewModel("height", "Height", "Pixels; rounded to the model's size multiple.", 16, 1920, 16, 320),
+            new NumberParameterViewModel("duration", "Duration (seconds)", "The length of the video; the model's nearest frame count is used.", 1, MaxDurationSeconds, 0.5, 5) { IsVisibleNow = false },
             new NumberParameterViewModel("frames", "Frames", "Number of frames; rounded to 1 + 4k (other counts are rounded down by the model).", 1, 161, 4, 33),
             new NumberParameterViewModel("fps", "Frames per second", "Playback speed of the result.", 1, 60, 1, 16),
             new NumberParameterViewModel("steps", "Steps", "Denoising steps: more are slower and finer.", 1, 100, 1, 30),
@@ -835,5 +1034,8 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
     private sealed record GenerationPlan(string Prompt, string NegativePrompt, VideoGenerationOptions Options, long? Seed, RgbImage? Image, RgbImage? LastImage,
-        Dictionary<string, string> Values, bool Preview);
+        Dictionary<string, string> Values, bool Preview, IReadOnlyList<ReferencePlan> References);
+
+    /// <summary>One reference of a run: a picture or a sound as the list holds it, or a video's file.</summary>
+    private sealed record ReferencePlan(VideoReferenceKind Kind, string Path, RgbImage? Image, Sharplight.Audio.AudioBuffer? Audio);
 }

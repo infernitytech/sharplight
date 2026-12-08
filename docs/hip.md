@@ -15,5 +15,8 @@ What it does so far:
 Libraries are searched in `HipProviderOptions.RuntimeDirectory` (or `SHARPLIGHT_HIP_RUNTIME_DIR`), `$ROCM_PATH/lib`, `/opt/rocm/lib`
 (Windows: `%HIP_PATH%\bin`), then the system's library path. `SHARPLIGHT_HIP_DUMP_SOURCE=dir` writes every kernel's HIP C++ and code object.
 
-Planned: running models (#2075), matrix cores through WMMA / MFMA (#2076), native 64-lane kernels for Instinct GPUs (#2077; today the
-kernels run there as two 32-lane halves per wavefront).
+On Instinct GPUs the kernels run by default as two 32-lane halves per wavefront. `DeviceOptions.SubgroupSize = 64` (in
+`PortableCompilationRequest.DeviceOptions`, or a profile with `subgroupSize` 64) lowers them for the whole 64-lane wavefront instead
+(#2077); compiled, not yet measured on an Instinct GPU, so 32 stays the default.
+
+Planned: running models (#2075), matrix cores through WMMA / MFMA (#2076).

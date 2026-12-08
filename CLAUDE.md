@@ -266,7 +266,7 @@ Read the note of every area your change touches before you start:
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
-| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps, kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps or native 64-lane subgroups (wave64_hip.slang), kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
 | [webgpu.md](docs/notes/webgpu.md) | WebGPU provider: pointer emulation in WGSL (WgslSourceRewriter), wgpu-native quirks, testing on the fallback adapter, the browser build (emdawnwebgpu, JSPI, precompiled WGSL; tools/webgpu-browser) |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |

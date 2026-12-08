@@ -48,7 +48,24 @@ lane's 32-lane segment), `__ballot_sync` / `__activemask` take the 64-bit ballot
 (`sl__warp_bits`: `>> (__lane_id() & 32)` when `__builtin_amdgcn_wavefrontsize() == 64`, folded at compile time, so RDNA code is
 unchanged), `__syncwarp` is a wavefront barrier. Code that reads the hardware lane id must mask it with 31 (common.slang's
 `sl_wave_first` on HIP). The lowering keeps `SubgroupSize = 32` on every HIP target (`HipCodeGenerator.WarpSize`); profiles report
-`subgroup_size` 32 and the hardware `wavefront_size`. Native 64-lane forms (reductions / tiles over all 64 lanes) are #2077.
+`subgroup_size` 32 and the hardware `wavefront_size`.
+
+### Native 64-lane subgroups (#2077)
+
+CDNA can also lower for its whole wavefront: `HipCodeGenerator(subgroupSize: 64)` (`SupportsSubgroupSize`: 32 everywhere, 64 on CDNA),
+chosen by `DeviceOptions.SubgroupSize` over the profile's `SubgroupSize` (`HipProfileDevice`; the artifact descriptor's `subgroup` tells
+the code sets apart). The default stays 32 until an Instinct GPU measures both (the SG-32-only forms - flash / MQA attention, mmq, rope
+warp rows, split copies, ... - are off at 64, as on RADV's Vulkan default). The lowering passes `SG=64`; under `SL_TARGET_CUDA && SG == 64`
+common.slang includes `Kernels/wave64_hip.slang`, which redefines every wave operation the kernels use (`WaveActive*`, `WavePrefix*`,
+`WaveReadLane*`, `WaveGetLaneIndex` / `Count`, `WaveIsFirstLane`, `WaveActiveBallot`, `wave_sum_f` / `wave_max_f` / `wave_first_lane`)
+as C++ over the 64-lane wavefront: 64-bit ballots, `ds_bpermute` for lane reads and the xor 32..1 butterfly (a Hillis-Steele scan for
+prefix sums) when the whole wavefront is active, otherwise the active lanes one by one in lane order (`v_readlane` over the uniform
+64-bit mask, never an inactive lane). Values move as 32-bit words (any type). Slang's 32-lane `WarpMask` helpers and hip_compat.h's
+`*_sync` shims are not reached (checked on the dumped sources of `HipWave64Tests`' workload); `QuadReadAcross*` keep Slang's form (a
+quad stays inside a 32-lane half). The C++ `#error`s without `SL_HIP`, so a CUDA compile can never take it. New wave intrinsics in a
+kernel need a 64-lane form there, or SG-64 HIP kernels silently get Slang's 32-lane one. `HipWave64Tests`: every operation on
+scalars / vectors / half in uniform and divergent flow (gfx90a / gfx942 / gfx950), the HipCodeTests workload at SG 64 on MI210 /
+MI300X / MI355X profiles, option validation. ISA of the test kernel: ds_bpermute_b32, v_readlane_b32, s_ff1_i32_b64; no run yet.
 
 ## Kernel census
 

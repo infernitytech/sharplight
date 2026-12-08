@@ -50,7 +50,11 @@
 // loop iteration of a kernel that has a wave operation (a __ballot_sync per branch), which made the decode attention 3.5x slower
 // than its SPIR-V form. The kernels call wave operations in subgroup-uniform control flow or in branches whose lanes are
 // meant to participate, as they must for SPIR-V.
-#if SL_TARGET_CUDA
+// HIP on CDNA with 64-lane subgroups (SG 64, #2077): every wave operation over the whole wavefront (wave64_hip.slang).
+#if SL_TARGET_CUDA && SG == 64
+#include "wave64_hip.slang"
+#endif
+#if SL_TARGET_CUDA && !SL_WAVE64
 #define WaveReadLaneAt(v, l) WaveMaskReadLaneAt(WaveGetConvergedMask(), v, l)
 #define WaveActiveSum(v) WaveMaskSum(WaveGetConvergedMask(), v)
 #define WaveActiveMax(v) WaveMaskMax(WaveGetConvergedMask(), v)
@@ -63,7 +67,9 @@
 // A warp has 32 lanes on every CUDA GPU. Slang emits warpSize, which NVVM does not fold: `256 / lanes` and `tid / lanes` of the
 // workgroup reductions became integer divisions and their loops over the per-warp partials runtime-bounded ones (#1711).
 #define WaveGetLaneCount() 32u
+#endif
 
+#if SL_TARGET_CUDA
 // exp as the hardware approximation (__expf: ex2.approx after a scale), the precision SPIR-V's Exp has on NVIDIA's Vulkan driver
 // (GLSL.std.450 allows 3 + 2|x| ULP); Slang's CUDA output otherwise calls the correctly rounded expf (the prefill attention fe:
 // 5 % faster with __expf).
@@ -81,8 +87,9 @@ half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
 // Float sums / maxima over a subgroup for the workgroup reductions of the row kernels (rows.slang, RowNormKernelSource), and the
 // subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active mask at run time and loop over the
 // shuffle offsets; with every lane active (the row kernels reduce in uniform control flow) the shuffles here are unrolled, in the
-// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711).
-#if SL_TARGET_CUDA
+// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711). SG 64 (HIP wave64): wave64_hip.slang.
+#if SL_WAVE64
+#elif SL_TARGET_CUDA
 #define SL_WAVE_PRELUDE R"(
 #ifndef SL_WAVE_PRELUDE_H
 #define SL_WAVE_PRELUDE_H

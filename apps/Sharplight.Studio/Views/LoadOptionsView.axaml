@@ -228,7 +228,7 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <TextBlock Classes="caption" TextWrapping="Wrap" Text="This file holds only the diffusion transformer; the text encoders and the VAE come as separate files (those found next to it are filled in). A .slm package made with them needs none." />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="This file holds only the diffusion transformer; the text encoders and the VAE (for a video model with sound: the video and the audio VAE) come as separate files. Those found next to it are filled in, and the files it was last loaded with are remembered. A .slm package made with them needs none." />
         </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding SupportsLoras}">
           <TextBlock Classes="label" Text="LoRAs" />

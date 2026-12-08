@@ -124,6 +124,8 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         MaxReferenceVideos = _references ? MaxReferenceVideos : 0,
         MaxReferenceAudio = _references ? MaxReferenceAudio : 0,
         GeneratesAudio = true,
+        UsesGuidance = false,
+        FixedSampler = true,
         SizeMultiple = SizeMultiple,
         FrameStep = MiniMaxH3Layout.FramesPerChunk,
         FrameBase = MinFrames,
