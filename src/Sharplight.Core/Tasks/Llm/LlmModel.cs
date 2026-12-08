@@ -256,6 +256,11 @@ public sealed class LlmModel : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLogitsRows, 1);
         var sw = Stopwatch.StartNew();
         var definition = Definition.Graph(graph);
+        if (definition.Outputs.TryGetValue("logits", out var logits) && logits.Shape[-1] is { IsSymbolic: false, Fixed: > 0 })
+        {
+            LogitsReadback.CheckRows(maxLogitsRows, (int)logits.Shape[-1].Fixed, nameof(maxLogitsRows));
+        }
+
         // A session reads the logits of a pass's last row only (InferenceSession binds R = 1) unless it is created for more (ProcessRows, #1972),
         // so the logits buffer holds one row, not a batch's (485 MiB for a 248K vocabulary at 512 rows).
         var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: maxLogitsRows, maxTokens: maxTokens,
@@ -408,7 +413,8 @@ public sealed class LlmModel : IDisposable
     /// a masked-diffusion model ignores it.
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="slots"/> is more than 1 for a model that is not a diffusion model, or <paramref name="maxLogitsRows"/> is less than 1.
+    /// <paramref name="slots"/> is more than 1 for a model that is not a diffusion model, or <paramref name="maxLogitsRows"/> is less than 1 or more
+    /// rows than one float array holds for the vocabulary (8,191 for 262,144 tokens; the message names the largest).
     /// </exception>
     public Serving.IBatchDecoder CreateBatchDecoder(int slots = 1, int? contextLength = null, long? memoryLimit = null, bool mediaInput = false, int maxLogitsRows = 1)
     {

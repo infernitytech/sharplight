@@ -28,7 +28,24 @@ public class PreprocessorTests
     public void Token_limits_override_the_model_bounds()
         => Assert.Equal((672, 384), new VisionPreprocessor(Qwen, new ImageTokenLimits(4, 256)).TargetSize(1920, 1080));
 
-    /// <summary>Hugging Face Mistral 3 (patch 14, merge 2, longest_edge 1540) and Pixtral-12B (patch 16, no merge, longest_edge 1024) geometry.</summary>
+    // #2115: a per-request budget below the preprocessor's own bound resizes within it; at or above the bound the preprocessor is unchanged.
+    [Fact]
+    public void A_request_budget_resizes_within_the_bound()
+    {
+        var bounded = new VisionPreprocessor(Qwen, new ImageTokenLimits(64, 1024));
+        Assert.Equal(1024, bounded.TokenBudget);
+        Assert.Same(bounded, bounded.Within(1024));
+        Assert.Same(bounded, bounded.Within(4096));
+        Assert.Equal((672, 384), bounded.Within(256).TargetSize(1920, 1080));
+        // The lower limit follows a budget below it.
+        var (w, h) = bounded.Within(16).TargetSize(1920, 1080);
+        Assert.True(w * h / (32 * 32) <= 16);
+        // Without explicit limits the model's max_pixels is the bound (16777216 / 32² = 16384 tokens).
+        Assert.Equal(16384, new VisionPreprocessor(Qwen).TokenBudget);
+        Assert.Throws<ArgumentOutOfRangeException>(() => bounded.Within(0));
+    }
+
+    /// <summary>Hugging Face Mistral 3(patch 14, merge 2, longest_edge 1540) and Pixtral-12B (patch 16, no merge, longest_edge 1024) geometry.</summary>
     private static VisionParameters Pixtral(int patch, int merge, int longestEdge) => Qwen with
     {
         PatchSize = patch, TemporalPatchSize = 1, SpatialMergeSize = merge, PositionEmbeddingCount = 0, MinPixels = 0, MaxPixels = 0,

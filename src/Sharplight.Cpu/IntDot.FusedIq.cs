@@ -12,7 +12,7 @@ internal static unsafe partial class IntDot
 {
     /// <summary>
     /// Whether <paramref name="f"/> has a two-row fused dot (<see cref="FusedDot2"/>): Q4_K and Q6_K with AVX2, every
-    /// <see cref="HasSdotFusedDot"/> format (Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS) on the Arm64 tiers.
+    /// <see cref="HasSdotFusedDot"/> format (Q8_0, Q4_0, Q4_1, Q4_1_G64, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS) on the Arm64 tiers.
     /// </summary>
     public static bool HasFusedDot2(WeightFormat f) => HasFusedDot(f) && (UsesSdotFusedDot || f is WeightFormat.Q4_K or WeightFormat.Q6_K);
 
@@ -55,7 +55,7 @@ internal static unsafe partial class IntDot
 
     /// <summary>
     /// Whether <paramref name="f"/> has a fused dot (<see cref="FusedDot"/>) on this host: the grid formats, MXFP4, Q4_K and Q6_K with AVX2;
-    /// Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS on the Arm64 tiers (<see cref="HasSdotFusedDot"/>).
+    /// Q8_0, Q4_0, Q4_1, Q4_1_G64, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS on the Arm64 tiers (<see cref="HasSdotFusedDot"/>).
     /// </summary>
     public static bool HasFusedDot(WeightFormat f) => UsesSdotFusedDot
         ? HasSdotFusedDot(f)
@@ -67,7 +67,7 @@ internal static unsafe partial class IntDot
     /// <param name="f">The weight format.</param>
     /// <param name="row">The weight row, <paramref name="k"/> values.</param>
     /// <param name="x">The activation row.</param>
-    /// <param name="k">Row length, a multiple of the format's block (256; 32 for MXFP4, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1 and IQ4_NL).</param>
+    /// <param name="k">Row length, a multiple of the format's block (256; 32 for MXFP4, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1 and IQ4_NL; 64 for Q4_1_G64).</param>
     public static float FusedDot(WeightFormat f, byte* row, Q8Row x, int k) => UsesSdotFusedDot ? FusedDotSdotHost(f, row, x, k) : f switch
     {
         WeightFormat.IQ2_XXS => DotIq2XxsAvx2(row, x, k),

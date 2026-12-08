@@ -274,6 +274,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the L2-flushed launch alone. The 16-row K-quant decode GEMM (`gemm_kq_native`, Q4Z_G128) is insensitive to stages, splits, L2 prefetch,
   weight-ring depth and 2 blocks per SM (all ~41 µs for Qwen3-8B gate / up, 1.31 TB/s), while a copy-only model of its weight stream
   reaches 1.53 TB/s (1.60 with 272-byte steps): the gap is its compute / copy overlap.
+- K-quant decode GEMM pair copies (#2055, docs/benchmarks/2055.md): on the RTX 4090 the 16-row `gemm_kq_native` ran exactly as fast as
+  a copy of its 160-byte superblock windows (790 GB/s); 272-byte pair windows copy at ~905. `KQ_SS` 2 copies Q4Z weights per superblock
+  pair (own 2-stage ring, `KQ_WST` = pair stages; activations per superblock; one commit group per step, `KQ_PEVEN` / `KQ_PODD`); K
+  splits of Q4Z with K % 512 == 0 always cut at pairs (`KQ_SU`), so both copy forms sum the same ranges. The lowering takes it where the
+  pair ring fits and the grid (tiling restricted to pair-fitting tiles) fills the SMs (`NativeKQuantTiling`, `NativeKQuantPairRing`;
+  `SHARPLIGHT_NATIVE_KQ_PAIRS=0`). A deeper pair ring (3) was slower, and so is the pair form on half-filled grids. Note: with one commit
+  group per step, a shallow activation ring caps the weight lookahead (the wait for x(s) also waits for every older weight copy).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

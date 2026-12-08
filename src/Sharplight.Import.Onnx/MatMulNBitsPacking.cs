@@ -8,7 +8,8 @@ namespace Sharplight.Import.Onnx;
 /// instead of a dequantized f32 copy:
 /// <list type="bullet">
 /// <item>4 bits, no zero points (implicit 8): <see cref="DataType.Q4_0"/>, value = (q - 8) · d.</item>
-/// <item>4 bits with zero points: <see cref="DataType.Q4_1"/>, value = q · d + m with m = -z · d.</item>
+/// <item>4 bits with zero points: <see cref="DataType.Q4_1"/>, value = q · d + m with m = -z · d; with <c>block_size</c> 64
+/// <see cref="DataType.Q4_1_G64"/> (one d, m pair per 64 values, 4.5 instead of 5.0 bits per weight, #2354).</item>
 /// <item>8 bits, no zero points (implicit 128): <see cref="DataType.Q8_0"/>, value = (q - 128) · d.</item>
 /// </list>
 /// Blocks larger than 32 (any multiple of 32) are split into 32-value blocks with the same scale. Scales are stored as f16:
@@ -36,6 +37,7 @@ internal static class MatMulNBitsPacking
         return (bits, hasZeroPoints) switch
         {
             (4, false) => DataType.Q4_0,
+            (4, true) when allowRounding && blockSize == 64 && k % 64 == 0 => DataType.Q4_1_G64,
             (4, true) when allowRounding => DataType.Q4_1,
             (8, false) => DataType.Q8_0,
             _ => null,
@@ -63,7 +65,7 @@ internal static class MatMulNBitsPacking
 
     /// <summary>
     /// Packs the codes into <paramref name="type"/> rows of [N, K]. <paramref name="zeroPoints"/> are the packed 4-bit zero
-    /// points (two per byte, ceil(blocks / 2) bytes per row), required for <see cref="DataType.Q4_1"/>.
+    /// points (two per byte, ceil(blocks / 2) bytes per row), required for <see cref="DataType.Q4_1"/> / <see cref="DataType.Q4_1_G64"/>.
     /// </summary>
     public static byte[] Pack(DataType type, byte[] codes, double[] scales, byte[]? zeroPoints, long n, long k, long bits, long blockSize)
     {
@@ -71,17 +73,34 @@ internal static class MatMulNBitsPacking
         long codeBytesPerBlock = blockSize * bits / 8;
         long zeroPointBytesPerRow = (blocks + 1) / 2;
         long subBlocks = k / BlockValues;
-        int outBlockBytes = (int)type.ByteSize(BlockValues);
-        var result = new byte[n * subBlocks * outBlockBytes];
+        long rowBytes = type.ByteSize(k);
+        var result = new byte[n * rowBytes];
         for (long r = 0; r < n; r++)
         {
+            var row = result.AsSpan((int)(r * rowBytes), (int)rowBytes);
             for (long sb = 0; sb < subBlocks; sb++)
             {
                 long block = sb * BlockValues / blockSize;
                 long first = sb * BlockValues % blockSize;
                 float scale = (float)scales[r * blocks + block];
                 var src = codes.AsSpan((int)((r * blocks + block) * codeBytesPerBlock + first * bits / 8), BlockValues * (int)bits / 8);
-                var dst = result.AsSpan((int)((r * subBlocks + sb) * outBlockBytes), outBlockBytes);
+                if (type == DataType.Q4_1_G64)
+                {
+                    // One d, m head per 64 values (written with the first run), then the two 16-byte runs of 32 codes.
+                    var group = row.Slice((int)(sb / 2 * 36), 36);
+                    if (sb % 2 == 0)
+                    {
+                        int z = (zeroPoints![(int)(r * zeroPointBytesPerRow + block / 2)] >> (int)(4 * (block & 1))) & 0xF;
+                        WriteHalf(group, (Half)scale);
+                        WriteHalf(group[2..], (Half)(-z * scale));
+                    }
+
+                    PackQ4(src, group[(int)(4 + sb % 2 * 16)..]);
+                    continue;
+                }
+
+                int outBlockBytes = type.BlockBytes;
+                var dst = row.Slice((int)(sb * outBlockBytes), outBlockBytes);
                 if (type == DataType.Q4_0)
                 {
                     PackQ4(src, dst[2..]);
