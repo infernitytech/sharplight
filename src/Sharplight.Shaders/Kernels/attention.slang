@@ -1797,11 +1797,13 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 
 [shader("compute")]
 [numthreads(FA_T, 1, 1)]
-void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+void fa(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
 #if FULL_ATTN && SEQ_ROWS
-    gid = SEQ_UNFOLD(gid, FA_BR);
+    uint3 gid = SEQ_UNFOLD(grid, FA_BR);
     if (gid.z >= SEQ_UNITS(p)) return;
+#else
+    uint3 gid = grid;
 #endif
     KV_PT_BIND(p)
 #if PAGED
@@ -4203,11 +4205,13 @@ void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
 
 [shader("compute")]
 [numthreads(FE_T, 1, 1)]
-void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+void fe(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
 #if SEQ_ROWS && !FE_CAUSAL
-    gid = SEQ_UNFOLD(gid, FE_BR);
+    uint3 gid = SEQ_UNFOLD(grid, FE_BR);
     if (gid.z >= SEQ_UNITS(p)) return;
+#else
+    uint3 gid = grid;
 #endif
     KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FE_BR;
@@ -5078,11 +5082,13 @@ groupshared float4 fsV[FS_BC * DV / 4];
 
 [shader("compute")]
 [numthreads(FS_T, 1, 1)]
-void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+void fes(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
 #if SEQ_ROWS
-    gid = SEQ_UNFOLD(gid, FS_BR);
+    uint3 gid = SEQ_UNFOLD(grid, FS_BR);
     if (gid.z >= SEQ_UNITS(p)) return;
+#else
+    uint3 gid = grid;
 #endif
     KV_PT_BIND(p)
     uint h = gid.x, tid = ltid.x;
