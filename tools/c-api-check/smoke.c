@@ -207,6 +207,23 @@ static void check_device(const sharplight_device *device) {
         printf(" %s", device->features[i]);
     }
     printf("\n");
+    /* Capabilities (#2395): sorted names with a value each. The CPU device's native_cpu_library goes on a line of its own, which run.sh
+       requires to be "loaded" when the library folder has libsharplight_cpu. */
+    CHECK(device->reserved == 0);
+    printf("%s capabilities:", device->id);
+    const char *native_cpu_library = NULL;
+    for (uint32_t i = 0; i < device->capability_count; i++) {
+        CHECK(device->capability_names[i] != NULL && device->capability_values[i] != NULL);
+        CHECK(i == 0 || strcmp(device->capability_names[i - 1], device->capability_names[i]) < 0);
+        printf(" %s=%s", device->capability_names[i], device->capability_values[i]);
+        if (strcmp(device->provider, "cpu") == 0 && strcmp(device->capability_names[i], "native_cpu_library") == 0) {
+            native_cpu_library = device->capability_values[i];
+        }
+    }
+    printf("\n");
+    if (native_cpu_library != NULL) {
+        printf("native CPU library: %s\n", native_cpu_library);
+    }
 }
 
 static void *list_devices(void *engine) {

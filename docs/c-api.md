@@ -345,8 +345,14 @@ process, not for one engine:
 ## Devices
 
 `sharplight_engine_get_devices` lists the devices of the available providers, GPUs first, without opening them: id (`provider:index`), provider,
-name, kind (discrete, integrated, virtual GPU, CPU, other), vendor, driver, UUID, total and free memory, features. `free_memory_is_exact`
-is 0 when the figure was not measured. The same GPU can be listed by several providers; its `uuid` is then the same.
+name, kind (discrete, integrated, virtual GPU, CPU, other), vendor, driver, UUID, total and free memory, features, capabilities. `free_memory_is_exact`
+is 0 when the figure was not measured.
+Capabilities (#2395; read them only when `struct_size` covers them) are the provider's informational details: `capability_count` names in
+`capability_names`, sorted, each with its value at the same index of `capability_values` — Vulkan's `api_version` / `subgroup_size` / ...,
+the CPU's `isa` / `threads` / ... and `native_cpu_library`: "loaded" when the CPU provider's native kernel library (`libsharplight_cpu`,
+Apple SME / Intel AMX) was loaded from beside the Sharplight library, otherwise why not (no capability where the platform has no such
+library). Names and values may change between versions; hosts look a name up and accept unknown ones. The bindings expose them as
+`Device.capabilities` (Python dict, Node.js object, Rust `BTreeMap`, C++ `std::map`). The same GPU can be listed by several providers; its `uuid` is then the same.
 A software Vulkan device (llvmpipe) has the kind CPU, and is not the CPU provider's device.
 
 `sharplight_engine_select_device` resolves one selection, the same syntax loading uses: `auto` (or NULL), `gpu`, `cpu`, a provider name, a GPU
