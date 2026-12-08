@@ -719,6 +719,8 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         for (uint e = 0; e < FRAG_N * 8; e++)
         {
             uint staged = slice + lane + e * 32;
+            // Neighbouring lanes store components of one shared uint4: never in MSL (docs/notes/metal.md "Threadgroup vectors", #2182).
+            // conv_cl needs 16x16 f16 / bf16 fragments, which Metal does not have (ChooseConvChannelsLast).
             sA[staged / 4][staged % 4] = asuint(v[e]);
         }
         GroupMemoryBarrierWithGroupSync();
