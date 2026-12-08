@@ -17,6 +17,16 @@ engine (#1947). The multi-node notes (segment protocol buffers, segment workers,
   `MultiSequenceCompilation.Compile`, `PagedKvLayout`, `IBatchDecoder`, `EngineSequence` / `EngineSlot` / `EngineMetrics`,
   `StopStringFilter`, `PromptLayout`, `ChatEngineBuilder`; docs/api-overview.md). A change to one of them is a change to the
   server's engine, so it goes through a migration entry like any public break.
+- Session truncation (#2345): `InferenceSession.Truncate(length)` only moves `Position` / `RopePosition` back — nothing is cleared, the
+  caches are addressed by position (`WellKnown.PastScalar`, identity block table) and the next pass overwrites the dropped rows before a
+  query reads them. Exact only where `InferenceSession.TruncatesExactly(graph)` holds (every stateful node is `CacheWrite` or a causal
+  `CachedAttention` without chunk / selection / compression over uncompressed KV states; checked on the definition graph in
+  `LlmModel.CreateSession`, before the paged transform); a new stateful op or attention attribute whose earlier rows depend on later rows
+  or on a running state must stay out of that list. Otherwise, and for encoder-decoder or position-wrapping sessions, a context whose rope
+  position differs from its cache position, or a window ring that no longer holds the keys before the cut (`_highWater`: rows written
+  since the last reset; key q is gone once q + ring was written), `Truncate` resets and returns 0. `SequentialEngine.Start` reads
+  `decoder.Length(0)` after `Truncate` (the `IBatchDecoder.Truncate` contract: a decoder may keep less). `SessionBatchDecoder.MaxSpeculativeRows`
+  stays 0. Tests: Cpu.Tests `SessionTruncateTests` (hand-built two-layer decoder, f16 / q8_0, plain and ring), `SequentialEngineTests`.
 - Sequential engine without threads (#2140): on browser-wasm / WASI (`BackgroundCompute.YieldsToEventLoop`) `SequentialEngine` runs each
   session as an async work item (`WorkAsync`) instead of a thread: `Start` admits the request, then one `Advance` (a prefill chunk or a
   decode step) per `Task.Delay(1)` so the host's event loop runs between steps; idle workers await a `TaskCompletionSource` that `Signal()`

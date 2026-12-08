@@ -53,7 +53,8 @@ PHASES = [("tg", "Writing the answer", "tokens/sec generated, with N tokens alre
           ("pp", "Reading the prompt", "tokens/sec of prompt processing for a prompt of N tokens")]
 PANEL_TITLE = {"tg": "{} tokens of context", "pp": "prompt of {} tokens"}
 # Backends a model was deliberately not measured on: one line in place of the backend's bars.
-NOT_MEASURED = {("qwen27b", "metal"): "not measured: 27B doesn't fit a 16 GB Mac"}
+NOT_MEASURED = {("qwen27b", "metal"): "not measured: 27B doesn't fit a 16 GB Mac",
+                ("qwen4", "metal"): "not measured: 35B-A3B doesn't fit a 16 GB Mac"}
 # Merged changes that target specific Sharplight rows (model None = any; rows None = any; phases = the metric it changes).
 # A row whose commit does not contain the change is marked as predating it (not re-measured).
 TARGETED_CHANGES = [
@@ -515,7 +516,7 @@ def hardware_lines(hosts):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dirs", nargs="*")
-    ap.add_argument("--model", default="e4b", help="comma-separated models of bench/s1292/models.tsv (e4b, qwen27b)")
+    ap.add_argument("--model", default="e4b", help="comma-separated models of bench/s1292/models.tsv (e4b, qwen27b, qwen4)")
     ap.add_argument("--families", default="q4,8bit,nvfp4")
     ap.add_argument("--html")
     ap.add_argument("--md")
