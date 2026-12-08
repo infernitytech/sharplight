@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Hosting.Loaders;
@@ -37,7 +38,8 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
     {
         long bytes = FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values, clients);
         cancellationToken.ThrowIfCancellationRequested();
-        return new FileSizedPreparedModel(FileSizedPreparedModel.Spread(bytes, devices), ct => Load(bytes, cancellationToken, ct));
+        return new FileSizedPreparedModel(FileSizedPreparedModel.Spread(bytes, devices), ct => Load(bytes, cancellationToken, ct),
+            options.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(options.Devices));
     }
 
     private TaskModelInstance Load(long bytes, CancellationToken prepare, CancellationToken load)

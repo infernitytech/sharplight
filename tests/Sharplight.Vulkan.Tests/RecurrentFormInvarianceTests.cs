@@ -16,21 +16,24 @@ public sealed class RecurrentFormInvarianceTests
     /// <summary>Rows per step: the walking kernels, the token-parallel and chunked ones, and passes that continue a state.</summary>
     private static readonly int[] s_chunks = [16, 1, 5, 12, 2, 1, 40, 3, 70];
 
-    /// <summary>Channels, taps, SiLU, bias.</summary>
+    /// <summary>Channels, taps, SiLU, bias, window type (bf16 / f16: #2313, inputs rounded to it in every kernel).</summary>
     [Theory]
-    [InlineData(48, 4, false, false)]
-    [InlineData(128, 4, true, false)]
-    [InlineData(128, 4, true, true)]
-    [InlineData(96, 2, false, true)]
-    [InlineData(16, 6, false, false)]
-    [InlineData(40, 24, true, true)]   // long filters: conv1d_tokens' per-tap loads (CONV_STATE_LOADS, #1955)
-    [InlineData(64, 128, false, false)]   // Evo2's HCL filter length; the register windows did not compile (#1955)
-    public void CausalConv(int channels, int taps, bool silu, bool bias)
+    [InlineData(48, 4, false, false, "f32")]
+    [InlineData(128, 4, true, false, "f32")]
+    [InlineData(128, 4, true, true, "f32")]
+    [InlineData(96, 2, false, true, "f32")]
+    [InlineData(16, 6, false, false, "f32")]
+    [InlineData(40, 24, true, true, "f32")]   // long filters: conv1d_tokens' per-tap loads (CONV_STATE_LOADS, #1955)
+    [InlineData(64, 128, false, false, "f32")]   // Evo2's HCL filter length; the register windows did not compile (#1955)
+    [InlineData(160, 4, true, false, "bf16")]
+    [InlineData(48, 4, false, true, "f16")]
+    [InlineData(40, 24, true, false, "bf16")]
+    public void CausalConv(int channels, int taps, bool silu, bool bias, string stateType)
     {
         var tg = new TG();
         var x = tg.InF("x", TG.T, channels);
         var w = tg.RandW("w", DataType.F32, 1f, channels, taps);
-        var state = tg.State("cs", DataType.F32, StateKind.Recurrent, taps - 1, channels);
+        var state = tg.State("cs", DataType.Get(stateType), StateKind.Recurrent, taps - 1, channels);
         Value[] inputs = bias ? [x, w, state, tg.RandW("b", DataType.F32, 1f, channels)] : [x, w, state];
         tg.B.Output("y", tg.B.Emit("CausalConv1d", inputs, Attributes.From(("activation", silu ? "silu" : "none"), ("bias", bias)), writes: [state])[0]);
         Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
@@ -102,13 +105,17 @@ public sealed class RecurrentFormInvarianceTests
     /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> (#1248): every form's conv stores v as bf16 from the same step size on and
     /// every form's rule loads it so (the single form with the conv's q / k planes, the rollback form without), so the forms agree bit for bit.
     /// With <paramref name="projected"/>, x is the product of an fp8 in-projection (#1305): on the CUDA FP8 GEMM of Ada it stores x as bf16
-    /// from its native tiles' rows on, and every form's conv kernels load it so.
+    /// from its native tiles' rows on, and every form's conv kernels load it so. With <paramref name="bf16States"/>, the conv window and
+    /// the rule's state are bf16, as a Reduced load declares them (#2313).
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ConvIntoGatedDeltaRuleReduced(bool projected)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ConvIntoGatedDeltaRuleReduced(bool projected, bool bf16States)
     {
+        var stateType = bf16States ? DataType.BF16 : DataType.F32;
         const int Hk = 2, Hv = 2, Dk = 128, Dv = 128, Taps = 4, Hidden = 512;
         int keyWidth = Hk * Dk, channels = (2 * keyWidth) + (Hv * Dv);
         var tg = new TG();
@@ -120,8 +127,8 @@ public sealed class RecurrentFormInvarianceTests
             : input;
         var g = tg.InF("g", t, Hv);
         var beta = tg.InF("beta", t, Hv);
-        var cs = tg.State("cs", DataType.F32, StateKind.Recurrent, Taps - 1, channels);
-        var st = tg.State("st", DataType.F32, StateKind.Recurrent, Hv, Dv, Dk);
+        var cs = tg.State("cs", stateType, StateKind.Recurrent, Taps - 1, channels);
+        var st = tg.State("st", stateType, StateKind.Recurrent, Hv, Dv, Dk);
         var mixed = b.Emit("CausalConv1d", [x, tg.RandW("cw", DataType.F32, 1f, channels, Taps), cs], Attributes.From(("activation", "silu")), writes: [cs])[0];
         var q = b.L2Norm(b.Reshape(b.Slice(mixed, 1, 0, keyWidth), 0, Hk, Dk), 1e-6f);
         var k = b.L2Norm(b.Reshape(b.Slice(mixed, 1, keyWidth, keyWidth), 0, Hk, Dk), 1e-6f);

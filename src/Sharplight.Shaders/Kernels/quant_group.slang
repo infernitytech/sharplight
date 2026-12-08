@@ -11,6 +11,8 @@
 //  * q8z_g32 / q8z_g128: { f16 d; f16 z; u8 q[G] } (36 / 132 bytes); value = (q - z) * d.
 //  * q8_1_g64: { f16 d; f16 m; u8 q[64] } (68 bytes); value = q * d + m (MLX affine 8-bit / 6-bit, group 64);
 //    q8_1b_g64: the same with a bf16 d and m.
+//  * q6_1_g64: { f16 d; f16 m; u8 ql[32]; u8 qh[16] } (52 bytes); code j = low nibble of ql[j % 32] (high nibble for j >= 32)
+//    | bits 2 * (j / 16) of qh[j % 16] << 4, value = code * d + m (MLX affine 6-bit, group 64; #2409).
 //  * fp4_b64: nf4_b64 with the FP4 code book; q8a_g32: { f32 d; i8 q[32] } (36 bytes), value = q * d * (1/127);
 //    q2s_g128: { f32 d; u8 qs[32] } (36 bytes), byte j holds values j, 32 + j, 64 + j, 96 + j in bits 6, 4, 2, 0, value = (code - 1) * d.
 //  * nf4_b64: { f32 d; u8 qs[32] } (36 bytes), two Q4_0-style runs; value = d * NF4[q], the code book read from the grid
@@ -109,6 +111,27 @@ void load8_q8_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, bool wid
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = float(((i < 4 ? q.x : q.y) >> (8 * (i & 3))) & 0xFF) * d + m;
+}
+
+// Q6_1_G64: block of 64 = { f16 d; f16 m; u8 ql[32]; u8 qh[16] } (52 bytes); value = q * d + m. Values 8s..8s+7 take the low (s < 4) or
+// high nibbles of ql[8s % 32 ..] and bits 2 * (s / 2) of qh[8s % 16 ..], both eight 4-byte aligned bytes.
+void load8_q6_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
+{
+    uint8_t* blk = base + rowBytes * row + uint64_t(g >> 3) * 52;
+    uint dm = *(uint*)blk;
+    float d = f16tof32(dm & 0xFFFF);
+    float m = f16tof32(dm >> 16);
+    uint s = g & 7;
+    uint2 ql = load8_bytes(blk + 4 + 8 * (s & 3));
+    uint2 qh = load8_bytes(blk + 36 + 8 * (s & 1));
+    uint lshift = (s >> 2) * 4, hshift = (s >> 1) * 2;
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+    {
+        uint b = 8 * (i & 3);
+        uint q = (((i < 4 ? ql.x : ql.y) >> (b + lshift)) & 0xF) | ((((i < 4 ? qh.x : qh.y) >> (b + hshift)) & 3) << 4);
+        v[i] = float(q) * d + m;
+    }
 }
 
 #if WFMT == FMT_NF4_B64 || WFMT == FMT_FP4_B64
