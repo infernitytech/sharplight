@@ -990,10 +990,23 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 // four 6-bit codes of a word are assembled with word operations as bytes 4 q (the ql nibbles shifted to bits 2..5, the two qh bits to
 // bits 6..7), one unpack gives 4 q / 255, and 128 / 255 is subtracted from the four at once (q - 32), 255 / 4 in the scale. 4: Q6_K's
 // 32 leaves the weights too and goes through the sum of the group's activations like Q4_K's min (wm = -32 s); Q4_K as 3.
-#if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q6_K) && defined(MV_KQ_SUB) && MV_KQ_SUB
+// Q5_K (#2476): Q4_K's step with the 32 qh bytes between header and codes (176-byte super-blocks, 16-byte aligned too): the run's
+// code words sit 32 bytes further on, and bit 2j (group 0) / 2j + 1 (group 1) of the qh bytes 8 r .. 8 r + 7 (two more word loads,
+// the same bytes for all four chunks) is the codes' bit 4. 3 / 4: both groups as bytes 8 q (the nibbles shifted to bits 3..6, the qh
+// bit to bit 7), 255 / 8 in the sub-block scales. MV_Q5K_SUB (a kernel experiment macro, SHARPLIGHT_MTL_MV_MACROS) sets Q5_K's step
+// alone, for A/Bs on Q5_K_M files, whose other tensors are Q6_K.
+#if defined(WFMT) && WFMT == FMT_Q5_K && defined(MV_Q5K_SUB)
+#define MV_KQ_STEPS MV_Q5K_SUB
+#elif defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K) && defined(MV_KQ_SUB) && MV_KQ_SUB
 #define MV_KQ_STEPS MV_KQ_SUB
 #else
 #define MV_KQ_STEPS 0
+#endif
+// MV_KQ_MINS: a run step of a format with sub-block mins (Q4_K, Q5_K).
+#if MV_KQ_STEPS && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K)
+#define MV_KQ_MINS 1
+#else
+#define MV_KQ_MINS 0
 #endif
 // MV_STEP_SCALED: mv_step_add multiplies a group's sum by its scale ws. MV_STEP_OFFSET: a group has an offset per row that multiplies
 // the sum of the group's activations (mv_step_offset).
@@ -1009,7 +1022,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_STEP_ONE_OFFSET 0
 #endif
-#if MV_G64_STEPS >= 2 || MV_KQ_STEPS >= 2 && WFMT == FMT_Q4_K || MV_KQ_STEPS == 4 || MV_Q4_UNORM
+#if MV_G64_STEPS >= 2 || MV_KQ_STEPS >= 2 && MV_KQ_MINS || MV_KQ_STEPS == 4 || MV_Q4_UNORM
 #define MV_STEP_OFFSET 1
 #else
 #define MV_STEP_OFFSET 0
@@ -1194,9 +1207,14 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
 #if !MV_IQ_STEPS
     [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) ws[i] = 1.0;
 #endif
-#if MV_KQ_STEPS && WFMT == FMT_Q4_K
-    // Run u & 3 of chunk j = (u >> 2) & 3 of super-block u >> 4 (144 bytes, 16-byte aligned): { f16 d; f16 dmin; u8 scales[12]; u8 qs[128] }.
+#if MV_KQ_MINS
+    // Run u & 3 of chunk j = (u >> 2) & 3 of super-block u >> 4 (16-byte aligned). Q4_K, 144 bytes: { f16 d; f16 dmin; u8 scales[12];
+    // u8 qs[128] }; Q5_K, 176 bytes: { f16 d; f16 dmin; u8 scales[12]; u8 qh[32]; u8 qs[128] }.
+#if WFMT == FMT_Q5_K
+    uint* hw = (uint*)(base + rowBytes * row + uint64_t(u >> 4) * 176);
+#else
     uint* hw = (uint*)(base + rowBytes * row + uint64_t(u >> 4) * 144);
+#endif
     uint dm = hw[0];
     float d = f16tof32(dm & 0xFFFFu), dmin = f16tof32(dm >> 16);
     uint j = (u >> 2) & 3;
@@ -1208,6 +1226,55 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     uint mn = j < 2 ? (s1 & 0x3F3Fu) : (((s2 >> 4) & 0x0F0Fu) | ((s1 >> 2) & 0x3030u));
     float a0 = d * float(sc & 0xFFu), a1 = d * float((sc >> 8) & 0xFFu);
     float b0 = dmin * float(mn & 0xFFu), b1 = dmin * float((mn >> 8) & 0xFFu);
+#if WFMT == FMT_Q5_K
+    uint c0 = hw[12 + 8 * j + 2 * (u & 3)], c1 = hw[13 + 8 * j + 2 * (u & 3)];
+    uint q0 = hw[4 + 2 * (u & 3)], q1 = hw[5 + 2 * (u & 3)];
+#if MV_KQ_STEPS >= 3
+    // Bytes 8 q for both groups: the nibbles at bits 3..6, the qh bit (2j / 2j + 1 of its byte) at bit 7; what a shift carries in from
+    // the neighbouring byte lies outside the masks. The 255 / 8 is in the groups' scales.
+    float4 l0 = mv_unorm4(((c0 << 3) & 0x78787878) | ((q0 << (7 - 2 * j)) & 0x80808080));
+    float4 l1 = mv_unorm4(((c1 << 3) & 0x78787878) | ((q1 << (7 - 2 * j)) & 0x80808080));
+    float4 h0 = mv_unorm4(((c0 >> 1) & 0x78787878) | ((q0 << (6 - 2 * j)) & 0x80808080));
+    float4 h1 = mv_unorm4(((c1 >> 1) & 0x78787878) | ((q1 << (6 - 2 * j)) & 0x80808080));
+#endif
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+#if MV_KQ_STEPS >= 3
+        w[0][i] = l0[i];
+        w[0][4 + i] = l1[i];
+        w[1][i] = h0[i];
+        w[1][4 + i] = h1[i];
+#else
+        float v00 = float(((c0 >> (8 * i)) & 0xF) | (((q0 >> (8 * i + 2 * j)) & 1) << 4));
+        float v01 = float(((c1 >> (8 * i)) & 0xF) | (((q1 >> (8 * i + 2 * j)) & 1) << 4));
+        float v10 = float(((c0 >> (8 * i + 4)) & 0xF) | (((q0 >> (8 * i + 2 * j + 1)) & 1) << 4));
+        float v11 = float(((c1 >> (8 * i + 4)) & 0xF) | (((q1 >> (8 * i + 2 * j + 1)) & 1) << 4));
+#if MV_KQ_STEPS == 2
+        w[0][i] = v00;
+        w[0][4 + i] = v01;
+        w[1][i] = v10;
+        w[1][4 + i] = v11;
+#else
+        w[0][i] = a0 * v00 - b0;
+        w[0][4 + i] = a0 * v01 - b0;
+        w[1][i] = a1 * v10 - b1;
+        w[1][4 + i] = a1 * v11 - b1;
+#endif
+#endif
+    }
+#if MV_KQ_STEPS >= 3
+    ws[0] = a0 * (255.0 / 8.0);
+    ws[1] = a1 * (255.0 / 8.0);
+    wm[0] = -b0;
+    wm[1] = -b1;
+#elif MV_KQ_STEPS == 2
+    ws[0] = a0;
+    ws[1] = a1;
+    wm[0] = -b0;
+    wm[1] = -b1;
+#endif
+#else
     uint c0 = hw[4 + 8 * j + 2 * (u & 3)], c1 = hw[5 + 8 * j + 2 * (u & 3)];
 #if MV_KQ_STEPS >= 3
     // Low nibbles q / 255, high nibbles in place 16 q / 255: the 255 and the 16 are in the groups' scales.
@@ -1244,6 +1311,7 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     ws[1] = a1;
     wm[0] = -b0;
     wm[1] = -b1;
+#endif
 #endif
 #elif MV_KQ_STEPS
     // Q6_K super-block (210 bytes, 2-byte aligned): { u8 ql[128]; u8 qh[64]; i8 scales[16]; f16 d }. Run r = u & 3 of ql chunk
@@ -1428,7 +1496,7 @@ float mv_sum8(float4 a, float4 b)
 // Index (in values) of group i of step u along K.
 uint step_x(uint u, int i)
 {
-#if MV_KQ_STEPS && WFMT == FMT_Q4_K
+#if MV_KQ_MINS
     return (u >> 2) * 64 + (u & 3) * 8 + uint(i) * 32;
 #elif MV_KQ_STEPS
     return (u >> 3) * 128 + ((u >> 2) & 1) * 32 + (u & 3) * 8 + uint(i) * 64;

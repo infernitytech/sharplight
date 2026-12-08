@@ -68,7 +68,7 @@ internal sealed record MatvecTuning
     public int GroupRunSteps { get; init; }
 
     /// <summary>
-    /// ggml Q4_K / Q6_K split-K steps of one 8-byte run of codes (<c>MV_KQ_SUB</c>, #2474), in every split-K matvec of the compile like
+    /// ggml Q4_K / Q5_K / Q6_K split-K steps of one 8-byte run of codes (<c>MV_KQ_SUB</c>, #2474), in every split-K matvec of the compile like
     /// <see cref="Q4HalfSteps"/>. Q4_K: 16 weights of two sub-blocks from two 32-bit code loads and one decode of both sub-blocks' 6-bit
     /// scales and mins (the super-block header as four words), instead of 8 byte loads and a scale / min decode from byte loads per 8
     /// weights. Q6_K: 16 weights of two quarters of a 128-value half (one <c>ql</c> run and its <c>qh</c> bytes, the half's scales as two words).
@@ -76,8 +76,9 @@ internal sealed record MatvecTuning
     /// and Q4_K's min to the sum of the group's activations (rounds differently); 3 (#2478): as 2 with the codes decoded four at a time, as
     /// <see cref="GroupRunSteps"/> 3 (Q4_K: a mask and one <c>unpack_unorm4x8_to_float</c> per four weights; Q6_K: the four 6-bit codes of a
     /// word assembled as bytes <c>4 q</c> with word operations, one unpack, and the 32 subtracted from the four at once); 4: as 3 with
-    /// Q6_K's 32 through the sum of the group's activations, like Q4_K's min. On the Apple M6 the Q4_K groups were clock-bound
-    /// (GPU at P12-P13): docs/benchmarks/2474.md.
+    /// Q6_K's 32 through the sum of the group's activations, like Q4_K's min. Q5_K (#2476) takes Q4_K's step with the fifth bit from two
+    /// words of its <c>qh</c> bytes (3 / 4: both groups as bytes <c>8 q</c>). On the Apple M6 the Q4_K and Q5_K groups were clock-bound
+    /// (GPU at P12-P13): docs/benchmarks/2474.md, 2476.md.
     /// </summary>
     public int KQuantRunSteps { get; init; }
 
@@ -131,10 +132,10 @@ internal sealed record MatvecTuning
         {
             parts.Add(KQuantRunSteps switch
             {
-                4 => "q4_k / q6_k run steps, codes unpacked four at a time, scales, mins and q6_k's 32 on the sums",
-                3 => "q4_k / q6_k run steps, codes unpacked four at a time, scales and mins on the sums",
-                2 => "q4_k / q6_k run steps, scales and mins on the sums",
-                _ => "q4_k / q6_k run steps",
+                4 => "q4_k / q5_k / q6_k run steps, codes unpacked four at a time, scales, mins and q6_k's 32 on the sums",
+                3 => "q4_k / q5_k / q6_k run steps, codes unpacked four at a time, scales and mins on the sums",
+                2 => "q4_k / q5_k / q6_k run steps, scales and mins on the sums",
+                _ => "q4_k / q5_k / q6_k run steps",
             });
         }
 

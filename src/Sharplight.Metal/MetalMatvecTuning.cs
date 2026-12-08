@@ -15,7 +15,8 @@ namespace Sharplight.Metal;
 /// and Q4_K / Q6_K run steps with the scales and mins on the sums (#2474, docs/benchmarks/2474.md: the Q4_K groups were clock-bound, the GPU
 /// at P12-P13; Qwen3-4B Q4_K_M at depth 0 52 → 54 tok/s at about half the GPU power),
 /// and the Q4_K / Q6_K / Q4_0 codes of those steps unpacked four at a time like Q4_1_G64's (#2478, docs/benchmarks/2478.md: Qwen3-4B
-/// Q4_K_M at depth 0 54.7 → 55.1 tok/s at 9.5 → 8.0 W, a Q4_0 file 57.6 → 58.0 tok/s at 8.4 → 7.0 W).</item>
+/// Q4_K_M at depth 0 54.7 → 55.1 tok/s at 9.5 → 8.0 W, a Q4_0 file 57.6 → 58.0 tok/s at 8.4 → 7.0 W),
+/// and Q5_K on the same run step (#2476, docs/benchmarks/2476.md: Qwen3-4B Q5_K_M at depth 0 44.7 → 48.2 tok/s at 17.5 → 8.1 W).</item>
 /// <item>Apple7 (M1; measured on a customer's M1 Pro, #1104, benchmarks §332.1): llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every
 /// format (4 rows per SIMD-group, 2 SIMD-groups per threadgroup), single rows and the row-invariant buckets alike: Gemma 4 12B QAT q4_0 decode
 /// 12.88 → 19.05 tok/s at depth 512 (KV f16; 77.0 → 52.0 ms per step, llama.cpp b12774 20.5), +42-48 % at depths 512 / 2048 with KV f16

@@ -465,6 +465,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   and mins to the sums. There the 8-weight groups (`load8_q4_k`: byte loads, a scale / min decode per group) were **clock-bound**: the
   governor held P12-P13 at 18 W where the run steps stay near P8 at 9-10 W and are 4 % faster — a decode state above P7 means that a
   kernel's arithmetic costs time. Per class: `bench/s2474/classes.sh` (klass fills `q4k:` / `q6k:` weights).
+  Q5_K takes the same step since #2476 (benchmarks/2476.md; `load8_q5_k`'s groups were clock-bound too, P12 at 17.5 W): Q4_K's step on
+  176-byte super-blocks with the fifth bit from two words of `qh`, both groups unpacked as bytes `8 q`; Qwen3-4B Q5_K_M 44.7 → 48.2 tok/s
+  at 8.1 W. `SHARPLIGHT_MTL_MV_MACROS=MV_Q5K_SUB=0..4` sets Q5_K's step alone (a Q5_K_M file's other tensors are Q6_K);
+  `bench/s2476/classes.sh` is the class list of that file (klass `q5k:`).
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
   (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler

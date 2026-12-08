@@ -126,7 +126,7 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MTL_MV_G64_SUB</c>: Q4_1_G64 steps of one 8-byte run of codes in the split-K matvecs (0, 1, 2: scale and offset on the sums, or 3: 2 with the codes unpacked four at a time, #2473), or null.</summary>
     public static int? MatvecGroupRunSteps { get; } = ReadInt("SHARPLIGHT_MTL_MV_G64_SUB");
 
-    /// <summary><c>SHARPLIGHT_MTL_MV_KQ_SUB</c>: Q4_K / Q6_K steps of one 8-byte run of codes in the split-K matvecs (0, 1, 2: scales and mins on the sums, 3: 2 with the codes unpacked four at a time, or 4: 3 with Q6_K's 32 on the sums, #2478), or null.</summary>
+    /// <summary><c>SHARPLIGHT_MTL_MV_KQ_SUB</c>: Q4_K / Q5_K (#2476) / Q6_K steps of one 8-byte run of codes in the split-K matvecs (0, 1, 2: scales and mins on the sums, 3: 2 with the codes unpacked four at a time, or 4: 3 with Q6_K's 32 on the sums, #2478), or null.</summary>
     public static int? MatvecKQuantRunSteps { get; } = ReadInt("SHARPLIGHT_MTL_MV_KQ_SUB");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>
