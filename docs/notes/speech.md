@@ -233,6 +233,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `Fixtures/gb0.txt`; `Gb0_keeps_the_words_at_a_cut_between_sentences` runs `speech-gguf/canary-{180m-flash,1b-v2}-Q8_0.gguf` on the CPU (~25 s).
   transcribe.cpp v0.5.2 decodes a long recording in one pass and loses most of it on Canary (gb0: 129-149 of 375 words; nothing over 400 s),
   so it is no reference for long-form word counts; canary-180m-flash returns an empty text for some chunks of plain speech in both engines.
+  Empty chunks (#2266): canary-180m-flash ends some 13-24 s stretches of plain speech at its first token (gb0 50.95-71.90 s and six more; transcribe.cpp
+  too; canary-1b-flash / -1b-v2 never). It depends on the exact cut: moving the start by 0.2-0.5 s decodes most of them, moving the end mostly
+  does not (no NeMo on fedora-ws to compare first-step logits; only the Q8_0 file of the 180m model was there). So a window or chunk without text
+  whose audio has at least `RedecodeLoudSeconds` (1.5 s) not quiet (`WaveformChunking.LoudSeconds`: 0.1 s RMS windows >= -50 dBFS and 12 dB above
+  the stretch's quietest) is split at the quietest 0.1 s of its middle third and the halves decoded on their own, empty halves again (depth 3,
+  pieces >= 4 s); what stays empty is a `[speech]` line on stderr. Not for timestamp-token models (Whisper's no-speech skip is deliberate).
+  Test: `CanaryLongFormTests.Gb0_stretch_the_small_model_ends_at_once_keeps_its_words` (the seven stretches vs canary-1b-v2). `OverlapTextMerge`
+  also aligns resembling words of >= 4 letters (`Resembles`, score 1 vs 2 for equal; switch point at the middle equal pair), so
+  "Catalogue." / "catalog" is kept once.
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
   with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
   (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a

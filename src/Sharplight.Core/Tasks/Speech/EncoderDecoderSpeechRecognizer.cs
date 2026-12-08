@@ -163,13 +163,28 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
-            var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
+            var history = PromptHistory(options);
+            var state = new RecognitionState(options, samples.Length / _features.HopLength, history);
+            bool any = false;
             while (state.Seek < state.ContentFrames)
             {
                 var segments = await Task.Run(() => RecognizeWindow(network, features, state, cancellationToken), cancellationToken).ConfigureAwait(false);
                 foreach (var segment in segments)
                 {
+                    any = true;
                     yield return segment;
+                }
+            }
+
+            // A recording without text that does not sound silent is decoded again in parts (#2266), as an empty chunk of a long one.
+            if (!any && !_protocol.HasTimestamps)
+            {
+                var redecoded = await RedecodeSilentChunkAsync(network, samples, 0, samples.Length, options, history, state.Language, 0, cancellationToken).ConfigureAwait(false);
+                var combined = Combine(redecoded, TimeSpan.Zero, TimeSpan.FromSeconds((double)samples.Length / SampleRate),
+                    WaveformChunking.ForWindow(_model.Metadata(ModelComponentRoles.Decoder), windowSeconds, SampleRate));
+                if (combined is not null)
+                {
+                    yield return combined;
                 }
             }
 
@@ -337,7 +352,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
     /// <summary>
     /// A chunk that came back without text although it does not sound silent (#2266: canary-180m-flash ends some 10-20 s stretches of plain
-    /// speech at its first token, NeMo's own model as well, and the same audio cut a few tenths of a second later or in two decodes fine):
+    /// speech at its first token, transcribe.cpp as well, and the same audio cut 0.2-0.5 s earlier or later, or in two, mostly decodes fine):
     /// split in two at the quietest 0.1 s of its middle third and each half decoded on its own, an empty half that does not sound silent split
     /// again (<see cref="RedecodeDepth"/> times, pieces of at least <see cref="RedecodeMinSeconds"/>). What stays empty is reported on stderr
     /// instead of vanishing silently. Silent chunks (<see cref="WaveformChunking.LoudSeconds"/> under <see cref="RedecodeLoudSeconds"/>) are left

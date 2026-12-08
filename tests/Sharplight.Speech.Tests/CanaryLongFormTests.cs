@@ -112,8 +112,8 @@ public sealed partial class CanaryLongFormTests
     }
 
     /// <summary>
-    /// Stretches of gb0 (13-24 s, plain speech throughout, each one window) that canary-180m-flash ends at its first token (#2266; NeMo's
-    /// own canary-180m-flash as well, so the model, not the port): the empty chunk is decoded again in two at a pause, so its words are there
+    /// Stretches of gb0 (13-24 s, plain speech throughout, each one window) that canary-180m-flash ends at its first token (#2266;
+    /// transcribe.cpp as well, so the model, not the port): the empty chunk is decoded again in two at a pause, so its words are there
     /// (against canary-1b-v2 on the same stretch, which hears it whole; the words at the cut and the stretch's edges may differ).
     /// </summary>
     /// <param name="from">The stretch's start in gb0, seconds.</param>
