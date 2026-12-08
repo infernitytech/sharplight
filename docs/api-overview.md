@@ -710,7 +710,8 @@ MiniMax H3 (`minimax_h3`, video with stereo sound) has a generator of its own, `
 `VideoClip.Audio` of the result, first / last frames go into `VideoGenerationRequest.Image` / `LastImage` (fl2va checkpoint) and reference
 pictures, videos and sound into `VideoGenerationRequest.References` (`VideoReference.FromImage` / `FromVideo` / `FromAudio`, ref2va checkpoint;
 the caller keeps ownership of the media). `Capabilities` reports the limits (`MaxReferences`, `MaxReferenceImages` / `Videos` / `Audio`,
-`GeneratesAudio`, `SupportsLastImageAlone`) and the valid frame counts (`FrameBase + k · FrameStep`).
+`GeneratesAudio`, `SupportsLastImageAlone`), the valid frame counts (`FrameBase + k · FrameStep`) and what a front end should not offer
+(`UsesGuidance` false: guidance scale and negative prompt are ignored; `FixedSampler`: only the default sampler runs).
 
 ```csharp
 var services = new ServiceCollection()
