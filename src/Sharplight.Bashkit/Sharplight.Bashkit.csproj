@@ -1,0 +1,85 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    C# binding of bashkit's C ABI v1 (https://bashkit.sh/, MIT): an in-process, sandboxed bash interpreter for AI agents, and a "bash"
+    tool for Microsoft.Extensions.AI over it (#2167, #2258, docs/bashkit.md). Independent of Sharplight.Core.
+
+    The native libraries are not committed. FetchBashkit downloads the archives of the pinned bashkit release into obj/bashkit/<version>/,
+    checks each against the SHA-256 pinned below and extracts it: a build fetches the archive of the build machine (and of
+    RuntimeIdentifier when set), a pack all five, which go into the package as runtimes/<rid>/native/. -p:BashkitFetch=false builds
+    without downloading (the library then has to come from BashkitLibrary.Path / BASHKIT_LIBRARY or the system's search path).
+    To update: change BashkitVersion and the five digests together (the release's bashkit-capi-<target>.<ext>.sha256 files).
+  -->
+  <PropertyGroup>
+    <Description>Sandboxed in-process bash for AI agents: a C# binding of bashkit's C ABI (virtual filesystem, resource limits, no host processes, no network) with a "bash" tool for Microsoft.Extensions.AI, and the native library for win-x64, linux-x64, linux-arm64, osx-x64 and osx-arm64.</Description>
+    <PackageTags>$(PackageTags);bash;sandbox;agents;tools;bashkit</PackageTags>
+    <BeforePack>$(BeforePack);FetchBashkit</BeforePack>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <BashkitVersion>0.23.0</BashkitVersion>
+    <BashkitDirectory>$(MSBuildThisFileDirectory)obj/bashkit/$(BashkitVersion)/</BashkitDirectory>
+    <BashkitUrl>https://github.com/everruns/bashkit/releases/download/v$(BashkitVersion)/</BashkitUrl>
+    <_BashkitHostOs Condition="$([MSBuild]::IsOSPlatform('Windows'))">win</_BashkitHostOs>
+    <_BashkitHostOs Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_BashkitHostOs>
+    <_BashkitHostOs Condition="'$(_BashkitHostOs)' == ''">linux</_BashkitHostOs>
+    <BashkitHostRid>$(_BashkitHostOs)-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</BashkitHostRid>
+    <BashkitFetch Condition="'$(BashkitFetch)' == ''">true</BashkitFetch>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <BashkitArchive Include="linux-x64" Rid="linux-x64" Triple="x86_64-unknown-linux-gnu" Format="tar.gz" Library="libbashkit.so" Sha256="08c0abd93aaa211cbcf5391c13e7f559c3a041db097c6d2147068cecfab96377" />
+    <BashkitArchive Include="linux-arm64" Rid="linux-arm64" Triple="aarch64-unknown-linux-gnu" Format="tar.gz" Library="libbashkit.so" Sha256="33b7ff9d6527a43869c51c4b9ec37d2bde4c7a3b2775259a53b6255ae20d7e9f" />
+    <BashkitArchive Include="osx-x64" Rid="osx-x64" Triple="x86_64-apple-darwin" Format="tar.gz" Library="libbashkit.dylib" Sha256="f6f4861ba04fe72149d06d13514c6958648f014998cbb5e0b9bb836ca4187291" />
+    <BashkitArchive Include="osx-arm64" Rid="osx-arm64" Triple="aarch64-apple-darwin" Format="tar.gz" Library="libbashkit.dylib" Sha256="52b4932cfedbe55eefd9bd80f1ac6c087e83aa6b14e3d322e566031e5abc612b" />
+    <BashkitArchive Include="win-x64" Rid="win-x64" Triple="x86_64-pc-windows-msvc" Format="zip" Library="bashkit.dll" Sha256="c60ebaa13acf2cba6e6b1d7bae6bbf1393b899a324eb1bd925ccac68af53e0a1" />
+    <BashkitArchive Update="@(BashkitArchive)" Folder="$(BashkitDirectory)%(Rid)/bashkit-capi-%(Triple)/" />
+    <BashkitArchive Update="$(BashkitHostRid)" Local="true" />
+    <BashkitArchive Update="$(RuntimeIdentifier)" Local="true" Condition="'$(RuntimeIdentifier)' != ''" />
+    <_BashkitLocal Include="@(BashkitArchive->WithMetadataValue('Local', 'true'))" Condition="'$(BashkitFetch)' == 'true'" />
+    <_BashkitOther Include="@(BashkitArchive)" Exclude="@(_BashkitLocal)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Every platform's library goes into the package; the build output gets the build machine's (or the RuntimeIdentifier's) under
+         runtimes/<rid>/native/, where BashkitLibrary looks and where it reaches applications that reference this project. -->
+    <None Include="@(_BashkitOther->'%(Folder)lib/%(Library)')" Visible="false" Pack="true" PackagePath="runtimes/%(Rid)/native/" />
+    <None Include="@(_BashkitLocal->'%(Folder)lib/%(Library)')" Visible="false" Pack="true" PackagePath="runtimes/%(Rid)/native/"
+          Link="runtimes/%(Rid)/native/%(Library)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- bashkit's license texts (the same in every archive). -->
+    <BashkitLicense Include="LICENSE;NOTICE" PackagePath="licenses/bashkit/" />
+    <BashkitLicense Include="THIRD_PARTY_LICENSES/README.md;THIRD_PARTY_LICENSES/APACHE-2.0.txt;THIRD_PARTY_LICENSES/MIT.txt;THIRD_PARTY_LICENSES/LUCENT.txt" PackagePath="licenses/bashkit/THIRD_PARTY_LICENSES/" />
+    <None Include="@(BashkitLicense->'$(BashkitDirectory)linux-x64/bashkit-capi-x86_64-unknown-linux-gnu/%(Identity)')" Visible="false" Pack="true" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sharplight.Bashkit.Tests" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+  </ItemGroup>
+
+  <!-- One run per archive (target batching): download, verify, extract. Skips archives that are already extracted. -->
+  <Target Name="FetchBashkit" BeforeTargets="PrepareForBuild" Outputs="%(BashkitArchive.Rid)"
+          Condition="'$(BashkitFetch)' == 'true' Or '$(_IsPacking)' == 'true'">
+    <PropertyGroup>
+      <_BashkitRid>%(BashkitArchive.Rid)</_BashkitRid>
+      <_BashkitFile>bashkit-capi-%(BashkitArchive.Triple).%(BashkitArchive.Format)</_BashkitFile>
+      <_BashkitExtension>%(BashkitArchive.Format)</_BashkitExtension>
+      <_BashkitSha256>%(BashkitArchive.Sha256)</_BashkitSha256>
+      <_BashkitInto>$(BashkitDirectory)%(BashkitArchive.Rid)/</_BashkitInto>
+      <_BashkitLibrary>%(BashkitArchive.Folder)lib/%(BashkitArchive.Library)</_BashkitLibrary>
+      <_BashkitNeeded>false</_BashkitNeeded>
+      <_BashkitNeeded Condition="!Exists('$(_BashkitLibrary)') And ('%(BashkitArchive.Local)' == 'true' Or '$(_IsPacking)' == 'true')">true</_BashkitNeeded>
+      <_BashkitActualSha256></_BashkitActualSha256>
+    </PropertyGroup>
+    <DownloadFile Condition="'$(_BashkitNeeded)' == 'true'" SourceUrl="$(BashkitUrl)$(_BashkitFile)" DestinationFolder="$(_BashkitInto)" DestinationFileName="$(_BashkitFile)" Retries="3" />
+    <GetFileHash Condition="'$(_BashkitNeeded)' == 'true'" Files="$(_BashkitInto)$(_BashkitFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_BashkitActualSha256" />
+    </GetFileHash>
+    <Delete Condition="'$(_BashkitNeeded)' == 'true' And '$(_BashkitActualSha256.ToLowerInvariant())' != '$(_BashkitSha256)'" Files="$(_BashkitInto)$(_BashkitFile)" />
+    <Error Condition="'$(_BashkitNeeded)' == 'true' And '$(_BashkitActualSha256.ToLowerInvariant())' != '$(_BashkitSha256)'"
+           Text="bashkit $(BashkitVersion) ($(_BashkitRid)): the SHA-256 $(_BashkitActualSha256) of $(BashkitUrl)$(_BashkitFile) does not match the pinned $(_BashkitSha256)." />
+    <Exec Condition="'$(_BashkitNeeded)' == 'true' And '$(_BashkitExtension)' != 'zip'" Command="tar -xzf $(_BashkitFile)" WorkingDirectory="$(_BashkitInto)" />
+    <Unzip Condition="'$(_BashkitNeeded)' == 'true' And '$(_BashkitExtension)' == 'zip'" SourceFiles="$(_BashkitInto)$(_BashkitFile)" DestinationFolder="$(_BashkitInto)" />
+    <Delete Condition="'$(_BashkitNeeded)' == 'true'" Files="$(_BashkitInto)$(_BashkitFile)" />
+  </Target>
+</Project>

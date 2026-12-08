@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- #2167 feasibility spike: C# binding of bashkit's C ABI (libbashkit) and a "bash" tool for Microsoft.Extensions.AI.
-       The native library is not in git; fetch-native.sh (next to this file) downloads the pinned release archive into native/<rid>/. -->
+  <!-- A local model as an agent with a sandboxed "bash" tool: Sharplight.Bashkit (bashkit's C ABI, #2167 / #2258) behind
+       Microsoft.Extensions.AI function invocation. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>sharplight-bashkit</AssemblyName>
+    <AssemblyName>sharplight-bash-agent</AssemblyName>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
@@ -12,8 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
     <ProjectReference Include="../../src/Sharplight.Extensions.AI/Sharplight.Extensions.AI.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="native/**/*bashkit*" CopyToOutputDirectory="PreserveNewest" LinkBase="native" />
+    <ProjectReference Include="../../src/Sharplight.Bashkit/Sharplight.Bashkit.csproj" />
   </ItemGroup>
 </Project>
