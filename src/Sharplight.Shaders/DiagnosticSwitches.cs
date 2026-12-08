@@ -996,6 +996,13 @@ internal static class DiagnosticSwitches
     public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
 
     /// <summary>
+    /// Let the dual gate / up form of the hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, <c>KQ_Y16</c>) write the row-ranged f16
+    /// copy of its products that the down projection's K-quant decode GEMM reads, instead of a <c>to_f16_ranged</c> launch (#2056);
+    /// <c>SHARPLIGHT_KQ_DUAL_F16_COPY=0</c> disables it.
+    /// </summary>
+    public static bool KQuantDualHalfCopy { get; } = IsNotZero("SHARPLIGHT_KQ_DUAL_F16_COPY");
+
+    /// <summary>
     /// Let the split-K reduction that applies a matmul's elementwise group (<c>splitk_reduce</c>) write the f16 copy of the group's output that
     /// the next f16 tensor-core GEMM reads, as the unsplit store does (#1748: an encoder's up projection with bias + GELU at batch 1, where its K
     /// splits); <c>SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0</c> disables it.
