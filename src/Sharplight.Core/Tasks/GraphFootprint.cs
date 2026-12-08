@@ -51,17 +51,14 @@ internal sealed class GraphFootprint(TaskModel model)
 
     /// <summary>
     /// Adds a single-sequence session over one of the model's decode graphs, as an <see cref="Llm.LlmModel"/> view of the model compiles it
-    /// (<c>LlmModel.CreateSession</c>, #2469): the KV cache of <paramref name="contextLength"/> positions and passes of <paramref name="batchTokens"/> rows
-    /// (<see cref="Llm.LlmModel.EstimateSessionFootprint"/>).
+    /// (<c>LlmModel.CreateSession</c>, #2469): its KV cache of the view's context and passes of the view's batch rows
+    /// (<see cref="Llm.LlmModel.EstimateSession"/>).
     /// </summary>
     /// <param name="graph">The decode graph's name in the model's definition.</param>
-    /// <param name="contextLength">The session's context, or null for a view's (<see cref="Llm.LlmModel.ViewContextLength"/>).</param>
-    /// <param name="batchTokens">Rows of a prompt pass, or null for <see cref="TaskLoadOptions.MaxBatchTokens"/> (the automatic choice's most when that is 0).</param>
-    public GraphFootprint HoldSession(string graph, int? contextLength = null, int? batchTokens = null)
+    public GraphFootprint HoldSession(string graph)
     {
-        var decode = model.Definition.Graph(graph);
-        int rows = batchTokens ?? (model.Options.MaxBatchTokens > 0 ? model.Options.MaxBatchTokens : Llm.LlmModel.AutomaticMaxBatchTokens);
-        var part = Weigh(decode, Llm.LlmModel.EstimateSessionFootprint(decode, contextLength ?? Llm.LlmModel.ViewContextLength(model), rows));
+        using var view = new Llm.LlmModel(model, leaveOpen: true);
+        var part = Weigh(model.Definition.Graph(graph), view.EstimateSession(graph));
         _states += part.StateBytes;
         _activations += part.ActivationBytes;
         return this;

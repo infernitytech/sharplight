@@ -244,11 +244,16 @@ public sealed class LlmModel : IDisposable
     /// Device memory of the session <see cref="CreateSession(string, long?, int)"/> compiles over <paramref name="graph"/> (this view's context, passes of
     /// <see cref="BatchTokens"/> rows, the window-sized caches where it uses them), for clients that hold one (#2469).
     /// </summary>
+    /// <remarks>
+    /// A view of a model loaded without devices (a host sizing it before the load) cannot know the rows the automatic choice will take on the devices,
+    /// so it counts the most the choice takes (<c>AutomaticMaxBatchTokens</c>) rather than the device-less floor.
+    /// </remarks>
     /// <param name="graph">The decoder graph.</param>
     internal ModelFootprint EstimateSession(string graph)
     {
         var definition = Definition.Graph(graph);
-        return SessionFootprint(definition, _options.ContextLength, BatchTokens, SessionLayout(definition, _options.ContextLength, BatchTokens));
+        int rows = _options.Devices.Count == 0 && _options.MaxBatchTokens <= 0 ? Math.Max(AutomaticMaxBatchTokens, PrefixPassRows) : BatchTokens;
+        return SessionFootprint(definition, _options.ContextLength, rows, SessionLayout(definition, _options.ContextLength, rows));
     }
 
     /// <summary>
