@@ -16,6 +16,42 @@ internal sealed partial class DecoderHfMapping
 
     private static bool IsGemma4OrMuse(string? modelType) => IsGemma4(modelType) || IsGemma3n(modelType) || modelType == "muse_glimmer";
 
+    /// <summary>
+    /// The transformers name of a Gemma 4 tensor saved in mlx-vlm's layout (#2280; the mlx-community conversions, MLX-quantized or not):
+    /// mlx-vlm's <c>Model</c> holds <c>language_model</c> (mlx-lm's <c>model.*</c> / <c>lm_head</c>), <c>vision_tower</c>, <c>audio_tower</c>,
+    /// <c>embed_vision</c> and <c>embed_audio</c> at the top level, so <c>language_model.model.X</c> is transformers' <c>model.language_model.X</c>,
+    /// <c>language_model.lm_head.X</c> its <c>lm_head.X</c> and the towers / projections gain the <c>model.</c> prefix. Below the prefix the names
+    /// are transformers' own, including the clippable linears (<c>X.linear.weight</c> plus the scalar <c>input_min</c> / <c>input_max</c> /
+    /// <c>output_min</c> / <c>output_max</c> of <c>use_clipped_linears</c>), which <see cref="Gemma4VisionHfMapping"/> already maps and the canonical
+    /// tower applies as clamps around the linear (transformers' and mlx-vlm's <c>Gemma4ClippableLinear</c>); the audio tower is skipped as in
+    /// transformers' layout. Other names are returned unchanged (mlx-community's Gemma 3n conversions keep transformers' names).
+    /// </summary>
+    private static string MlxVlmName(string name)
+    {
+        if (HfNames.TryStripPrefix(name, "language_model.model.", out string rest))
+        {
+            return "model.language_model." + rest;
+        }
+
+        if (HfNames.TryStripPrefix(name, "language_model.lm_head.", out rest))
+        {
+            return "lm_head." + rest;
+        }
+
+        foreach (string module in s_mlxVlmModules)
+        {
+            if (name.StartsWith(module, StringComparison.Ordinal))
+            {
+                return "model." + name;
+            }
+        }
+
+        return name;
+    }
+
+    /// <summary>The top-level modules besides the language model in mlx-vlm's Gemma 4 layout.</summary>
+    private static readonly string[] s_mlxVlmModules = ["vision_tower.", "audio_tower.", "embed_vision.", "embed_audio."];
+
     /// <summary>Vision / audio towers and their projectors the importer does not read (Gemma 4's image tower is <see cref="Gemma4VisionHfMapping"/>'s).</summary>
     private static bool IsNonTextTensor(string name)
         => name.StartsWith("model.vision_tower.", StringComparison.Ordinal)
@@ -49,6 +85,10 @@ internal sealed partial class DecoderHfMapping
         ["router.per_expert_scale"] = "mlp.experts.output_scale",
         ["experts.gate_up_proj"] = "mlp.experts.gate_up.weight",
         ["experts.down_proj"] = "mlp.experts.down.weight",
+        // mlx-vlm's Gemma 4 MoE (#2280, mlx-community gemma-4-26b-a4b-it-*): SwitchGLU stacks with gate and up apart, [E, I, H] / [E, H, I].
+        ["experts.switch_glu.gate_proj.weight"] = "mlp.experts.gate.weight",
+        ["experts.switch_glu.up_proj.weight"] = "mlp.experts.up.weight",
+        ["experts.switch_glu.down_proj.weight"] = "mlp.experts.down.weight",
     };
 
     /// <summary>The <c>rope_parameters</c> object of one layer type (<c>full_attention</c> / <c>sliding_attention</c>), or null.</summary>
