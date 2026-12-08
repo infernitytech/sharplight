@@ -63,10 +63,16 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     /// <param name="videoAudioRows">
     /// Per video, the embedding rows of its audio track (<see cref="AudioPrompts.RowsFor"/>; 0 = no track in the prompt); null = none for every video.
     /// </param>
-    /// <exception cref="ArgumentException">The number of placeholders differs from the number of images or videos.</exception>
+    /// <param name="imageTokens">
+    /// Per image, the most output tokens it becomes (a per-request budget, #2115: larger images are scaled down; capped by the encoder's compiled bound,
+    /// <see cref="VisionEncoder.MaxImageTokens"/>), or null for the compiled bound; null = the compiled bound for every image.
+    /// </param>
+    /// <exception cref="ArgumentException">The number of placeholders differs from the number of images or videos, or <paramref name="imageTokens"/> has
+    /// another count than <paramref name="images"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A budget of <paramref name="imageTokens"/> is not positive.</exception>
     /// <exception cref="NotSupportedException">Videos (or audio in video) were given and the model takes none.</exception>
     public GenerationRequest WithImages(GenerationRequest request, IReadOnlyList<RgbImage> images, IReadOnlyList<VideoClip>? videos = null,
-        IReadOnlyList<int>? videoAudioRows = null)
+        IReadOnlyList<int>? videoAudioRows = null, IReadOnlyList<int?>? imageTokens = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(images);
@@ -76,12 +82,17 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
             throw new ArgumentException("One audio row count per video is needed.", nameof(videoAudioRows));
         }
 
+        if (imageTokens is not null && imageTokens.Count != images.Count)
+        {
+            throw new ArgumentException("One token budget per image is needed.", nameof(imageTokens));
+        }
+
         if (images.Count == 0 && videos.Count == 0)
         {
             return request;
         }
 
-        var preprocessed = images.Select(_encoder.Preprocess).ToList();
+        var preprocessed = images.Select((image, i) => _encoder.PreprocessWithin(image, imageTokens?[i])).ToList();
         var processedVideos = new List<PreprocessedVideo>(videos.Count);
         for (int v = 0; v < videos.Count; v++)
         {

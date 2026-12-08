@@ -1,9 +1,12 @@
 namespace Sharplight.Studio.Services.Documents;
 
-/// <summary>Extracts plain text from documents (PDF, DOCX, Markdown, plain text, source code, HTML).</summary>
+/// <summary>Extracts plain text from documents (PDF, DOCX, Markdown, plain text, source code, HTML; the registered <see cref="IDocumentFormat"/>s).</summary>
 internal interface IDocumentExtractor
 {
-    /// <summary>True when the file's extension is a supported document type.</summary>
+    /// <summary>Extensions offered in the file picker (with the leading dot).</summary>
+    public IReadOnlyList<string> SupportedExtensions { get; }
+
+    /// <summary>True when a registered format reads the file.</summary>
     public bool CanExtract(string path);
 
     /// <summary>Extracts the text.</summary>

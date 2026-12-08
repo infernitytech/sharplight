@@ -353,7 +353,7 @@ internal sealed partial class ConversationViewModel : ObservableObject
         {
             var media = s_imageExtensions.Concat(SupportsAudio ? s_audioExtensions : []).Concat(SupportsVideo ? s_videoExtensions : []);
             filters.Add(new("Images, recordings, videos and documents",
-                [.. media.Concat(DocumentExtractor.SupportedExtensions).Select(extension => "*" + extension)]));
+                [.. media.Concat(_services.Documents.SupportedExtensions).Select(extension => "*" + extension)]));
             if (SupportsAudio)
             {
                 filters.Add(new("Recordings (WAV)", [.. s_audioExtensions.Select(extension => "*" + extension)]));
@@ -366,7 +366,7 @@ internal sealed partial class ConversationViewModel : ObservableObject
         }
         else
         {
-            filters.Add(new("Images and documents", [.. s_imageExtensions.Concat(DocumentExtractor.SupportedExtensions).Select(extension => "*" + extension)]));
+            filters.Add(new("Images and documents", [.. s_imageExtensions.Concat(_services.Documents.SupportedExtensions).Select(extension => "*" + extension)]));
         }
 
         filters.Add(new("All files", ["*"]));

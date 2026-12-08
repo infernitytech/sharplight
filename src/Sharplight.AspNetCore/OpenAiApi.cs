@@ -203,6 +203,19 @@ internal static class OpenAiApi
     }
 
     /// <summary>
+    /// OpenAI's image <c>detail</c> (<c>image_url.detail</c>, <c>input_image.detail</c>; #2115): <c>low</c>, <c>high</c>, <c>auto</c> or absent
+    /// (<see cref="ImageDetail.Auto"/>), case-insensitive.
+    /// </summary>
+    /// <exception cref="ApiException">Another value (400).</exception>
+    internal static ImageDetail ParseImageDetail(string? detail, string param) => detail?.ToLowerInvariant() switch
+    {
+        null or "auto" => ImageDetail.Auto,
+        "low" => ImageDetail.Low,
+        "high" => ImageDetail.High,
+        _ => throw ApiException.BadRequest($"Unsupported image detail '{detail}' (low, high or auto).", param),
+    };
+
+    /// <summary>
     /// A <c>video_url</c> part as vLLM takes it (<c>{"url": "data:video/mp4;base64,..."}</c> or the URL as a string): the file inline as a base64
     /// data URL; remote URLs are not fetched.
     /// </summary>
@@ -287,7 +300,10 @@ internal static class OpenAiApi
                         case "image_url":
                             var iu = p.Get("image_url");
                             string? url = iu is { ValueKind: JsonValueKind.String } ? iu.Value.GetString() : iu?.Str("url");
-                            parts.Add(ChatPart.FromImage(ParseImageUrl(url ?? throw ApiException.BadRequest("image_url.url is required.")) !));
+                            parts.Add(ChatPart.FromImage(ParseImageUrl(url ?? throw ApiException.BadRequest("image_url.url is required.")) ! with
+                            {
+                                Detail = ParseImageDetail(iu is { ValueKind: JsonValueKind.Object } o ? o.Str("detail") : null, $"messages[{i}].content"),
+                            }));
                             break;
                         case "input_audio":
                             parts.Add(ChatPart.FromAudio(ParseInputAudio(p.Get("input_audio"), i)));

@@ -12,6 +12,9 @@ internal sealed record ChatPrompt(string Text, int[] Tokens, bool StartsInReason
     /// <summary>The images of the prompt's placeholders, in order (empty for a text prompt).</summary>
     public IReadOnlyList<RgbImage> Images { get; init; } = [];
 
+    /// <summary>Per image of <see cref="Images"/>, the most tokens it becomes (#2115), or null for the vision encoder's compiled bound.</summary>
+    public IReadOnlyList<int?> ImageTokens { get; init; } = [];
+
     /// <summary>The recordings of the prompt's audio placeholders, in order (empty without audio).</summary>
     public IReadOnlyList<Audio.AudioBuffer> Audio { get; init; } = [];
 
