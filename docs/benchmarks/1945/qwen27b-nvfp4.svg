@@ -8,25 +8,25 @@
 <text x="16" y="96" font-size="13" font-weight="600" fill="#191919">Closed loop (every stream sends its next request at once)</text>
 <text x="62" y="112" fill="#666666">Output tokens/sec (higher is better)</text>
 <line x1="62" y1="308.0" x2="362" y2="308.0" stroke="#e6e6e6"/><text x="56" y="312.0" text-anchor="end" fill="#666666">0</text>
-<line x1="62" y1="232.4" x2="362" y2="232.4" stroke="#e6e6e6"/><text x="56" y="236.4" text-anchor="end" fill="#666666">500</text>
-<line x1="62" y1="156.8" x2="362" y2="156.8" stroke="#e6e6e6"/><text x="56" y="160.8" text-anchor="end" fill="#666666">1k</text>
-<line x1="62" y1="81.2" x2="362" y2="81.2" stroke="#e6e6e6"/><text x="56" y="85.2" text-anchor="end" fill="#666666">1.5k</text>
+<line x1="62" y1="233.1" x2="362" y2="233.1" stroke="#e6e6e6"/><text x="56" y="237.1" text-anchor="end" fill="#666666">500</text>
+<line x1="62" y1="158.3" x2="362" y2="158.3" stroke="#e6e6e6"/><text x="56" y="162.3" text-anchor="end" fill="#666666">1k</text>
+<line x1="62" y1="83.4" x2="362" y2="83.4" stroke="#e6e6e6"/><text x="56" y="87.4" text-anchor="end" fill="#666666">1.5k</text>
 <line x1="62" y1="308" x2="362" y2="308" stroke="#999999"/>
 <text x="80.0" y="324" text-anchor="middle" fill="#666666">1</text>
 <text x="168.0" y="324" text-anchor="middle" fill="#666666">4</text>
 <text x="256.0" y="324" text-anchor="middle" fill="#666666">16</text>
 <text x="344.0" y="324" text-anchor="middle" fill="#666666">64</text>
 <text x="212.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="80.0,298.3 168.0,276.1 256.0,214.6 344.0,144.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
-<g><title>Sharplight CUDA, 1 streams: 64.0</title><circle cx="80.0" cy="298.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 4 streams: 211</title><circle cx="168.0" cy="276.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 618</title><circle cx="256.0" cy="214.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 1,084</title><circle cx="344.0" cy="144.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="80.0,298.6 168.0,276.1 256.0,210.9 344.0,135.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
-<g><title>vLLM CUDA, 1 streams: 61.9</title><path d="M80.0 293.1L85.5 298.6L80.0 304.1L74.5 298.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 4 streams: 211</title><path d="M168.0 270.6L173.5 276.1L168.0 281.6L162.5 276.1Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 642</title><path d="M256.0 205.4L261.5 210.9L256.0 216.4L250.5 210.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 1,142</title><path d="M344.0 129.8L349.5 135.3L344.0 140.8L338.5 135.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,298.4 168.0,276.4 256.0,212.4 344.0,143.1" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 64.0</title><circle cx="80.0" cy="298.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 211</title><circle cx="168.0" cy="276.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 638</title><circle cx="256.0" cy="212.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 1,102</title><circle cx="344.0" cy="143.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,298.7 168.0,276.4 256.0,209.5 344.0,135.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>vLLM CUDA, 1 streams: 61.9</title><path d="M80.0 293.2L85.5 298.7L80.0 304.2L74.5 298.7Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 4 streams: 211</title><path d="M168.0 270.9L173.5 276.4L168.0 281.9L162.5 276.4Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 658</title><path d="M256.0 204.0L261.5 209.5L256.0 215.0L250.5 209.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 1,154</title><path d="M344.0 129.8L349.5 135.3L344.0 140.8L338.5 135.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <text x="432" y="112" fill="#666666">Time to first token p50, ms (lower is better)</text>
 <line x1="432" y1="308.0" x2="732" y2="308.0" stroke="#e6e6e6"/><text x="426" y="312.0" text-anchor="end" fill="#666666">100</text>
 <line x1="432" y1="268.4" x2="732" y2="268.4" stroke="#e6e6e6"/><text x="426" y="272.4" text-anchor="end" fill="#666666">200</text>
@@ -39,62 +39,62 @@
 <text x="626.0" y="324" text-anchor="middle" fill="#666666">16</text>
 <text x="714.0" y="324" text-anchor="middle" fill="#666666">64</text>
 <text x="582.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="450.0,303.9 538.0,240.5 626.0,181.4 714.0,199.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<polyline points="450.0,303.9 538.0,240.5 626.0,182.3 714.0,200.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
 <g><title>Sharplight CUDA, 1 streams: 107</title><circle cx="450.0" cy="303.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
 <g><title>Sharplight CUDA, 4 streams: 327</title><circle cx="538.0" cy="240.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 919</title><circle cx="626.0" cy="181.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 667</title><circle cx="714.0" cy="199.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="450.0,305.5 538.0,231.3 626.0,165.8 714.0,126.0" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 16 streams: 904</title><circle cx="626.0" cy="182.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 660</title><circle cx="714.0" cy="200.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="450.0,305.5 538.0,231.3 626.0,166.9 714.0,126.0" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
 <g><title>vLLM CUDA, 1 streams: 105</title><path d="M450.0 300.0L455.5 305.5L450.0 311.0L444.5 305.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <g><title>vLLM CUDA, 4 streams: 383</title><path d="M538.0 225.8L543.5 231.3L538.0 236.8L532.5 231.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 1,209</title><path d="M626.0 160.3L631.5 165.8L626.0 171.3L620.5 165.8Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 2,426</title><path d="M714.0 120.5L719.5 126.0L714.0 131.5L708.5 126.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 1,184</title><path d="M626.0 161.4L631.5 166.9L626.0 172.4L620.5 166.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 2,425</title><path d="M714.0 120.5L719.5 126.0L714.0 131.5L708.5 126.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <text x="802" y="112" fill="#666666">Inter-token latency p99, ms (lower is better)</text>
 <line x1="802" y1="308.0" x2="1102" y2="308.0" stroke="#e6e6e6"/><text x="796" y="312.0" text-anchor="end" fill="#666666">10</text>
-<line x1="802" y1="278.7" x2="1102" y2="278.7" stroke="#e6e6e6"/><text x="796" y="282.7" text-anchor="end" fill="#666666">20</text>
-<line x1="802" y1="239.9" x2="1102" y2="239.9" stroke="#e6e6e6"/><text x="796" y="243.9" text-anchor="end" fill="#666666">50</text>
-<line x1="802" y1="210.6" x2="1102" y2="210.6" stroke="#e6e6e6"/><text x="796" y="214.6" text-anchor="end" fill="#666666">100</text>
-<line x1="802" y1="181.2" x2="1102" y2="181.2" stroke="#e6e6e6"/><text x="796" y="185.2" text-anchor="end" fill="#666666">200</text>
-<line x1="802" y1="142.4" x2="1102" y2="142.4" stroke="#e6e6e6"/><text x="796" y="146.4" text-anchor="end" fill="#666666">500</text>
+<line x1="802" y1="278.6" x2="1102" y2="278.6" stroke="#e6e6e6"/><text x="796" y="282.6" text-anchor="end" fill="#666666">20</text>
+<line x1="802" y1="239.8" x2="1102" y2="239.8" stroke="#e6e6e6"/><text x="796" y="243.8" text-anchor="end" fill="#666666">50</text>
+<line x1="802" y1="210.4" x2="1102" y2="210.4" stroke="#e6e6e6"/><text x="796" y="214.4" text-anchor="end" fill="#666666">100</text>
+<line x1="802" y1="181.0" x2="1102" y2="181.0" stroke="#e6e6e6"/><text x="796" y="185.0" text-anchor="end" fill="#666666">200</text>
+<line x1="802" y1="142.1" x2="1102" y2="142.1" stroke="#e6e6e6"/><text x="796" y="146.1" text-anchor="end" fill="#666666">500</text>
 <line x1="802" y1="308" x2="1102" y2="308" stroke="#999999"/>
 <text x="820.0" y="324" text-anchor="middle" fill="#666666">1</text>
 <text x="908.0" y="324" text-anchor="middle" fill="#666666">4</text>
 <text x="996.0" y="324" text-anchor="middle" fill="#666666">16</text>
 <text x="1084.0" y="324" text-anchor="middle" fill="#666666">64</text>
 <text x="952.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="820.0,289.0 908.0,283.5 996.0,278.0 1084.0,176.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<polyline points="820.0,289.0 908.0,283.4 996.0,279.9 1084.0,176.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
 <g><title>Sharplight CUDA, 1 streams: 15.7</title><circle cx="820.0" cy="289.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 4 streams: 17.8</title><circle cx="908.0" cy="283.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 20.3</title><circle cx="996.0" cy="278.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 226</title><circle cx="1084.0" cy="176.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="820.0,286.6 908.0,282.0 996.0,278.4 1084.0,123.9" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
-<g><title>vLLM CUDA, 1 streams: 16.6</title><path d="M820.0 281.1L825.5 286.6L820.0 292.1L814.5 286.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 4 streams: 18.5</title><path d="M908.0 276.5L913.5 282.0L908.0 287.5L902.5 282.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 20.1</title><path d="M996.0 272.9L1001.5 278.4L996.0 283.9L990.5 278.4Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 775</title><path d="M1084.0 118.4L1089.5 123.9L1084.0 129.4L1078.5 123.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 17.8</title><circle cx="908.0" cy="283.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 19.4</title><circle cx="996.0" cy="279.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 223</title><circle cx="1084.0" cy="176.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="820.0,286.5 908.0,281.9 996.0,279.2 1084.0,123.9" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>vLLM CUDA, 1 streams: 16.6</title><path d="M820.0 281.0L825.5 286.5L820.0 292.0L814.5 286.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 4 streams: 18.5</title><path d="M908.0 276.4L913.5 281.9L908.0 287.4L902.5 281.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 19.7</title><path d="M996.0 273.7L1001.5 279.2L996.0 284.7L990.5 279.2Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 768</title><path d="M1084.0 118.4L1089.5 123.9L1084.0 129.4L1078.5 123.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <text x="16" y="378" font-size="13" font-weight="600" fill="#191919">Poisson arrivals at 70 % of the engine's own closed-loop capacity</text>
 <text x="62" y="394" fill="#666666">Output tokens/sec (higher is better)</text>
 <line x1="62" y1="590.0" x2="362" y2="590.0" stroke="#e6e6e6"/><text x="56" y="594.0" text-anchor="end" fill="#666666">0</text>
-<line x1="62" y1="541.6" x2="362" y2="541.6" stroke="#e6e6e6"/><text x="56" y="545.6" text-anchor="end" fill="#666666">200</text>
-<line x1="62" y1="493.2" x2="362" y2="493.2" stroke="#e6e6e6"/><text x="56" y="497.2" text-anchor="end" fill="#666666">400</text>
-<line x1="62" y1="444.8" x2="362" y2="444.8" stroke="#e6e6e6"/><text x="56" y="448.8" text-anchor="end" fill="#666666">600</text>
-<line x1="62" y1="396.4" x2="362" y2="396.4" stroke="#e6e6e6"/><text x="56" y="400.4" text-anchor="end" fill="#666666">800</text>
+<line x1="62" y1="542.0" x2="362" y2="542.0" stroke="#e6e6e6"/><text x="56" y="546.0" text-anchor="end" fill="#666666">200</text>
+<line x1="62" y1="494.1" x2="362" y2="494.1" stroke="#e6e6e6"/><text x="56" y="498.1" text-anchor="end" fill="#666666">400</text>
+<line x1="62" y1="446.1" x2="362" y2="446.1" stroke="#e6e6e6"/><text x="56" y="450.1" text-anchor="end" fill="#666666">600</text>
+<line x1="62" y1="398.2" x2="362" y2="398.2" stroke="#e6e6e6"/><text x="56" y="402.2" text-anchor="end" fill="#666666">800</text>
 <line x1="62" y1="590" x2="362" y2="590" stroke="#999999"/>
 <text x="80.0" y="606" text-anchor="middle" fill="#666666">1</text>
 <text x="168.0" y="606" text-anchor="middle" fill="#666666">4</text>
 <text x="256.0" y="606" text-anchor="middle" fill="#666666">16</text>
 <text x="344.0" y="606" text-anchor="middle" fill="#666666">64</text>
 <text x="212.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="80.0,574.8 168.0,554.1 256.0,481.5 344.0,425.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
-<g><title>Sharplight CUDA, 1 streams: 62.7</title><circle cx="80.0" cy="574.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 4 streams: 148</title><circle cx="168.0" cy="554.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 448</title><circle cx="256.0" cy="481.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 678</title><circle cx="344.0" cy="425.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="80.0,576.5 168.0,554.3 256.0,478.3 344.0,417.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
-<g><title>vLLM CUDA, 1 streams: 56.0</title><path d="M80.0 571.0L85.5 576.5L80.0 582.0L74.5 576.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 4 streams: 148</title><path d="M168.0 548.8L173.5 554.3L168.0 559.8L162.5 554.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 462</title><path d="M256.0 472.8L261.5 478.3L256.0 483.8L250.5 478.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 714</title><path d="M344.0 411.8L349.5 417.3L344.0 422.8L338.5 417.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,575.0 168.0,554.4 256.0,478.9 344.0,424.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 62.7</title><circle cx="80.0" cy="575.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 148</title><circle cx="168.0" cy="554.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 463</title><circle cx="256.0" cy="478.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 689</title><circle cx="344.0" cy="424.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,576.6 168.0,554.6 256.0,476.5 344.0,417.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>vLLM CUDA, 1 streams: 56.0</title><path d="M80.0 571.1L85.5 576.6L80.0 582.1L74.5 576.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 4 streams: 148</title><path d="M168.0 549.1L173.5 554.6L168.0 560.1L162.5 554.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 473</title><path d="M256.0 471.0L261.5 476.5L256.0 482.0L250.5 476.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 720</title><path d="M344.0 411.8L349.5 417.3L344.0 422.8L338.5 417.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <text x="432" y="394" fill="#666666">Time to first token p50, ms (lower is better)</text>
 <line x1="432" y1="590.0" x2="732" y2="590.0" stroke="#e6e6e6"/><text x="426" y="594.0" text-anchor="end" fill="#666666">100</text>
 <line x1="432" y1="559.6" x2="732" y2="559.6" stroke="#e6e6e6"/><text x="426" y="563.6" text-anchor="end" fill="#666666">200</text>
@@ -108,35 +108,35 @@
 <text x="626.0" y="606" text-anchor="middle" fill="#666666">16</text>
 <text x="714.0" y="606" text-anchor="middle" fill="#666666">64</text>
 <text x="582.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="450.0,428.4 538.0,581.1 626.0,577.9 714.0,575.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<polyline points="450.0,428.4 538.0,581.1 626.0,570.9 714.0,576.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
 <g><title>Sharplight CUDA, 1 streams: 3,963</title><circle cx="450.0" cy="428.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
 <g><title>Sharplight CUDA, 4 streams: 122</title><circle cx="538.0" cy="581.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 132</title><circle cx="626.0" cy="577.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 139</title><circle cx="714.0" cy="575.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="450.0,406.1 538.0,574.7 626.0,569.1 714.0,569.0" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 16 streams: 154</title><circle cx="626.0" cy="570.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 135</title><circle cx="714.0" cy="576.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="450.0,406.1 538.0,574.7 626.0,573.7 714.0,569.6" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
 <g><title>vLLM CUDA, 1 streams: 6,581</title><path d="M450.0 400.6L455.5 406.1L450.0 411.6L444.5 406.1Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <g><title>vLLM CUDA, 4 streams: 142</title><path d="M538.0 569.2L543.5 574.7L538.0 580.2L532.5 574.7Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 161</title><path d="M626.0 563.6L631.5 569.1L626.0 574.6L620.5 569.1Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 161</title><path d="M714.0 563.5L719.5 569.0L714.0 574.5L708.5 569.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 145</title><path d="M626.0 568.2L631.5 573.7L626.0 579.2L620.5 573.7Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 159</title><path d="M714.0 564.1L719.5 569.6L714.0 575.1L708.5 569.6Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 <text x="802" y="394" fill="#666666">Inter-token latency p99, ms (lower is better)</text>
 <line x1="802" y1="590.0" x2="1102" y2="590.0" stroke="#e6e6e6"/><text x="796" y="594.0" text-anchor="end" fill="#666666">10</text>
-<line x1="802" y1="541.4" x2="1102" y2="541.4" stroke="#e6e6e6"/><text x="796" y="545.4" text-anchor="end" fill="#666666">20</text>
-<line x1="802" y1="477.3" x2="1102" y2="477.3" stroke="#e6e6e6"/><text x="796" y="481.3" text-anchor="end" fill="#666666">50</text>
-<line x1="802" y1="428.7" x2="1102" y2="428.7" stroke="#e6e6e6"/><text x="796" y="432.7" text-anchor="end" fill="#666666">100</text>
+<line x1="802" y1="541.0" x2="1102" y2="541.0" stroke="#e6e6e6"/><text x="796" y="545.0" text-anchor="end" fill="#666666">20</text>
+<line x1="802" y1="476.2" x2="1102" y2="476.2" stroke="#e6e6e6"/><text x="796" y="480.2" text-anchor="end" fill="#666666">50</text>
+<line x1="802" y1="427.2" x2="1102" y2="427.2" stroke="#e6e6e6"/><text x="796" y="431.2" text-anchor="end" fill="#666666">100</text>
 <line x1="802" y1="590" x2="1102" y2="590" stroke="#999999"/>
 <text x="820.0" y="606" text-anchor="middle" fill="#666666">1</text>
 <text x="908.0" y="606" text-anchor="middle" fill="#666666">4</text>
 <text x="996.0" y="606" text-anchor="middle" fill="#666666">16</text>
 <text x="1084.0" y="606" text-anchor="middle" fill="#666666">64</text>
 <text x="952.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
-<polyline points="820.0,557.6 908.0,526.4 996.0,419.3 1084.0,409.8" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
-<g><title>Sharplight CUDA, 1 streams: 15.9</title><circle cx="820.0" cy="557.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 4 streams: 24.8</title><circle cx="908.0" cy="526.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 16 streams: 114</title><circle cx="996.0" cy="419.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>Sharplight CUDA, 64 streams: 131</title><circle cx="1084.0" cy="409.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
-<polyline points="820.0,523.2 908.0,461.9 996.0,421.3 1084.0,422.5" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
-<g><title>vLLM CUDA, 1 streams: 26.0</title><path d="M820.0 517.7L825.5 523.2L820.0 528.7L814.5 523.2Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 4 streams: 62.3</title><path d="M908.0 456.4L913.5 461.9L908.0 467.4L902.5 461.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 16 streams: 111</title><path d="M996.0 415.8L1001.5 421.3L996.0 426.8L990.5 421.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
-<g><title>vLLM CUDA, 64 streams: 109</title><path d="M1084.0 417.0L1089.5 422.5L1084.0 428.0L1078.5 422.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="820.0,557.3 908.0,525.8 996.0,438.5 1084.0,409.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 15.9</title><circle cx="820.0" cy="557.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 24.8</title><circle cx="908.0" cy="525.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 85.2</title><circle cx="996.0" cy="438.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 128</title><circle cx="1084.0" cy="409.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="820.0,522.5 908.0,460.7 996.0,456.3 1084.0,420.9" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<g><title>vLLM CUDA, 1 streams: 26.0</title><path d="M820.0 517.0L825.5 522.5L820.0 528.0L814.5 522.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 4 streams: 62.3</title><path d="M908.0 455.2L913.5 460.7L908.0 466.2L902.5 460.7Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 16 streams: 66.2</title><path d="M996.0 450.8L1001.5 456.3L996.0 461.8L990.5 456.3Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>vLLM CUDA, 64 streams: 109</title><path d="M1084.0 415.4L1089.5 420.9L1084.0 426.4L1078.5 420.9Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/></g>
 </svg>
