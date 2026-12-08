@@ -40,7 +40,7 @@ long baseProcess = ProcessMiB();
 Console.WriteLine($"model {path}");
 Console.WriteLine($"baseline: process {baseProcess} MiB, device used {baseUsed >> 20} MiB");
 var prepared = loader.Prepare();
-Console.WriteLine($"estimate {prepared.Requirements.Sum(r => r.Bytes) >> 20} MiB (FileFootprint)");
+Console.WriteLine($"estimate {prepared.Requirements.Sum(r => r.Bytes) >> 20} MiB (TaskModelLoader.Prepare)");
 var sw = Stopwatch.StartNew();
 using var instance = (TaskModelInstance)prepared.Load(null);
 Report($"loaded + prepared ({sw.ElapsedMilliseconds} ms)", instance);
