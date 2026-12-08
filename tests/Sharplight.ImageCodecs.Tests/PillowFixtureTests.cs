@@ -2,18 +2,18 @@ namespace Sharplight.ImageCodecs.Tests;
 
 /// <summary>
 /// Decodes every fixture in <c>Fixtures/&lt;format&gt;/</c> and compares it exactly with Pillow's decode of the same file, stored next to
-/// it as a lossless PNG of the same name (written by <c>tools/gen-jpeg2000-tests.py</c> and <c>tools/gen-webp-tests.py</c>; Pillow wraps
-/// OpenJPEG and libwebp). The PNG reference itself is read with StbImageSharp.
+/// it as a lossless PNG of the same name (written by <c>tools/gen-jpeg-tests.py</c> and <c>tools/gen-webp-tests.py</c>; Pillow wraps
+/// libjpeg-turbo and libwebp, as Skia does, #2296).
 /// </summary>
 public sealed class PillowFixtureTests
 {
-    public static TheoryData<string> Jpeg2000 => Fixtures("jpeg2000");
+    public static TheoryData<string> Jpeg => Fixtures("jpeg");
 
     public static TheoryData<string> WebP => Fixtures("webp");
 
     [Theory]
-    [MemberData(nameof(Jpeg2000))]
-    public void Jpeg2000_MatchesPillow(string file) => Check(file);
+    [MemberData(nameof(Jpeg))]
+    public void Jpeg_MatchesPillow(string file) => Check(file);
 
     [Theory]
     [MemberData(nameof(WebP))]
