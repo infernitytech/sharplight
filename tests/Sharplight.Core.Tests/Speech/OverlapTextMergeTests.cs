@@ -197,7 +197,8 @@ public sealed class OverlapTextMergeTests
         var a = OverlapTextMerge.Words("ask not what your country can do for you, ask what you can do for your coun", false);
         var b = OverlapTextMerge.Words("your country.", false);
         var (keep, skip, matches) = OverlapTextMerge.Align(a, 13, b, 2.4, 1.2);
-        Assert.Equal(1, matches);
+        // "your", and the cut-off "coun" with "country" (a resembling pair, #2266).
+        Assert.Equal(2, matches);
         Assert.Equal("ask not what your country can do for you, ask what you can do for your country.",
             OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), false));
     }
@@ -270,6 +271,9 @@ public sealed class OverlapTextMergeTests
         "Commander William McCool, Dr. Kulpna Shavla, and Elon Ramon, a colonel in the Israeli Air Force")]
     [InlineData("To the families who have been given this sudden shock and grief.", "in grief. You're not alone. Our entire nation",
         "To the families who have been given this sudden shock and grief. You're not alone. Our entire nation")]
+    // The shared word spelled differently (canary-1b-v2 on transcribe.cpp's whole-earth sample, #2266): once, not "Catalogue. catalog".
+    [InlineData("hippie fold. It was one of the bibles of my generation. It was called the Whole Earth Catalogue.", "catalog and then when it had run its course",
+        "hippie fold. It was one of the bibles of my generation. It was called the Whole Earth Catalogue. and then when it had run its course")]
     [InlineData("the quick brown fox jumps over the lazy dog and the cat", "the lazy dog and the cat sat on the mat",
         "the quick brown fox jumps over the lazy dog and the cat sat on the mat")]
     public void Shared_words_at_a_chunk_edge_are_kept_once(string earlier, string later, string expected)
@@ -319,6 +323,32 @@ public sealed class OverlapTextMergeTests
     {
         Assert.Equal(expected, OverlapTextMerge.Resembles(x, y));
         Assert.Equal(expected, OverlapTextMerge.Resembles(y, x));
+    }
+
+    /// <summary>
+    /// The loud seconds an empty chunk is decoded again for (#2266): none in silence or steady low noise, the voiced part of a stretch with
+    /// pauses (10 dB windows above -50 dBFS and 12 dB above its quietest window).
+    /// </summary>
+    [Fact]
+    public void Loud_seconds_count_the_voiced_windows()
+    {
+        const int rate = 16000;
+        var random = new Random(2266);
+        var samples = new float[10 * rate];
+        Assert.Equal(0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate));
+        for (int i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (float)(random.NextDouble() - 0.5) * 0.002f;
+        }
+
+        Assert.Equal(0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate));
+        // 4 s of "speech" at about -20 dBFS over the noise.
+        for (int i = 3 * rate; i < 7 * rate; i++)
+        {
+            samples[i] += MathF.Sin(i * 0.07f) * 0.15f;
+        }
+
+        Assert.Equal(4.0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate), 3);
     }
 
     /// <summary>Without an overlap the chunks meet at their cuts, as before (Cohere Transcribe's chunking).</summary>

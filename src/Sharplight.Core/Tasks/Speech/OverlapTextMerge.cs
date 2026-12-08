@@ -6,7 +6,8 @@ namespace Sharplight.Speech;
 /// Joins the texts of two overlapping chunks of a recording (<see cref="WaveformChunking"/> with an overlap) of a recognizer without timestamp
 /// tokens, so that the words both chunks heard are kept once (#1461): the earlier chunk's last words and the later chunk's first words, as many as
 /// the shared audio and a margin can hold (estimated from each chunk's words per second), are aligned (Smith-Waterman over words compared in
-/// lower case without punctuation, matched only where the shared audio puts them), and the text switches from the earlier chunk to the later one at the middle aligned pair: words before it
+/// lower case without punctuation, matched only where the shared audio puts them; words spelled a little differently, "Catalogue." / "catalog",
+/// match at a lower score, #2266), and the text switches from the earlier chunk to the later one at the middle aligned pair: words before it
 /// come from the earlier chunk, words after it from the later one, the pair's word from the chunk that heard it farther from its edge. Each chunk heard the words around the cut with audio on both sides, so the
 /// partial words at either chunk's edge are left out. An alignment only counts when the texts support it (#2251): the words the switch drops
 /// beyond the aligned ones must be few against them, or resemble the other chunk's words at the same place. Chunks cut in a pause share no
@@ -23,6 +24,12 @@ internal static class OverlapTextMerge
     internal const double PlaceToleranceSeconds = 1;
 
     private const int MatchScore = 2;
+
+    /// <summary>The score of two words that differ but resemble each other (<see cref="Resembles"/>, both at least <see cref="ResembleLetters"/> long).</summary>
+    private const int ResembleScore = 1;
+
+    /// <summary>The fewest letters of each word of a resembling pair (shorter ones, "the" / "they", are too often different words).</summary>
+    internal const int ResembleLetters = 4;
     private const int MismatchScore = -1;
     private const int GapScore = -1;
 
@@ -78,10 +85,11 @@ internal static class OverlapTextMerge
             for (int j = 0; j < headCount; j++)
             {
                 deviation[i, j] = Math.Abs(((tailCount - i - 0.5) / rateA) + ((j + 0.5) / rateB) - sharedSeconds);
+                // Resembling words (spelled or heard a little differently, #2266) only count at their place.
                 int text = Similarity(aKeys[i], bKeys[j]);
                 similarity[i, j] = text <= 0 ? text
-                    : deviation[i, j] <= PlaceToleranceSeconds ? MatchScore
-                    : deviation[i, j] <= 2 * PlaceToleranceSeconds ? MatchScore / 2
+                    : deviation[i, j] <= PlaceToleranceSeconds ? text
+                    : deviation[i, j] <= 2 * PlaceToleranceSeconds && text == MatchScore ? MatchScore / 2
                     : MismatchScore;
             }
         }
@@ -128,7 +136,11 @@ internal static class OverlapTextMerge
             return (a.Count, 0, 0);
         }
 
-        var (pa, pb) = pairs[(pairs.Count - 1) / 2];
+        // The middle pair of equal words (a resembling pair is one chunk's word misheard or misspelled: switching there would keep it), or
+        // of all pairs when none are equal.
+        var equal = pairs.Where(p => aKeys[p.A] == bKeys[p.B]).ToList();
+        var switchPairs = equal.Count > 0 ? equal : pairs;
+        var (pa, pb) = switchPairs[(switchPairs.Count - 1) / 2];
         // The switch word itself from the chunk that heard it farther from its edge (a chunk's last or first word is often punctuated or
         // capitalized as if the text ended or started there).
         bool fromA = tailCount - 1 - pa >= pb;
@@ -170,7 +182,7 @@ internal static class OverlapTextMerge
     /// switch chunks there). Switching drops the earlier chunk's words after the pairs and the later chunk's words before them. If the pairs
     /// are the same audio, the other chunk heard those words too, right beside its own aligned words, so each dropped word is compared with
     /// its counterpart there: one that resembles it (<see cref="Resembles"/>: cut off by the chunk's edge, or heard a little differently)
-    /// confirms the alignment, any other speaks against it. Two for each pair, one for each confirmed word, minus two for each unconfirmed
+    /// confirms the alignment, any other speaks against it. Two for each pair of equal words and one for a resembling pair (#2266), one for each confirmed word, minus two for each unconfirmed
     /// word, and two when one chunk's edge has no unconfirmed word (the pairs reach the earlier chunk's end or the later chunk's start, where
     /// the shared audio is). So a dropped word no chunk confirms needs an aligned word more, and a common word of two different places
     /// ("guardians of our democracy." / "All of us owe them") has no support.
@@ -220,7 +232,8 @@ internal static class OverlapTextMerge
             }
         }
 
-        return (2 * pairs.Count) + confirmed - (2 * (after + before)) + (after == 0 || before == 0 ? 2 : 0);
+        int paired = pairs.Sum(p => Key(a[tail + p.A]) == Key(b[p.B]) ? 2 : 1);
+        return paired + confirmed - (2 * (after + before)) + (after == 0 || before == 0 ? 2 : 0);
     }
 
     /// <summary>
@@ -337,6 +350,8 @@ internal static class OverlapTextMerge
             return a.Length == 0 && b.Length == 0 ? 0 : MismatchScore;
         }
 
-        return a == b ? MatchScore : MismatchScore;
+        return a == b ? MatchScore
+            : a.Length >= ResembleLetters && b.Length >= ResembleLetters && Resembles(a, b) ? ResembleScore
+            : MismatchScore;
     }
 }
