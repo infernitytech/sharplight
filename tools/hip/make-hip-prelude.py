@@ -10,6 +10,11 @@ hip_epilogue.h (HIP forms of what was removed and the kernels use). Run it after
   SHARPLIGHT_CUDA_DUMP_SOURCE=$SHARPLIGHT_SCRATCH/cudadump <any CUDA compile, e.g. Cuda.Tests ProfileDeviceCompilesEveryKernelOfAWorkload>
   python3 tools/hip/make-hip-prelude.py --source $SHARPLIGHT_SCRATCH/cudadump/elementwise_main_*.cu --hiprtc-dir <dir with libhiprtc.so.7>
 
+It also writes hip_prelude.index (#2078): the top-level declarations of Slang's part with the names each defines and refers to, from
+which HipPrelude gives every kernel only the declarations it reaches (most kernels need ~20 % of the 8,700 lines; hiprtc spent ~0.13 s
+per kernel parsing the whole prelude). `--index-only` rewrites just the index from the checked-in hip_prelude.h (after editing the
+analysis here).
+
 Without ROCm installed, the pip packages of AMD's ROCm SDK carry hiprtc (no GPU needed):
   uv venv rocm && . rocm/bin/activate && uv pip install --index-url https://repo.amd.com/rocm/whl/gfx110X-all/ "rocm[devel]"
   (hiprtc then is in rocm/lib/python3.*/site-packages/_rocm_sdk_core/lib).
@@ -35,6 +40,9 @@ HEADERS = {
 }
 OPTIONS = ["-O3", "-std=c++17", "-w", "-DSLANG_CUDA_ENABLE_HALF", "-DSLANG_CUDA_ENABLE_BF16", "-DSLANG_CUDA_ENABLE_FP8"]
 COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b")
+IDENT = re.compile(r"[A-Za-z_]\w*")
+SLANG_START = "#ifndef SLANG_CUDA_PRELUDE_H"
+EPILOGUE_START = "// ---- Sharplight HIP epilogue"
 
 
 def load_hiprtc(directory):
@@ -92,12 +100,145 @@ def top_level_units(lines):
     return units
 
 
+# ---- The declaration index (#2078) ----
+# Per top-level declaration of Slang's part: the names it defines (keys) and the names it refers to (refs). HipPrelude keeps a
+# declaration when the kernel (or the epilogue, or another kept declaration) names one of its keys; operator overloads have no
+# name, so they are kept when every prelude name among their refs is kept (an operator over a type the kernel never sees goes).
+# Preprocessor conditionals, other directives and declarations without a recognizable name are always kept. A kernel that does not
+# compile with its selection is compiled again with the whole prelude (HiprtcTranslator), so a miss costs time, not correctness.
+
+def strip_code(code):
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"//[^\n]*", "", code)
+    return re.sub(r'"([^"\\]|\\.)*"', '""', code)
+
+
+def skip_template(code):
+    code = code.lstrip()
+    while code.startswith("template") and "<" in code:
+        depth = 0
+        for j in range(code.index("<"), len(code)):
+            if code[j] == "<":
+                depth += 1
+            elif code[j] == ">":
+                depth -= 1
+                if depth == 0:
+                    break
+        code = code[j + 1:].lstrip()
+    return code
+
+
+def key_of(code):
+    """The name one declaration defines, "operator" for an operator overload, None when it has no recognizable one."""
+    c = skip_template(code)
+    if not c:
+        return None
+    for pattern in (r"namespace\s+(\w+)", r"(?:struct|class|union|enum(?:\s+class)?)\s+(?:__align__\s*\(\s*\d+\s*\)\s*)?(\w+)", r"using\s+(\w+)\s*="):
+        m = re.match(pattern, c)
+        if m:
+            return m.group(1)
+    if c.startswith("typedef"):
+        ids = IDENT.findall(c.split(";")[0])
+        return ids[-1] if ids else None
+    head = c.split("{")[0]
+    m = re.search(r"(\w+)\s*(?:<[^()]*>)?\s*::\s*(?:~?\w+|operator\b)", head.split("(")[0])
+    if m:
+        return m.group(1)  # a member defined outside its class belongs to the class
+    if re.search(r"\boperator\b", head):
+        return "operator"
+    m = re.search(r"(\w+)\s*(?:<[^()]*>)?\s*\(", head)
+    if m:
+        return None if m.group(1) in ("__align__", "__launch_bounds__", "alignas", "__attribute__", "__declspec") else m.group(1)
+    m = re.search(r"(\w+)\s*(?:\[[^\]]*\])?\s*(?:=|;)", head)
+    return m.group(1) if m else None
+
+
+def expand(code, macros):
+    """The text of the function-like macro invocations in code, with arguments substituted and ## pasted (int##4 -> int4)."""
+    out = []
+    for m in re.finditer(r"(\w+)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)", code):
+        if m.group(1) not in macros:
+            continue
+        params, body = macros[m.group(1)]
+        args = dict(zip(params, (a.strip() for a in re.split(r",(?![^()]*\))", m.group(2)))))
+        out.append(re.sub(r"\s*##\s*", "", re.sub(r"\w+", lambda t: args.get(t.group(0), t.group(0)), body)))
+    return "\n".join(out)
+
+
+def analyze(lines):
+    """(units, [(keys, refs)]) of the declarations in lines; keys None = always kept."""
+    units = top_level_units(lines)
+    texts = [strip_code("\n".join(lines[i] for i in u)).strip() for u in units]
+    macros = {}
+    for t in texts:
+        m = re.match(r"#\s*define\s+(\w+)\s*\(([^)]*)\)", t)
+        if m:
+            macros[m.group(1)] = ([a.strip() for a in m.group(2).split(",")], t[m.end():].replace("\\\n", "\n"))
+    info = []
+    for t in texts:
+        if not t:
+            info.append((None, set()))
+        elif t.startswith("#"):
+            m = re.match(r"#\s*define\s+(\w+)", t)
+            info.append(({m.group(1)}, set(IDENT.findall(t[m.end():]))) if m else (None, set()))
+        else:
+            key, refs = key_of(t), set(IDENT.findall(t))
+            keys = {key} if key else None
+            if key in macros:  # a macro invocation defines what its expansion defines (SLANG_MAKE_VECTOR(int): make_int2 ... make_int4)
+                expansion = expand(t, macros)
+                refs |= set(IDENT.findall(expansion))
+                for _ in range(8):  # invocations of other macros in the expansion (GET_VECTOR_TYPE_IMPL_N -> GET_VECTOR_TYPE_IMPL)
+                    if key_of(expansion) not in macros:
+                        break
+                    expansion = expand(expansion, macros)
+                    refs |= set(IDENT.findall(expansion))
+                lines_of = expansion.split("\n")
+                keys = {key_of("\n".join(lines_of[i] for i in u)) for u in top_level_units(lines_of)} - {None} or keys
+            info.append((keys, refs))
+    return units, info
+
+
+def write_index(prelude_path):
+    lines = open(prelude_path).read().split("\n")
+    start = next(i for i, l in enumerate(lines) if l.startswith(SLANG_START))
+    end = next(i for i, l in enumerate(lines) if l.startswith(EPILOGUE_START))
+    units, info = analyze(lines[start:end])
+    names = {k for keys, _ in info if keys for k in keys} - {"operator"}
+    epilogue_refs = set(IDENT.findall(strip_code("\n".join(lines[end:])))) & names
+
+    def field(values):
+        return ",".join(sorted(values)) or "-"
+
+    out = ["# Generated by tools/hip/make-hip-prelude.py (do not edit): the top-level declarations of Slang's part of hip_prelude.h.",
+           "# roots <names the epilogue uses>; then per declaration: <first line (0-based)> <line count> <keys | * = always kept>",
+           "# <operator conditions: - = not an operator, * = an operator without conditions> <refs>",
+           "roots " + field(epilogue_refs)]
+    for u, (keys, refs) in zip(units, info):
+        refs = (refs & names) - (keys or set())
+        if keys is None:
+            out.append(f"{start + u[0]} {len(u)} * - {field(refs)}")
+            continue
+        operator = "operator" in keys
+        conditions = field(refs) if operator else "-"
+        out.append(f"{start + u[0]} {len(u)} {field(keys - {'operator'})} {'*' if operator and conditions == '-' else conditions} {field(refs)}")
+    path = os.path.splitext(prelude_path)[0] + ".index"
+    with open(path, "w", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    print(f"{path}: {len(units)} declarations")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--source", required=True, help="a kernel dumped with SHARPLIGHT_CUDA_DUMP_SOURCE (glob allowed)")
+    parser.add_argument("--source", help="a kernel dumped with SHARPLIGHT_CUDA_DUMP_SOURCE (glob allowed)")
+    parser.add_argument("--index-only", action="store_true", help="only rewrite hip_prelude.index from the existing hip_prelude.h")
     parser.add_argument("--hiprtc-dir", default=os.environ.get("SHARPLIGHT_HIP_RUNTIME_DIR", ""))
     parser.add_argument("--arch", default="gfx1100")
     args = parser.parse_args()
+    if args.index_only:
+        write_index(os.path.join(PRELUDE_DIR, "hip_prelude.h"))
+        return
+    if not args.source:
+        parser.error("--source is required")
     source_path = sorted(glob.glob(args.source))[0]
     rtc = load_hiprtc(args.hiprtc_dir)
     compat = open(os.path.join(PRELUDE_DIR, "hip_compat.h")).read()
@@ -137,6 +278,7 @@ def main():
     for u in sorted(removed):
         first = next((lines[i] for i in units[u] if lines[i].strip()), "")
         print("  -", first.strip()[:110])
+    write_index(out)
 
 
 if __name__ == "__main__":

@@ -702,7 +702,8 @@ internal sealed class InferenceSession : IDisposable
         }
         else if (wantLogits)
         {
-            _compiled.GetOutput<float>("logits", logits[..(outRows * VocabSize)]);
+            // 2,048 rows of a 262,144-token vocabulary are 2 GiB: more than one byte span holds (#2282).
+            LogitsReadback.Read(_compiled, "logits", outRows, VocabSize, logits);
         }
 
         _lastHiddenLength = 0;

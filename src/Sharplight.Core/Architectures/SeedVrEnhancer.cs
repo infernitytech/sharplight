@@ -63,17 +63,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(_model) ? _model
-            : serviceType.IsInstanceOfType(this) ? this
-            : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     /// <inheritdoc/>
     public async Task<VideoEnhancementResult> EnhanceAsync(VideoEnhancementRequest request, VideoEnhancementOptions? options = null,

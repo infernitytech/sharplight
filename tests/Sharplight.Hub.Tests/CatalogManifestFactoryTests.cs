@@ -101,6 +101,31 @@ public sealed class CatalogManifestFactoryTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(null, true)]
+    public void AudioCapability_NeedsTheTowerInThePackage(bool? tower, bool audio)
+    {
+        // #2154: gemma-4-e4b-it's safetensors carry the conformer audio tower; a package without it cannot take recordings. Images stay.
+        var catalog = Catalog();
+        var entry = catalog.Entries.Single(candidate => candidate.Id == "gemma-4-e4b-it");
+        Assert.Contains(PackageCapabilities.Audio, entry.Tags);
+        var variant = entry.Variants.First();
+        var file = new PackageFile { Name = "x.slm", Role = PackageFileRoles.Package, Size = 1_000, Sha256 = new string('a', 64) };
+        var inspection = new CatalogPackageInspection("Gemma 4 E4B", "text-generation", "gemma4", 131_072, 8_000_000_000, 16_000_000_000, 3, true)
+        {
+            HasVisionTower = true, HasAudioTower = tower,
+        };
+        var options = new CatalogManifestOptions { Id = "catalog.gemma-4-e4b-it", Version = "1.0.0", Packager = new PackagePackager { Name = "Host" }, Tool = "host", Built = DateTimeOffset.UnixEpoch };
+        var manifest = CatalogManifestFactory.Create(CatalogInstallPlan.For(entry, variant), inspection, file, options);
+        Assert.Equal(audio, manifest.Model!.Capabilities.Contains(PackageCapabilities.Audio));
+        Assert.Equal(audio, manifest.Model.Modalities!.Input.Contains("audio"));
+        Assert.Equal(audio, manifest.Display!.Tags.Contains(PackageCapabilities.Audio));
+        Assert.Contains(PackageCapabilities.Vision, manifest.Model.Capabilities);
+        Assert.Equal(audio ? ["text", "image", "audio"] : ["text", "image"], manifest.Model.Modalities.Input);
+    }
+
     [Fact]
     public void Create_GivesNoEngineRangeForAnUnknownEngine()
     {

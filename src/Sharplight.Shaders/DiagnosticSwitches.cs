@@ -996,6 +996,13 @@ internal static class DiagnosticSwitches
     public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
 
     /// <summary>
+    /// Let the dual gate / up form of the hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, <c>KQ_Y16</c>) write the row-ranged f16
+    /// copy of its products that the down projection's K-quant decode GEMM reads, instead of a <c>to_f16_ranged</c> launch (#2056);
+    /// <c>SHARPLIGHT_KQ_DUAL_F16_COPY=0</c> disables it.
+    /// </summary>
+    public static bool KQuantDualHalfCopy { get; } = IsNotZero("SHARPLIGHT_KQ_DUAL_F16_COPY");
+
+    /// <summary>
     /// Let the split-K reduction that applies a matmul's elementwise group (<c>splitk_reduce</c>) write the f16 copy of the group's output that
     /// the next f16 tensor-core GEMM reads, as the unsplit store does (#1748: an encoder's up projection with bias + GELU at batch 1, where its K
     /// splits); <c>SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0</c> disables it.
@@ -2251,6 +2258,13 @@ internal static class DiagnosticSwitches
     public static int? NativeKQuantColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_COLUMNS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_KQ_PAIRS=0</c>: Q4Z weights (K a multiple of 512) are copied into the hand-written K-quant decode GEMM's ring one
+    /// superblock window per row (136 / 160 bytes) instead of in superblock pairs (272 / 320 contiguous bytes, <c>KQ_SS</c> 2, #2055), and the
+    /// tiling no longer prefers tiles the pair form fits.
+    /// </summary>
+    public static bool NativeKQuantPairs { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_PAIRS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: small batches of the hand-written FP8 GEMM's decode form (single matmuls, dual
     /// gate / up pairs and q / k / v multi-output groups) run on the register-streaming <c>gemm_fp8_decode.cu</c> / on
     /// <c>gemm_fp8_native.cu</c>'s 32-row token tiles; null for the default (on).
@@ -2362,6 +2376,13 @@ internal static class DiagnosticSwitches
     /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).
     /// </summary>
     public static bool Fp4Planar { get; } = IsNotZero("SHARPLIGHT_FP4_PLANAR");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_Q4Z_COMPACT=0</c> keeps Q4Z_G32 matrices in their stored 20-byte blocks on the CUDA provider (default: the compact
+    /// 148-byte blocks of 256 values of <c>WeightRepack.Q4zG32Compact</c> where the zero points are integers and only MatMuls read the
+    /// matrix, #2344: 7.5 % fewer bytes for the bandwidth-bound decode GEMMs; the same results bit for bit).
+    /// </summary>
+    public static bool Q4zCompact { get; } = IsNotZero("SHARPLIGHT_Q4Z_COMPACT");
 
     /// <summary>
     /// <c>SHARPLIGHT_NORM_FP4_COPY=0</c>: row norms whose every reader is the FP4 GEMM keep writing f32 rows that <c>quantize_fp4</c> converts,

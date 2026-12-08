@@ -303,7 +303,8 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
   have no influence. Several engines and processes may share a root.
 - `providers`: which of `metal`, `vulkan`, `cuda`, `webgpu` and `cpu` to register, all but `webgpu` by default (`cuda` only in the linux-x64 and win-x64
   libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). `webgpu` (#2132) is registered only when named: it needs a `webgpu.h`
-  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; none ships) and lists the GPU Vulkan lists too, so select
+  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; the archives do not bundle it, the
+  `Sharplight.WebGpu.Runtime` NuGet package has wgpu-native per runtime) and lists the GPU Vulkan lists too, so select
   `webgpu:0` for it ([notes/webgpu.md](notes/webgpu.md)). A provider without a driver is not an error: it lists no
   devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
   CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
@@ -344,8 +345,14 @@ process, not for one engine:
 ## Devices
 
 `sharplight_engine_get_devices` lists the devices of the available providers, GPUs first, without opening them: id (`provider:index`), provider,
-name, kind (discrete, integrated, virtual GPU, CPU, other), vendor, driver, UUID, total and free memory, features. `free_memory_is_exact`
-is 0 when the figure was not measured. The same GPU can be listed by several providers; its `uuid` is then the same.
+name, kind (discrete, integrated, virtual GPU, CPU, other), vendor, driver, UUID, total and free memory, features, capabilities. `free_memory_is_exact`
+is 0 when the figure was not measured.
+Capabilities (#2395; read them only when `struct_size` covers them) are the provider's informational details: `capability_count` names in
+`capability_names`, sorted, each with its value at the same index of `capability_values` — Vulkan's `api_version` / `subgroup_size` / ...,
+the CPU's `isa` / `threads` / ... and `native_cpu_library`: "loaded" when the CPU provider's native kernel library (`libsharplight_cpu`,
+Apple SME / Intel AMX) was loaded from beside the Sharplight library, otherwise why not (no capability where the platform has no such
+library). Names and values may change between versions; hosts look a name up and accept unknown ones. The bindings expose them as
+`Device.capabilities` (Python dict, Node.js object, Rust `BTreeMap`, C++ `std::map`). The same GPU can be listed by several providers; its `uuid` is then the same.
 A software Vulkan device (llvmpipe) has the kind CPU, and is not the CPU provider's device.
 
 `sharplight_engine_select_device` resolves one selection, the same syntax loading uses: `auto` (or NULL), `gpu`, `cpu`, a provider name, a GPU

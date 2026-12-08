@@ -103,6 +103,10 @@ internal static class JsonValues
                 ? [.. v.EnumerateArray().Select(e => e.GetInt32())]
                 : throw new InvalidDataException($"The configuration has no '{key}' list.");
 
+        /// <summary>An integer array property, or null when it is missing or not an array.</summary>
+        public int[]? IntsOrNull(string key)
+            => element.Property(key) is { ValueKind: JsonValueKind.Array } v ? [.. v.EnumerateArray().Select(e => e.GetInt32())] : null;
+
         /// <summary>A string array property.</summary>
         /// <exception cref="InvalidDataException">The property is missing or not an array.</exception>
         public string[] Strings(string key)

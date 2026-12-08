@@ -19,6 +19,14 @@
 #define SL_UNIFORM(x) (x)
 #endif
 
+// SL_UNROLL_IN_LOOP: [ForceUnroll] for a constant-count loop nested in a runtime loop. On WGSL (wgsl_ptr.slang, #2147) [loop]: SwiftShader
+// (Chrome's CPU WebGPU adapter) needs memory exponential in the number of conditional loads in one loop body; decode_combine's 16
+// unrolled `if (active && s < ns) num += ... load4(...)` in its wide-row loop exhausted Chrome's GPU process (> 13 GB), rolled it
+// compiles in 0.3 s.
+#ifndef SL_UNROLL_IN_LOOP
+#define SL_UNROLL_IN_LOOP [ForceUnroll]
+#endif
+
 // SL_WGSL_LONG_CHAIN(n): 1 on WGSL when an unrolled accumulation over n steps (r = max(r, a[i]), s = fma(w[i], x[i], s)) is too
 // long for Tint (Chrome's WGSL compiler): Slang folds such a chain into one nested expression, and Tint's parser stops at a
 // recursion depth of ~128 ("maximum parser recursive depth reached", #2166). Kernels keep such loops rolled when it is 1.
@@ -42,7 +50,11 @@
 // loop iteration of a kernel that has a wave operation (a __ballot_sync per branch), which made the decode attention 3.5x slower
 // than its SPIR-V form. The kernels call wave operations in subgroup-uniform control flow or in branches whose lanes are
 // meant to participate, as they must for SPIR-V.
-#if SL_TARGET_CUDA
+// HIP on CDNA with 64-lane subgroups (SG 64, #2077): every wave operation over the whole wavefront (wave64_hip.slang).
+#if SL_TARGET_CUDA && SG == 64
+#include "wave64_hip.slang"
+#endif
+#if SL_TARGET_CUDA && !SL_WAVE64
 #define WaveReadLaneAt(v, l) WaveMaskReadLaneAt(WaveGetConvergedMask(), v, l)
 #define WaveActiveSum(v) WaveMaskSum(WaveGetConvergedMask(), v)
 #define WaveActiveMax(v) WaveMaskMax(WaveGetConvergedMask(), v)
@@ -55,7 +67,9 @@
 // A warp has 32 lanes on every CUDA GPU. Slang emits warpSize, which NVVM does not fold: `256 / lanes` and `tid / lanes` of the
 // workgroup reductions became integer divisions and their loops over the per-warp partials runtime-bounded ones (#1711).
 #define WaveGetLaneCount() 32u
+#endif
 
+#if SL_TARGET_CUDA
 // exp as the hardware approximation (__expf: ex2.approx after a scale), the precision SPIR-V's Exp has on NVIDIA's Vulkan driver
 // (GLSL.std.450 allows 3 + 2|x| ULP); Slang's CUDA output otherwise calls the correctly rounded expf (the prefill attention fe:
 // 5 % faster with __expf).
@@ -73,8 +87,9 @@ half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
 // Float sums / maxima over a subgroup for the workgroup reductions of the row kernels (rows.slang, RowNormKernelSource), and the
 // subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active mask at run time and loop over the
 // shuffle offsets; with every lane active (the row kernels reduce in uniform control flow) the shuffles here are unrolled, in the
-// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711).
-#if SL_TARGET_CUDA
+// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711). SG 64 (HIP wave64): wave64_hip.slang.
+#if SL_WAVE64
+#elif SL_TARGET_CUDA
 #define SL_WAVE_PRELUDE R"(
 #ifndef SL_WAVE_PRELUDE_H
 #define SL_WAVE_PRELUDE_H
@@ -263,6 +278,8 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 // Group-scaled formats of quantized Hugging Face checkpoints, decoded in quant_group.slang.
 #define FMT_NVFP4_GS 60
 #define FMT_Q4Z_G32 61
+// Q4Z_G32 in the compact 148-byte blocks of 8 groups (WeightRepack.Q4zG32Compact, quant_group.slang; CUDA only, #2344).
+#define FMT_Q4Z_G32C 161
 #define FMT_Q4Z_G128 62
 #define FMT_Q8Z_G32 63
 #define FMT_Q8Z_G128 64
@@ -1026,7 +1043,8 @@ uint8_t* rowStart(uint8_t* base, uint64_t rowBytes, uint row)
     return (uint8_t*)(uint64_t(base) + rowBytes * row);
 }
 
-#if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128)
+#if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C \
+    || WFMT == FMT_Q4Z_G128)
 // Packed-half decoding of quantized codes for the tensor-core GEMMs (needs Float16).
 
 // Bytes 0,1 (hi false) or 2,3 of u (codes 0..255) as half2 (code - offset) * scale + add.
@@ -1205,6 +1223,8 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     load8_nvfp4_gs(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4Z_G32
     load8_q4z(base, rowBytes, row, g, 1, v);
+#elif WFMT == FMT_Q4Z_G32C
+    load8_q4zc(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4Z_G128
     load8_q4z(base, rowBytes, row, g, 4, v);
 #elif WFMT == FMT_Q8Z_G32

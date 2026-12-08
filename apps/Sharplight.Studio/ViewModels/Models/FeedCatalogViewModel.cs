@@ -348,14 +348,8 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
 
     private async Task EstimateFitAsync()
     {
-        try
-        {
-            RateFit(await _advisor.GetMemoryAsync(CancellationToken.None));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            // Without device figures the packages show no fit badge.
-        }
+        // Without device figures the packages show no fit badge.
+        await _advisor.TryUseMemoryAsync(RateFit);
     }
 
     /// <summary>

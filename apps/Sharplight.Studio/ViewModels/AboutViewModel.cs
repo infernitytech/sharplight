@@ -53,13 +53,7 @@ internal sealed partial class AboutViewModel : ObservableObject
 
     /// <summary>Opens a link in the browser.</summary>
     [RelayCommand]
-    private void OpenLink(string? url)
-    {
-        if (!string.IsNullOrEmpty(url))
-        {
-            _platform.Open(url);
-        }
-    }
+    private void OpenLink(string? url) => _platform.OpenLink(url);
 
     /// <summary>Closes the dialog and shows the third-party credits.</summary>
     [RelayCommand]

@@ -8,6 +8,7 @@ using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Precompile;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Services.Settings;
+using Sharplight.Studio.Services.Storage;
 
 namespace Sharplight.Studio.Services.Maintenance;
 
@@ -309,7 +310,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
         }
         finally
         {
-            TryDelete(temporary);
+            BestEffortFile.TryDelete(temporary);
         }
     }
 
@@ -401,12 +402,12 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 rejected.Add(candidate with { Error = error.Message });
-                TryDelete(pending);
+                BestEffortFile.TryDelete(pending);
                 TryDeleteEmptyDirectory(directory);
             }
             catch (OperationCanceledException)
             {
-                TryDelete(pending);
+                BestEffortFile.TryDelete(pending);
                 TryDeleteEmptyDirectory(directory);
                 throw;
             }
@@ -549,7 +550,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
         }
         finally
         {
-            TryDelete(temporary);
+            BestEffortFile.TryDelete(temporary);
         }
 
         FileFragmentation? after = null;
@@ -611,18 +612,6 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
         var chars = name.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '-').ToArray();
         var slug = new string(chars).Trim('-', '.');
         return slug.Length == 0 ? "model" : slug;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            // A leftover temporary file is listed as a partial download.
-        }
     }
 
     private static void TryDeleteEmptyDirectory(string directory)

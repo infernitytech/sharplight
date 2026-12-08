@@ -46,7 +46,6 @@ internal static class ThirdPartyCredits
         new("Microsoft.Data.Sqlite", "SQLite access", "MIT", "https://github.com/dotnet/efcore", "Microsoft.Data.Sqlite", "Microsoft.Data.Sqlite.Core"),
         new("SQLitePCLRaw", "SQLite bindings", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw",
             "SQLitePCLRaw.bundle_e_sqlite3", "SQLitePCLRaw.config.e_sqlite3", "SQLitePCLRaw.core", "SQLitePCLRaw.provider.e_sqlite3"),
-        new("StbImageSharp", "Image decoding", "Public domain", "https://github.com/StbSharp/StbImageSharp", "StbImageSharp"),
 
         // Engine: GPUs and kernels
         new("Slang", "Shader compiler for the Vulkan and Metal kernels", "Apache-2.0 WITH LLVM-exception", "https://github.com/shader-slang/slang"),
@@ -54,6 +53,8 @@ internal static class ThirdPartyCredits
         new("Vortice.Vulkan", "Vulkan bindings", "MIT", "https://github.com/amerkoleci/Vortice.Vulkan", "Vortice.Vulkan"),
         new("NVIDIA CUDA NVRTC and cuBLASLt", "CUDA kernel compilation and matrix products (Linux and Windows x64 builds)", "NVIDIA CUDA Toolkit EULA",
             "https://docs.nvidia.com/cuda/eula/"),
+        new("wgpu-native", "WebGPU for the experimental WebGPU provider (Linux, Windows x64 and macOS ARM64 builds)", "MIT or Apache-2.0",
+            "https://github.com/gfx-rs/wgpu-native"),
 
         // Engine: audio and video
         new("miniaudio", "Audio devices; WAV, FLAC and MP3 decoding", "Unlicense or MIT-0", "https://github.com/mackron/miniaudio"),

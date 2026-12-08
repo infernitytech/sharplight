@@ -40,7 +40,7 @@ public static class CatalogManifestFactory
         ["protein-structure"] = PackageTasks.ProteinStructure,
     };
 
-    private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
+    private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision, PackageCapabilities.Audio];
 
     /// <summary>
     /// The manifest of a catalog variant converted as the catalog installs it (no re-quantization): the catalog's display, group, publisher, license
@@ -201,7 +201,7 @@ public static class CatalogManifestFactory
     /// <summary>
     /// Tasks, capabilities and modalities of a package built from a catalog entry: <see cref="Describe(CatalogEntry)"/>, without the <c>vision</c>
     /// capability (and the image input) for a chat package the inspection found no vision tower in (<see cref="CatalogPackageInspection.HasVisionTower"/>,
-    /// #2080).
+    /// #2080), and without <c>audio</c> (and the audio input) for one without an audio tower (<see cref="CatalogPackageInspection.HasAudioTower"/>, #2154).
     /// </summary>
     /// <param name="entry">Catalog entry.</param>
     /// <param name="inspection">The built package.</param>
@@ -211,15 +211,22 @@ public static class CatalogManifestFactory
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(inspection);
         var (tasks, capabilities, modalities) = Describe(entry);
-        if (!LacksVisionTower(entry, inspection))
+        if (LacksVisionTower(entry, inspection))
         {
-            return (tasks, capabilities, modalities);
+            capabilities = [.. capabilities.Where(capability => capability != PackageCapabilities.Vision)];
+            modalities = modalities with { Input = [.. modalities.Input.Where(input => input != "image")] };
         }
 
-        return (tasks, [.. capabilities.Where(capability => capability != PackageCapabilities.Vision)], modalities with { Input = [.. modalities.Input.Where(input => input != "image")] });
+        if (LacksAudioTower(entry, inspection))
+        {
+            capabilities = [.. capabilities.Where(capability => capability != PackageCapabilities.Audio)];
+            modalities = modalities with { Input = [.. modalities.Input.Where(input => input != "audio")] };
+        }
+
+        return (tasks, capabilities, modalities);
     }
 
-    /// <summary>The display tags of a package built from a catalog entry: the entry's tags, without <c>vision</c> when <see cref="Describe(CatalogEntry, CatalogPackageInspection)"/> drops the capability.</summary>
+    /// <summary>The display tags of a package built from a catalog entry: the entry's tags, without <c>vision</c> / <c>audio</c> when <see cref="Describe(CatalogEntry, CatalogPackageInspection)"/> drops the capability.</summary>
     /// <param name="entry">Catalog entry.</param>
     /// <param name="inspection">The built package.</param>
     /// <returns>The tags.</returns>
@@ -227,12 +234,20 @@ public static class CatalogManifestFactory
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(inspection);
-        return LacksVisionTower(entry, inspection) ? [.. entry.Tags.Where(tag => tag != PackageCapabilities.Vision)] : entry.Tags;
+        bool vision = LacksVisionTower(entry, inspection);
+        bool audio = LacksAudioTower(entry, inspection);
+        return vision || audio
+            ? [.. entry.Tags.Where(tag => !(vision && tag == PackageCapabilities.Vision) && !(audio && tag == PackageCapabilities.Audio))]
+            : entry.Tags;
     }
 
     // A chat model's images go through its vision tower; other kinds with the tag (visual embedding models) take images in their main graphs.
     private static bool LacksVisionTower(CatalogEntry entry, CatalogPackageInspection inspection) =>
         entry.Kind == "text-generation" && inspection.HasVisionTower == false;
+
+    // A chat model's recordings go through its audio tower.
+    private static bool LacksAudioTower(CatalogEntry entry, CatalogPackageInspection inspection) =>
+        entry.Kind == "text-generation" && inspection.HasAudioTower == false;
 
     /// <summary>Tasks, capabilities and modalities of a catalog entry.</summary>
     /// <param name="entry">Catalog entry.</param>
@@ -245,7 +260,8 @@ public static class CatalogManifestFactory
         {
             case "text-generation":
                 capabilities.Add(PackageCapabilities.StructuredOutput);
-                var input = capabilities.Contains(PackageCapabilities.Vision) ? new[] { "text", "image" } : ["text"];
+                string[] input = ["text", .. capabilities.Contains(PackageCapabilities.Vision) ? ["image"] : Array.Empty<string>(),
+                    .. capabilities.Contains(PackageCapabilities.Audio) ? ["audio"] : Array.Empty<string>()];
                 return ([PackageTasks.Chat, PackageTasks.Completion], capabilities, new PackageModalities { Input = input, Output = ["text"] });
             case "reranker":
                 return ([PackageTasks.Rerank], capabilities, new PackageModalities { Input = ["text"], Output = ["score"] });

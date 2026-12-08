@@ -1451,19 +1451,71 @@ public sealed class CudaCodeTests
     [InlineData("q4_k", 12, false)]
     [InlineData("q6_k", 16, false)]
     public void NativeKQuantDecodeGemmWideTilesMatchTheCpu(string format, int rows, bool multi)
+        => KQuantProjectionsMatchTheCpu(format, rows, multi ? [8192, 2048, 2048] : [12288], 1280);
+
+    /// <summary>
+    /// The hand-written K-quant decode GEMM's pair copies of Q4Z weights (#2055, <c>KQ_SS</c> 2: one 272- / 320-byte window per row and
+    /// superblock pair, the K split cut at pairs): K = 2560 (five pairs) and 24576 outputs, which fill no round of 128-row tiles on up
+    /// to 192 SMs, so the rule takes 64-row tiles with pairs (a grid of at least the SMs); the multi-output form with members of 16384 +
+    /// 4096 + 4096 rows. 9 rows: a partial token tile.
+    /// </summary>
+    [Theory]
+    [InlineData("q4z_g128", 16, false)]
+    [InlineData("q4z_g128", 9, true)]
+    [InlineData("q4z_g32", 16, false)]
+    [InlineData("q4z_g32", 32, true)]
+    public void NativeKQuantDecodeGemmPairCopiesMatchTheCpu(string format, int rows, bool multi)
+        => KQuantProjectionsMatchTheCpu(format, rows, multi ? [16384, 4096, 4096] : [24576], 2560);
+
+    /// <summary>
+    /// Q4Z_G32 decode batches on the int8 MMA GEMM's step-pair weight copies (#2361, <c>MQN_WPAIR</c>: one 160-byte window per row and two
+    /// K steps), which serves them from 49 rows on GeForce Ada and from 33 on Blackwell: K = 2560 (20 steps), 1024 outputs (8 column tiles,
+    /// split 3-4 ways, so the splits start at odd steps, whose first step is copied alone), or q / k / v of 1024 + 256 + 208 outputs on
+    /// the multi-output form. 49 rows: a partial 64-row token tile. Against the CPU's f32 products (8-bit activations on the GPU).
+    /// </summary>
+    [Theory]
+    [InlineData(49, false)]
+    [InlineData(64, false)]
+    [InlineData(64, true)]
+    public void NativeMmqQ4zG32DecodeBatchesMatchTheCpu(int rows, bool multi)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8), "The GPU does not take the int8 MMA GEMM for Q4Z_G32 decode batches (GeForce Ada, Blackwell).");
+        int[] widths = multi ? [1024, 256, 208] : [1024];
+        const int k = 2560;
+        var exact = new DeviceOptions();
+        exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
+        var cpuProvider = new Cpu.CpuProvider();
+        var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, DataType.Q4Z_G32, widths, k: k);
+        var launches = new List<string>();
+        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, DataType.Q4Z_G32, widths, launches, k);
+        Assert.Contains(launches, l => l.Contains("native mmq", StringComparison.Ordinal));
+        Assert.DoesNotContain(launches, l => l.Contains("native kquant decode", StringComparison.Ordinal));
+        for (int o = 0; o < widths.Length; o++)
+        {
+            double scale = expected[o].Max(MathF.Abs);
+            for (int i = 0; i < expected[o].Length; i++)
+            {
+                Assert.True(Math.Abs(expected[o][i] - actual[o][i]) <= 2e-2 * scale, $"y{o}[{i}]: {actual[o][i]} vs {expected[o][i]}");
+            }
+        }
+    }
+
+    private static void KQuantProjectionsMatchTheCpu(string format, int rows, int[] widths, int k)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmKQuant), "The GPU has no hand-written K-quant GEMM (compute capability below 8.0).");
         var type = DataType.Get(format);
-        int[] widths = multi ? [8192, 2048, 2048] : [12288];
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
         var cpuProvider = new Cpu.CpuProvider();
-        var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, widths);
+        var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, widths, k: k);
         var launches = new List<string>();
-        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, type, widths, launches);
+        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, type, widths, launches, k);
         Assert.Contains(launches, l => l.Contains("native kquant decode", StringComparison.Ordinal));
         for (int o = 0; o < widths.Length; o++)
         {
@@ -2148,15 +2200,15 @@ public sealed class CudaCodeTests
     /// y_o = x · W_oᵀ + b_o for K-quant weights [<paramref name="widths"/>[o], 1280] of <paramref name="type"/> and f32 bias rows of the same
     /// activations on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunKQuantProjections(IComputeDevice device, int rows, DataType type, int[] widths, List<string>? launches = null)
+    private static float[][] RunKQuantProjections(IComputeDevice device, int rows, DataType type, int[] widths, List<string>? launches = null, int k = 1280)
     {
         using (device)
         {
             var tg = new TG("cuda-kquant-decode-gemm");
-            var x = tg.InF("x", TG.T, 1280);
+            var x = tg.InF("x", TG.T, k);
             for (int o = 0; o < widths.Length; o++)
             {
-                var y = tg.B.MatMul(x, tg.RandW("w" + o, type, 0.05f, widths[o], 1280));
+                var y = tg.B.MatMul(x, tg.RandW("w" + o, type, 0.05f, widths[o], k));
                 tg.B.Output("y" + o, tg.B.Add(y, tg.RandW("b" + o, DataType.F32, 0.5f, widths[o])));
             }
 
@@ -2167,7 +2219,7 @@ public sealed class CudaCodeTests
                 Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
                 DeviceReserveBytes = 0,
             });
-            var input = new float[rows * 1280];
+            var input = new float[rows * k];
             for (int i = 0; i < input.Length; i++)
             {
                 input[i] = MathF.Sin(i * 0.37f);

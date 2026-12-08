@@ -17,6 +17,42 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
     /// <summary>The vision tower parameters this preprocessor follows.</summary>
     public VisionParameters Parameters => p;
 
+    /// <summary>
+    /// Output tokens of one image this preprocessor resizes within: <see cref="ImageTokenLimits.MaxTokens"/>, else the model's own pixel budget
+    /// (<see cref="VisionParameters.MaxPixels"/>, rounded up to whole tokens); null when neither bounds it.
+    /// </summary>
+    internal int? TokenBudget
+    {
+        get
+        {
+            if (limits?.MaxTokens is int xt)
+            {
+                return xt;
+            }
+
+            long unit = (long)p.PatchSize * p.SpatialMergeSize * p.PatchSize * p.SpatialMergeSize;
+            return p.MaxPixels > 0 && unit > 0 ? (int)Math.Min(int.MaxValue, (p.MaxPixels + unit - 1) / unit) : null;
+        }
+    }
+
+    /// <summary>
+    /// This preprocessor with images resized within at most <paramref name="maxTokens"/> output tokens (a per-request budget, #2115): itself when that is
+    /// not below <see cref="TokenBudget"/>, else a copy whose token limit is <paramref name="maxTokens"/> (its lower limit capped by it too). Towers with a
+    /// fixed image size or tile grid ignore the limit.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxTokens"/> is not positive.</exception>
+    internal VisionPreprocessor Within(int maxTokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTokens);
+        if (TokenBudget is int budget && maxTokens >= budget)
+        {
+            return this;
+        }
+
+        int? minTokens = limits?.MinTokens is int mt ? Math.Min(mt, maxTokens) : null;
+        return new VisionPreprocessor(p, new ImageTokenLimits(minTokens, maxTokens));
+    }
+
     /// <summary>Target size in pixels for an input size (smart resize).</summary>
     internal (int Width, int Height) TargetSize(int width, int height)
     {
@@ -218,6 +254,104 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
         }
 
         return new PreprocessedVideo { Slices = slices, SecondsPerSlice = (float)(tp / video.FramesPerSecond) };
+    }
+
+    /// <summary>
+    /// Converts already sampled video frames as transformers' Qwen3-VL video processor does with <c>do_sample_frames=False</c> (its
+    /// <c>cap_pixels_per_frame</c> off): one size for every frame by Qwen3-VL's <c>smart_resize</c> over the whole clip — sides rounded to
+    /// multiples of patch_size·merge_size, and (frame count rounded half to even to a multiple of temporal_patch_size) · area kept within
+    /// <paramref name="minPixels"/> … <paramref name="maxPixels"/>, the rescale factor taken from the real frame count — each frame resized with
+    /// the video resize (<see cref="VisionParameters.VideoResizeReference"/>), normalized, the last frame repeated to a multiple of
+    /// temporal_patch_size, and every group patchified as one slice (an image whose patches hold the group's frames; transformers'
+    /// <c>video_grid_thw</c> [slices, h, w]).
+    /// </summary>
+    /// <param name="frames">The frames, all of one size, at least temporal_patch_size of them.</param>
+    /// <param name="minPixels">The processor's <c>size.shortest_edge</c>: the lower bound of all frames' pixels together.</param>
+    /// <param name="maxPixels">The processor's <c>size.longest_edge</c>: the upper bound of all frames' pixels together.</param>
+    /// <exception cref="ArgumentException">Fewer frames than the temporal patch, frames of different sizes, or an aspect ratio above 200.</exception>
+    /// <exception cref="NotSupportedException">The tower does not take 3-channel input.</exception>
+    internal IReadOnlyList<PreprocessedImage> ProcessQwen3VideoFrames(IReadOnlyList<RgbImage> frames, long minPixels, long maxPixels)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        if (p.InChannels != 3)
+        {
+            throw new NotSupportedException($"Only 3-channel images are supported (in_channels {p.InChannels}).");
+        }
+
+        int tp = Math.Max(1, p.TemporalPatchSize);
+        if (frames.Count < tp)
+        {
+            throw new ArgumentException($"Qwen3-VL's video processor needs at least {tp} frames, got {frames.Count}.", nameof(frames));
+        }
+
+        int width = frames[0].Width;
+        int height = frames[0].Height;
+        foreach (var frame in frames)
+        {
+            frame.Validate();
+            if (frame.Width != width || frame.Height != height)
+            {
+                throw new ArgumentException($"Video frames must share one size: {frame.Width}x{frame.Height} after {width}x{height}.", nameof(frames));
+            }
+        }
+
+        var (tw, th) = Qwen3VideoSize(frames.Count, width, height, minPixels, maxPixels);
+        var normalized = frames.Select(f => Normalize(f.Width == tw && f.Height == th ? f.Rgb.AsArray()
+            : Resize(f.Rgb.AsArray(), f.Width, f.Height, tw, th, p.ResizeFilter, VideoReference))).ToList();
+        while (normalized.Count % tp != 0)
+        {
+            normalized.Add(normalized[^1]);
+        }
+
+        var slices = new PreprocessedImage[normalized.Count / tp];
+        for (int s = 0; s < slices.Length; s++)
+        {
+            var slice = Patchify(normalized.GetRange(s * tp, tp).ToArray(), tw, th);
+            slice.OriginalWidth = width;
+            slice.OriginalHeight = height;
+            slices[s] = slice;
+        }
+
+        return slices;
+    }
+
+    /// <summary>transformers' Qwen3-VL video <c>smart_resize</c> (video_processing_qwen3_vl.py) for <paramref name="frameCount"/> frames.</summary>
+    internal (int Width, int Height) Qwen3VideoSize(int frameCount, int width, int height, long minPixels, long maxPixels)
+    {
+        int factor = p.PatchSize * p.SpatialMergeSize;
+        int tp = Math.Max(1, p.TemporalPatchSize);
+        double h = height;
+        double w = width;
+        if (height < factor || width < factor)
+        {
+            double scale = Math.Max((double)factor / height, (double)factor / width);
+            h = (int)(height * scale);
+            w = (int)(width * scale);
+        }
+
+        if (Math.Max(h, w) / Math.Min(h, w) > 200)
+        {
+            throw new ArgumentException($"A video frame's aspect ratio must be below 200, got {width}x{height}.");
+        }
+
+        // Python round() semantics (half to even), as the reference processor.
+        long hBar = (long)Math.Round(h / factor, MidpointRounding.ToEven) * factor;
+        long wBar = (long)Math.Round(w / factor, MidpointRounding.ToEven) * factor;
+        long tBar = (long)Math.Round((double)frameCount / tp, MidpointRounding.ToEven) * tp;
+        if (tBar * hBar * wBar > maxPixels)
+        {
+            double beta = Math.Sqrt(frameCount * h * w / maxPixels);
+            hBar = Math.Max(factor, (long)Math.Floor(h / beta / factor) * factor);
+            wBar = Math.Max(factor, (long)Math.Floor(w / beta / factor) * factor);
+        }
+        else if (tBar * hBar * wBar < minPixels)
+        {
+            double beta = Math.Sqrt(minPixels / (frameCount * h * w));
+            hBar = (long)Math.Ceiling(h * beta / factor) * factor;
+            wBar = (long)Math.Ceiling(w * beta / factor) * factor;
+        }
+
+        return ((int)wBar, (int)hBar);
     }
 
     /// <summary>

@@ -188,7 +188,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Gemma 4 towers from safetensors (#2136): `Gemma4VisionHfMapping` maps `model.vision_tower.*` (gemma4v form) / `model.vision_embedder.*` (12B,
   `gemma4_unified`: gemma4uv form) + `model.embed_vision.embedding_projection` onto exactly the mmproj's canonical keys and weights (HF patch pixels are
   (row, column, channel), the mmproj's (channel, row, column): `TransposeRowBlocks`; `image_attention` from `use_bidirectional_attention` "vision");
-  the audio towers are still dropped. `Gemma4HfVisionTests` compares E4B / 12B with transformers (`tools/gemma4_hf_vision_reference.py`, needs
+  the audio towers are `Gemma4AudioHfMapping`'s (#2154: `model.audio_tower.*` → `gemma4-conformer`, 12B's `model.embed_audio` → `waveform-frames`;
+  HF names are not swapped like llama.cpp's conv norms: `lconv1d.pre_layer_norm` = `conv.norm`, `lconv1d.conv_norm` = `conv.depthwise_norm`;
+  `per_dim_scale` stored as softplus; mlx-vlm's channel-last conv kernels turned back; an mmproj's audio half replaces the checkpoint's in
+  `DecoderAdapter.MergeAudioSource`; `Gemma4HfAudioTests`, `tools/gemma4_hf_audio_reference.py`. E4B vs transformers 9.0e-6 rms on the CPU since #2379:
+  `Gemma4AudioFeatures` takes transformers' ln(mel + 0.001), libmtmd ln(max(mel, 0.001)), so libmtmd's rows are 2.57e-2 away). `Gemma4HfVisionTests` compares E4B / 12B with transformers (`tools/gemma4_hf_vision_reference.py`, needs
   torchvision for the 12B processor) and with the mmproj on the same weights; the feed keeps `vision.*` / `audio.*` at source type when it re-quantizes.
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
   `DecoderAdapter` takes a chat audio tower from the `mmproj` source too; `AudioPromptLayout` (keys `audio.chat.*`) gives its `<|audio>` rows `<audio|>` layout,

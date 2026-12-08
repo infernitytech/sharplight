@@ -23,6 +23,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<TensorRef, long> _rangeScales = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>The values whose <see cref="_halfCopies"/> entry a producing launch writes (<see cref="ProducerHalfCopy"/>), not a row norm.</summary>
+    private readonly HashSet<Value> _producerHalfCopies = [];
+
     /// <summary>
     /// True when row norms may write the f16 copies their matmul readers take: devices with f16 tensor-core matrices, and Metal devices
     /// whose <c>gemm_sg</c> runs on tensor operations (M5 / M6, #1310: E4B's gate / up and q / k / v readers otherwise convert the
@@ -807,15 +810,31 @@ internal sealed partial class GraphLowerer
     /// write for the step row counts where <paramref name="written"/> holds (other steps convert into it); null unless a
     /// tensor-core matmul over non-f32 weights reads the value as x (see <see cref="AddHalfCopyOutputs"/>). With <paramref name="bounded"/>
     /// (the producer's values are known to lie in f16's range, e.g. attention's convex combinations of f16 V rows, #1748) the copy is plain
-    /// f16 rows like a norm's, without range scales, flags or a fixup.
+    /// f16 rows like a norm's, without range scales, flags or a fixup. A second producer of the same value (the dual K-quant decode GEMM at
+    /// decode steps, the dual gemm_cm2 at prompt steps, #2056) writes the same copy at its own steps: its <paramref name="written"/> steps
+    /// join the first producer's.
     /// </summary>
     private TensorRef? ProducerHalfCopy(Value value, TensorRef y, Func<long, bool> written, bool bounded = false)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (!DiagnosticSwitches.NormHalfCopy || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
-            || k % 8 != 0 || RootOf(value) != value || _halfCopies.ContainsKey(value) || !HalfMatMulRoots().Contains(value))
+            || k % 8 != 0 || RootOf(value) != value || !HalfMatMulRoots().Contains(value))
         {
             return null;
+        }
+
+        if (_halfCopies.TryGetValue(value, out var existing))
+        {
+            // Only another producer's copy of the same rows and form (a norm's copy, or one some reader already took, stays as it is).
+            bool sameForm = existing.RangeScales is null == (bounded || !DiagnosticSwitches.F16RangeGuard);
+            if (!_producerHalfCopies.Contains(value) || existing.Written is not { } before || existing.Half.Shape[^1] != k || !sameForm
+                || _copyReaders.ContainsKey(value) || existing.Half.Symbol != y.Symbol)
+            {
+                return null;
+            }
+
+            _halfCopies[value] = existing with { Written = r => before(r) || written(r) };
+            return existing.Half;
         }
 
         // A row-ranged copy: the producer flags the rows that reach 2^15 and f16_range_fixup completes them (see EmitRangeFixup).
@@ -832,6 +851,7 @@ internal sealed partial class GraphLowerer
         }
 
         list.Add(allocation);
+        _producerHalfCopies.Add(value);
         if (!ranged)
         {
             _halfCopies[value] = (half, 0, long.MaxValue, written, null);
@@ -941,7 +961,8 @@ internal sealed partial class GraphLowerer
     /// The type a matmul reads weight <paramref name="w"/> as: its lowered reference's (repacked formats such as Q8_0R decide the GEMM), or
     /// before the weight is bound (the readers of a producer lowered earlier) the type <see cref="ChooseRepack"/> will give it: Q8_0 rows
     /// of a multiple of <see cref="Q8_0SplitMinK"/> values become Q8_0R (#1702: predicted as Q8_0, every Q8_0 reader looked like an f16
-    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read); else the graph's type.
+    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read), Q4Z_G32 matrices of <see cref="CompactQ4zWeight"/>
+    /// Q4Z_G32C; else the graph's type.
     /// </summary>
     private DataType ReaderWeightType(Value w)
     {
@@ -953,7 +974,13 @@ internal sealed partial class GraphLowerer
         var weight = w.Kind == ValueKind.Weight && w.Weight is { } info ? SymmetricBlockWeight(info) : null;
         bool q8Split = weight is not null && weight.Type == DataType.Q8_0 && !DiagnosticSwitches.NoWeightRepack
                        && !_opt.Compile.StreamWeights && weight.Shape.Rank >= 1 && !weight.Shape[-1].IsSymbolic && weight.Shape[-1].Fixed % Q8_0SplitMinK == 0;
-        return q8Split ? ShaderTypes.Q8_0R : w.Type;
+        if (q8Split)
+        {
+            return ShaderTypes.Q8_0R;
+        }
+
+        // Q4Z_G32 matrices only MatMuls read take the compact blocks (#2344).
+        return weight is not null && !_opt.Compile.StreamWeights && CompactQ4zWeight(w, weight) ? ShaderTypes.Q4Z_G32C : w.Type;
     }
 
     private HashSet<Value> HalfMatMulRoots()

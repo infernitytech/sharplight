@@ -53,5 +53,5 @@ Results: `bench/results/s2236/<host>/pass<k>/` (raw engine output, `status.tsv`,
 
 `run.sh` takes the machine-wide GPU lock per engine run (tools/gpu_lock.py), so test runs of other slots interleave between engines,
 not inside a measurement. Sharplight is not loaded on an 8-bit MLX file whose BF16 decode (twice the file) passes `SL_BF16_LIMIT_GB`
-(10): the row is recorded as `n/a` (#2279). PplBench falls back to 1,024-row steps where 2,048 logits rows overflow (Gemma's vocabulary, #2282).
+(10): the row is recorded as `n/a` (#2279). PplBench scores 2,048-row steps on every vocabulary (Gemma: 1,024-row steps before #2282).
 mlx-lm's perplexity puts BOS first where the tokenizer adds it or the chat template writes it (Gemma).

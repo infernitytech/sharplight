@@ -17,6 +17,23 @@ internal static class InputStatisticsReadback
     public static IDisposable? Register(KernelProgram program, Action flush)
         => program.InputStatistics.Count == 0 || program.InputStatisticsCollector is not { } statistics ? null : statistics.AddSource(flush);
 
+    /// <summary>
+    /// Registers <paramref name="program"/>'s statistics buffers with a flush that does nothing once the segment is disposed.
+    /// </summary>
+    /// <param name="program">The lowered program.</param>
+    /// <param name="isDisposed">Whether the segment is disposed.</param>
+    /// <param name="flushNow">The segment's flush (waits for its work, then calls <see cref="AddTo"/>).</param>
+    public static IDisposable? Register(KernelProgram program, Func<bool> isDisposed, Action flushNow)
+        => Register(program, () =>
+        {
+            if (isDisposed())
+            {
+                return;
+            }
+
+            flushNow();
+        });
+
     /// <summary>Adds the device sums to the entries.</summary>
     /// <param name="program">The lowered program.</param>
     /// <param name="download">Copies a device buffer's first bytes into the span (the segment's work is complete).</param>

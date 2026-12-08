@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, registered by the CLI (`--provider webgpu`) and the C API on request only). Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native (`Sharplight.WebGpu.Runtime` package), registered by the CLI (`--provider webgpu`), the C API on request only and Studio behind an opt-in setting). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -113,6 +113,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
   `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
+  A client's `GetService` is `=> TaskServices.Resolve(serviceType, serviceKey, this, _model, ...)` (first match in order, #2155).
   Graph-pattern fusions (attention, GELU, LayerNorm, projections, ...) are passes of the shared Core optimizer
   (`src/Sharplight.Core/Graph/Optimization`, #1526), never importer-specific code; backend-specific fusions stay in the backends' lowering.
   Inference BatchNorm (#1527): importers emit it as a per-channel `· scale + shift` after the conv (arithmetic `Sharplight.Models.BatchNormValues`,
@@ -141,8 +142,11 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
   Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
   `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
-  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
-  wrappers.
+  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `BigVganBlocks` (anti-aliased SnakeBeta, AMP block,
+  Kaiser filter, edge indices), `Window.Hann` / `Hamming` instead of private
+  wrappers. Diffusion transformers / VAEs (#2145): `b.Sinusoids` (`DiffusionTimesteps`), `b.PatchifyChannelsFirst` / `UnpatchifyChannelsFirst` /
+  `UnpatchifyChannelsLast` (`LatentPatches`), `AttentionPrecision.F16Safe`, `b.ConcatFrames` (`VideoFrames`); detectors `b.Mlp` (`ReluMlp`),
+  `ObjectDetectorDefinition.Create`. GPU segments share `KernelProgramBounds` / `ProfileTable` / `InputStatisticsReadback` (Shaders/Lowering).
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Bio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
@@ -255,14 +259,14 @@ Read the note of every area your change touches before you start:
 | [tasks.md](docs/notes/tasks.md) | vision task models, time series, 3D, retrieval, classification, GLiNER |
 | [image-generation.md](docs/notes/image-generation.md) | diffusion, CogVideoX, Mochi, bundled FFmpeg |
 | [quantization.md](docs/notes/quantization.md) | AQLM and HF quantized formats, re-quantizing packages |
-| [cpu-kernels.md](docs/notes/cpu-kernels.md) | CPU ISA tiers, CPU quantized matmuls |
+| [cpu-kernels.md](docs/notes/cpu-kernels.md) | CPU ISA tiers, CPU quantized matmuls, native SME / AMX kernels (native/sharplight_cpu; AMX tested under Intel SDE) |
 | [onnx.md](docs/notes/onnx.md) | ONNX translator, ONNX attention, ORT benchmarks |
 | [serving.md](docs/notes/serving.md) | the open engine seam, segment workers, multi-node RDMA, threading, cancellation (the batching engine's notes are in sharplight-server) |
 | [memory.md](docs/notes/memory.md) | MoE experts on disk, mapped weights, segment I/O memory, weight splitting |
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
-| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps, kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps or native 64-lane subgroups (wave64_hip.slang), WMMA matrix forms on RDNA 3 / 4 (hip_wmma.slang, tools/hip/wmma_exchange_check.py), kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
 | [webgpu.md](docs/notes/webgpu.md) | WebGPU provider: pointer emulation in WGSL (WgslSourceRewriter), wgpu-native quirks, testing on the fallback adapter, the browser build (emdawnwebgpu, JSPI, precompiled WGSL; tools/webgpu-browser) |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |

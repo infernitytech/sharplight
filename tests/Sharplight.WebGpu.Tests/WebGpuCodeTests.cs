@@ -63,6 +63,14 @@ public sealed class WebGpuCodeTests
         // WGSL has no 64-bit integers or storage pointers: int64_t* / uint64_t* parameters are emulated pointers too (#2179), never a `ptr<`
         // type Slang leaves without an address space.
         Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("ptr<,", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
+        if (graph == "int64")
+        {
+            // NonZero over int64 / f64 (#2184): the element's two words masked and tested, no 64-bit integer type (WGSL has none).
+            var nonzero = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).Where(s => s.Contains("fn nonzero(", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, nonzero.Count);
+            Assert.All(nonzero, s => Assert.DoesNotMatch(@"\b[iu]64\b", s));
+            Assert.Contains(nonzero, s => s.Contains("2147483647", StringComparison.Ordinal) || s.Contains("7fffffff", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Theory]
@@ -142,7 +150,16 @@ public sealed class WebGpuCodeTests
         tg.B.Output("cat", tg.B.Concat(1, tg.B.Slice(ids, 1, 1, 4), tg.B.Slice(ids, 1, 0, 2)));
         var cond = tg.B.Binary("Greater", tg.B.Emit1("Cast", [ids], Attributes.From(("type", "f32"))), tg.Const("zero", [0f], 1));
         tg.B.Output("where", tg.B.Emit1("Where", [cond, ids, tg.B.Emit1("Cast", [tg.B.Slice(x, 1, 0, 6)], Attributes.From(("type", "i64")))]));
+        // NonZero over 8-byte elements (#2184): nonzero.slang reads them as their two words (SlU64) and tests each.
+        tg.B.Output("nonzero", NonZero(tg, tg.In("mask", DataType.I64, 5, 8)));
+        tg.B.Output("nonzero_f64", NonZero(tg, tg.In("values", DataType.F64, 40)));
         return tg.B.Build();
+    }
+
+    private static Value NonZero(TG tg, Value x)
+    {
+        string count = tg.B.DynamicSymbol("nonzero", x.Shape.Dims.Aggregate((Dim)1, (a, b) => a * b));
+        return tg.B.Emit1("NonZero", [x], Attributes.From(("count_symbol", count)));
     }
 
     private static ComputeGraph BuildSampling()

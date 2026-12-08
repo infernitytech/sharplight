@@ -9,7 +9,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Packed integer weights whose groups carry an affine pair (value = scale * code + bias; <see cref="HfIntegerLayout.Affine"/>):
 /// codes of up to 4 bits become <see cref="DataType.Q4_1"/> and 5-bit codes <see cref="DataType.Q5_1"/> (d = scale, m = bias in each
-/// 32-value block of the group), bit for bit. Group sizes that are not a multiple of 32, scales that are not exactly f16 values and
+/// 32-value block of the group), bit for bit; groups of exactly 64 codes of up to 4 bits keep one pair per group
+/// (<see cref="DataType.Q4_1_G64"/>, 4.5 instead of 5.0 bits per weight, #2354). Group sizes that are not a multiple of 32, scales that are not exactly f16 values and
 /// wider codes decode to BF16. With a code offset (torchao) the folded bias - offset * scale is rounded to f16, which the layout's
 /// <see cref="HfIntegerLayout.ScalesFitHalf"/> allows or not (#522). The codes are converted while they are read (<see cref="HfRowConvertedSource"/>); nothing is cached.
 /// </summary>
@@ -22,8 +23,9 @@ internal static class HfAffineWeights
         long columns = layout.Columns;
         int groups = checked((int)layout.Groups);
         bool block32 = layout.ColumnScales is null && layout.Bits <= 5 && layout.GroupSize % 32 == 0 && columns % 32 == 0 && layout.ScalesFitHalf;
-        var type = !block32 ? DataType.BF16 : layout.Bits == 5 ? DataType.Q5_1 : DataType.Q4_1;
-        int blockBytes = type.BlockBytes;
+        // Groups of exactly 64 codes of up to 4 bits stay whole: two 32-code runs behind one scale and bias (#2354).
+        bool block64 = block32 && layout.Bits <= 4 && layout.GroupSize == 64 && columns % 64 == 0;
+        var type = !block32 ? DataType.BF16 : layout.Bits == 5 ? DataType.Q5_1 : block64 ? DataType.Q4_1_G64 : DataType.Q4_1;
         long rowBytes = type.ByteSize(columns);
 
         void Convert(long row, Span<byte> destination)
@@ -46,26 +48,34 @@ internal static class HfAffineWeights
                     return;
                 }
 
+                // Q4_1 / Q5_1: a d, m head per 32 codes; Q4_1_G64: one head per 64 codes, then the two 32-code runs.
+                int at = 0;
                 for (long b = 0; b < columns / 32; b++)
                 {
-                    var block = destination.Slice((int)(b * blockBytes), blockBytes);
                     int g = (int)(b * 32 / layout.GroupSize);
-                    BinaryPrimitives.WriteHalfLittleEndian(block, (Half)scales[g]);
-                    BinaryPrimitives.WriteHalfLittleEndian(block[2..], (Half)(biases[g] - layout.CodeOffset * (double)scales[g]));
+                    if (!block64 || b % 2 == 0)
+                    {
+                        BinaryPrimitives.WriteHalfLittleEndian(destination[at..], (Half)scales[g]);
+                        BinaryPrimitives.WriteHalfLittleEndian(destination[(at + 2)..], (Half)(biases[g] - layout.CodeOffset * (double)scales[g]));
+                        at += 4;
+                    }
+
                     uint high = 0;
-                    int qsAt = layout.Bits == 5 ? 8 : 4;
+                    int qsAt = at + (layout.Bits == 5 ? 4 : 0);
                     for (int j = 0; j < 16; j++)
                     {
                         int lo = codes[b * 32 + j];
                         int hi = codes[b * 32 + j + 16];
-                        block[qsAt + j] = (byte)((lo & 0xF) | ((hi & 0xF) << 4));
+                        destination[qsAt + j] = (byte)((lo & 0xF) | ((hi & 0xF) << 4));
                         high |= (uint)(lo >> 4 & 1) << j | (uint)(hi >> 4 & 1) << (j + 16);
                     }
 
                     if (layout.Bits == 5)
                     {
-                        BinaryPrimitives.WriteUInt32LittleEndian(block[4..], high);
+                        BinaryPrimitives.WriteUInt32LittleEndian(destination[at..], high);
                     }
+
+                    at = qsAt + 16;
                 }
             }
             finally

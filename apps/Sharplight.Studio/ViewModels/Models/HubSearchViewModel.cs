@@ -379,19 +379,14 @@ internal sealed partial class HubSearchViewModel : ObservableObject
 
     private async Task UpdateCapacityAsync()
     {
-        try
-        {
-            SetCapacity(await _advisor.GetMemoryAsync(CancellationToken.None));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        if (!await _advisor.TryUseMemoryAsync(SetCapacity))
         {
             _capacity = null;
         }
     }
 
     private void SetCapacity(IReadOnlyList<DeviceMemory> memory)
-        => _capacity = DiscoverFilter.Capacity(_advisor.GpuBytes(memory),
-            memory.Where(entry => !entry.IsGpu).Select(entry => entry.UsableBytes).DefaultIfEmpty(0).Max());
+        => _capacity = DiscoverFilter.Capacity(_advisor.GpuBytes(memory), FitAdvisor.SystemBytes(memory));
 
     /// <summary>
     /// Fetches the highlighted models once (the catalog caches them for a few hours, so opening Discover again does not ask the Hub).

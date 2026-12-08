@@ -10,5 +10,7 @@
     <InternalsVisibleTo Include="Sharplight.Hip.Tests" />
     <!-- The CUDA prelude HiprtcTranslator puts in place of Slang's (tools/hip/make-hip-prelude.py). -->
     <EmbeddedResource Include="Prelude/hip_prelude.h" LogicalName="Sharplight.Hip.hip_prelude.h" />
+    <!-- Its declaration index: each kernel gets only the declarations it reaches (#2078). -->
+    <EmbeddedResource Include="Prelude/hip_prelude.index" LogicalName="Sharplight.Hip.hip_prelude.index" />
   </ItemGroup>
 </Project>

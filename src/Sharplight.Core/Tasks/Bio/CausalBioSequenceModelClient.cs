@@ -86,7 +86,7 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
     public bool IsCausal => true;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model, _tokenizer);
 
     /// <inheritdoc/>
     /// <remarks>Scores one short sequence: the first run of the graph happens at load.</remarks>

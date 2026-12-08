@@ -20,6 +20,13 @@
 // its own output (dense rows of its width) and, with H_BIAS, its own bias: rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2)
 // w_1's into y_1, the rest w_2's into y_2 (MULTI_O1, MULTI_O2 multiples of KQ_BN, so a block's weight tile lies in one matrix).
 //
+// KQ_Y16 (with KQ_DUAL, #2056): the store also writes the products' f16 copy that the down projection's f16 GEMM reads, instead of a
+// to_f16 / to_f16_ranged launch: rows of N halves at y16. KQ_Y16 2: a row-ranged copy (common.slang, f16_range_scale): each product is
+// stored as f16 unscaled, and one of magnitude 2^15 or more raises its row's flag (y16Flags[t]: the bits of the largest such magnitude,
+// red.max); the f16_range_fixup launch after this one writes the scale words, rescales the flagged rows from the f32 products and
+// clears the flags, as after the dual gemm_cm2's store. Bit-identical to to_f16_ranged. (A last-block completion in this launch
+// instead of the fixup launch was measured slower, #2056: its serial tail of fence, counter and flag reads cost ~2.5 us per launch.)
+//
 // H_BIAS: the store adds bias[n]. H_XRS: x is a row-ranged f16 copy whose scale words start at byte H_XRS of x (common.slang,
 // f16_range_scale); the store multiplies each row's sums by the inverse of its scale (before the bias).
 //
@@ -32,6 +39,11 @@
 // (value i in the low nibble of qs[i % 16] for i < 16, the high one above), so a K step is eight blocks (160 bytes; rows are multiples
 // of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
 //
+// KQ_FMT 161 (#2344): Q4Z_G32 in the compact layout (ShaderTypes.Q4Z_G32C, WeightRepack.Q4zG32Compact): a K step is one 148-byte block
+// { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] } (group i's codes as KQ_FMT 61's qs, its integer zero point in nibble i % 2 of z[i / 2]),
+// 4-byte aligned, copied as the 10 chunks around it: 7.5 % fewer weight bytes than KQ_FMT 61, the same values bit for bit. RTX 4090,
+// bench_kq 16 rows, sustained µs: [4096 → 12288] 41.0 → 37.2, dual [5120 → 17408] x 2 170.1 → 164.0, [17408 → 5120] 79.0 → 77.9.
+//
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, KQ_WM, KQ_FN, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
 // y = weight tiles (KQ_BN rows), z = K splits.
@@ -43,6 +55,12 @@
 #endif
 #ifndef KQ_DUAL
 #define KQ_DUAL 0
+#endif
+#ifndef KQ_Y16
+#define KQ_Y16 0
+#endif
+#if KQ_Y16 && !KQ_DUAL
+#error KQ_Y16 is the dual form's store
 #endif
 #if KQ_DUAL && (MULTI || H_BIAS)
 #error "gemm_kq_native: the dual form has neither members nor biases"
@@ -72,8 +90,10 @@
 #define KQ_BB 160
 #elif KQ_FMT == 62
 #define KQ_BB 136
+#elif KQ_FMT == 161
+#define KQ_BB 148
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61, 62 or 161"
 #endif
 #define KQ_THREADS 256
 // KQ_WM: warps along the token rows (1 or 2). With 2, each warp takes half the token rows and 16 weight rows (two B fragments per
@@ -99,12 +119,34 @@
 #define KQ_FM (KQ_TM / 16)
 #define KQ_SB (K / 256)
 #define KQ_ROWB ((unsigned long long)KQ_SB * KQ_BB)
+// KQ_SS (#2055): superblocks per weight copy, 1 or 2 (Q4Z only, K a multiple of 512). With 2 the weights are copied in superblock
+// pairs: one contiguous window of 272 (Q4Z_G128) / 320 (Q4Z_G32) bytes per row and pair, in a ring of KQ_WST pair stages (the
+// activations keep their ring of KQ_STAGES superblock stages), instead of two overlapping 160-byte windows. A copy-only model of the
+// Q4Z_G128 stream on the RTX 4090 reads 136-byte windows at 790 GB/s, 272-byte ones at 905 GB/s (docs/benchmarks/2055.md). The K
+// split's ranges are whole pairs. The MMAs run in the same order, so the sums equal KQ_SS 1's of the same ranges bit for bit.
+#ifndef KQ_SS
+#define KQ_SS 1
+#endif
+#if KQ_SS != 1 && (KQ_SS != 2 || (KQ_FMT != 61 && KQ_FMT != 62) || K % 512 != 0 || KQ_STAGES < 2)
+#error "gemm_kq_native: KQ_SS 2 only for Q4Z formats, K a multiple of 512 and two stages or more"
+#endif
+// The K split's unit: superblock pairs wherever KQ_SS 2 is possible (whatever KQ_SS is), so that both copy forms of a matrix sum the
+// same ranges.
+#if (KQ_FMT == 61 || KQ_FMT == 62) && K % 512 == 0
+#define KQ_SU 2
+#else
+#define KQ_SU 1
+#endif
+#define KQ_NS (KQ_SB / KQ_SU)
+// Bytes of one row's copy unit (KQ_SS superblocks).
+#define KQ_STB (KQ_BB * KQ_SS)
 // 16-byte chunks of one weight row's window per stage: the block itself when every block starts 16-byte aligned, else the block
 // plus up to 14 bytes before it.
-#if KQ_BB % 16 == 0 && (KQ_SB * KQ_BB) % 16 == 0
-#define KQ_WCH (KQ_BB / 16)
+#if KQ_STB % 16 == 0 && (KQ_SB * KQ_BB) % 16 == 0
+#define KQ_WCH (KQ_STB / 16)
 #else
-#define KQ_WCH ((KQ_BB + 14 + 15) / 16)
+// 12 bytes for 4-byte aligned blocks (Q4Z_G128, Q4Z_G32C), 14 for Q6_K's 2-byte aligned ones (GraphLowerer.NativeKQuantStageBytes).
+#define KQ_WCH ((KQ_STB + (KQ_STB % 4 == 0 ? 12 : 14) + 15) / 16)
 #endif
 #define KQ_XBYTES (KQ_BM * 512)
 #define KQ_WBYTES (KQ_BN * KQ_WCH * 16)
@@ -114,12 +156,14 @@
 #ifndef KQ_WST
 #define KQ_WST KQ_STAGES
 #endif
-#if KQ_WST < KQ_STAGES
+#if KQ_WST < KQ_STAGES && KQ_SS == 1
 #error "gemm_kq_native: KQ_WST below KQ_STAGES"
 #endif
 #if KQ_STAGES == 1 && KQ_WST != 1
 #error "gemm_kq_native: one stage has no separate weight ring"
 #endif
+// Activations and weights in rings of their own (KQ_WST stages of KQ_SS superblocks each).
+#define KQ_RINGS (KQ_WST != KQ_STAGES || KQ_SS == 2)
 // KQ_STAGES 1: one stage, refilled after each superblock's products, two blocks per SM (at most 128 registers per thread) so that
 // one block's copies overlap the other's products.
 #ifndef KQ_MIN_BLOCKS
@@ -133,6 +177,11 @@
 // those that hold x(s) and w(s) may still be pending.
 #define KQ_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define KQ_PENDING KQ_MIN(2 * KQ_STAGES - 3, 2 * KQ_WST - 4)
+// KQ_SS 2: one group per step; the prologue's steps, and the groups after x(step) and the step's pair that may still be pending.
+#define KQ_MAX(a, b) ((a) > (b) ? (a) : (b))
+#define KQ_P0 KQ_MAX(KQ_STAGES - 1, 2 * KQ_WST - 2)
+#define KQ_PEVEN KQ_MIN(KQ_STAGES - 2, 2 * KQ_WST - 3)
+#define KQ_PODD KQ_MIN(KQ_STAGES - 2, 2 * KQ_WST - 2)
 #define KQ_XRS_BYTES ((unsigned long long)K * 2)
 // Columns of the partial slices: the dual form's interleaved rows of both matrices.
 #if KQ_DUAL
@@ -178,6 +227,12 @@ struct KqParams
 #endif
     float* part;        // KQ_SPLIT > 1: the partial slices
     kq_u32* arrivals;   // KQ_SPLIT > 1: one counter per output tile
+#if KQ_Y16
+    unsigned short* y16;   // the products' f16 copy
+#endif
+#if KQ_Y16 == 2
+    kq_u32* y16Flags;      // per-row range flags (f16_range_fixup clears them)
+#endif
     kq_u32 T;
 };
 
@@ -194,6 +249,26 @@ static __device__ __forceinline__ void kq_st1(float* a, float v, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
 }
+
+#if KQ_Y16
+// Predicated f16 store of v (round to nearest even, as to_f16_ranged's f32tof16) and the range flag of a value reaching 2^15: the bits of
+// |v| into the row's flag by an unsigned max (non-negative floats order as their bits), f16_range_fixup's flag form.
+static __device__ __forceinline__ void kq_sth(unsigned short* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.rn.f16.f32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
+}
+
+#if KQ_Y16 == 2
+static __device__ __forceinline__ void kq_flag(kq_u32* a, float v, bool live)
+{
+    const float m = fabsf(v);
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q red.global.max.u32 [%0], %1;\n}\n"
+                 :: "l"(a), "r"(__float_as_uint(m)), "r"((kq_u32)(live && m >= 32768.0f)) : "memory");
+}
+
+#endif
+#endif
 
 #if KQ_SPLIT > 1
 // st2 / st1 through the L2 only (__stcg) for the split's partial sums.
@@ -366,9 +441,9 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
     const kq_u32 t0 = blockIdx.x * KQ_BM, ng = blockIdx.y * KQ_BN;
     kq_u32 n0 = ng;
     const KqMember m = kq_member(p, n0);
-    const kq_u32 sb0 = blockIdx.z * KQ_SB / KQ_SPLIT, sb1 = (blockIdx.z + 1) * KQ_SB / KQ_SPLIT, steps = sb1 - sb0;
+    const kq_u32 sb0 = KQ_SU * (blockIdx.z * KQ_NS / KQ_SPLIT), sb1 = KQ_SU * ((blockIdx.z + 1) * KQ_NS / KQ_SPLIT), steps = sb1 - sb0;
 
-#if KQ_WST == KQ_STAGES
+#if !KQ_RINGS
     auto load = [&](kq_u32 s, kq_u32 sb) {
         const kq_u32 base = (kq_u32)__cvta_generic_to_shared(smem + s * KQ_STAGE_BYTES), wbase = base + KQ_XBYTES;
 #else
@@ -386,8 +461,9 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                 kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)(t0 + r) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
             }
         }
-#if KQ_WST != KQ_STAGES
+#if KQ_RINGS
     };
+    // The window of superblock sb (KQ_SS 2: of the pair from sb).
     auto loadW = [&](kq_u32 s, kq_u32 sb) {
         const kq_u32 wbase = (kq_u32)__cvta_generic_to_shared(smem + KQ_STAGES * KQ_XBYTES + s * KQ_WBYTES);
 #endif
@@ -401,10 +477,10 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
             kq_cp16(wbase + (r * KQ_WCH + c) * 16, left > 0 ? src : m.w, left >= 16 ? 16u : left > 0 ? (kq_u32)left : 0u);
         }
 #if KQ_PF > 0
-        if (tid < KQ_BN && sb + KQ_PF < sb1)
+        if (tid < KQ_BN && sb + KQ_PF * KQ_SS < sb1)
         {
             const unsigned char* wend;
-            const unsigned char* block = kq_row(p, m, n0, tid, wend) + (kq_u64)(sb + KQ_PF) * KQ_BB;
+            const unsigned char* block = kq_row(p, m, n0, tid, wend) + (kq_u64)(sb + KQ_PF * KQ_SS) * KQ_BB;
             const unsigned char* src = (const unsigned char*)((kq_u64)block & ~15ull);
 #if KQ_PFB
             asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;\n" :: "l"(src), "r"((kq_u32)(KQ_WCH * 16)));
@@ -438,7 +514,24 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #if KQ_STAGES == 1
     load(0, sb0);
     asm volatile("cp.async.commit_group;\n" ::);
-#elif KQ_WST == KQ_STAGES
+#elif KQ_SS == 2
+    // The steps -KQ_P0 .. -1 of the loop below: each commits one group, x(step + KQ_STAGES - 1) and on even steps the pair from
+    // superblock step + 2 (KQ_WST - 1), where they exist.
+#pragma unroll
+    for (int s = -KQ_P0; s < 0; s++)
+    {
+        const int xs = s + KQ_STAGES - 1, ws = s + 2 * (KQ_WST - 1);
+        if (xs >= 0 && xs < (int)steps)
+        {
+            loadX(xs % KQ_STAGES, sb0 + xs);
+        }
+        if ((s & 1) == 0 && ws >= 0 && ws < (int)steps)
+        {
+            loadW(ws / 2 % KQ_WST, sb0 + ws);
+        }
+        asm volatile("cp.async.commit_group;\n" ::);
+    }
+#elif !KQ_RINGS
 #pragma unroll
     for (int s = 0; s < KQ_STAGES - 1; s++)
     {
@@ -474,7 +567,30 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
         __syncthreads();
         const unsigned char* stage = smem;
         const unsigned char* wstage = stage + KQ_XBYTES;
-#elif KQ_WST == KQ_STAGES
+#elif KQ_SS == 2
+        // x(step) was committed KQ_STAGES - 1 groups before this step's, the pair of step its 2 (KQ_WST - 1) (+ 1 on odd steps).
+        if (step & 1)
+        {
+            asm volatile("cp.async.wait_group %0;\n" :: "n"(KQ_PODD));
+        }
+        else
+        {
+            asm volatile("cp.async.wait_group %0;\n" :: "n"(KQ_PEVEN));
+        }
+        __syncthreads();
+        if (step + KQ_STAGES - 1 < steps)
+        {
+            loadX((step + KQ_STAGES - 1) % KQ_STAGES, sb0 + step + KQ_STAGES - 1);
+        }
+        if ((step & 1) == 0 && step + 2 * (KQ_WST - 1) < steps)
+        {
+            loadW((step / 2 + KQ_WST - 1) % KQ_WST, sb0 + step + 2 * (KQ_WST - 1));
+        }
+        asm volatile("cp.async.commit_group;\n" ::);
+
+        const unsigned char* stage = smem + (step % KQ_STAGES) * KQ_XBYTES;
+        const unsigned char* wstage = smem + KQ_STAGES * KQ_XBYTES + (step / 2 % KQ_WST) * KQ_WBYTES;
+#elif !KQ_RINGS
         asm volatile("cp.async.wait_group %0;\n" :: "n"(KQ_STAGES - 2));
         __syncthreads();
         kq_u32 next = step + KQ_STAGES - 1;
@@ -510,8 +626,8 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
         {
             kq_u32 r = wn * 8 * KQ_FN + j * 8 + g;
             const unsigned char* wend;
-            const unsigned char* block = kq_row(p, m, n0, r, wend) + (kq_u64)(sb0 + step) * KQ_BB;
-            blk[j] = wstage + r * KQ_WCH * 16 + ((kq_u64)block & 15ull);
+            const unsigned char* block = kq_row(p, m, n0, r, wend) + (kq_u64)(sb0 + (step & (0u - KQ_SS))) * KQ_BB;
+            blk[j] = wstage + r * KQ_WCH * 16 + ((kq_u64)block & 15ull) + (KQ_SS == 2 ? (step & 1) * KQ_BB : 0);
         }
 
         // The A fragments of chunk q (16 values of the superblock) and the products with the B fragments b[j][0..1].
@@ -593,6 +709,47 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                 for (int o = 0; o < 2; o++)
                 {
                     qs[j][o] = kq_spread(kq_ld16(b + 4 + 2 * c4 + 8 * o));
+                }
+            }
+#pragma unroll
+            for (int hi = 0; hi < 2; hi++)
+            {
+                kq_u32 b[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                    }
+                }
+                mma(2 * bi + hi, b);
+            }
+        }
+#elif KQ_FMT == 161
+        // The block (Q4Z_G32C): groups 0..3's codes (16 bytes each, laid out as KQ_FMT 61's qs), the 8 f16 scales at 64, the 4-bit zeros
+        // at 80 (group bi in bits 4 bi ..), groups 4..7's codes at 84. Same decode as KQ_FMT 61.
+        kq_u32 zw[KQ_FN];
+#pragma unroll
+        for (int j = 0; j < KQ_FN; j++)
+        {
+            zw[j] = *(const kq_u32*)(blk[j] + 80);
+        }
+#pragma unroll
+        for (int bi = 0; bi < 8; bi++)
+        {
+            kq_u32 d2[KQ_FN], z2[KQ_FN], qs[KQ_FN][2];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                const unsigned char* b = blk[j] + 16 * bi + (bi >= 4 ? 20 : 0);
+                d2[j] = kq_ld16(blk[j] + 64 + 2 * bi) * 0x10001u;
+                z2[j] = (((zw[j] >> (4 * bi)) & 0xFu) | 0x6400u) * 0x10001u;   // 1024 + z, exact
+#pragma unroll
+                for (int o = 0; o < 2; o++)
+                {
+                    qs[j][o] = kq_spread(kq_ld16(b + 2 * c4 + 8 * o));
                 }
             }
 #pragma unroll
@@ -826,7 +983,14 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #endif
 #if KQ_DUAL
                 // v0 is w's row n / 2, v1 w_1's: the pair's activation product.
-                kq_st1(yr + n / 2, KQ_EPI2(v0, v1), live && n / 2 < (kq_u32)N);
+                const float product = KQ_EPI2(v0, v1);
+                kq_st1(yr + n / 2, product, live && n / 2 < (kq_u32)N);
+#if KQ_Y16
+                kq_sth(p.y16 + (kq_u64)t * N + n / 2, product, live && n / 2 < (kq_u32)N);
+#if KQ_Y16 == 2
+                kq_flag(p.y16Flags + t, product, live && n / 2 < (kq_u32)N);
+#endif
+#endif
 #else
                 // The pair as one store, or (last odd column, a row that is not 8-byte aligned) as two.
                 const bool pair = n + 1 < m.rows && kq_aligned8(yr + n);

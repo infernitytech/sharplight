@@ -64,6 +64,7 @@ internal sealed partial class GraphLowerer
         [ShaderTypes.NVFP4P_GS] = 141,
         [DataType.NVFP4_GS] = 60,
         [DataType.Q4Z_G32] = 61,
+        [ShaderTypes.Q4Z_G32C] = 161,
         [DataType.Q4Z_G128] = 62,
         [DataType.Q8Z_G32] = 63,
         [DataType.Q8Z_G128] = 64,

@@ -61,7 +61,7 @@ internal sealed class StudioHost : IDisposable
         EngineToggles.Apply(settings.Current, Program.Logs.CreateLogger("Sharplight.Studio"));
         var storage = new StorageLocationService(environment, layout, settings);
         var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton<IStorageLocationService>(storage)
-            .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddSharplight().AddStudioProviders().BuildServiceProvider();
+            .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddStudioDocuments().AddSharplight().AddStudioProviders(settings.Current.WebGpuProvider).BuildServiceProvider();
         var engine = EngineServices.From(container);
         var audioDecoder = container.GetRequiredService<IAudioFileDecoder>();
         var audioEncoder = container.GetRequiredService<IAudioFileEncoder>();
@@ -78,7 +78,7 @@ internal sealed class StudioHost : IDisposable
         var library = new ModelLibrary(settings, engine.Packages, runtime.FindCompanions);
         var usage = new JsonModelUsageStore(paths.ModelUsageFile);
         var services = new StudioServices(settings, runtime, hub, library, new SqliteConversationStore(database), stats, server,
-            new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,
+            container.GetRequiredService<IDocumentExtractor>(), new SystemMonitor(runtime), platform, dispatcher, theme,
             container.GetRequiredService<IUpdateService>(), precompiler, new FilePageStorage(paths.PagesDirectory, paths.GenerationsDirectory),
             new EngineAudioPlayer(audioDevices, settings, new AudioPlaybackHub(settings)), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
             audioDecoder, audioEncoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,

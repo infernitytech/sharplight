@@ -5,6 +5,7 @@
 // as the decode step replays one). KQ_FN 2 / 4 (#2191): 128- / 256-row weight tiles. The RTX PRO 6000 Max-Q runs at its 300 W cap here:
 // the same binary varies by several % between runs while other processes use the GPU, so compare variants interleaved
 // (bench/results/s2191/cmp.sh).
+// KQ_SS=2 with KQ_WST=2 (#2055): Q4Z weights copied in superblock pairs (bench/results/s2055/kq_sweep.sh).
 // ENERGY=seconds: also a sustained window of that length (LAYERS weight copies back to back, repeated) with NVML's energy counter and
 // SM clock read around it (docs/benchmarks.md section 99: is the launch held at the power cap's clock, as split sectors did in §97).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=4096 -DN=12288 -DKQ_FMT=4 -DKQ_BM=32 -DKQ_STAGES=3 -DKQ_SPLIT=1 \
@@ -91,17 +92,24 @@ static unsigned short f2h(float f)
     }
 }
 
+// KQ_FMT 161 (#2344): Q4Z_G32 rows generated as KQ_FMT 61 blocks (GEN_BB bytes per 256 values), then repacked row-planar.
+#if KQ_FMT == 161
+#define GEN_BB 160
+#else
+#define GEN_BB KQ_BB
+#endif
+
 // One random block of KQ_FMT and its 256 dequantized values.
 static void block(unsigned char* b, float* out)
 {
-    for (int i = 0; i < KQ_BB; i++)
+    for (int i = 0; i < GEN_BB; i++)
     {
         b[i] = (unsigned char)rnd();
     }
-#if KQ_FMT == 61 || KQ_FMT == 62
+#if KQ_FMT == 61 || KQ_FMT == 62 || KQ_FMT == 161
     // Q4Z_G32 / Q4Z_G128 (#1652, #1448): blocks { f16 d; f16 z; u8 qs[G / 2] }, value i of a 32-value run in the low nibble of byte
     // i % 16 of the run for i < 16, the high one above.
-    const int G = KQ_FMT == 61 ? 32 : 128, BB = 4 + G / 2;
+    const int G = KQ_FMT == 62 ? 128 : 32, BB = 4 + G / 2;
     for (int blk = 0; blk < 256 / G; blk++)
     {
         unsigned char* q = b + BB * blk;
@@ -148,27 +156,45 @@ static void block(unsigned char* b, float* out)
 int main(int argc, char** argv)
 {
     int T = argc > 1 ? atoi(argv[1]) : 64;
-    const size_t rowBytes = (size_t)(K / 256) * KQ_BB, wBytes = rowBytes * N;
+    const size_t genRowBytes = (size_t)(K / 256) * GEN_BB, rowBytes = (size_t)(K / 256) * KQ_BB, wBytes = rowBytes * N;
     std::vector<unsigned char> hw(wBytes);
     std::vector<float> hd((size_t)N * K);
-    for (size_t r = 0; r < (size_t)N; r++)
-    {
-        for (int s = 0; s < K / 256; s++)
+    auto generate = [&](std::vector<unsigned char>& dst, std::vector<float>& values) {
+        std::vector<unsigned char> gen(genRowBytes * N);
+        for (size_t r = 0; r < (size_t)N; r++)
         {
-            block(&hw[r * rowBytes + s * KQ_BB], &hd[r * K + s * 256]);
+            for (int s = 0; s < K / 256; s++)
+            {
+                block(&gen[r * genRowBytes + s * GEN_BB], &values[r * K + s * 256]);
+            }
         }
-    }
+#if KQ_FMT == 161
+        // Q4Z_G32C: 148-byte blocks per 256 values { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] } (group i's zero in nibble i % 2 of z[i / 2]).
+        for (size_t r = 0; r < (size_t)N; r++)
+        {
+            memset(&dst[r * rowBytes], 0, rowBytes);
+            for (int g = 0; g < K / 32; g++)
+            {
+                unsigned char* d = &dst[r * rowBytes + (size_t)(g / 8) * 148];
+                const int i = g % 8;
+                const unsigned char* b = &gen[r * genRowBytes + (size_t)g * 20];
+                memcpy(d + 16 * i + (i >= 4 ? 20 : 0), b + 4, 16);
+                memcpy(d + 64 + 2 * i, b, 2);
+                unsigned short zh;
+                memcpy(&zh, b + 2, 2);
+                d[80 + i / 2] |= (unsigned char)((int)h2f(zh) << (4 * (i & 1)));
+            }
+        }
+#else
+        dst = gen;
+#endif
+    };
+    generate(hw, hd);
 #if KQ_DUAL
     // The second matrix (up) of the dual form: other random blocks.
     std::vector<unsigned char> hw2(wBytes);
     std::vector<float> hd2((size_t)N * K);
-    for (size_t r = 0; r < (size_t)N; r++)
-    {
-        for (int s = 0; s < K / 256; s++)
-        {
-            block(&hw2[r * rowBytes + s * KQ_BB], &hd2[r * K + s * 256]);
-        }
-    }
+    generate(hw2, hd2);
 #endif
     std::vector<__half> hx((size_t)64 * K);
     for (auto& v : hx)

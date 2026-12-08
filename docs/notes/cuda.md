@@ -103,6 +103,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   per-layer-input slice of the [T, layers · 256] tensor) is read in place at its row stride; the `dense_f32` copy `MatMulEpilogueSource`
   made then runs only for the batches the form leaves (`MatMulEpilogueCode.CopySkips`). Not kept: converting f32 x inside the GEMM
   (each column tile re-reads x as f32, which doubles the L2 traffic).
+- Producer-written ranged f16 copies (#2056, docs/benchmarks/2056.md): the dual K-quant decode GEMM (`gemm_kq_native.cu` `KQ_Y16`) stores
+  the down projection's f16 copy unscaled with range flags (`red.max` of |v| ≥ 2^15) and `f16_range_fixup` completes it. Completing a
+  ranged copy in the producer's last-arriving block costs ~2.5 µs per launch even with no flagged row (fence + counter + flag reads after
+  every other block: a serial tail, the same without the fence), more than the fixup launch (~1.5 µs). A second producer of the same value
+  (the dual gemm_cm2 at prompt steps) joins the first one's copy (`ProducerHalfCopy`, written steps OR-ed).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
@@ -245,8 +250,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the 64-row kernel still takes ~115 µs for [5120 → 17408] x 2 (vs ~80 at 16 rows): every 64-weight-row block re-reads all activation rows
   through L2 (544 blocks x 655 KB). Tried without gain (bench/s77_kq harness, which now generates Q4Z_G32 / Q4Z_G128 blocks): warps split
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
-  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
-  at 5-64 rows, not measured).
+  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada: the int8 GEMM from 49 rows since #2361
+  (`NativeQ4zG32PreferredMinRows`; 33-48 even, 49-64 22 % faster than the K-quant GEMM's 64-row tiles).
+- Q4Z_G32 on the int8 MMA GEMM's raw ring (#2361, docs/benchmarks/2361.md): a 128-value K step is 80 bytes per weight row, and windows
+  of 80 bytes per row and copy cut the 32-byte sectors (every odd step starts mid-sector): a copy-only model reads them at ~525 GB/s on
+  the RTX 4090 (160-byte windows ~806, 320-byte ~922; `bench/results/s2361/copy_model.cu`), which is where the 33-64-row GEMMs sat.
+  `MQN_WPAIR` 2 copies each step pair's 160 contiguous bytes at once (2 activation / 4 weight stages, `NativeMmqRawStages`): 64 rows gate / up
+  226 → 176 µs, down 118 → 87, in_proj 97 → 70, bit-identical. Think in copy windows per row, not stages: more stages of 80-byte windows
+  did not help. Also for the compact `q4z_g32c` (#2344; a pair = one 148-byte block, both steps' 6-chunk windows issued together; 64-row
+  tiles only, 128-row ones do not fit). Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
   narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
@@ -258,6 +270,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   for group-32 int4 with zero points (4-bit zeros vs Q4Z_G32's f16 z): per byte the wide tiles are level with it, so gate / up and the
   down projection [17408 → 5120] (44 vs 37.6 µs) still lose. `SHARPLIGHT_NATIVE_KQ_COLUMNS=64|128|256` forces the tile. Compare kernel
   variants interleaved (`bench/results/s2191/cmp.sh`): the same binary drifts by several % between runs while the desktop uses the GPU.
+- Compact Q4Z_G32 (#2344, docs/benchmarks/2344.md): on the CUDA provider a Q4Z_G32 matrix with integer zero points (`WeightInfo.IntegerZero`)
+  that only MatMuls read is uploaded as `ShaderTypes.Q4Z_G32C` (`WeightRepack.Q4zG32Compact`, `GraphLowerer.CompactQ4zWeight`): 148-byte
+  blocks of 256 values `{ u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] }`, 0.578 B/value (Marlin's bytes) instead of 0.625. Every reader
+  decodes the same values bit for bit: the int-dot matvec, `gemm_kq_native` `KQ_FMT` 161 (the 10 chunks around a 4-byte aligned block),
+  `gemm_mmq_native` `MQN_FMT` 161 (each 128-value half block is one contiguous 84-byte range: the raw ring copies the 6 chunks around it
+  into 112-byte rows, conflict-free B words, per-row offsets as Q4Z_G128; and the staged form), `mmq.slang`, `gemm_cm2`'s f16 decode and
+  `load8`. Route new Q4Z_G32 decisions through `IsQ4zG32(type)` (both types). A fully row-planar layout (codes, then scales, then zeros of a
+  row) and 1024-value chunks were slower than the 20-byte blocks at large K on the RTX 4090 (three streams per row, ~20 % more L2 sector
+  requests); the 148-byte blocks keep a step's bytes together. RTX 4090, Qwen3-8B-AWQ as group 32: 16-row decode step −5.3 %, but 64-row
+  steps +1.3 % and 2,048-row prompts +0.2-2.4 % (compute-bound launches pay the int8 ring's 6 chunks per step and the decode GEMM's window
+  over-read; #2386). `SHARPLIGHT_Q4Z_COMPACT=0` keeps the stored blocks.
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
@@ -269,6 +292,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the L2-flushed launch alone. The 16-row K-quant decode GEMM (`gemm_kq_native`, Q4Z_G128) is insensitive to stages, splits, L2 prefetch,
   weight-ring depth and 2 blocks per SM (all ~41 µs for Qwen3-8B gate / up, 1.31 TB/s), while a copy-only model of its weight stream
   reaches 1.53 TB/s (1.60 with 272-byte steps): the gap is its compute / copy overlap.
+- K-quant decode GEMM pair copies (#2055, docs/benchmarks/2055.md): on the RTX 4090 the 16-row `gemm_kq_native` ran exactly as fast as
+  a copy of its 160-byte superblock windows (790 GB/s); 272-byte pair windows copy at ~905. `KQ_SS` 2 copies Q4Z weights per superblock
+  pair (own 2-stage ring, `KQ_WST` = pair stages; activations per superblock; one commit group per step, `KQ_PEVEN` / `KQ_PODD`); K
+  splits of Q4Z with K % 512 == 0 always cut at pairs (`KQ_SU`), so both copy forms sum the same ranges. The lowering takes it where the
+  pair ring fits and the grid (tiling restricted to pair-fitting tiles) fills the SMs (`NativeKQuantTiling`, `NativeKQuantPairRing`;
+  `SHARPLIGHT_NATIVE_KQ_PAIRS=0`). A deeper pair ring (3) was slower, and so is the pair form on half-filled grids. Note: with one commit
+  group per step, a shallow activation ring caps the weight lookahead (the wait for x(s) also waits for every older weight copy).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

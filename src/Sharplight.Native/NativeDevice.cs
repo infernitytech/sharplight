@@ -19,4 +19,8 @@ internal unsafe struct NativeDevice
     public int FreeMemoryIsExact;
     public uint FeatureCount;
     public byte** Features;
+    public byte** CapabilityNames;
+    public byte** CapabilityValues;
+    public uint CapabilityCount;
+    public uint Reserved;
 }

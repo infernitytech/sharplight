@@ -81,13 +81,7 @@ internal sealed class UniPcSampler : DiffusionSampler
 
     /// <inheritdoc/>
     public override void AddNoise(ReadOnlySpan<float> original, ReadOnlySpan<float> noise, int index, Span<float> sample)
-    {
-        float sigma = _sigmas[index];
-        for (int i = 0; i < sample.Length; i++)
-        {
-            sample[i] = sigma * noise[i] + (1f - sigma) * original[i];
-        }
-    }
+        => FlowInterpolation.AddNoise(_sigmas[index], original, noise, sample);
 
     /// <summary>λ = log(α) − log(σ) of a flow noise level (α = 1 − σ).</summary>
     private static double Lambda(float sigma) => Math.Log(1.0 - sigma) - Math.Log(sigma);

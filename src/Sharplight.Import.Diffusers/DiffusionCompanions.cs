@@ -62,6 +62,22 @@ internal static class DiffusionCompanions
                 found[AuxiliaryRoles.Vae] = vae;
             }
 
+            if (family == CompanionFamily.MiniMaxH3)
+            {
+                // The official repository: the video VAE as a diffusers folder, the audio VAE as its state dict.
+                string videoVae = Path.Combine(pipeline, "vae");
+                if (!found.ContainsKey(AuxiliaryRoles.Vae) && MiniMaxH3VideoVaeCheckpoint.IsFolder(videoVae))
+                {
+                    found[AuxiliaryRoles.Vae] = videoVae;
+                }
+
+                string audioVae = Path.Combine(pipeline, "audio_vae", "diffusion_pytorch_model.safetensors");
+                if (!found.ContainsKey(AuxiliaryRoles.AudioVae) && File.Exists(audioVae) && MiniMaxH3VaeRole(audioVae) == AuxiliaryRoles.AudioVae)
+                {
+                    found[AuxiliaryRoles.AudioVae] = audioVae;
+                }
+            }
+
             string textEncoder = Path.Combine(pipeline, "text_encoder");
             string? languageModel = family switch
             {
@@ -103,6 +119,16 @@ internal static class DiffusionCompanions
             : family is CompanionFamily.Flux2 or CompanionFamily.Flux2Dev
                 ? ComponentCheckpoint.ClassifyFile(file) == ComponentCheckpoint.AutoencoderArchitecture && HasBatchNorm(file)
                 : ComponentCheckpoint.ClassifyFile(file) == ComponentCheckpoint.AutoencoderArchitecture && IsSixteenChannelVae(file);
+
+    /// <summary>MiniMax H3's VAE files by their tensor names: the video VAE and the audio VAE (ComfyUI keeps both in <c>vae/</c>).</summary>
+    private static string? MiniMaxH3VaeRole(string file)
+    {
+        using var safetensors = SafetensorsFile.Open(file);
+        var names = safetensors.Tensors.Keys.ToHashSet(StringComparer.Ordinal);
+        return MiniMaxH3VideoVaeCheckpoint.IsVideoVae(names) ? AuxiliaryRoles.Vae
+            : MiniMaxH3AudioVaeCheckpoint.IsAudioVae(names) ? AuxiliaryRoles.AudioVae
+            : null;
+    }
 
     /// <summary>Whether a VAE file carries FLUX.2's batch-norm statistics.</summary>
     private static bool HasBatchNorm(string file)
@@ -221,7 +247,7 @@ internal static class DiffusionCompanions
 
         if (family == CompanionFamily.MiniMaxH3)
         {
-            return MiniMaxH3TextEncoderCheckpoint.IsFile(file, null) ? AuxiliaryRoles.TextEncoder : null;
+            return MiniMaxH3TextEncoderCheckpoint.IsFile(file, null) ? AuxiliaryRoles.TextEncoder : MiniMaxH3VaeRole(file);
         }
 
         if (family is CompanionFamily.ZImage or CompanionFamily.QwenImage or CompanionFamily.QwenImage21 or CompanionFamily.Flux2 or CompanionFamily.Flux2Dev or CompanionFamily.Krea2)

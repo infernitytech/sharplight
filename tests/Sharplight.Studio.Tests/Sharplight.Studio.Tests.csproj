@@ -17,6 +17,10 @@
     <ProjectReference Include="../../src/Sharplight.ModelFeed.Publishing/Sharplight.ModelFeed.Publishing.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- A JPEG and its Pillow decode (PNG) from the codec fixtures, for the chat image decoder (#2335). -->
+    <Content Include="../Sharplight.ImageCodecs.Tests/Fixtures/jpeg/baseline-420-37x23.*" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The model feed tests' generated local feed. -->
     <Compile Include="../Sharplight.ModelFeed.Tests/TestFeed.cs" Link="Feed/TestFeed.cs" />
     <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />

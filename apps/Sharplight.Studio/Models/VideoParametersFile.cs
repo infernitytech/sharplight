@@ -30,6 +30,12 @@ internal sealed class VideoParametersFile
     /// <summary>Whether a start image conditioned the run (image to video).</summary>
     public bool ImageToVideo { get; set; }
 
+    /// <summary>The file names of the reference media of a reference-to-video run, in request order; empty otherwise.</summary>
+    public List<string> References { get; set; } = [];
+
+    /// <summary>Whether the model generated a sound track with the video.</summary>
+    public bool HasAudio { get; set; }
+
     /// <summary>The page's parameter values, as a preset stores them (restore the page's panel with them).</summary>
     public Dictionary<string, string> Options { get; set; } = [];
 }

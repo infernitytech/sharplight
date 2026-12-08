@@ -76,8 +76,8 @@ for (int run = 0; run < options.Warmup + options.Runs; run++)
             Height = options.Height,
             FramesPerBatch = options.Batch,
             Seed = 42,
-            InitialNoise = options.Noise is { } noise ? ReadFloats(Path.Combine(noise, "noise.f32")) : null,
-            EncoderNoise = options.Noise is { } encoder ? ReadFloats(Path.Combine(encoder, "latent_eps.f32")) : null,
+            InitialNoise = options.Noise is { } noise ? RawFloats.Read(Path.Combine(noise, "noise.f32")) : null,
+            EncoderNoise = options.Noise is { } encoder ? RawFloats.Read(Path.Combine(encoder, "latent_eps.f32")) : null,
         }))
     {
         phases.TryAdd(update.Phase, enhance.Elapsed.TotalSeconds);
@@ -128,14 +128,6 @@ static double Median(IEnumerable<double> values)
 {
     var sorted = values.Order().ToArray();
     return sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2;
-}
-
-static float[] ReadFloats(string path)
-{
-    var bytes = File.ReadAllBytes(path);
-    var values = new float[bytes.Length / sizeof(float)];
-    Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
-    return values;
 }
 
 static async Task<(List<RgbImage> Frames, double Fps)> ReadAsync(VideoDecoderCatalog decoders, Options options)

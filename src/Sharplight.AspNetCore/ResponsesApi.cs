@@ -112,7 +112,7 @@ internal static class ResponsesApi
                     break;
                 case "input_image":
                     string url = part.Str("image_url") ?? throw ApiException.BadRequest("input_image needs 'image_url' (file ids are not supported).", param);
-                    parts.Add(ChatPart.FromImage(OpenAiApi.ParseImageUrl(url)!));
+                    parts.Add(ChatPart.FromImage(OpenAiApi.ParseImageUrl(url)! with { Detail = OpenAiApi.ParseImageDetail(part.Str("detail"), param) }));
                     break;
                 case "input_audio":
                     parts.Add(ChatPart.FromAudio(OpenAiApi.ParseInputAudio(part.Get("input_audio"), 0)));

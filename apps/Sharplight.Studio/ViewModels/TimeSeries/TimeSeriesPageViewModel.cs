@@ -29,7 +29,6 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
     private const int DefaultHorizon = 24;
     private const int MaxTableRows = 200;
     private static readonly FileFilter s_tableFiles = new("Tables", ["*.csv", "*.tsv", "*.txt"]);
-    private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private TimeSeriesTable? _table;
     private ForecastFile? _result;
@@ -292,10 +291,9 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task ChooseFileAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Choose a CSV file", [s_tableFiles, s_allFiles], allowMultiple: false);
-        if (files.Count > 0)
+        if (await Services.Platform.PickFileAsync("Choose a CSV file", s_tableFiles, FileFilter.All) is { } file)
         {
-            await SetTableAsync(files[0]);
+            await SetTableAsync(file);
         }
     }
 

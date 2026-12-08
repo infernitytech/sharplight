@@ -588,6 +588,10 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   enabled on an NVIDIA GPU that Vulkan and CUDA both drive). The closed picker also names the provider in use where it differs from the
   choice: "Automatic (Vulkan)", "CUDA (not available, using Vulkan)" (#731). See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
+- **Experimental: WebGPU provider** (#2185; packages for linux-x64, linux-arm64, win-x64 and osx-arm64, which carry wgpu-native, ~7-10 MB):
+  registers the WebGPU provider after Vulkan and CUDA (`WebGpuProvider` in the settings file, off by default; from the next start). Each GPU
+  then gets a *WebGPU* entry beside its Vulkan one (marked "(WebGPU)" in the device lists) and *WebGPU* in its provider picker; *Automatic*
+  stays on Vulkan. WebGPU runs the same kernels at roughly half of Vulkan's speed (docs/benchmarks/2132.md) and is meant for testing.
 - **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
   per logical processor), applied when the CPU device opens, so from the next start.
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
@@ -1190,6 +1194,32 @@ swaps the source, and a frame that arrives while another converts replaces it, s
 Pacing follows a wall clock, not the tick count: late frames are skipped and the video never slows down. Controls: play and pause, a
 seek slider, previous and next frame, loop and the time. A clip with an audio track plays it through the audio output of the Settings
 (restarted at the new position after a seek; the picture and the sound start from the same clock).
+
+**Video models with two modes: MiniMax H3 (#2340).** The Video page shows what the loaded model takes
+(`IVideoGenerator.Capabilities`), so MiniMax H3's two transformer checkpoints give two pages:
+
+- *First / last frame* (`minimax_h3_fl2va_*`): the prompt, a **Start image** and a **Last image**, each optional (a last image alone
+  works).
+- *Reference* (`minimax_h3_ref2va_*`): the prompt and a **References** list of up to 9 pictures, 3 videos and 3 audio clips, 12 in
+  total. *Add pictures… / videos… / audio…* or drop files on the list; every reference shows a thumbnail (the picture, the video's
+  first frame, the sound's waveform) and the tag the prompt names it by — `<Picture 1>`, `<Video 1>`, `<Audio 1>`, numbered per
+  kind in list order; a video with a sound track has an `<Audio n>` too. `‹` / `›` reorder (the tags follow), *Remove* and *Remove
+  all* delete. A file over a limit is not added and the notice says which limit; audio alone cannot be sent (the model needs a
+  picture or a video beside it). Pictures and sounds are decoded when they are added (of a sound the first 30 s); a video is read
+  when the run starts, only as much of it as the generated clip is long.
+
+Both are guidance-distilled and generate sound, so the page hides the negative prompt, *Guidance*, *Sampler*, *Frames* and *Frames
+per second* (`Capabilities.UsesGuidance`, `FixedSampler`, `GeneratesAudio`) and offers **Duration (seconds)** instead: the hint under
+the slider names the clip it gives (the model takes 17n + 5 frames at 24 fps — 5 s is 124 frames = 5.2 s). The result plays with its
+stereo track (volume beside the player controls), the gallery's file and an MP4 / WebM / MOV / MKV export carry it, GIF and APNG are
+silent. Switching to another video model empties the reference list and brings the other controls back.
+
+Loading: the library lists a MiniMax H3 transformer file (ComfyUI's safetensors, the unsloth GGUF conversions) as a video model. It
+holds only the transformer, so the load panel shows the companion picker of the transformer-only image models with three files: the
+text encoder (Qwen3-VL-32B cut to 50 layers), the video VAE and the audio VAE. Files found next to the transformer or in ComfyUI's
+sibling folders (`text_encoders/`, `vae/`) are filled in, and the files a model was last loaded with are remembered per model file
+(`ModelCompanions` in the settings; also for the FLUX / SD3 / Qwen-Image transformers) while they exist. Not restored from the
+history or the gallery: the reference media of a run (their file names are in the run's record).
 
 Not supported yet: video models (the cards say so), a painting tool for masks (a mask is a file),
 and diffusers pipelines with a transformer instead of a UNet (Flux, SD3: the loader reports it).

@@ -57,7 +57,7 @@ internal sealed class ImageSegmenterClient : IPromptableSegmenter
     public TaskClientMetadata Metadata { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<SegmentationImage> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken = default)
     {

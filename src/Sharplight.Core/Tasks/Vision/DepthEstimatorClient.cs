@@ -39,7 +39,7 @@ internal sealed class DepthEstimatorClient : IDepthEstimator
     public TaskClientMetadata Metadata { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<DepthMap> EstimateAsync(RgbImage image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default)
     {

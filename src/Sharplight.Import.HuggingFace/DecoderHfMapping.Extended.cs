@@ -23,8 +23,8 @@ internal sealed partial class DecoderHfMapping
     /// <c>language_model.lm_head.X</c> its <c>lm_head.X</c> and the towers / projections gain the <c>model.</c> prefix. Below the prefix the names
     /// are transformers' own, including the clippable linears (<c>X.linear.weight</c> plus the scalar <c>input_min</c> / <c>input_max</c> /
     /// <c>output_min</c> / <c>output_max</c> of <c>use_clipped_linears</c>), which <see cref="Gemma4VisionHfMapping"/> already maps and the canonical
-    /// tower applies as clamps around the linear (transformers' and mlx-vlm's <c>Gemma4ClippableLinear</c>); the audio tower is skipped as in
-    /// transformers' layout. Other names are returned unchanged (mlx-community's Gemma 3n conversions keep transformers' names).
+    /// tower applies as clamps around the linear (transformers' and mlx-vlm's <c>Gemma4ClippableLinear</c>); the audio tower is
+    /// <see cref="Gemma4AudioHfMapping"/>'s as in transformers' layout. Other names are returned unchanged (mlx-community's Gemma 3n conversions keep transformers' names).
     /// </summary>
     private static string MlxVlmName(string name)
     {
@@ -52,7 +52,7 @@ internal sealed partial class DecoderHfMapping
     /// <summary>The top-level modules besides the language model in mlx-vlm's Gemma 4 layout.</summary>
     private static readonly string[] s_mlxVlmModules = ["vision_tower.", "audio_tower.", "embed_vision.", "embed_audio."];
 
-    /// <summary>Vision / audio towers and their projectors the importer does not read (Gemma 4's image tower is <see cref="Gemma4VisionHfMapping"/>'s).</summary>
+    /// <summary>Vision / audio towers and their projectors the importer does not read (Gemma 4's image and audio towers are <see cref="Gemma4VisionHfMapping"/>'s and <see cref="Gemma4AudioHfMapping"/>'s).</summary>
     private static bool IsNonTextTensor(string name)
         => name.StartsWith("model.vision_tower.", StringComparison.Ordinal)
         || name.StartsWith("model.audio_tower.", StringComparison.Ordinal)
@@ -260,6 +260,11 @@ internal sealed partial class DecoderHfMapping
         if (IsGemma4(c.ModelType) && Gemma4VisionHfMapping.HasTower(c))
         {
             Gemma4VisionHfMapping.AddVisionHyperParameters(c, md, Architecture);
+        }
+
+        if (IsGemma4(c.ModelType) && Gemma4AudioHfMapping.HasTower(c))
+        {
+            Gemma4AudioHfMapping.AddAudioHyperParameters(c, md, Architecture);
         }
 
         return md;

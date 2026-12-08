@@ -80,7 +80,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>Weight formats the int8 GEMM can unpack (Q8_0 as its repacked form).</summary>
     public static IReadOnlySet<DataType> MmqSupportedFormats { get; } =
-        FrozenSet.Create(ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS, DataType.Q4Z_G32,
+        FrozenSet.Create(ShaderTypes.Q8_0R, DataType.Q4_K, DataType.Q5_K, DataType.Q6_K, DataType.IQ4_NL, DataType.IQ4_XS, DataType.Q4Z_G32, ShaderTypes.Q4Z_G32C,
             DataType.Q4Z_G128);
 
     /// <summary>
@@ -100,8 +100,8 @@ internal sealed partial class GraphLowerer
         null => FrozenSet.Create(ShaderTypes.Q8_0R, DataType.IQ4_NL, DataType.IQ4_XS),
         "0" => FrozenSet<DataType>.Empty,
         "all" => MmqSupportedFormats.ToFrozenSet(),
-        var list => list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(name => name == "q8_0" ? ShaderTypes.Q8_0R : DataType.Get(name)).Where(MmqSupportedFormats.Contains).ToFrozenSet(),
+        var list => WithDeviceForms(list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(name => name == "q8_0" ? ShaderTypes.Q8_0R : DataType.Get(name))),
     };
 
     /// <summary>
@@ -109,7 +109,11 @@ internal sealed partial class GraphLowerer
     /// dropped), or null when the option is not set.
     /// </summary>
     private static FrozenSet<DataType>? Int8GemmFormats(IReadOnlySet<DataType>? formats)
-        => formats?.Select(format => format == DataType.Q8_0 ? ShaderTypes.Q8_0R : format).Where(MmqSupportedFormats.Contains).ToFrozenSet();
+        => formats is null ? null : WithDeviceForms(formats.Select(format => format == DataType.Q8_0 ? ShaderTypes.Q8_0R : format));
+
+    /// <summary>The int8 GEMM's formats among <paramref name="formats"/>, Q4Z_G32 with its compact device form (<see cref="ShaderTypes.Q4Z_G32C"/>, #2344).</summary>
+    private static FrozenSet<DataType> WithDeviceForms(IEnumerable<DataType> formats)
+        => formats.SelectMany(format => format == DataType.Q4Z_G32 ? [format, ShaderTypes.Q4Z_G32C] : new[] { format }).Where(MmqSupportedFormats.Contains).ToFrozenSet();
 
     /// <summary>Activation rows from which the int8 GEMM serves a matmul (smaller batches stay on the matvecs and skinny f16 tiles).</summary>
     private static long MmqMinRows => DiagnosticSwitches.MmqMinRows ?? 33;

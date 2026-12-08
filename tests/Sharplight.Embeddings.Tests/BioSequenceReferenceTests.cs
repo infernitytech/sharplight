@@ -13,7 +13,8 @@ namespace Sharplight.Embeddings.Tests;
 /// fixture has them, EsmModel.predict_contacts' contact maps. Some models also run from a converted <c>.slm</c> package. ESM-2 classifier
 /// fine-tunes (EsmForSequenceClassification / EsmForTokenClassification) run through <see cref="ITextClassifier"/> / <see cref="ITokenClassifier"/>.
 /// The Caduceus DNA models (#1830; Fixtures/caduceus-*.json from Fixtures/make_caduceus_reference.py, the authors' remote code on mamba-ssm's PyTorch
-/// reference kernels) take the same checks: their sequences have no special token in front and [SEP] at the end. Skipped when a model is missing.
+/// reference kernels) take the same checks: their sequences have no special token in front and [SEP] at the end. ESM3-open (#1852; the esm package's
+/// .pth in ~/models/hf/esm3-sm-open-v1, sequence track only) runs against the package's ESM3 with its default tracks. Skipped when a model is missing.
 /// </summary>
 public class BioSequenceReferenceTests
 {
@@ -27,6 +28,7 @@ public class BioSequenceReferenceTests
         { "esm1v_t33_650M_UR90S_1", "hf", "cpu" }, { "esm1v_t33_650M_UR90S_1", "hf", "vulkan" },
         { "ESMC-300M", "hf", "cpu" }, { "ESMC-300M", "hf", "vulkan" }, { "ESMC-300M", "slm", "cpu" },
         { "ESMC-600M", "hf", "cpu" }, { "ESMC-600M", "hf", "vulkan" },
+        { "esm3-sm-open-v1", "pth", "cpu" }, { "esm3-sm-open-v1", "pth", "vulkan" }, { "esm3-sm-open-v1", "slm", "cpu" },
         { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },
         { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "slm", "cpu" },
         { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },

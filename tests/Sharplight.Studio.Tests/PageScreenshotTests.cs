@@ -359,8 +359,14 @@ public sealed class PageScreenshotTests
             ((Fakes.FakeModel)chat).Script.AddRange([Services.Runtime.ChatStreamUpdate.Content("Check the ship engine every week [1], and watch it when the ship leaves the harbour [2]."),
                 Services.Runtime.ChatStreamUpdate.Finished(new MessageStats())]);
             page.AskCommand.Execute(null);
-            await page.Queue.Items.Last().Completion.WaitAsync(TimeSpan.FromSeconds(30));
-            await HeadlessApp.WaitForAsync(window, () => page.HasResults && page.HasAnswer);
+            var ask = page.Queue.Items.Last();
+            await ask.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+            // HasResults and HasAnswer already hold mid-run (the passages and the streamed answer are shown while the model writes); the
+            // citations only come with the final post of the run. The item's status is posted on the same dispatcher after that, so once
+            // it is finished the page shows the whole answer (#2403: waiting for HasAnswer alone could see the streamed text without citations).
+            await HeadlessApp.WaitForAsync(window, () => ask.IsFinished);
+            Assert.True(ask.Status == Sharplight.Studio.ViewModels.Inference.RunStatus.Completed, $"the Ask run ended {ask.Status}: {ask.Detail} (notice: {page.Notice})");
+            Assert.True(page.HasResults && page.HasAnswer, $"results {page.Results.Count}, answer \"{page.Answer}\"");
             Assert.NotEmpty(page.AnswerCitations);
             page.FocusResultCommand.Execute(page.Results[0]);
             await HeadlessApp.RenderAsync(window);

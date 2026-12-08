@@ -220,7 +220,7 @@ The libraries under `src/` ship as NuGet packages: `Sharplight` (the entry packa
 everything wired up), `Sharplight.Core` (engine and task layer, including text generation, tokenizers, chat templates, the
 architecture adapters and the `.slm` package format), `Sharplight.Cpu`, `Sharplight.Vulkan` (with `Sharplight.Shaders`; on
 macOS add the opt-in `Sharplight.Vulkan.MoltenVK`, docs/macos.md), `Sharplight.Metal` (Apple GPUs, preview), `Sharplight.Cuda` + `Sharplight.Cuda.Runtime` (NVIDIA GPUs through the driver API, preview, optional cuBLASLt in
-`Sharplight.Cuda.Blas.<rid>`, see docs/cuda.md; hardware requirements and fallbacks of every provider:
+`Sharplight.Cuda.Blas.<rid>`, see docs/cuda.md; `Sharplight.WebGpu` + `Sharplight.WebGpu.Runtime` (WebGPU over wgpu-native, experimental, docs/notes/webgpu.md); hardware requirements and fallbacks of every provider:
 [docs/hardware.md](docs/hardware.md)), `Sharplight.Audio` (native audio I/O),
 `Sharplight.Video` (video encoding and decoding with an LGPL FFmpeg build), `Sharplight.Hub`, `Sharplight.Hosting` (model hosting
 for servers and apps, [docs/hosting.md](docs/hosting.md)), `Sharplight.AspNetCore`, `Sharplight.Extensions.AI`,
