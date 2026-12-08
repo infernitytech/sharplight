@@ -85,8 +85,12 @@ Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so
 immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they
 are blocks in one storage buffer at binding 0. A pipeline's layout has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
 cached per (launch, pipeline layout, block); with immediates, one per (launch, layout). The parameter buffer keeps its blocks between
-executions: only blocks whose bytes changed (symbols) are written, and none while every pipeline of the segment takes immediates. Launches of a run share one compute pass, submitted every 64 launches
-(`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
+executions: only blocks whose bytes changed (symbols) are written, and none while every pipeline of the segment takes immediates. Launches of a run share one compute pass, submitted in pieces
+so the GPU starts while the rest is recorded: 32 launches first (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run), then each piece
+1.5x the one before (`SHARPLIGHT_WEBGPU_SUBMIT_GROWTH`, 1 = even pieces; #2461), a tail under half a piece joins the last one. Each
+submission costs the GPU ~19 µs on an RTX 4090 (wgpu-core adds a "Transit" command buffer per submitted buffer and a pre-pass one per
+compute pass, and the driver idles between submissions), while the host records a launch in ~1.4 µs against ~2 µs of GPU time, so
+growing pieces keep the GPU fed with fewer submissions; growth 2 lets the GPU wait for the host ([benchmarks/2461.md](../benchmarks/2461.md)). WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
 Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
 (`IDeviceForwardingSegment`: the host still reads a value back and writes it into the same place).

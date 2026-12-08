@@ -7,6 +7,7 @@ Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md). Neither i
   dispatch (`BL_FORCE=1`), turn robustness off (`BL_NOROBUST`), dump / replace SPIR-V modules (`BL_DUMP`, `BL_SUBST`), and put
   timestamps around every command buffer (`BL_TIMELINE=1`). The last one gives the GPU span, busy and idle time per decode step of
   WebGPU, whose `--bench` prints no GPU time, and (#2460) the dispatches and the barriers between two dispatches of each step.
+  `BL_GAP_US=n` (#2461) splits the timeline's clusters at GPU gaps above n µs instead of 40, for steps whose GPU waits longer for the host.
   `BL_COUNT=1` prints the totals per destroyed device and at exit (wgpu-native never destroys its device). The header comment lists
   the switches. Needs the Vulkan headers (LunarG SDK `include/`, or a checkout of KhronosGroup/Vulkan-Headers).
 - `wgmicro.c`: chains of 400 small dispatches in one compute pass through wgpu-native, timed with pass timestamps. Variants: a
