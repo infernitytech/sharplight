@@ -92,6 +92,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   split reduction's f16 copy; the copy's range fix-up stays a launch: done in the grid's last block it lost ~0.05 ms per step). Unsplit
   batches (K too short for gemm_cm2 to split) take it too when the product has no epilogue, which also drops their `f16_range_unscale`.
   Fewer K steps per slice lost (more partials for the last block to add); `SHARPLIGHT_NATIVE_F16_DECODE_SLICES=n|0`.
+  #2101 (docs/benchmarks/2101.md): products whose tiles do fill half the SMs take the form unsplit (one slice, the decode form's tile width)
+  where the decode form leaves them, i.e. unsplit batches and store epilogues other than a bias row. On the RTX 4090 (128 SMs) Gemma 4's
+  projection (80 tiles) had run on gemm_cm2 + `f16_range_unscale`. An f32 `H_EPI1` argument that is a row-strided view (one layer's
+  per-layer-input slice of the [T, layers · 256] tensor) is read in place at its row stride; the `dense_f32` copy `MatMulEpilogueSource`
+  made then runs only for the batches the form leaves (`MatMulEpilogueCode.CopySkips`). Not kept: converting f32 x inside the GEMM
+  (each column tile re-reads x as f32, which doubles the L2 traffic).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
