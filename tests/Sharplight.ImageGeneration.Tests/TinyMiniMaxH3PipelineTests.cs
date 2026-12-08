@@ -202,7 +202,7 @@ public sealed class TinyMiniMaxH3PipelineTests
         using (var generator = Env.Clients.Create<IVideoGenerator>(model))
         {
             var capabilities = generator.Capabilities;
-            Assert.True(capabilities is { SupportsImage: true, SupportsLastImage: true, SupportsLastImageAlone: true, RequiresImage: false, GeneratesAudio: true });
+            Assert.True(capabilities is { SupportsImage: true, SupportsLastImage: true, SupportsLastImageAlone: true, RequiresImage: false, GeneratesAudio: true, UsesGuidance: false, FixedSampler: true });
             Assert.Equal((0, 32, 17, 22), (capabilities.MaxReferences, capabilities.SizeMultiple, capabilities.FrameStep, capabilities.FrameBase));
             Assert.Equal((1f, Samplers.Euler, 24.0), (generator.Defaults.GuidanceScale, generator.Defaults.Sampler, generator.Defaults.FramesPerSecond));
             await Assert.ThrowsAsync<NotSupportedException>(() => generator.GenerateAsync(

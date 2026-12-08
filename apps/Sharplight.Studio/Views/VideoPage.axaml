@@ -19,7 +19,8 @@
             <TextBlock Classes="h2" Text="Prompt" />
             <TextBox Text="{Binding Prompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="120" VerticalContentAlignment="Top"
                      PlaceholderText="Describe the video, for example: a red fox trotting through snow" />
-            <TextBox Text="{Binding NegativePrompt}" TextWrapping="Wrap" PlaceholderText="Negative prompt: what the video should not show (optional)" />
+            <TextBox Text="{Binding NegativePrompt}" TextWrapping="Wrap" PlaceholderText="Negative prompt: what the video should not show (optional)"
+                     IsVisible="{Binding ShowNegativePrompt}" />
             <StackPanel IsVisible="{Binding SupportsImage}" Spacing="6">
               <iv:ImageInputView DataContext="{Binding Source}" />
               <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanUseVideoFrames}">
@@ -32,6 +33,49 @@
             <Panel IsVisible="{Binding SupportsLastImage}">
               <iv:ImageInputView DataContext="{Binding LastSource}" />
             </Panel>
+            <!-- Reference to video (MiniMax H3's reference checkpoint): pictures, videos and audio clips in request order -->
+            <Border x:Name="ReferenceDropArea" Classes="inset" Padding="10" DragDrop.AllowDrop="True" IsVisible="{Binding SupportsReferences}">
+              <StackPanel Spacing="8" DataContext="{Binding References}" x:DataType="vm:VideoReferenceListViewModel">
+                <TextBlock Text="References" FontWeight="Medium" />
+                <TextBlock Classes="caption" Text="{Binding LimitsText}" TextWrapping="Wrap" />
+                <ItemsControl ItemsSource="{Binding Items}" IsVisible="{Binding HasItems}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VideoReferenceItemViewModel">
+                      <Border Classes="card" Padding="6" Width="172">
+                        <StackPanel Spacing="4">
+                          <Border Height="96" CornerRadius="6" ClipToBounds="True" ToolTip.Tip="{Binding Path}">
+                            <Image Source="{Binding Thumbnail, Converter={x:Static conv:BytesToBitmapConverter.Instance}, ConverterParameter=192}" Stretch="UniformToFill" />
+                          </Border>
+                          <SelectableTextBlock Text="{Binding Tag}" FontWeight="Medium" ToolTip.Tip="How the prompt names this reference" />
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="caption" Text="{Binding Summary}" TextTrimming="CharacterEllipsis" />
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Button Classes="small" Content="‹" Width="30" ToolTip.Tip="Move earlier" IsEnabled="{Binding !IsFirst}"
+                                    Command="{Binding $parent[ItemsControl].((vm:VideoReferenceListViewModel)DataContext).MoveUpCommand}" CommandParameter="{Binding}" />
+                            <Button Classes="small" Content="›" Width="30" ToolTip.Tip="Move later" IsEnabled="{Binding !IsLast}"
+                                    Command="{Binding $parent[ItemsControl].((vm:VideoReferenceListViewModel)DataContext).MoveDownCommand}" CommandParameter="{Binding}" />
+                            <Button Classes="small" Content="Remove"
+                                    Command="{Binding $parent[ItemsControl].((vm:VideoReferenceListViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+                  <Button Classes="small" Content="Add pictures…" Command="{Binding AddCommand}" CommandParameter="picture" />
+                  <Button Classes="small" Content="Add videos…" Command="{Binding AddCommand}" CommandParameter="video" IsVisible="{Binding CanReadVideos}" />
+                  <Button Classes="small" Content="Add audio…" Command="{Binding AddCommand}" CommandParameter="audio" />
+                  <Button Classes="small" Content="Remove all" Command="{Binding ClearCommand}" IsVisible="{Binding HasItems}" />
+                  <TextBlock Classes="caption" Text="{Binding CountText}" VerticalAlignment="Center" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
             <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
             <DockPanel>
               <Button DockPanel.Dock="Left" Classes="accent" Content="Generate" Command="{Binding RunCommand}" />
@@ -54,6 +98,7 @@
               <StackPanel IsVisible="{Binding ShowPlaceholder}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
                 <Path Classes="icon huge" Data="{StaticResource IconVideo}" HorizontalAlignment="Center" />
                 <TextBlock Classes="muted" Text="The video appears here, frame by frame." HorizontalAlignment="Center" />
+                <TextBlock Classes="caption" Text="This model generates sound with the video." HorizontalAlignment="Center" IsVisible="{Binding GeneratesAudio}" />
               </StackPanel>
               <Border CornerRadius="8" ClipToBounds="True" IsVisible="{Binding Player.HasFrames}">
                 <vw:VideoView Frame="{Binding Player.CurrentFrame}" />
@@ -109,6 +154,8 @@
                   <Button Classes="small accent" Content="Export…" Command="{Binding ExportCommand}" VerticalAlignment="Center" />
                 </WrapPanel>
                 <TextBlock Classes="caption" Text="{Binding Export.CodecDescription}" TextWrapping="Wrap" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding ResultHasAudio}"
+                           Text="The video has a sound track: MP4, WebM, MOV and MKV are written with it, GIF and APNG are silent." />
               </StackPanel>
               <TextBlock Classes="caption" Text="{Binding StepText}" IsVisible="{Binding HasStepText}" />
               <TextBlock Classes="caption" Text="{Binding ResultSummary}" TextWrapping="Wrap" IsVisible="{Binding HasResult}" />

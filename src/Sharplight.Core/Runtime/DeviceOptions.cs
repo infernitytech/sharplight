@@ -60,7 +60,9 @@ public sealed class DeviceOptions
     /// <summary>
     /// Vulkan devices: the subgroup size the kernels are specialized for and the pipelines pinned to, or null for the driver's default. A
     /// diagnostic (#748) to run the kernels of another GPU class (e.g. 32 on RADV, whose default is 64); it must be a power of two within the
-    /// device's range and needs <see cref="DeviceFeatures.SubgroupSizeControl"/>, or the open fails. Other providers ignore it.
+    /// device's range and needs <see cref="DeviceFeatures.SubgroupSizeControl"/>, or the open fails. HIP devices and profiles: the
+    /// subgroup size the kernels are lowered for, 32 (the default) or 64 on CDNA (AMD Instinct wave64: native 64-lane wave operations
+    /// instead of two logical 32-lane warps per wavefront, #2077). Other providers ignore it.
     /// </summary>
     public int? SubgroupSize { get; set; }
     /// <summary>

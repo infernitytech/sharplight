@@ -159,6 +159,11 @@ internal sealed class FakeRuntime : IModelRuntime
 
     public IReadOnlyDictionary<string, string> FindCompanions(string path) => Companions.GetValueOrDefault(path) ?? new Dictionary<string, string>();
 
+    /// <summary>The companion files a model path needs (<see cref="DescribeCompanions"/>); none for paths not listed.</summary>
+    public Dictionary<string, IReadOnlyList<Sharplight.Models.CompanionFile>> CompanionFiles { get; } = [];
+
+    public IReadOnlyList<Sharplight.Models.CompanionFile> DescribeCompanions(string path) => CompanionFiles.GetValueOrDefault(path) ?? [];
+
     public void RaiseCompleted(RequestRecord record) => RequestCompleted?.Invoke(this, record);
 
     public void Dispose()

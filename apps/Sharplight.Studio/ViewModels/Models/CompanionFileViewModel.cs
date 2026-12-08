@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Sharplight.Studio.ViewModels.Models;
 
-/// <summary>One companion file of a transformer-only image model in the load panel: its role, what it is, and the chosen file.</summary>
+/// <summary>One companion file of a transformer-only image or video model in the load panel: its role, what it is, and the chosen file.</summary>
 internal sealed partial class CompanionFileViewModel : ObservableObject
 {
     private readonly Func<string, string, Task<string>> _pick;

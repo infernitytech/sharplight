@@ -64,7 +64,8 @@ internal sealed class HipDeviceProperties
 
     /// <summary>
     /// True for the CDNA architectures of AMD Instinct (<c>gfx908</c> MI100, <c>gfx90a</c> MI200, <c>gfx942</c> MI300, <c>gfx950</c> MI350),
-    /// the wave64 GPUs: the kernels run there as two logical 32-lane warps per wavefront (hip_compat.h).
+    /// the wave64 GPUs: the kernels run there as two logical 32-lane warps per wavefront (hip_compat.h) by default, or over the whole
+    /// wavefront when lowered for 64-lane subgroups (wave64_hip.slang, #2077).
     /// </summary>
     public static bool IsCdna(string architecture) => architecture is "gfx908" or "gfx90a" or "gfx942" or "gfx950";
 
@@ -76,8 +77,8 @@ internal sealed class HipDeviceProperties
 
     /// <summary>
     /// Device features with the neutral names of <see cref="DeviceFeatures"/>: half and bfloat16 arithmetic, wave collectives, the packed
-    /// int8 dot product (v_dot4 on RDNA and CDNA) and a fixed subgroup size of 32 (the hardware wavefront on RDNA, a logical half wavefront
-    /// on CDNA). No matrix cores yet (WMMA / MFMA forms of the cooperative-matrix kernels follow, #2076).
+    /// int8 dot product (v_dot4 on RDNA and CDNA) and subgroup size control: 32 lanes by default (the hardware wavefront on RDNA, a logical
+    /// half wavefront on CDNA), 64 on CDNA through <see cref="DeviceOptions.SubgroupSize"/> or the profile (#2077). No matrix cores yet (WMMA / MFMA forms of the cooperative-matrix kernels follow, #2076).
     /// </summary>
     public static IReadOnlySet<string> Features() => new HashSet<string>
     {
@@ -170,8 +171,9 @@ internal sealed class HipDeviceProperties
             ["gfx_arch"] = Architecture,
             ["compute_units"] = ComputeUnits.ToString(CultureInfo.InvariantCulture),
             ["threads_per_compute_unit"] = MaxThreadsPerComputeUnit.ToString(CultureInfo.InvariantCulture),
-            // The subgroup the kernels are lowered for (32 lanes) and the hardware wavefront (64 on CDNA).
-            ["subgroup_size"] = HipCodeGenerator.WarpSize.ToString(CultureInfo.InvariantCulture),
+            // The subgroup the kernels are lowered for by default (32 lanes; CDNA also takes 64, DeviceOptions.SubgroupSize) and the
+            // hardware wavefront (64 on CDNA).
+            ["subgroup_size"] = HipCodeGenerator.DefaultSubgroupSize.ToString(CultureInfo.InvariantCulture),
             ["wavefront_size"] = WarpSize.ToString(CultureInfo.InvariantCulture),
             ["max_shared_memory"] = SharedMemoryPerBlock.ToString(CultureInfo.InvariantCulture),
             ["max_threads_per_block"] = MaxThreadsPerBlock.ToString(CultureInfo.InvariantCulture),
