@@ -26,7 +26,6 @@ internal sealed partial class VideoReferenceListViewModel : ObservableObject
     private const int ThumbnailHeight = 96;
     private const int WaveformWidth = 160;
 
-
     private readonly IPlatformServices _platform;
     private readonly Action<string> _notice;
     private readonly VideoDecoderCatalog _decoders;

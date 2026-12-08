@@ -47,7 +47,6 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     /// <summary>How far the reply may run behind the conversation before the page says the device cannot keep up (beyond one update's own latency).</summary>
     public static readonly TimeSpan LagTolerance = TimeSpan.FromSeconds(1);
 
-
     private AudioBuffer? _audio;
     private IRecording? _recording;
     private IAudioStream? _liveStream;
