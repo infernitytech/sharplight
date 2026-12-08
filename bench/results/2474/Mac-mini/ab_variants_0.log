@@ -1,0 +1,15 @@
+round 0 groups: 52.37 tok/s, 18.80 ms, 18.3 W, P12.5
+round 0 runs: 53.50 tok/s, 18.38 ms, 10.1 W, P7.9
+round 0 sums: 54.24 tok/s, 18.14 ms, 9.4 W, P8.0
+round 0 sums_q6x16: 54.65 tok/s, 18.00 ms, 9.5 W, P7.7
+round 0 sums_q4x32: 53.35 tok/s, 18.45 ms, 8.5 W, P7.0
+round 1 runs: 54.01 tok/s, 18.21 ms, 10.3 W, P8.0
+round 1 sums: 53.91 tok/s, 18.20 ms, 9.4 W, P7.9
+round 1 sums_q6x16: 54.53 tok/s, 18.04 ms, 10.4 W, P7.7
+round 1 sums_q4x32: 53.24 tok/s, 18.50 ms, 8.5 W, P7.0
+round 1 groups: 52.01 tok/s, 18.94 ms, 19.5 W, P12.5
+round 2 sums: 54.16 tok/s, 18.18 ms, 9.4 W, P7.9
+round 2 sums_q6x16: 54.62 tok/s, 18.01 ms, 9.6 W, P7.7
+round 2 sums_q4x32: 53.22 tok/s, 18.51 ms, 8.9 W, P7.0
+round 2 groups: 52.09 tok/s, 18.90 ms, 18.5 W, P12.5
+round 2 runs: 54.12 tok/s, 18.17 ms, 10.3 W, P7.9

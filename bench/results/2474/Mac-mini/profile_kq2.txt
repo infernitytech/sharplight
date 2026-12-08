@@ -1,0 +1,9 @@
+    6.807 ms/step   36.0 launches/step  min    187.6 us  us matmul2 [2560→9728]x2 q4_k fused[Silu,Mul] T=1,R=1
+    2.530 ms/step   18.0 launches/step  min    138.9 us  us matmul [9728→2560] q6_k T=1,R=1
+    2.134 ms/step    1.0 launches/step  min   2124.5 us  us matmul [2560→151936] q6_k T=1,R=1
+    1.757 ms/step   18.0 launches/step  min     96.0 us  us matmul [9728→2560] q4_k T=1,R=1
+    1.509 ms/step   36.0 launches/step  min     41.3 us  us matmul [4096→2560] q4_k T=1,R=1
+    1.128 ms/step   18.0 launches/step  min     61.8 us  us matmul [2560→4096+1024+1024] q4_k matvec_sk T=1,R=1
+    0.942 ms/step   18.0 launches/step  min     51.6 us  us matmul [2560→4096+1024] q4_k matvec_sk T=1,R=1
+    0.376 ms/step   72.0 launches/step  min      2.4 us  us fused[Add]+RmsNorm T=1,R=1
+    0.309 ms/step   18.0 launches/step  min     16.7 us  us matmul [2560→1024] q6_k T=1,R=1

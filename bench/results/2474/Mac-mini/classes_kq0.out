@@ -1,0 +1,8 @@
+phase gateup_q4k 447471139.3 447475144.9 dispatches 17712 ms/dispatch median 0.2207 min 0.2097 first 0.4452 idle 0.181 127 GB/s
+phase down_q4k 447475193.8 447479194.1 dispatches 30780 ms/dispatch median 0.1198 min 0.1117 first 0.1302 idle 0.162 117 GB/s
+phase down_q6k 447479256.2 447483257.4 dispatches 23652 ms/dispatch median 0.1576 min 0.1486 first 0.1814 idle 0.167 130 GB/s
+phase o_q4k 447483291.1 447487293.7 dispatches 52164 ms/dispatch median 0.0693 min 0.0531 first 0.0839 idle 0.181 85 GB/s
+phase qkv_q4k 447487345.1 447491346.0 dispatches 46296 ms/dispatch median 0.0721 min 0.0716 first 0.0947 idle 0.165 123 GB/s
+phase qk_q4k 447491388.7 447495390.0 dispatches 51642 ms/dispatch median 0.0627 min 0.0621 first 0.0933 idle 0.170 118 GB/s
+phase v_q6k 447495418.0 447499418.3 dispatches 107388 ms/dispatch median 0.0275 min 0.0251 first 0.0346 idle 0.172 78 GB/s
+phase logits_q6k 447500040.4 447504042.2 dispatches 1820 ms/dispatch median 2.1335 min 2.1242 first 3.9108 idle 0.190 150 GB/s
