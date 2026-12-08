@@ -90,6 +90,12 @@ internal sealed class CpuDevice : IComputeDevice
             capabilities["performance_cores"] = performanceCpus.Length.ToString();
         }
 
+        if (NativeCpuLibrary.FileName is not null)
+        {
+            // Whether the native SME / AMX kernel library loaded ("loaded") or why not (#2390: a C API host can check where it was searched).
+            capabilities["native_cpu_library"] = NativeCpuLibrary.TryOpen(out _) ?? "loaded";
+        }
+
         if (AdvSimd.Arm64.IsSupported)
         {
             capabilities["neon"] = Flag(true);
