@@ -8,6 +8,7 @@ using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Services.Threading;
+using Sharplight.Studio.Services.Storage;
 
 namespace Sharplight.Studio.ViewModels.Chat;
 
@@ -369,7 +370,7 @@ internal sealed partial class ConversationViewModel : ObservableObject
             filters.Add(new("Images and documents", [.. s_imageExtensions.Concat(_services.Documents.SupportedExtensions).Select(extension => "*" + extension)]));
         }
 
-        filters.Add(new("All files", ["*"]));
+        filters.Add(FileFilter.All);
         await AddFilesAsync(await _services.Platform.PickFilesAsync("Attach files", filters, allowMultiple: true));
     }
 
@@ -397,7 +398,7 @@ internal sealed partial class ConversationViewModel : ObservableObject
             finally
             {
                 running.Dispose();
-                TryDelete(path);
+                BestEffortFile.TryDelete(path);
             }
 
             return;
@@ -420,18 +421,6 @@ internal sealed partial class ConversationViewModel : ObservableObject
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
             Notice = $"Cannot record the microphone: {error.Message}";
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            // A leftover recording file is harmless.
         }
     }
 

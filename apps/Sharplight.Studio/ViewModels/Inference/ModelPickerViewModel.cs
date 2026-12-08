@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.Services.Threading;
 
 namespace Sharplight.Studio.ViewModels.Inference;
 
@@ -14,10 +15,8 @@ namespace Sharplight.Studio.ViewModels.Inference;
 internal sealed partial class ModelPickerViewModel : ObservableObject
 {
     private readonly StudioServices _services;
-    private readonly object _refreshLock = new();
+    private readonly SerializedRefresh _refresh;
     private ResidentState? _selectedState;
-    private bool _refreshing;
-    private bool _refreshAgain;
 
     /// <param name="services">The runtime that lists the resident models.</param>
     /// <param name="kind">The model kind the picker offers (<see cref="Sharplight.Models.ModelKinds"/>).</param>
@@ -31,6 +30,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     public ModelPickerViewModel(StudioServices services, IReadOnlyList<string> kinds)
     {
         _services = services;
+        _refresh = new SerializedRefresh(RefreshCore);
         Kinds = kinds;
         services.Runtime.ModelsChanged += (_, _) => services.Dispatcher.Post(Refresh);
         Refresh();
@@ -49,7 +49,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     public string? PreferredId { get; set; }
 
     /// <summary>True while the list is being re-read: a change of <see cref="SelectedModel"/> then is the picker's own, not the user's choice.</summary>
-    public bool IsRefreshing => _refreshing;
+    public bool IsRefreshing => _refresh.IsRunning;
 
     /// <summary>The primary model kind.</summary>
     public string Kind => Kinds[0];
@@ -73,33 +73,8 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     /// </summary>
     public void Refresh()
     {
-        // Serialized: the runtime raises ModelsChanged from engine threads (after a load, unload or lease), and a dispatcher that
-        // runs inline off the UI thread would then edit the collection while another refresh enumerates it. A refresh requested from
-        // inside a refresh (a handler of the collection or of the choice reaching the runtime) runs after the current one, because
-        // editing the collection while its change notifications are being delivered is what throws "Collection was modified".
-        lock (_refreshLock)
-        {
-            if (_refreshing)
-            {
-                _refreshAgain = true;
-                return;
-            }
-
-            _refreshing = true;
-            try
-            {
-                do
-                {
-                    _refreshAgain = false;
-                    RefreshCore();
-                }
-                while (_refreshAgain);
-            }
-            finally
-            {
-                _refreshing = false;
-            }
-        }
+        // Serialized (SerializedRefresh): ModelsChanged comes from engine threads, and a refresh requested from inside one runs after it.
+        _refresh.Run();
     }
 
     private void RefreshCore()

@@ -29,8 +29,6 @@ namespace Sharplight.Studio.ViewModels.Speech;
 internal sealed partial class TranscribePageViewModel : InferencePageViewModel
 {
     private const string TranscriptName = "transcript.json";
-    private static readonly FileFilter s_audioFiles = new("Audio files", ["*.wav", "*.flac", "*.mp3", "*.ogg", "*.oga", "*.opus"]);
-    private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private static readonly ParameterChoice[] s_languages =
     [
@@ -370,10 +368,9 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task ChooseFileAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Choose audio", [s_audioFiles, s_allFiles], allowMultiple: false);
-        if (files.Count > 0)
+        if (await Services.Platform.PickFileAsync("Choose audio", AudioFiles.Filter, FileFilter.All) is { } file)
         {
-            await SetAudioAsync(files[0]);
+            await SetAudioAsync(file);
         }
     }
 

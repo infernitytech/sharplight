@@ -882,7 +882,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task AddViewsAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Add views", [ImageFiles.Filter, new FileFilter("All files", ["*"])], allowMultiple: true);
+        var files = await Services.Platform.PickFilesAsync("Add views", [ImageFiles.Filter, FileFilter.All], allowMultiple: true);
         foreach (string file in files)
         {
             await AddViewAsync(file);

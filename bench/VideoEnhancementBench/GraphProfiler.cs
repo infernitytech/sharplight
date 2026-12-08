@@ -1,3 +1,4 @@
+using Sharplight.Bench;
 using Sharplight.Cuda;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -52,7 +53,7 @@ internal static class GraphProfiler
             compiled.Run(new RunParameters());
             foreach (var segment in compiled.Segments)
             {
-                SetProfile(segment, true);
+                BenchProfiling.SetProfile(segment, true);
             }
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -86,15 +87,6 @@ internal static class GraphProfiler
             {
                 Console.WriteLine($"{graph} {width}x{height}x{frames}: {error.Message.Split('.')[0]}");
             }
-        }
-    }
-
-    private static void SetProfile(ICompiledSegment segment, bool on)
-    {
-        if (segment is IProfiledSegment profiled)
-        {
-            profiled.ResetProfile();
-            profiled.Profile = on;
         }
     }
 
