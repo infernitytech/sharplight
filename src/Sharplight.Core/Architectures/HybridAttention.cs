@@ -99,16 +99,17 @@ internal sealed class HybridAttention
 
     /// <summary>
     /// Declares the window states of the residual key / value convolutions of a layer (<c>attention.k_conv.weight</c>,
-    /// <c>attention.v_conv.weight</c>); null for a convolution the layer does not have.
+    /// <c>attention.v_conv.weight</c>), of element type <paramref name="stateType"/> (f32, or bf16 / f16:
+    /// <see cref="AdapterOptions.RecurrentStateType"/>); null for a convolution the layer does not have.
     /// </summary>
-    public static (StateDefinition? Keys, StateDefinition? Values) DefineConvStates(ModelSource src, string group, string p)
+    public static (StateDefinition? Keys, StateDefinition? Values) DefineConvStates(ModelSource src, string group, string p, DataType stateType)
     {
-        static StateDefinition? Window(ModelSource src, string group, string name, string weightName)
+        StateDefinition? Window(string name, string weightName)
             => src.Weight(weightName) is { } w
-                ? RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed)
+                ? RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed, stateType)
                 : null;
 
-        return (Window(src, group, "k_conv_state", p + "attention.k_conv.weight"), Window(src, group, "v_conv_state", p + "attention.v_conv.weight"));
+        return (Window("k_conv_state", p + "attention.k_conv.weight"), Window("v_conv_state", p + "attention.v_conv.weight"));
     }
 
     /// <summary>Emits the mixer of layer <paramref name="il"/> on the normalized input <paramref name="h"/> [T, hidden].</summary>

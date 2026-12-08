@@ -31,15 +31,15 @@ internal sealed class Mamba1Layer
     public static bool Is(ModelSource src, string p) => src.Weight(p + "ssm.x.weight") is not null;
 
     /// <summary>
-    /// Declares the per-layer recurrent states for the layer weights found under <paramref name="p"/>; the scan state has element type
-    /// <paramref name="stateType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>).
+    /// Declares the per-layer recurrent states for the layer weights found under <paramref name="p"/>; the convolution window and the scan state have element type
+    /// <paramref name="stateType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>; a 16-bit window holds its inputs rounded, #2407).
     /// </summary>
     public (StateDefinition Conv, StateDefinition Scan) DefineStates(ModelSource src, string group, string p, DataType stateType)
     {
         var a = src.Weight(p + "ssm.a")!.Shape;
         int inner = (int)a[0].Fixed;
         int stateSize = (int)a[1].Fixed;
-        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, inner);
+        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, inner, stateType);
         var scan = RecurrentStates.Scan(group, inner, 1, stateSize, stateType);
         return (conv, scan);
     }

@@ -79,8 +79,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
   chunked delta rule and the chunked Mamba-2 SSD scan after every 64-row chunk, #11 / #114, the chunked Wkv7 after every 32-row chunk, #161). Keep that rule in new recurrence kernels: it makes outputs independent of how
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
-  Conv windows (#2313): `CausalConv1d` takes an f32, f16 or bf16 window (`STATE_FMT` in recurrent.slang, only the gated delta rule layers'
-  windows declare it: `RecurrentStates.ConvWindow(..., type)` in Qwen35Adapter / GatedDeltaNetAttention). The window holds inputs, not
+  Conv windows (#2313): `CausalConv1d` takes an f32, f16 or bf16 window (`STATE_FMT` in recurrent.slang). The windows of language-model
+  layers declare the load's type (`RecurrentStates.ConvWindow(..., type)`; #2407): gated delta rule layers (Qwen35Adapter, GatedDeltaNetAttention,
+  ChannelDeltaAttention), Mamba-1 / Mamba-2 / PLaMo-2, ShortConv (LFM2) and HybridAdapter's key / value, output and CCA convolutions. Still f32:
+  the RWKV token shift (`RwkvTokenShift`: a one-row copy, measured in benchmarks/2407.md), StripedHyena and the block-residual decoder / gated-sink
+  windows. A new layer passes `options.RecurrentStateType` to its `ConvWindow`. The window holds inputs, not
   sums, so the rule is different: every conv kernel rounds each x load to the window type (`x_load` → `state_round`; CPU: `CausalConv1dOp`
   rounds its x taps, widens / narrows the whole state per step). A tap then has the same value from x or from the window, the stores are
   exact, and the outputs equal the f32 conv over pre-rounded inputs (`RecurrentState16Tests.SixteenBitConvWindowEqualsRoundedInputs`).

@@ -3,13 +3,13 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Tensors;
-using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// A recurrent state in 16 bits (<see cref="Sharplight.Tasks.TaskLoadOptions.RecurrentStateType"/> bf16 and f16) against the f32 state on Vulkan: the
-/// gated delta rule's on a Qwen3.5-style hybrid, the selective scan's on a Mamba-2 hybrid and the Wkv7 state on RWKV-7: a fixed text is teacher-forced (one 64-token prefill chunk, then one token per step, the
+/// A recurrent state in 16 bits (<see cref="Sharplight.Tasks.TaskLoadOptions.RecurrentStateType"/> bf16 and f16) against the f32 state on the test GPU
+/// (<see cref="TestDevices.OpenDevice"/>): the gated delta rule's on a Qwen3.5-style hybrid, the selective scan's on a Mamba-2 hybrid and the Wkv7 state
+/// on RWKV-7, each with the layers' convolution windows in the same type (#2313, #2407): a fixed text is teacher-forced (one 64-token prefill chunk, then one token per step, the
 /// decode path whose state traffic the 16-bit state halves) and every step's logits are compared with the f32 run: top-1 token
 /// (or a token within <see cref="NearTie"/> of the f32 logit spread), mean KL divergence of the softmax and the largest logit
 /// difference relative to the spread. Large: runs with <c>SHARPLIGHT_TEST_LARGE=1</c> when the file is present.
@@ -85,11 +85,7 @@ public class RecurrentStateAccuracyTests(ITestOutputHelper output)
     /// <summary>Logits after every teacher-forced step: the 64-token prefill chunk, then one token per step.</summary>
     private static List<float[]> TeacherForcedLogits(string path, DataType stateType)
     {
-        var provider = new VulkanProvider();
-        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "Vulkan is not available");
-        var devices = provider.GetDevices();
-        var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
-        var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
+        var slot = new DeviceSlot { Device = TestDevices.OpenDevice(gpu: true) };
         try
         {
             using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
