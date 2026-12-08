@@ -245,7 +245,33 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         }, cancellationToken);
     }
 
-    /// <summary>Compiles the graphs of a text-to-image request at the native size (<see cref="PrepareAsync"/>).</summary>
+    /// <summary>
+    /// The component graphs <see cref="Prepare"/> compiles for a model of <paramref name="description"/> (role, graph), in its order: the text
+    /// encoders, then the denoiser and the VAE decoder (which a model too large for its devices compiles at its first request instead). Keep in
+    /// step with <see cref="Prepare"/>; <see cref="LatentDiffusionGeneratorFactory.EstimateFootprint"/> sizes the model from them.
+    /// </summary>
+    internal static IEnumerable<(string Role, string Graph)> PreparedGraphs(ModelDescription description)
+    {
+        yield return (ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode);
+        if (description.TryGetComponent(ModelComponentRoles.TextEncoder, out var textEncoder) && textEncoder.Graphs.Contains(DiffusionGraphs.TextEncode2))
+        {
+            yield return (ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode2);
+        }
+        else if (description.TryGetComponent(DiffusionGraphs.SecondTextEncoderRole, out var second) && second.Graphs.Contains(DiffusionGraphs.TextEncode2))
+        {
+            yield return (DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2);
+        }
+
+        if (description.TryGetComponent(DiffusionGraphs.ThirdTextEncoderRole, out var third) && third.Graphs.Contains(DiffusionGraphs.TextEncode3))
+        {
+            yield return (DiffusionGraphs.ThirdTextEncoderRole, DiffusionGraphs.TextEncode3);
+        }
+
+        yield return (ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise);
+        yield return (ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode);
+    }
+
+    /// <summary>Compiles the graphs of a text-to-image request at the native size (<see cref="PrepareAsync"/>, <see cref="PreparedGraphs"/>).</summary>
     private void Prepare(CancellationToken cancellationToken)
     {
         Compiled(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode, null, cancellationToken);

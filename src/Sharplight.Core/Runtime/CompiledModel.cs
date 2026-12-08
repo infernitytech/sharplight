@@ -1761,9 +1761,15 @@ public sealed class CompiledModel : IDisposable
 
     internal static long ByteCount(Value v, RunParameters p) => v.Type.ByteSize(v.Shape.Elements(p.Symbols));
 
+    /// <summary>Whether <see cref="Dispose"/> ran: the segments' device memory is released (<see cref="Tasks.TaskModel.DeviceMemoryBytes"/> skips it).</summary>
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    private int _disposed;
+
     /// <summary>Releases the compiled segments and their device memory.</summary>
     public void Dispose()
     {
+        Volatile.Write(ref _disposed, 1);
         _warmup?.Dispose();
         foreach (var s in _segments)
         {

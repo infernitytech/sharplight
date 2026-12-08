@@ -75,6 +75,20 @@ public sealed class TaskClientProvider
         return model.Options.EffectiveWarmUp() ? client.PrepareAsync(cancellationToken) : Task.CompletedTask;
     }
 
+    /// <summary>
+    /// The device memory a prepared client implementing <paramref name="clientType"/> holds for <paramref name="model"/>
+    /// (<see cref="ITaskClientFactory.EstimateFootprint"/> of the factory <see cref="Create(Type, TaskModel)"/> would use), or null when
+    /// no factory serves the model or the factory has no estimate.
+    /// </summary>
+    /// <param name="clientType">The client interface, e.g. <c>typeof(IImageGenerator)</c>.</param>
+    /// <param name="model">The loaded model, with or without devices.</param>
+    public Runtime.ModelFootprint? EstimateFootprint(Type clientType, TaskModel model)
+    {
+        ArgumentNullException.ThrowIfNull(clientType);
+        ArgumentNullException.ThrowIfNull(model);
+        return Find(clientType, model)?.EstimateFootprint(model);
+    }
+
     /// <summary>Creates a client implementing <paramref name="clientType"/> for <paramref name="model"/>; the client does not own the model.</summary>
     /// <param name="clientType">The client interface, e.g. <c>typeof(ISpeechRecognizer)</c>; it derives from <see cref="ITaskClient"/>.</param>
     /// <param name="model">The loaded model.</param>

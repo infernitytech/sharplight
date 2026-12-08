@@ -22,4 +22,13 @@ public interface ITaskClientFactory
     /// <param name="model">The loaded model.</param>
     /// <returns>A client implementing <see cref="ClientType"/>.</returns>
     public ITaskClient Create(TaskModel model);
+
+    /// <summary>
+    /// Device memory one client of <paramref name="model"/> holds once prepared (<see cref="ITaskClient.PrepareAsync"/>: the graphs it compiles
+    /// at load, with their activations at the model's default sizes), estimated from the graphs before anything is compiled; null when the
+    /// factory has no estimate, so hosts size the model from its files. <paramref name="model"/> may be loaded without devices
+    /// (<see cref="TaskLoadOptions.Devices"/> empty): weights then count their stored bytes.
+    /// </summary>
+    /// <param name="model">The loaded model.</param>
+    public Runtime.ModelFootprint? EstimateFootprint(TaskModel model) => null;
 }
