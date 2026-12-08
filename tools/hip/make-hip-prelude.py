@@ -187,6 +187,11 @@ def analyze(lines):
             if key in macros:  # a macro invocation defines what its expansion defines (SLANG_MAKE_VECTOR(int): make_int2 ... make_int4)
                 expansion = expand(t, macros)
                 refs |= set(IDENT.findall(expansion))
+                for _ in range(8):  # invocations of other macros in the expansion (GET_VECTOR_TYPE_IMPL_N -> GET_VECTOR_TYPE_IMPL)
+                    if key_of(expansion) not in macros:
+                        break
+                    expansion = expand(expansion, macros)
+                    refs |= set(IDENT.findall(expansion))
                 lines_of = expansion.split("\n")
                 keys = {key_of("\n".join(lines_of[i] for i in u)) for u in top_level_units(lines_of)} - {None} or keys
             info.append((keys, refs))

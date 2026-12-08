@@ -48,13 +48,13 @@ checked-in prelude): per top-level declaration of Slang's part, the names it def
 what the kernel reaches — declarations defining a name the kernel (every identifier of its text), the epilogue or a kept declaration
 uses; operator overloads when all prelude names they mention are kept; every preprocessor conditional — and blanks the rest (line
 numbers stay those of the whole prelude). Rules the analysis needs: a function-like macro invocation (`SLANG_MAKE_VECTOR_FROM_SCALAR(int)`)
-defines what its expansion defines, `##` pasted (`make_int4`); a member defined outside its class (`WaveOpMax<T>::getInitial`) belongs
+defines what its expansion defines, `##` pasted (`make_int4`), nested invocations expanded too (`GET_VECTOR_TYPE_IMPL_N(float)`); a member defined outside its class (`WaveOpMax<T>::getInitial`) belongs
 to the class. Kernels get ~1,000 of the 8,774 lines. When hiprtc rejects a selection, `HiprtcTranslator` compiles the kernel again
 with the whole prelude and counts it in `Statistics.WholePrelude` (HipCodeTests asserts 0), so a miss costs time, never a kernel;
 `SHARPLIGHT_HIP_FULL_PRELUDE=1` turns selection off (A/B). After regenerating, check the index with
 `SHARPLIGHT_HIP_PRELUDE_CHECK_DIR=<dir of .cu kernels with Slang's prelude> HipPreludeSelectionTests.SelectionCompilesToTheCodeOfTheWholePrelude`:
 each kernel's `.text` / `.rodata` must equal the whole prelude's (the code objects differ elsewhere by a source hash); 166 kernels
-(HIP workload, the #402 Parakeet Vulkan dump through census.sh, a CUDA dump) are equal on gfx1100 and gfx942. Numbers: docs/benchmarks/2078.md.
+(HIP workload with the WMMA forms of #2076, the #402 Parakeet Vulkan dump through census.sh, a CUDA dump) are equal on gfx1100 and gfx942 (239 / 261 of 448 files compile there). Numbers: docs/benchmarks/2078.md.
 
 - hiprtc compiles **one program at a time per process** (comgr's lock): 8 threads take as long as one, 8 processes 6.7x less.
   `HiprtcTranslator.Compile` locks around `hiprtcCompileProgram` (so `Statistics.Time` is compile time, not waiting). Parallel

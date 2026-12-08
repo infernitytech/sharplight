@@ -66,7 +66,8 @@ public sealed class HipPreludeSelectionTests
     /// Opt-in check of the index (after regenerating the prelude, #2078): every CUDA C++ file of <c>SHARPLIGHT_HIP_PRELUDE_CHECK_DIR</c>
     /// (kernels dumped with <c>SHARPLIGHT_CUDA_DUMP_SOURCE</c>: Slang's prelude in front) that compiles with the whole prelude compiles
     /// with its selection to the same machine code (<c>.text</c> and the kernel descriptors in <c>.rodata</c>; the code objects
-    /// themselves differ in a hash of the source). <c>SHARPLIGHT_HIP_PRELUDE_CHECK_ARCH</c> picks the architecture (gfx1100).
+    /// themselves differ in a hash of the source). <c>SHARPLIGHT_HIP_PRELUDE_CHECK_ARCH</c> picks the architecture (gfx1100). A selection
+    /// hiprtc rejects is written beside its kernel as <c>&lt;kernel&gt;.selected.hip</c>.
     /// </summary>
     [Fact]
     public void SelectionCompilesToTheCodeOfTheWholePrelude()
@@ -96,9 +97,10 @@ public sealed class HipPreludeSelectionTests
                 continue; // a CUDA-only kernel, or a truncated dump
             }
 
+            string selection = HipPrelude.Apply(source, select: true);
             try
             {
-                byte[] selected = HiprtcTranslator.Compile(HipPrelude.Apply(source, select: true), "selected.hip", options);
+                byte[] selected = HiprtcTranslator.Compile(selection, "selected.hip", options);
                 if (!HipTestEnvironment.SameMachineCode(whole, selected))
                 {
                     mismatches.Add(Path.GetFileName(path) + ": other machine code");
@@ -107,6 +109,7 @@ public sealed class HipPreludeSelectionTests
             catch (KernelCompilationException e)
             {
                 mismatches.Add(Path.GetFileName(path) + ": " + e.Message.Split('\n').Skip(1).FirstOrDefault());
+                File.WriteAllText(Path.ChangeExtension(path, ".selected.hip"), selection);
             }
 
             compared++;
