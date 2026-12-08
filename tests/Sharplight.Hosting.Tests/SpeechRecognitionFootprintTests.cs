@@ -7,7 +7,8 @@ namespace Sharplight.Hosting.Tests;
 
 /// <summary>
 /// Footprints of speech recognizers from their graphs (#2469): an encoder-decoder recognizer counts its encoder and its decoder with the KV cache,
-/// a transducer its encoder, prediction and joint graphs; sized from definitions loaded without devices.
+/// a transducer its encoder, prediction and joint graphs, an audio language model its encoder and the language model's session; sized from
+/// definitions loaded without devices.
 /// </summary>
 public sealed class SpeechRecognitionFootprintTests
 {
@@ -43,6 +44,33 @@ public sealed class SpeechRecognitionFootprintTests
             + model.EstimateComponent(ModelComponentRoles.Decoder, WellKnown.TransducerPredictGraph).Total
             + model.EstimateComponent(ModelComponentRoles.Decoder, WellKnown.TransducerJointGraph).Total;
         Assert.Equal(expected, estimate.Value.Total);
+    }
+
+    [Fact]
+    public void AudioLanguageRecognizersCountTheLanguageModelSession()
+    {
+        string path = Path.Combine(Hf, "Qwen3-ASR-0.6B");
+        Assert.SkipUnless(File.Exists(Path.Combine(path, "model.safetensors")), "Qwen3-ASR-0.6B missing");
+        using var services = new ServiceCollection().AddSharplight().BuildServiceProvider();
+        using var model = Load(services, path);
+        var estimate = services.GetRequiredService<TaskClientProvider>().EstimateFootprint(typeof(ISpeechRecognizer), model);
+        Assert.NotNull(estimate);
+
+        // The session over the multimodal decode graph is compiled by the LlmModel view, outside the model's component compilations: its KV cache is
+        // the state, and its weights (the language model) are most of the model's.
+        var encoder = model.EstimateComponent(ModelComponentRoles.Encoder);
+        Assert.True(estimate.Value.StateBytes > encoder.StateBytes, estimate.Value.ToString());
+        Assert.True(estimate.Value.WeightBytes > 2 * encoder.WeightBytes, estimate.Value.ToString());
+
+        // The host sizes the kind from the graphs, per client.
+        var options = TaskLoadOptions.ForKind(ModelKinds.SpeechRecognition);
+        options.ModelPath = path;
+        var token = TestContext.Current.CancellationToken;
+        var one = Hosting.Loaders.TaskFootprint.FromGraphs(ModelKinds.SpeechRecognition, options, null, services, 1, token);
+        var two = Hosting.Loaders.TaskFootprint.FromGraphs(ModelKinds.SpeechRecognition, options, null, services, 2, token);
+        Assert.Equal(estimate, one);
+        Assert.Equal(one!.Value.WeightBytes, two!.Value.WeightBytes);
+        Assert.Equal(2 * one.Value.StateBytes, two.Value.StateBytes);
     }
 
     private static TaskModel Load(IServiceProvider services, string path)
