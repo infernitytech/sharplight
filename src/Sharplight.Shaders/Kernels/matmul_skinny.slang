@@ -497,7 +497,7 @@ void gemm_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     }
     else
     {
-        [ForceUnroll] for (int j = 0; j < SK_NB; j++) acc[0][j] = SkC(asfloat(0x7FC00000u));
+        [ForceUnroll] for (int j = 0; j < SK_NB; j++) acc[0][j] = SkC(SL_NAN);
     }
 #else
     sk_staged(sn0, kp, lane, p, xb, T, wb, wb2, acc);
