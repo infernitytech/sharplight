@@ -15,10 +15,10 @@ internal static class RecurrentStates
 
     /// <summary>
     /// Causal-convolution window state <c>{group}.{name}</c> of shape [<paramref name="window"/>, <paramref name="channels"/>], for layers with
-    /// several convolutions.
+    /// several convolutions; element type <paramref name="type"/> as in <see cref="ConvWindow(string, int, int, DataType?)"/>.
     /// </summary>
-    public static StateDefinition ConvWindow(string group, string name, int window, int channels)
-        => Recurrent($"{group}.{name}", group, new Shape(window, channels));
+    public static StateDefinition ConvWindow(string group, string name, int window, int channels, DataType? type = null)
+        => Recurrent($"{group}.{name}", group, new Shape(window, channels), type);
 
     /// <summary>
     /// Selective-scan state <c>{group}.ssm_state</c> of shape [<paramref name="heads"/>, <paramref name="headDim"/>, <paramref name="stateSize"/>],

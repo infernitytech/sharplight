@@ -110,7 +110,9 @@ public sealed class BenchTests
     /// Decode conv1d with an f32 / bf16 window (#2313): the multi-sequence CausalConv1d of Qwen3.8-27B's linear-attention layers (10,240
     /// channels, 4 taps, SiLU) at 64 one-row runs over 64 slots, the 64-row decode step's form, <c>SHARPLIGHT_BENCH_LAYERS</c> (48) of them
     /// in a chain. Prints the per-launch min and mean over <c>SHARPLIGHT_BENCH_ITERS</c> (default 2,000) back-to-back runs;
-    /// SHARPLIGHT_BENCH_ROWS overrides the runs.
+    /// SHARPLIGHT_BENCH_ROWS overrides the runs. Other models' windows (#2407): SHARPLIGHT_BENCH_CHANNELS, SHARPLIGHT_BENCH_TAPS and
+    /// SHARPLIGHT_BENCH_ACT (<c>silu</c> / <c>none</c>), e.g. 8,448 x 4 for granite-4.0-h-small's Mamba-2 layers or 4,096 x 2 without
+    /// activation for an RWKV token shift.
     /// </summary>
     [Theory]
     [InlineData("f32")]
@@ -118,7 +120,9 @@ public sealed class BenchTests
     public void ConvDecodeState(string stateType)
     {
         RequireBenchVulkanOrCuda();
-        const int Channels = 10240, Taps = 4;
+        int Channels = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_CHANNELS") ?? 10240;
+        int Taps = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_TAPS") ?? 4;
+        string activation = FeatureToggles.Read("SHARPLIGHT_BENCH_ACT") ?? "silu";
         int rows = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_ROWS") ?? 64;
         int iters = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_ITERS") ?? 2000;
         int layers = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_LAYERS") ?? 48;
@@ -129,7 +133,7 @@ public sealed class BenchTests
         {
             // A stack as the step has (48 layers: ~0.6 GB of windows and rows, far past L2), so each launch streams from memory.
             var st = tg.State($"cs{l}", DataType.Get(stateType), StateKind.Recurrent, Taps - 1, Channels);
-            h = tg.B.Emit("CausalConv1d", [h, tg.RandW($"cw{l}", DataType.F32, 1f, Channels, Taps), st], Attributes.From(("activation", "silu")), writes: [st])[0];
+            h = tg.B.Emit("CausalConv1d", [h, tg.RandW($"cw{l}", DataType.F32, 1f, Channels, Taps), st], Attributes.From(("activation", activation)), writes: [st])[0];
         }
 
         tg.B.Output("y", h);
@@ -180,7 +184,7 @@ public sealed class BenchTests
 
         foreach (var (key, v) in seg.ProfileData.Where(e => e.Key.Contains("conv1d", StringComparison.Ordinal)))
         {
-            Console.WriteLine($"BENCH conv1d decode {rows} rows, {stateType} window: {key}: min {v.MinMs * 1000:F2} us, mean {v.Ms / v.Count * 1000:F2} us ({v.Count} launches)");
+            Console.WriteLine($"BENCH conv1d decode {rows} rows, {Channels} x {Taps} {activation}, {layers} layers, {stateType} window: {key}: min {v.MinMs * 1000:F2} us, mean {v.Ms / v.Count * 1000:F2} us ({v.Count} launches)");
         }
     }
 

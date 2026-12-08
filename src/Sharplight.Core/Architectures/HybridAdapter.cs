@@ -87,12 +87,12 @@ internal sealed class HybridAdapter : IModelAdapter
                 : Mamba1Layer.Is(src, p) ? mamba1.DefineStates(src, $"layers.{il}", p, options.RecurrentStateType)
                 : mamba.DefineStates($"layers.{il}", options.RecurrentStateType);
             var kv = src.Weight(p + "attention.q.weight") is not null ? attention.DefineStates($"layers.{il}", options.KvCacheType, il) : default;
-            var kvConv = HybridAttention.DefineConvStates(src, $"layers.{il}", p);
+            var kvConv = HybridAttention.DefineConvStates(src, $"layers.{il}", p, options.RecurrentStateType);
             var mixerConv = OutputConvState(src, $"layers.{il}", "mixer_conv_state", p + "post_mixer_conv.weight");
             var ffnConv = OutputConvState(src, $"layers.{il}", "ffn_conv_state", p + "mlp.out_conv.weight");
-            var conv = src.Weight(p + "shortconv.in.weight") is { } convIn ? shortConv.DefineState($"layers.{il}", (int)(convIn.Shape[0].Fixed / 3)) : null;
+            var conv = src.Weight(p + "shortconv.in.weight") is { } convIn ? shortConv.DefineState($"layers.{il}", (int)(convIn.Shape[0].Fixed / 3), options.RecurrentStateType) : null;
             var linear = LightningAttention.IsPresent(src.Weight, p) ? lightning.DefineState($"layers.{il}") : null;
-            var ccaStates = CcaAttention.Is(src, p) ? cca.DefineStates($"layers.{il}", il) : default((StateDefinition QueryKey, StateDefinition Depthwise, StateDefinition Value)?);
+            var ccaStates = CcaAttention.Is(src, p) ? cca.DefineStates($"layers.{il}", il, options.RecurrentStateType) : default((StateDefinition QueryKey, StateDefinition Depthwise, StateDefinition Value)?);
             layers[il] = new LayerStates(ssm.Conv, ssm.Scan, kv.Keys, kv.Values, conv, linear, kvConv.Keys, kvConv.Values, mixerConv, ffnConv, ccaStates);
             states.AddRange(new[] { ssm.Conv, ssm.Scan, kv.Keys, kv.Values, conv, linear, kvConv.Keys, kvConv.Values, mixerConv, ffnConv }.OfType<StateDefinition>());
             if (ccaStates is { } windows)
@@ -285,8 +285,10 @@ internal sealed class HybridAdapter : IModelAdapter
 
         static float PerLayer(float[] scales, int il, float fallback) => il < scales.Length ? scales[il] : fallback;
 
-        static StateDefinition? OutputConvState(ModelSource src, string group, string name, string weightName)
-            => src.Weight(weightName) is { } w ? RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed) : null;
+        StateDefinition? OutputConvState(ModelSource src, string group, string name, string weightName)
+            => src.Weight(weightName) is { } w
+                ? RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed, options.RecurrentStateType)
+                : null;
 
         Value OutputNorm(GraphBuilder b, Value v, string weightName) => b.TryWeight(weightName) is { } weight ? b.RmsNorm(v, weight, eps) : v;
 

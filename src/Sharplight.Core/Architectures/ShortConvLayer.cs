@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
@@ -18,9 +19,12 @@ internal sealed class ShortConvLayer
         _kernel = src.Arch("shortconv.kernel", 3);
     }
 
-    /// <summary>Declares the convolution window state of a layer with <paramref name="channels"/> channels.</summary>
-    public StateDefinition DefineState(string group, int channels)
-        => RecurrentStates.ConvWindow(group, _kernel - 1, channels);
+    /// <summary>
+    /// Declares the convolution window state of a layer with <paramref name="channels"/> channels, of element type <paramref name="stateType"/>
+    /// (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>).
+    /// </summary>
+    public StateDefinition DefineState(string group, int channels, DataType stateType)
+        => RecurrentStates.ConvWindow(group, _kernel - 1, channels, stateType);
 
     /// <summary>Emits the mixer on the normalized input <paramref name="h"/> [T, hidden].</summary>
     public Value Build(GraphBuilder b, Value h, string p, StateDefinition convState)

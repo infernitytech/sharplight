@@ -41,14 +41,17 @@ internal sealed class CcaAttention
     /// <summary>Whether the layer with prefix <paramref name="p"/> has a CCA mixer.</summary>
     public static bool Is(ModelSource src, string p) => src.Weight(p + "attention.cca.conv.weight") is not null;
 
-    /// <summary>The recurrent windows of one layer: raw q/k rows, depthwise output, delayed values.</summary>
-    public (StateDefinition QueryKey, StateDefinition Depthwise, StateDefinition Value) DefineStates(string group, int il)
+    /// <summary>
+    /// The recurrent windows of one layer: raw q/k rows, depthwise output, delayed values; of element type <paramref name="stateType"/>
+    /// (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>).
+    /// </summary>
+    public (StateDefinition QueryKey, StateDefinition Depthwise, StateDefinition Value) DefineStates(string group, int il, DataType stateType)
     {
         int d = _attention.HeadDim;
         int channels = (_attention.HeadsOf(il) + _attention.KvHeadsOf(il)) * d;
         int delayed = _attention.KvHeadsOf(il) * d / 2;
-        return (RecurrentStates.ConvWindow(group, "cca_qk_state", 1, channels), RecurrentStates.ConvWindow(group, "cca_conv_state", 1, channels),
-            RecurrentStates.ConvWindow(group, "cca_v_state", 1, delayed));
+        return (RecurrentStates.ConvWindow(group, "cca_qk_state", 1, channels, stateType),
+            RecurrentStates.ConvWindow(group, "cca_conv_state", 1, channels, stateType), RecurrentStates.ConvWindow(group, "cca_v_state", 1, delayed, stateType));
     }
 
     /// <summary>Emits the mixer of layer <paramref name="il"/> on the normalized input <paramref name="h"/> [T, hidden].</summary>

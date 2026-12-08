@@ -40,11 +40,11 @@ internal sealed class Mamba2Layer
 
     private int ConvDim => Inner + 2 * _groups * _stateSize;
 
-    /// <summary>Declares the per-layer recurrent states (convolution window and scan state); the scan state has element type
-    /// <paramref name="stateType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>).</summary>
+    /// <summary>Declares the per-layer recurrent states (convolution window and scan state), both of element type
+    /// <paramref name="stateType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>; a 16-bit window holds its inputs rounded, #2407).</summary>
     public (StateDefinition Conv, StateDefinition Scan) DefineStates(string group, DataType stateType)
     {
-        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, ConvDim);
+        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, ConvDim, stateType);
         var scan = RecurrentStates.Scan(group, _heads, _headDim, _stateSize, stateType);
         return (conv, scan);
     }

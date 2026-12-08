@@ -58,8 +58,11 @@ public sealed class AdapterOptions
     /// Element type of the recurrent state matrices of the ops that can keep their state in 16 bits (the gated delta rule, the
     /// selective scan of Mamba-1 / Mamba-2 / PLaMo-2 layers and the RWKV-6 / RWKV-7 recurrences): f32 (default), or bf16 / f16,
     /// which halve the state memory and its traffic in decode at reduced precision (the ops still compute in f32 and round the
-    /// state after every token row). The convolution windows of gated delta rule layers (Qwen3.5 / 3.6 / 3.8, Gated DeltaNet) take the type
-    /// too, holding their inputs rounded to it (#2313); other convolution windows and other states stay f32. Loads set it from
+    /// state after every token row). The causal-convolution windows of language-model layers take the type too, holding their inputs rounded
+    /// to it (#2313, #2407): gated delta rule layers (Qwen3.5 / 3.6 / 3.8, Gated DeltaNet, the per-channel-decay delta attention), Mamba-1 /
+    /// Mamba-2 / PLaMo-2 layers (Granite-4.0-H, Nemotron-H, Falcon-H1, ...), short-convolution layers (LFM2) and the hybrid adapter's
+    /// key / value, output and CCA convolutions. The RWKV token shift (a one-row copy of the layer input, not a convolution over rounded
+    /// taps), the windows of StripedHyena and block-residual decoders and all other states stay f32. Loads set it from
     /// <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/>.
     /// </summary>
     public Tensors.DataType RecurrentStateType { get; init; } = Tensors.DataType.F32;
