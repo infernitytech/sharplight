@@ -110,6 +110,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   16 heads, DeepStack [8, 16, 24]; other depths are refused), and the cut must lie above the DeepStack layers (transformers' `hidden_states[k]`
   for k ≤ 3 omit layer k−1's DeepStack block); the tool now writes 5 layers cut after 4 and picture cases built by diffusers'
   `_build_presentation` (artifact `models/tiny-random-minimax-h3-te-issue-2357.tar.gz`).
+  Reference videos (#2367, docs/model-support/2367.md): the tool adds a video case through diffusers' own `_gather_vision_features` (frame
+  sampling) with Qwen3-VL's video processor built from its release config (`VIDEO_PROCESSOR`: 4,096 … 25,165,824 pixels over all frames;
+  the 32B tokenizer folder has no video_preprocessor_config.json); artifact `models/tiny-random-minimax-h3-te-issue-2367.tar.gz` (earlier
+  files unchanged). Qwen3-VL's video resize is not Qwen2-VL's (`VisionPreprocessor.ProcessQwen3VideoFrames`, not `ProcessVideo`): its bounds
+  cover the whole clip and the frame count enters `smart_resize`.
 - MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
   `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
   artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
