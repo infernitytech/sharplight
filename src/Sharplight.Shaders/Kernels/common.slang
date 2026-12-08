@@ -19,6 +19,14 @@
 #define SL_UNIFORM(x) (x)
 #endif
 
+// SL_UNROLL_IN_LOOP: [ForceUnroll] for a constant-count loop nested in a runtime loop. On WGSL (wgsl_ptr.slang, #2147) [loop]: SwiftShader
+// (Chrome's CPU WebGPU adapter) needs memory exponential in the number of conditional loads in one loop body; decode_combine's 16
+// unrolled `if (active && s < ns) num += ... load4(...)` in its wide-row loop exhausted Chrome's GPU process (> 13 GB), rolled it
+// compiles in 0.3 s.
+#ifndef SL_UNROLL_IN_LOOP
+#define SL_UNROLL_IN_LOOP [ForceUnroll]
+#endif
+
 // SL_WGSL_LONG_CHAIN(n): 1 on WGSL when an unrolled accumulation over n steps (r = max(r, a[i]), s = fma(w[i], x[i], s)) is too
 // long for Tint (Chrome's WGSL compiler): Slang folds such a chain into one nested expression, and Tint's parser stops at a
 // recursion depth of ~128 ("maximum parser recursive depth reached", #2166). Kernels keep such loops rolled when it is 1.
