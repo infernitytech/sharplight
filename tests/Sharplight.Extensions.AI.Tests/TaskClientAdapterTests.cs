@@ -2,7 +2,7 @@ using System.Drawing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Speech;
 using Sharplight.Vision;
 using MeaiImageGenerationOptions = Microsoft.Extensions.AI.ImageGenerationOptions;

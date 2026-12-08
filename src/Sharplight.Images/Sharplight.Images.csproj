@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Image decoding for Sharplight through SkiaSharp (JPEG and WebP bit-exact with Pillow's libjpeg-turbo / libwebp; PNG, GIF, BMP, ICO, WBMP): ImageCodec.Decode turns image files into the RgbImage the vision tasks take, and backs the ONNX ImageDecoder op.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <!-- SkiaSharp brings the Windows and macOS natives itself; Linux (glibc, musl, bionic) needs this package. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
+    <InternalsVisibleTo Include="Sharplight.Import.Onnx" />
+    <InternalsVisibleTo Include="Sharplight.Images.Tests" />
+  </ItemGroup>
+</Project>

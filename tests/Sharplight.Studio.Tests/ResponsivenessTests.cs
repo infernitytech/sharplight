@@ -2,7 +2,7 @@ using System.Collections.Specialized;
 using Sharplight.Audio;
 using Sharplight.Hub;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;

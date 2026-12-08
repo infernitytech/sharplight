@@ -1,4 +1,4 @@
-# Buffer inventory: Vision, image generation, video and 3D (`Tasks/Vision`, `Imaging`, `ImageGeneration`, `VideoGeneration`, `VideoEnhancement`, `ThreeD`, `Video`, ImageCodecs)
+# Buffer inventory: Vision, image generation, video and 3D (`Tasks/Vision`, `Images`, `ImageGeneration`, `VideoGeneration`, `VideoEnhancement`, `ThreeD`, `Video`, Sharplight.Images)
 
 Rules and classes: [../buffers.md](../buffers.md). Converted in #1514: the result types are `IDisposable` owners of pooled buffers, so their
 memory members are borrowed views (valid until `Dispose`); `PngCodec.Encode` / `EncodeRgba`, `DepthMap.ToGrayscale`, `Mask`, `Patchify` and

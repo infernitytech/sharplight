@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Graph;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Vision;
 using Xunit;
@@ -135,7 +135,7 @@ public sealed class ImageDecoderRuntimeTests
     public void AddOnnxImporter_GivesTheCpuProviderTheDecoder_TheCpuProviderDoesNotCarryTheCodecs()
     {
         // #933 / #1089: the CPU provider decodes through the IImageDecoder it was created with; AddOnnxImporter registers the codecs'
-        // decoder and AddCpuProvider passes it on. The provider project itself does not reference Sharplight.ImageCodecs.
+        // decoder and AddCpuProvider passes it on. The provider project itself does not reference Sharplight.Images.
         var model = new TestModel().Opset(20).Input(TestModel.ValueInfo("bytes", UInt8, "n")).Output(TestModel.ValueInfo("y", UInt8, "h", "w", 3))
             .Node("ImageDecoder", ["bytes"], ["y"]);
         var definition = model.Build(new OnnxImportOptions());
@@ -156,7 +156,7 @@ public sealed class ImageDecoderRuntimeTests
             Assert.Contains("IImageDecoder", support.Reason!, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain(typeof(Cpu.CpuProvider).Assembly.GetReferencedAssemblies(), a => a.Name == "Sharplight.ImageCodecs");
+        Assert.DoesNotContain(typeof(Cpu.CpuProvider).Assembly.GetReferencedAssemblies(), a => a.Name == "Sharplight.Images");
     }
 
     [Fact]

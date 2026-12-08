@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Sharplight.Graph;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 
 namespace Sharplight.Architectures;

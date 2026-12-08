@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Sharplight.Architectures;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 

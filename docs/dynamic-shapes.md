@@ -139,7 +139,7 @@ output is a fixed `[h, w, c]` and a run with another size fails. Otherwise the I
 symbol `image_pixels_*`, bounded by `MaxImagePixels`) and the op also publishes `image_height_*` / `image_width_*`, which no
 shape uses: the translator marks the value (`TranslatedTensor.ImageSides`), lets only layout-independent consumers through
 (Identity, Cast, unary ops, binary ops with a scalar or 1-D constant) and gives a graph output an `OnnxOutputLayout` with
-`OuterSymbols`, whose `OnnxShape(irShape, run.Symbols)` restores `[h, w, c]`. The codecs are in `Sharplight.ImageCodecs`
+`OuterSymbols`, whose `OnnxShape(irShape, run.Symbols)` restores `[h, w, c]`. The codecs are in `Sharplight.Images`
 (a leaf project), so the core only knows the format-neutral `ImageDecode` op; the CPU provider decodes through the
 `IImageDecoder` it was created with (#933, #1089): `AddOnnxImporter()` registers `OnnxImageDecoder` (the codecs) and
 `AddCpuProvider()` passes the registered decoder on; without the container, pass one to the constructor

@@ -1,6 +1,5 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Tests.Fakes;

@@ -80,7 +80,7 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
         return md;
     }
 
-    private static int InputSize(HfConfig c, out Imaging.ImageProcessorConfig processor)
+    private static int InputSize(HfConfig c, out Sharplight.Images.ImageProcessorConfig processor)
     {
         int configured = c.GetInt("image_size") ?? 224;
         processor = HfImageProcessorConfig.Read(c.Directory, configured);

@@ -29,7 +29,7 @@ END = "<!-- inventory:end -->"
 AREAS = [
     (r"src/Sharplight\.Core/Tasks/Llm/|src/Sharplight\.Core/Tokenizers/", "llm"),
     (r"src/Sharplight\.Core/Tasks/(Audio|Speech)/|src/Sharplight\.Audio/|src/Sharplight\.Import\.(Kokoro|F5Tts|WhisperCpp|SileroVad|Snac|Xtts|VoxCpm|CosyVoice|Chatterbox|StableAudio|AceStep)/", "speech-audio"),
-    (r"src/Sharplight\.Core/(Tasks/(Vision|ImageGeneration|VideoGeneration|VideoEnhancement|ThreeD)|Imaging|Video)/|src/Sharplight\.(ImageCodecs|Video)/"
+    (r"src/Sharplight\.Core/(Tasks/(Vision|ImageGeneration|VideoGeneration|VideoEnhancement|ThreeD)|Images|Video)/|src/Sharplight\.(Images|Video)/"
      r"|src/Sharplight\.Core/Runtime/(ImageDecodeResult|IImageDecoder)", "vision-image"),
     (r"src/Sharplight\.Core/Tasks/(Embeddings|Classification|Scoring|TimeSeries|Bio)/", "embeddings"),
     (r"src/Sharplight\.(AspNetCore|Hosting|Extensions\.AI|Hub|ModelFeed|ModelFeed\.Publishing)/", "hosting"),

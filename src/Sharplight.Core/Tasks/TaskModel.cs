@@ -295,6 +295,34 @@ public sealed class TaskModel : IDisposable
     }
 
     /// <summary>
+    /// The device memory <see cref="CompileComponent"/> of the graph would take with the component's default symbol bounds, before anything is
+    /// compiled (<see cref="PlacementPlanner.Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> with the options
+    /// the compilation would use; on the configured devices, or the stored weight bytes without devices). Task client factories size a model
+    /// with it (<see cref="ITaskClientFactory.EstimateFootprint"/>).
+    /// </summary>
+    /// <param name="role">The component role.</param>
+    /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
+    /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
+    public ModelFootprint EstimateComponent(string role, string? graph = null)
+    {
+        var resolved = ResolveComponentGraph(role, graph, null);
+        var bounds = new Dictionary<string, long>(Description.Component(role).SymbolBounds, StringComparer.Ordinal);
+        long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
+        long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;
+        var options = new CompileOptions
+        {
+            MaxTokens = maxTokens ?? Options.MaxBatchTokens,
+            ContextLength = contextLength ?? Options.ContextLength,
+            SymbolBounds = bounds,
+            DisabledFeatures = Options.CompileDisabledFeatures(),
+            MatrixPrecision = Options.CompileMatrixPrecision(),
+            Performance = Options.Performance,
+            ActivationPrecision = ActivationPrecisionOf(resolved.Name),
+        };
+        return PlacementPlanner.Estimate(resolved, options, Options.Devices);
+    }
+
+    /// <summary>
     /// Runs a compilation of this model with a token that the model's token (<see cref="CancellationToken"/>) and, while
     /// <paramref name="compile"/> runs, <paramref name="requestToken"/> cancel. Compiled segments keep the token of their options (later
     /// uploads and streamed fills observe it), so the request's token is detached once the compilation returns: a cached result is not
@@ -574,6 +602,7 @@ public sealed class TaskModel : IDisposable
             },
         };
         var compiled = CompiledModel.Compile(graph, placement);
+        Track(compiled);
         Options.Log?.Invoke($"Compiled '{graph.Name}' in {stopwatch.ElapsedMilliseconds} ms\n{compiled.Plan.Describe()}");
         return compiled;
     }
@@ -585,6 +614,45 @@ public sealed class TaskModel : IDisposable
     /// <param name="graph">A graph name.</param>
     public ActivationPrecision ActivationPrecisionOf(string graph)
         => _activationPrecisions.TryGetValue(graph, out var decided) && decided.IsValueCreated ? decided.Value : ActivationPrecision.Half;
+
+    /// <summary>
+    /// Accelerator memory the model's compilations hold now (#2446): <see cref="CompiledModel.AcceleratorMemoryBytes"/> of every graph compiled
+    /// from it (<see cref="Compile"/>, <see cref="CompileComponent"/>, its clients' graphs) that is not disposed yet — weights (shared buffers
+    /// counted once, by the compilation that allocated them), activation arenas and state. A host reports it as the model's resident bytes after
+    /// the clients are prepared, as it does a chat model's engine figure. Driver memory outside the segments' buffers (context, modules) is not in it.
+    /// </summary>
+    public long DeviceMemoryBytes
+    {
+        get
+        {
+            lock (_compiled)
+            {
+                long bytes = 0;
+                _compiled.RemoveAll(reference => !reference.TryGetTarget(out var compiled) || compiled.IsDisposed);
+                foreach (var reference in _compiled)
+                {
+                    if (reference.TryGetTarget(out var compiled))
+                    {
+                        bytes += compiled.AcceleratorMemoryBytes;
+                    }
+                }
+
+                return bytes;
+            }
+        }
+    }
+
+    /// <summary>The model's compilations for <see cref="DeviceMemoryBytes"/>, weakly: their owners (the clients) dispose them.</summary>
+    private readonly List<WeakReference<CompiledModel>> _compiled = [];
+
+    private void Track(CompiledModel compiled)
+    {
+        lock (_compiled)
+        {
+            _compiled.RemoveAll(reference => !reference.TryGetTarget(out var known) || known.IsDisposed);
+            _compiled.Add(new WeakReference<CompiledModel>(compiled));
+        }
+    }
 
     /// <summary>Releases the weight memory of the definition (memory maps, file handles).</summary>
     public void Dispose()

@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.Tensors;

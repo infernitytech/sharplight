@@ -81,7 +81,7 @@ public class PromptMappingTests
     {
         // #2335: the package carries no codecs; the default reads PNG only.
         Assert.Null(Opts.ImageDecoder);
-        byte[] png = Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })).ToArray();
+        byte[] png = Sharplight.Images.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })).ToArray();
         var images = new List<Sharplight.Vision.RgbImage>();
         PromptBuilder.MapMessages([new(ChatRole.User, [new DataContent(png, "image/png")])], null, Opts, true, images);
         Assert.Equal((2, 1), (images[0].Width, images[0].Height));
@@ -99,7 +99,7 @@ public class PromptMappingTests
         var references = typeof(SharplightChatClient).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToArray();
         Assert.DoesNotContain("StbImageSharp", references);
         Assert.DoesNotContain("SkiaSharp", references);
-        Assert.DoesNotContain("Sharplight.ImageCodecs", references);
+        Assert.DoesNotContain("Sharplight.Images", references);
     }
 
     [Fact]

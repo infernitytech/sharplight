@@ -1,0 +1,71 @@
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Models;
+using Sharplight.Runtime;
+using Sharplight.Tasks;
+
+namespace Sharplight.Hosting.Loaders;
+
+/// <summary>
+/// Footprints of task models whose client factory sizes them from their graphs (<see cref="ITaskClientFactory.EstimateFootprint"/>, #2446):
+/// an image generator's activations follow its native image size and the denoiser's width, which a share of the files misses (SDXL base at
+/// 1024² holds 9.6 GB of compilations against 6.3 GB from its files; FLUX.1-schnell counted its T5 encoder's 3.4 GB at 25 % for activations it
+/// does not have). Other kinds, and models whose definition does not load, keep <see cref="FileFootprint"/>.
+/// </summary>
+internal static class TaskFootprint
+{
+    /// <summary>The task kinds sized from their graphs: loading the definition to size the model costs 0.1-0.4 s, so only where it pays.</summary>
+    private static readonly HashSet<string> s_graphSized = new(StringComparer.Ordinal) { ModelKinds.ImageGeneration };
+
+    /// <summary>
+    /// The footprint of <paramref name="clients"/> clients of task kind <paramref name="task"/> over the model of <paramref name="options"/>
+    /// (activations and state once per client, the weights once), from the definition loaded without devices; null when the kind is not sized
+    /// from graphs, the factory has no estimate or the definition does not load (the load itself then reports why).
+    /// </summary>
+    /// <param name="task">The task kind, or null (detected after the load: not sized here).</param>
+    /// <param name="options">The load options (path, auxiliary files, compile settings); devices, progress and logs are not used.</param>
+    /// <param name="sources">The model's sources when only their start is on disk (a download in progress), else null.</param>
+    /// <param name="services">The services with the <see cref="ModelLoader"/> and the <see cref="TaskClientProvider"/>.</param>
+    /// <param name="clients">The clients over the model.</param>
+    /// <param name="cancellationToken">Cancels the definition load.</param>
+    public static ModelFootprint? FromGraphs(string? task, TaskLoadOptions options, ModelSourceSet? sources, IServiceProvider services, int clients,
+        CancellationToken cancellationToken)
+    {
+        if (task is null || !s_graphSized.Contains(task) || !TaskKindClients.ClientTypes.TryGetValue(task, out var clientType)
+            || services.GetService<ModelLoader>() is not { } loader || services.GetService<TaskClientProvider>() is not { } provider)
+        {
+            return null;
+        }
+
+        var sizing = new TaskLoadOptions
+        {
+            ModelPath = options.ModelPath,
+            Auxiliary = new Dictionary<string, string>(options.Auxiliary, StringComparer.Ordinal),
+            Adapter = options.Adapter,
+            DisabledFeatures = new HashSet<string>(options.DisabledFeatures, StringComparer.OrdinalIgnoreCase),
+            MatrixPrecision = options.MatrixPrecision,
+            Performance = options.Performance,
+            MaxBatchTokens = options.MaxBatchTokens,
+            ContextLength = options.ContextLength,
+            AudioFeatureExtraction = options.AudioFeatureExtraction,
+            WarmUp = false,
+            WeightWarmup = false,
+            FragmentationCheck = false,
+        };
+        try
+        {
+            using var model = sources is null ? TaskModel.Load(loader, sizing, cancellationToken) : TaskModel.Load(loader, sources, sizing, cancellationToken);
+            if (provider.EstimateFootprint(clientType, model) is not { } one)
+            {
+                return null;
+            }
+
+            int count = Math.Max(1, clients);
+            return new ModelFootprint(one.WeightBytes, count * one.StateBytes, count * one.ActivationBytes);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Sized from the files instead; the load reports what is wrong with the model.
+            return null;
+        }
+    }
+}

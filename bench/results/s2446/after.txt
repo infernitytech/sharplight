@@ -1,0 +1,30 @@
+model /home/bglueck/models/sd/gguf/sd_xl_turbo_1.0.q8_0.gguf
+baseline: process 386 MiB, device used 1974 MiB
+estimate 6383 MiB (FileFootprint)
+loaded + prepared (4519 ms): process 6498 MiB (+6112), device used +6088 MiB, UsedByUs +5378 MiB, tracked 5375 MiB, resident 5378 MiB
+1 image(s) 512x512 (482 ms): process 6518 MiB (+6132), device used +6108 MiB, UsedByUs +5390 MiB, tracked 5375 MiB, resident 5378 MiB
+4 image(s) 512x512 (1410 ms): process 6518 MiB (+6132), device used +6108 MiB, UsedByUs +5390 MiB, tracked 5375 MiB, resident 5378 MiB
+model /home/bglueck/models/sd/gguf/stable-diffusion-xl-base-1.0-Q8_0.gguf
+baseline: process 386 MiB, device used 1974 MiB
+estimate 11276 MiB (FileFootprint)
+loaded + prepared (5552 ms): process 10720 MiB (+10334), device used +10312 MiB, UsedByUs +9579 MiB, tracked 9577 MiB, resident 9579 MiB
+1 image(s) 1024x1024 (8319 ms): process 10740 MiB (+10354), device used +10332 MiB, UsedByUs +9591 MiB, tracked 9577 MiB, resident 9579 MiB
+4 image(s) 1024x1024 (32924 ms): process 10740 MiB (+10354), device used +10332 MiB, UsedByUs +9591 MiB, tracked 9577 MiB, resident 9579 MiB
+model /home/bglueck/models/sd/gguf/stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf
+baseline: process 386 MiB, device used 1974 MiB
+estimate 3911 MiB (FileFootprint)
+loaded + prepared (3456 ms): process 3756 MiB (+3370), device used +3336 MiB, UsedByUs +3126 MiB, tracked 3124 MiB, resident 3126 MiB
+1 image(s) 512x512 (2150 ms): process 3780 MiB (+3394), device used +3360 MiB, UsedByUs +3133 MiB, tracked 3124 MiB, resident 3126 MiB
+4 image(s) 512x512 (7906 ms): process 3780 MiB (+3394), device used +3360 MiB, UsedByUs +3134 MiB, tracked 3124 MiB, resident 3126 MiB
+model /home/bglueck/models/flux/schnell-gguf-t5q5/flux1-schnell-Q8_0.gguf
+baseline: process 386 MiB, device used 1974 MiB
+estimate 23280 MiB (FileFootprint)
+loaded + prepared (5914 ms): process 21940 MiB (+21554), device used +21538 MiB, UsedByUs +20994 MiB, tracked 20992 MiB, resident 20994 MiB
+1 image(s) 1024x1024 (2592 ms): process 21952 MiB (+21566), device used +21550 MiB, UsedByUs +21002 MiB, tracked 20992 MiB, resident 20994 MiB
+4 image(s) 1024x1024 (9595 ms): process 21968 MiB (+21582), device used +21566 MiB, UsedByUs +21003 MiB, tracked 20992 MiB, resident 20994 MiB
+baseline: process 386 MiB, device used 1974 MiB
+estimate 24941 MiB (FileFootprint)
+Unhandled exception. Sharplight.Runtime.DeviceOutOfMemoryException: NVIDIA GeForce RTX 4090: out of memory allocating 3840.0 MiB for activations buffer activations. cuMemAlloc: out of memory (2). Device: 24107 MiB, free 3055 MiB (all processes), Sharplight 18493 MiB. Free memory on the device (other models or applications), lower the context length or batch size, or place part of the model on another device.
+--- End of stack trace from previous location ---
+--- End of stack trace from previous location ---
+timeout: the monitored command dumped core

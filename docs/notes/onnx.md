@@ -43,12 +43,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
   #237; fixed `[H, W, C]` with `OnnxImportOptions.ImageSizes` / a declared shape, else flattened `[H·W, C]` + `OnnxOutputLayout.OuterSymbols`).
-  Codecs live in `Sharplight.ImageCodecs` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `RgbImage`; the op uses the internal
+  Codecs live in `Sharplight.Images` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `RgbImage`; the op uses the internal
   `DecodeSamples` with its gray / BGR layouts). Since #2296 they are SkiaSharp's (`SkiaImageDecoder`; native `libSkiaSharp` per RID, Linux from
   `SkiaSharp.NativeAssets.Linux.NoDependencies`, the version Avalonia uses in Studio): JPEG and WebP through libjpeg-turbo / libwebp are bit-exact
   with Pillow, which the node tests compare exactly (#2296 checked 4:4:4 / 4:2:2 / 4:2:0 / progressive / gray JPEG and every libwebp fixture; JPEG
   ~3x faster than the former managed decoder). JPEG 2000, TIFF, Netpbm, PSD and TGA are refused by signature (`NotSupportedException`; human
-  decision in #2296, the three node tests are skip-listed). `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes
+  decision in #2296, the three node tests are skip-listed). `Sharplight.Images.Tests` compares fixtures with Pillow decodes
   (`tools/gen-jpeg-tests.py`, `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.DecodeSamples(data, maxPixels)` checks
   the header's size (`SKCodec.Info`) before any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound);
   Skia needs a header up to the first scan / IDAT, so hostile-header tests patch real files.

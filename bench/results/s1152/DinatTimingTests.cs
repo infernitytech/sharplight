@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 

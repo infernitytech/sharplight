@@ -1,0 +1,50 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 201088, device sampling: True, KV paged 1280 x 16, window pool 208 blocks (11 per slot)
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+--- profile batch 16 (greedy)
+GPU time 262.07 ms
+   123.616 ms  47.2%    480x  min    203.6 us  matmul-id [32x2880→5760] mxfp4rx2 fused native sorted f16 gemm_moe_native T=16,U=16,R=16,empty_runs=0|2,3
+    64.404 ms  24.6%    480x  min    123.7 us  matmul-id [32x2880→2880] mxfp4r native +epilogue gemm_moe_native T=16,U=16,R=16,empty_runs=0|2,3
+    13.995 ms   5.3%    480x  min     27.3 us  matmul [4096→2880] f16 native 1 slices gemm_f16_native T=16,U=16,R=16,empty_runs=0|2,3
+    13.719 ms   5.2%     20x  min    680.8 us  matmul [2880→201088] q8_0r skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    13.175 ms   5.0%    480x  min     26.3 us  matmul [2880→4096] f16 fused[Add] skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    12.061 ms   4.6%    480x  min      7.0 us  attention →f16 attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+     7.449 ms   2.8%    960x  min      6.6 us  matmul [2880→512] f16 split-k gemm_cm2 T=16,U=16,R=16,empty_runs=0|2,3
+     2.684 ms   1.0%    480x  min      4.5 us  matmul [2880→32] f16 native 11 slices fused[Add] gemm_f16_native T=16,U=16,R=16,empty_runs=0|2,3
+     1.617 ms   0.6%    960x  min      0.4 us  matmul split-k reduce fused[Add] splitk_reduce T=16,U=16,R=16,empty_runs=0|2,3
+     1.502 ms   0.6%    480x  min      2.5 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     1.416 ms   0.5%    480x  min      1.9 us  moe-gather x→ranged f16 moe_gather_x16 T=16,U=16,R=16,empty_runs=0|2,3
+     1.303 ms   0.5%    480x  min      1.5 us  fused[Add,Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     1.072 ms   0.4%    480x  min      1.5 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     0.866 ms   0.3%    480x  min      0.8 us  moe-route [32 experts] moe_route T=16,U=16,R=16,empty_runs=0|2,3
+     0.826 ms   0.3%    480x  min      0.4 us  moe-range-fixup moe_range_fixup T=16,U=16,R=16,empty_runs=0|2,3
+     0.672 ms   0.3%     20x  min     32.6 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.082 ms   0.0%     40x  min      1.5 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.068 ms   0.0%     20x  min      2.8 us  router topk_428 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.067 ms   0.0%     20x  min      2.8 us  router topk_338 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.067 ms   0.0%     20x  min      2.8 us  router topk_203 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.067 ms   0.0%     20x  min      2.9 us  router topk_833 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.066 ms   0.0%     20x  min      2.9 us  router topk_473 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.066 ms   0.0%     20x  min      2.8 us  router topk_788 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.065 ms   0.0%     20x  min      2.8 us  router topk_608 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.065 ms   0.0%     20x  min      2.8 us  router topk_68 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.064 ms   0.0%     20x  min      2.5 us  router topk_1013 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.064 ms   0.0%     20x  min      2.9 us  router topk_518 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.064 ms   0.0%     20x  min      2.6 us  router topk_113 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.063 ms   0.0%     20x  min      2.8 us  router topk_698 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.063 ms   0.0%     20x  min      2.8 us  router topk_878 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.063 ms   0.0%     20x  min      2.9 us  router topk_383 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.063 ms   0.0%     20x  min      2.8 us  router topk_563 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.062 ms   0.0%     20x  min      2.8 us  router topk_653 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.062 ms   0.0%     20x  min      2.8 us  router topk_743 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.062 ms   0.0%     20x  min      2.6 us  router topk_23 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.061 ms   0.0%     20x  min      2.8 us  router topk_923 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.061 ms   0.0%     20x  min      2.5 us  router topk_968 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.061 ms   0.0%     20x  min      2.6 us  router topk_158 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.061 ms   0.0%     20x  min      2.6 us  router topk_248 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.061 ms   0.0%     20x  min      2.8 us  router topk_293 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.059 ms   0.0%     20x  min      2.5 us  router topk_1058 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.052 ms   0.0%     20x  min      1.8 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     0.038 ms   0.0%     20x  min      1.5 us  matmul [2880→201088] q8_0r x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+profile scale: profiled 13.10 ms GPU per step (mean of 20; min 12.78); unprofiled before 11.24 min / 11.86 median (30 steps), after 12.08 min / 12.28 median (5 steps): profile / unprofiled 1.101 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s
