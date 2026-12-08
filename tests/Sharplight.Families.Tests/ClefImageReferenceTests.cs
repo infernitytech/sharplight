@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Scoring;

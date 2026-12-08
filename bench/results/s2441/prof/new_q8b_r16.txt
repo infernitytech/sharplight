@@ -1,0 +1,23 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 151936, device sampling: True, KV paged 1280 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+--- profile batch 16 (greedy)
+GPU time 195.89 ms
+    59.384 ms  30.3%    720x  min     79.7 us  attention →f16 attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+    55.495 ms  28.3%    720x  min     73.5 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    20.065 ms  10.2%    360x  min     54.0 us  matmul [12288→4096] q6_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    15.221 ms   7.8%    360x  min     40.7 us  matmul [12288→4096] q4_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    11.675 ms   6.0%     20x  min    576.3 us  matmul [4096→151936] q6_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    10.175 ms   5.2%    720x  min     12.9 us  matmul [4096→4096] q4_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     6.953 ms   3.5%    360x  min     18.0 us  matmul [4096→4096+1024+1024] q4_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     5.986 ms   3.1%    360x  min     15.1 us  matmul [4096→4096+1024] q4_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     3.890 ms   2.0%   1440x  min      1.7 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     2.951 ms   1.5%    360x  min      7.8 us  matmul [4096→1024] q6_k native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     2.243 ms   1.1%    720x  min      2.7 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     1.148 ms   0.6%    720x  min      0.6 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] f16 range f16_range_fixup T=16,U=16,R=16,empty_runs=0|2,3
+     0.535 ms   0.3%     20x  min     26.4 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.092 ms   0.0%     40x  min      1.8 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.044 ms   0.0%     20x  min      1.8 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     0.037 ms   0.0%     20x  min      1.8 us  matmul [4096→151936] q6_k x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+profile scale: profiled 9.79 ms GPU per step (mean of 20; min 9.77); unprofiled before 9.35 min / 9.39 median (30 steps), after 9.55 min / 9.56 median (5 steps): profile / unprofiled 1.042 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

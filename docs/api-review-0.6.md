@@ -203,7 +203,7 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 Done in #1085 (old → new in migration.md "Vision, image / video / audio generation, 3D and time-series task clients"). Decisions: the refiner
 is a composition (`generator.WithRefiner(refiner)`), the video update's preview is a `VideoClip`, `PngCodec` only encodes and
-`Sharplight.ImageCodecs.ImageCodec` is the one decoder (returns `ImageInput`), the time-series helpers are `ForecastSeriesAsync` /
+`Sharplight.Images.ImageCodec` is the one decoder (returns `ImageInput`), the time-series helpers are `ForecastSeriesAsync` /
 `ForecastSeriesBatchAsync`, `ITimeSeriesForecaster.PredictionLength` is `DefaultHorizon`.
 
 - Results named as nouns (`ImageClassification`, `ObjectDetection`, `TextRecognition`, `ImageSegmentation`, `SemanticSegmentation`,

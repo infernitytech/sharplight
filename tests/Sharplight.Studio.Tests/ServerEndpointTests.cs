@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Sharplight.Audio;
 using Sharplight.Hosting.Loaders;
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Server;

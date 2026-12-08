@@ -196,8 +196,8 @@ public sealed class DecisionApiTests : IAsyncLifetime
     }
 
     // 1×1 and 2×1 PNGs (decoded by the engine's own PNG codec without an image decoder).
-    private static readonly string Png1 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(1, 1, new byte[] { 10, 20, 30 })).ToArray());
-    private static readonly string Png2 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Imaging.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })).ToArray());
+    private static readonly string Png1 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Images.PngCodec.Encode(new Sharplight.Vision.RgbImage(1, 1, new byte[] { 10, 20, 30 })).ToArray());
+    private static readonly string Png2 = "data:image/png;base64," + Convert.ToBase64String(Sharplight.Images.PngCodec.Encode(new Sharplight.Vision.RgbImage(2, 1, new byte[] { 1, 2, 3, 4, 5, 6 })).ToArray());
 
     [Fact]
     public async Task ClefWithItsVisionTowerReadsImagesBeforeTheState()

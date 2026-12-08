@@ -1,4 +1,4 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Image;
 using Sharplight.Studio.ViewModels.Video;

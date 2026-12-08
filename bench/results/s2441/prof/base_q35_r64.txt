@@ -1,0 +1,31 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 5120 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+--- profile batch 64 (greedy)
+GPU time 133.66 ms
+    44.217 ms  33.1%    360x  min    107.3 us  delta_rule delta_rule T=64,U=64,R=64,empty_runs=0|2,3
+    26.304 ms  19.7%    120x  min    215.9 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    12.687 ms   9.5%     20x  min    626.5 us  matmul [1024→248320] bf16 gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    12.341 ms   9.2%    960x  min      9.7 us  matmul [1024→3584] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+    10.309 ms   7.7%    360x  min     25.3 us  matmul [1024→6144+2048+32] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     6.306 ms   4.7%    480x  min     10.8 us  matmul [3584→1024] f16 native 4 slices gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     4.949 ms   3.7%    480x  min      7.7 us  matmul [2048→1024] f16 native 4 slices gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     3.969 ms   3.0%    360x  min      7.9 us  conv1d conv1d T=64,U=64,R=64,empty_runs=0|2,3
+     2.427 ms   1.8%    960x  min      1.5 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     1.913 ms   1.4%    120x  min     15.1 us  matmul [1024→4096+512+512] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     1.595 ms   1.2%     20x  min     78.7 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     1.464 ms   1.1%    360x  min      1.8 us  RmsNorm+fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     1.111 ms   0.8%    480x  min      1.5 us  fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     1.038 ms   0.8%    480x  min      1.5 us  matmul [3584→1024] f16 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+     0.627 ms   0.5%    360x  min      0.5 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=64,U=64,R=64,empty_runs=0|2,3
+     0.606 ms   0.5%    360x  min      0.5 us  RmsNorm+fused[Silu,Mul] range f16_range_fixup T=64,U=64,R=64,empty_runs=0|2,3
+     0.566 ms   0.4%    120x  min      3.6 us  attention combine decode_combine T=64,U=64,R=64,empty_runs=0|2,3
+     0.436 ms   0.3%    120x  min      2.6 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     0.359 ms   0.3%    120x  min      1.8 us  fused[Sigmoid,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     0.202 ms   0.2%    120x  min      0.5 us  fused[Sigmoid,Mul] range f16_range_fixup T=64,U=64,R=64,empty_runs=0|2,3
+     0.082 ms   0.1%     40x  min      1.5 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.072 ms   0.1%     20x  min      2.9 us  matmul [1024→248320] bf16 f16 range f16_range_unscale T=64,U=64,R=64,empty_runs=0|2,3
+     0.042 ms   0.0%     20x  min      1.7 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.036 ms   0.0%     20x  min      1.5 us  matmul [1024→248320] bf16 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+profile scale: profiled 6.68 ms GPU per step (mean of 20; min 6.65); unprofiled before 6.39 min / 6.40 median (30 steps), after 6.47 min / 6.47 median (1 steps): profile / unprofiled 1.044 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

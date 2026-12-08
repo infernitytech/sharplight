@@ -1,4 +1,4 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.Samples;
 using Sharplight.Vision;
 

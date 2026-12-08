@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.Audio;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Hosting;
 
 namespace Sharplight.Serving.Tests;

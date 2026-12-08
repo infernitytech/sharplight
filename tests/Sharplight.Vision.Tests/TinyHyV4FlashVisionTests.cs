@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;

@@ -9,7 +9,7 @@ public static class ImageDecoderExtensions
     /// What a host without an <see cref="IImageDecoder"/> answers to an image input, naming the registration that adds one.
     /// </summary>
     public const string MissingDecoderMessage =
-        "This host has no image decoder: register one with services.AddImageCodecs() (the Sharplight.ImageCodecs package) or services.AddSharplight().";
+        "This host has no image decoder: register one with services.AddImageCodecs() (the Sharplight.Images package) or services.AddSharplight().";
 
     extension(IImageDecoder decoder)
     {

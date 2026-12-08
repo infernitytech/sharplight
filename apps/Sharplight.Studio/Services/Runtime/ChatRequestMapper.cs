@@ -78,7 +78,7 @@ internal static class ChatRequestMapper
             throw new ArgumentException("The image has no inline data.", nameof(image));
         }
 
-        return ImageCodecs.ImageCodec.Decode(image.Bytes.Span);
+        return Images.ImageCodec.Decode(image.Bytes.Span);
     }
 
     /// <summary>Statistics from the engine's usage and timings.</summary>

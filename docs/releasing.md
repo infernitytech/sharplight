@@ -262,7 +262,7 @@ sparse checkouts take `/src/*/*.csproj` next to `/tools/` (#2250: with `tools/` 
 any project file the script stops with "no libraries found". (The daily `Sharplight.Native` alpha is not checked:
 runs before #1114 have no Android kernel compiler.) After a publication, `tools/nuget-org-packages.sh verify <version>` asks
 nuget.org for every package; the first alpha through `prerelease.yml`, `0.6.0-alpha.639` (2026-12-04), published all 38 libraries,
-including the first versions of `Sharplight.ImageCodecs` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new
+including the first versions of `Sharplight.Images` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new
 package ids). `Sharplight.Architectures.VideoEnhancement` (0.3.x) is no longer packed (#1338: merged into `Sharplight.Core`).
 
 ### GitHub Packages

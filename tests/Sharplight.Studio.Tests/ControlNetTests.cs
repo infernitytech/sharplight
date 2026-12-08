@@ -1,5 +1,5 @@
 using System.Text;
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.Studio.Models;

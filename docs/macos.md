@@ -1020,7 +1020,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   skip there.
 - **Diagnostics** (`DiagnosticSwitches`): `SHARPLIGHT_MTL_SERIAL=1` (serial dispatches instead of concurrent ones with
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
-  per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
+  per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_CB_LOG=1` (#2435: one line per command buffer on standard error with its
+  commit, kernel and GPU start / end times on the host's uptime clock; `bench/s2435/cb_passes.py` sums them per prompt pass), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
   in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
 - **Decode matvec layout per GPU family** (#1051, benchmarks §332, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
   Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),

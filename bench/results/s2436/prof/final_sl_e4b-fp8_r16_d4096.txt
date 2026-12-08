@@ -1,0 +1,13 @@
+| 16 | 32.8 | 651 / 0 | 10.33 / 10.40, 10.27; mean 10.43 ± 0.16 | 10.56 / 10.61, 10.50; mean 10.63 ± 0.15 |
+GPU time 214.75 ms
+     2.136 ms   1.0%    840x  min      1.5 us  RmsNorm+fused[Add]+RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     2.038 ms   0.9%    820x  min      1.5 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.948 ms   0.9%    840x  min      1.5 us  RmsNorm+fused[Add] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.414 ms   0.7%    840x  min      0.4 us  matmul2 [2560→10240]x2 f8e4m3_b128g fused[GeluTanh,Mul] x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.186 ms   0.6%    700x  min      0.4 us  matmul [2048→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.152 ms   0.5%    700x  min      0.4 us  matmul [2560→2048] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.248 ms   0.1%    100x  min      1.5 us  RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.247 ms   0.1%    140x  min      0.4 us  matmul [4096→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.224 ms   0.1%    140x  min      0.4 us  matmul [2560→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.042 ms   0.0%     20x  min      1.5 us  RmsNorm+fused[Add,Mul] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+profile scale: profiled 10.74 ms GPU per step (mean of 20; min 10.66); unprofiled before 10.27 min / 10.29 median (30 steps), after 10.33 min / 10.33 median (5 steps): profile / unprofiled 1.043 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.

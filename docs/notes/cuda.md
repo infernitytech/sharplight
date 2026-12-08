@@ -5,6 +5,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
 
+- Slang's `WaveActiveMax` / `WaveActiveSum` / `WaveActiveMin` on CUDA read the lane count of the active mask at run time and loop. Since
+  #2441, common.slang maps the three macros (CUDA, 32-lane warps) to `sl_active_*`: float scalars take `wave_sum_f` / `wave_max_f` /
+  `wave_min_f` (five unrolled xor shuffles with a full warp, Slang's path for partial masks; bit-identical: same 16 → 1 order, same `a + b`),
+  everything else keeps Slang's operation (int / uint are one `redux.sync`; vectors, half). Writing `WaveActiveSum` in a kernel is fine again.
+  Generic parameter names in common.slang must not collide with kernel macros (`N`, `T`, `K`, ... are macros: `SlWT` / `SlWN`). Where it
+  shows: MoE router `topk_softmax` -0.6-1.2 µs per launch (benchmarks/2441.md); most other decode hot kernels are native CUDA. Row norms with an E4M3 copy take one thread per quad where 256 threads leave a partial round (2560-value rows: 640,
+  `GraphLowerer.RowNormFp8Threads`). Registers instead of the shared row lost: one butterfly per value is 4x the shuffles (benchmarks/2436.md §2436.6).
 - GDN prompt rows have CUDA kernels of their own (#2312, benchmarks/2312.md). The first is `conv_tokens_native.cu`, the QK-planes form of
   conv1d_tokens (`GraphLowerer.ConvTokensNative`). A lane computes 4 channels × `CTN_TOK` rows. It loads x before the run lookup, and the
   lookup itself is warp-cooperative (ballot, then shuffles). Warps whose taps never reach before their run's first row skip the carried-state
@@ -393,8 +400,8 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the
   SPIR-V drivers fold but NVVM does not: `WaveGetLaneCount()` (Slang emits `warpSize`; common.slang defines it as `32u` on CUDA, otherwise
   `256 / lanes` is an integer division and loops over per-warp partials have runtime trip counts), the float `WaveActiveSum` / `WaveActiveMax`
-  (Slang's `_waveSum` takes the lane count of the active mask at run time and loops; workgroup reductions in uniform control flow use
-  common.slang's `wave_sum_f` / `wave_max_f` / `wave_first_lane`: unrolled full-warp shuffles, same order, bit-identical, other masks fall back)
+  (Slang's `_waveSum` takes the lane count of the active mask at run time and loops; common.slang's `wave_sum_f` / `wave_max_f` / `wave_min_f` /
+  `wave_first_lane` are unrolled full-warp shuffles, same order, bit-identical, other masks fall back; since #2441 every float `WaveActive*` uses them)
   and CUDA math library calls that are one instruction in SPIR-V (`fmodf` in `round_even` → `rintf`). With these the row norms run as fast as
   their SPIR-V form (layernorm_wg at 1,576 x 768 rows 5.0 µs, the fused LayerNorm + QDQ codes kernel 8.8 → 5.9 µs back to back).
 

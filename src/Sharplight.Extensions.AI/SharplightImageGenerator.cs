@@ -1,6 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using MeaiImageGenerationOptions = Microsoft.Extensions.AI.ImageGenerationOptions;
 using MeaiImageGenerationRequest = Microsoft.Extensions.AI.ImageGenerationRequest;
@@ -43,7 +43,7 @@ public sealed class SharplightImageGenerator : MeaiImageGenerator
     /// </summary>
     /// <param name="generator">The Sharplight image generator.</param>
     /// <param name="imageDecoder">
-    /// Decodes original images (e.g. <c>ImageCodecDecoder</c> of <c>Sharplight.ImageCodecs</c>; <c>AddSharplightImageGenerator</c> passes the
+    /// Decodes original images (e.g. <c>ImageCodecDecoder</c> of <c>Sharplight.Images</c>; <c>AddSharplightImageGenerator</c> passes the
     /// container's), or <see langword="null"/>: only PNG originals are read.
     /// </param>
     /// <param name="ownsGenerator">Whether disposing the adapter disposes the generator.</param>

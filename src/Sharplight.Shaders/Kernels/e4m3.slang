@@ -25,9 +25,17 @@ uint e4m3_code(float v)
 // Scale d = amax / 448 of the 128-value group whose 4 values v this lane holds (a 32-lane subgroup covers the group; every
 // lane of it must call this). E4M3_UE8M0: d rounded up to a power of two, 2^ceil(log2(amax / 448)) (exponent clamped to 2^-126 ..
 // 2^127; an all-zero group gets 1), the UE8M0 scales of the block-scaled FP8 GEMM (gemm_fp8_tma.cu, F8N_BLOCK_SCALED).
+// CUDA (32-lane warps): the maximum through wave_max_f, whose unrolled xor shuffles replace Slang's WaveActiveMax loop over the active
+// mask (#2436: Gemma 4 E4B FP8 64-row decode step on the RTX 4090 -0.06-0.08 ms, the row norms' E4M3 copies and quantize_fp8); a
+// maximum, so the same value in any order.
 float e4m3_group_scale(float4 v)
 {
-    float amax = WaveActiveMax(max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))));
+    float m = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
+#if SL_TARGET_CUDA && !SL_WAVE64
+    float amax = wave_max_f(m);
+#else
+    float amax = WaveActiveMax(m);
+#endif
 #ifdef E4M3_UE8M0
     if (!(amax > 0))
     {

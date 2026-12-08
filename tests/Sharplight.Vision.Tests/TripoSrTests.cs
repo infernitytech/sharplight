@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.ThreeD;

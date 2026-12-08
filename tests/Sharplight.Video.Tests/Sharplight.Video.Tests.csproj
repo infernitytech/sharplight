@@ -12,7 +12,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Sharplight.Video/Sharplight.Video.csproj" />
-    <ProjectReference Include="../../src/Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Images/Sharplight.Images.csproj" />
     <Content Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Shared/CountingBufferPool.cs" Link="Shared/CountingBufferPool.cs" />
   </ItemGroup>

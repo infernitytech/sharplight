@@ -1,5 +1,5 @@
 using Sharplight.Graph;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;

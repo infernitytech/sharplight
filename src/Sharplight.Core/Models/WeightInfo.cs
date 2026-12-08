@@ -117,6 +117,43 @@ public sealed class WeightInfo
             SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
 
+    /// <summary>
+    /// This weight (same type and shape) under <paramref name="name"/> with its bytes read from <paramref name="source"/>: for transforms that
+    /// move whole quantization blocks along the rows without changing them (a permutation of column groups the blocks tile), so the facts about
+    /// the blocks (<see cref="SymmetricZero"/>, <see cref="IntegerZero"/>, <see cref="UnitBlockScales"/>, <see cref="ScaleRowBlock"/>),
+    /// <see cref="Activations"/> and <see cref="InputOrder"/> stay. The <see cref="Codebook"/> is dropped (it describes the old bytes).
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="source"/> has a different byte length.</exception>
+    internal WeightInfo WithSource(string name, IWeightSource source)
+    {
+        if (source.ByteLength != Source.ByteLength)
+        {
+            throw new ArgumentException($"{Name}: a source of {source.ByteLength} bytes cannot replace one of {Source.ByteLength}.");
+        }
+
+        return new()
+        {
+            Name = name, Type = Type, Shape = Shape, Source = source, InputOrder = InputOrder, ScaleRowBlock = ScaleRowBlock, Activations = Activations,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
+        };
+    }
+
+    /// <summary>This weight (same type, shape, bytes and facts, the <see cref="Codebook"/> included) under <paramref name="name"/> with the given <see cref="InputOrder"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="order"/> does not have one entry per column.</exception>
+    internal WeightInfo WithInputOrder(string name, int[]? order)
+    {
+        if (order is not null && (Shape.Rank < 1 || Shape[-1].IsSymbolic || order.Length != Shape[-1].Fixed))
+        {
+            throw new ArgumentException($"{Name}: an input order of {order.Length} entries does not fit {Shape}.");
+        }
+
+        return new()
+        {
+            Name = name, Type = Type, Shape = Shape, Source = Source, InputOrder = order, ScaleRowBlock = ScaleRowBlock, Activations = Activations, Codebook = Codebook,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
+        };
+    }
+
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
     private int ViewScaleRowBlock(Shape shape)
     {

@@ -140,7 +140,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     private static partial Regex MtpLayerName();
 
     /// <summary>The Gated DeltaNet geometry that decides whether and how V heads are reordered.</summary>
-    private sealed record LinearAttentionShape(int KeyHeads, int ValueHeads, int KeyHeadDim, int ValueHeadDim, bool Grouped)
+    internal sealed record LinearAttentionShape(int KeyHeads, int ValueHeads, int KeyHeadDim, int ValueHeadDim, bool Grouped)
     {
         public int ValueHeadsPerKeyHead => ValueHeads / KeyHeads;
 
@@ -432,13 +432,29 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
 
     /// <summary>
     /// out_proj: reorder input columns (V channels) in groups of head_v_dim, computed while the weight is read. Block-quantized
-    /// weights whose blocks tile the groups move whole blocks; other block layouts are decoded to BF16 first.
+    /// weights whose blocks tile the groups move whole blocks and keep the facts about their blocks (integer / midpoint zero points,
+    /// activation scheme, scale row groups; #2442); other block layouts are decoded to BF16 first. A weight with an input order
+    /// (act-order checkpoints) keeps its bytes and gets the order renumbered instead.
     /// </summary>
-    private static WeightInfo ReorderCols(WeightInfo w, string name, LinearAttentionShape x)
+    internal static WeightInfo ReorderCols(WeightInfo w, string name, LinearAttentionShape x)
     {
         if (!x.NeedsReorder)
         {
             return WeightTransforms.Plain(w, name);
+        }
+
+        // Output group v * numK + k takes source group k * vPerK + v (grouped → tiled, as ReorderVHeads).
+        int[] order = [.. Enumerable.Range(0, x.ValueHeads).Select(g => g % x.KeyHeads * x.ValueHeadsPerKeyHead + g / x.KeyHeads)];
+        if (w.InputOrder is { } stored)
+        {
+            // Stored column j multiplies source channel stored[j]: name that channel by its place in the reordered input.
+            int[] place = new int[order.Length];
+            for (int g = 0; g < order.Length; g++)
+            {
+                place[order[g]] = g;
+            }
+
+            return w.WithInputOrder(name, [.. stored.Select(c => place[c / x.ValueHeadDim] * x.ValueHeadDim + c % x.ValueHeadDim)]);
         }
 
         if (x.ValueHeadDim % w.Type.BlockSize != 0)
@@ -446,11 +462,9 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
             w = WeightTransforms.Elementwise(w);
         }
 
-        // Output group v * numK + k takes source group k * vPerK + v (grouped → tiled, as ReorderVHeads).
-        int[] order = [.. Enumerable.Range(0, x.ValueHeads).Select(g => g % x.KeyHeads * x.ValueHeadsPerKeyHead + g / x.KeyHeads)];
         long rowBytes = w.Type.ByteSize(w.Shape[1].Fixed);
         var source = new HfColumnGroupPermutationSource(w.Source, rowBytes, w.Type.ByteSize(x.ValueHeadDim), order);
-        return new WeightInfo { Name = name, Type = w.Type, Shape = w.Shape, Source = source };
+        return w.WithSource(name, source);
     }
 
     /// <summary>1-D per-V-head parameter (A_log, dt_bias): F32, optional element map, V heads reordered.</summary>

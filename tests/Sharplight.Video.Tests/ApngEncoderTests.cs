@@ -1,4 +1,4 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 
 namespace Sharplight.Video.Tests;
 

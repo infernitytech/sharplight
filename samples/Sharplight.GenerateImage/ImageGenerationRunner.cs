@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Tasks;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes WebP decoder fixtures with Pillow reference decodes.
 
-For every case it writes `<name>.webp` and `<name>.png` into tests/Sharplight.ImageCodecs.Tests/Fixtures/webp/, where the PNG is
+For every case it writes `<name>.webp` and `<name>.png` into tests/Sharplight.Images.Tests/Fixtures/webp/, where the PNG is
 `Image.open(webp).convert("RGB")` as decoded by Pillow (libwebp). Lossy cases cover qualities, encoder methods, simple/strong loop
 filters, sharpness, segments and multiple token partitions; the encoder options Pillow does not expose are set through ctypes on the
 libwebp that Pillow bundles. Lossless cases cover the transforms, the color cache and palette pixel bundling. Extended files cover
@@ -27,7 +27,7 @@ import PIL
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "tests", "Sharplight.ImageCodecs.Tests", "Fixtures", "webp")
+OUT = os.path.join(ROOT, "tests", "Sharplight.Images.Tests", "Fixtures", "webp")
 ENCODER_ABI_VERSION = 0x020F
 
 

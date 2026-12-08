@@ -1,9 +1,9 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 
 namespace Sharplight.Import.Onnx;
 
 // ImageDecoder (opset 20) of constant bytes (an initializer, or a graph input pinned through OnnxImportOptions.ConstantInputs) folds at
-// import; runtime bytes become the IR ImageDecode op (OnnxTranslator.Image.cs). Formats: see Sharplight.ImageCodecs.ImageCodec.
+// import; runtime bytes become the IR ImageDecode op (OnnxTranslator.Image.cs). Formats: see Sharplight.Images.ImageCodec.
 internal static partial class OnnxFold
 {
     private static OnnxConst FoldImageDecoder(OnnxNode n, IReadOnlyList<OnnxConst?> ins)

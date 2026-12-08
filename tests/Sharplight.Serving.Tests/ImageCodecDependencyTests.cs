@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Vision;
@@ -26,7 +26,7 @@ public sealed class ImageCodecDependencyTests
         {
             var references = assembly.GetReferencedAssemblies().Select(name => name.Name).ToArray();
             Assert.DoesNotContain("StbImageSharp", references);
-            Assert.DoesNotContain("Sharplight.ImageCodecs", references);
+            Assert.DoesNotContain("Sharplight.Images", references);
         }
     }
 

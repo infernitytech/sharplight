@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;

@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.Images;
 
 namespace Sharplight.Vision.Tests;
 

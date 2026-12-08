@@ -56,9 +56,11 @@
 #endif
 #if SL_TARGET_CUDA && !SL_WAVE64
 #define WaveReadLaneAt(v, l) WaveMaskReadLaneAt(WaveGetConvergedMask(), v, l)
-#define WaveActiveSum(v) WaveMaskSum(WaveGetConvergedMask(), v)
-#define WaveActiveMax(v) WaveMaskMax(WaveGetConvergedMask(), v)
-#define WaveActiveMin(v) WaveMaskMin(WaveGetConvergedMask(), v)
+// Sum / Max / Min: float scalars through wave_sum_f / wave_max_f / wave_min_f below (an unrolled xor butterfly with every lane active,
+// Slang's path otherwise; #2441); other types (integers: Slang emits redux.sync, vectors, half) through Slang's mask operations.
+#define WaveActiveSum(v) sl_active_sum(v)
+#define WaveActiveMax(v) sl_active_max(v)
+#define WaveActiveMin(v) sl_active_min(v)
 #define WaveActiveProduct(v) WaveMaskProduct(WaveGetConvergedMask(), v)
 #define WaveActiveAllTrue(c) WaveMaskAllTrue(WaveGetConvergedMask(), c)
 #define WaveActiveAnyTrue(c) WaveMaskAnyTrue(WaveGetConvergedMask(), c)
@@ -84,10 +86,10 @@ half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
 #define exp(x) cu_fast_exp(x)
 #endif
 
-// Float sums / maxima over a subgroup for the workgroup reductions of the row kernels (rows.slang, RowNormKernelSource), and the
-// subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active mask at run time and loop over the
-// shuffle offsets; with every lane active (the row kernels reduce in uniform control flow) the shuffles here are unrolled, in the
-// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711). SG 64 (HIP wave64): wave64_hip.slang.
+// Float sums / maxima / minima over a subgroup (#1711: the row kernels' workgroup reductions; #2441: every float WaveActiveSum / Max / Min
+// on CUDA, through the macros above), and the subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active
+// mask at run time and loop over the shuffle offsets; with every lane active the shuffles here are unrolled, in the same order (xor 16,
+// 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path. SG 64 (HIP wave64): wave64_hip.slang.
 #if SL_WAVE64
 #elif SL_TARGET_CUDA
 #define SL_WAVE_PRELUDE R"(
@@ -107,6 +109,14 @@ __device__ __forceinline__ float sl_wave_max_f(float v)
     if (m != 0xffffffffu) return _waveMax(m, v);
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
+    return v;
+}
+__device__ __forceinline__ float sl_wave_min_f(float v)
+{
+    const unsigned m = __activemask();
+    if (m != 0xffffffffu) return _waveMin(m, v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v = fminf(v, __shfl_xor_sync(0xffffffffu, v, o));
     return v;
 }
 __device__ __forceinline__ bool sl_wave_first()
@@ -129,13 +139,31 @@ float wave_max_f(float v)
 {
     __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_max_f($0)"; }
 }
+float wave_min_f(float v)
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_min_f($0)"; }
+}
 bool wave_first_lane()
 {
     __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_first()"; }
 }
+// Targets of the WaveActiveSum / Max / Min macros above (#2441). A float scalar takes the butterfly: at a full mask Slang's own path
+// runs the same xor 16, 8, 4, 2, 1 shuffles with the same operand order (a + shuffled), only as a loop whose length it reads from the
+// mask at run time, so sums are bit-identical; maxima / minima are the same value in any order (fmaxf / fminf instead of Slang's
+// a > b ? a : b differ only on NaN operands). Everything else (an exact match of the generic overloads) keeps Slang's operation.
+float sl_active_sum(float v) { return wave_sum_f(v); }
+float sl_active_max(float v) { return wave_max_f(v); }
+float sl_active_min(float v) { return wave_min_f(v); }
+__generic<SlWT : __BuiltinArithmeticType> SlWT sl_active_sum(SlWT v) { return WaveMaskSum(WaveGetConvergedMask(), v); }
+__generic<SlWT : __BuiltinArithmeticType> SlWT sl_active_max(SlWT v) { return WaveMaskMax(WaveGetConvergedMask(), v); }
+__generic<SlWT : __BuiltinArithmeticType> SlWT sl_active_min(SlWT v) { return WaveMaskMin(WaveGetConvergedMask(), v); }
+__generic<SlWT : __BuiltinArithmeticType, let SlWN : int> vector<SlWT, SlWN> sl_active_sum(vector<SlWT, SlWN> v) { return WaveMaskSum(WaveGetConvergedMask(), v); }
+__generic<SlWT : __BuiltinArithmeticType, let SlWN : int> vector<SlWT, SlWN> sl_active_max(vector<SlWT, SlWN> v) { return WaveMaskMax(WaveGetConvergedMask(), v); }
+__generic<SlWT : __BuiltinArithmeticType, let SlWN : int> vector<SlWT, SlWN> sl_active_min(vector<SlWT, SlWN> v) { return WaveMaskMin(WaveGetConvergedMask(), v); }
 #else
 float wave_sum_f(float v) { return WaveActiveSum(v); }
 float wave_max_f(float v) { return WaveActiveMax(v); }
+float wave_min_f(float v) { return WaveActiveMin(v); }
 bool wave_first_lane() { return WaveIsFirstLane(); }
 #endif
 

@@ -1188,7 +1188,7 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             throw new NotSupportedException($"{w.Name}: an input order is already set.");
         }
 
-        return new WeightInfo { Name = w.Name, Type = w.Type, Shape = w.Shape, Source = w.Source, InputOrder = order, ScaleRowBlock = w.ScaleRowBlock, Activations = w.Activations };
+        return w.WithInputOrder(w.Name, order);
     }
 
     /// <summary>

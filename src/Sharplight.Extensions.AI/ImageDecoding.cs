@@ -1,5 +1,5 @@
 using Microsoft.Extensions.AI;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Vision;
 
@@ -28,7 +28,7 @@ internal static class ImageDecoding
         {
             throw new NotSupportedException(
                 $"The image ({content.MediaType}) can't be decoded: without an image decoder only PNG images are read. Register one with "
-                + "services.AddImageCodecs() (the Sharplight.ImageCodecs package) or services.AddSharplight() before the client, or pass one "
+                + "services.AddImageCodecs() (the Sharplight.Images package) or services.AddSharplight() before the client, or pass one "
                 + $"({nameof(SharplightChatClientOptions)}.{nameof(SharplightChatClientOptions.ImageDecoder)}, the {nameof(SharplightImageGenerator)} constructor).");
         }
 
