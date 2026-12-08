@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Sharplight.Models;
 using Sharplight.Vision;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Tasks;
 using Sharplight.VideoGeneration;
 

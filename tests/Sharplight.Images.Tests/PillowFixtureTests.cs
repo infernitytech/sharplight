@@ -1,4 +1,4 @@
-namespace Sharplight.ImageCodecs.Tests;
+namespace Sharplight.Images.Tests;
 
 /// <summary>
 /// Decodes every fixture in <c>Fixtures/&lt;format&gt;/</c> and compares it exactly with Pillow's decode of the same file, stored next to

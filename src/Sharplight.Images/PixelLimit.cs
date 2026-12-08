@@ -1,4 +1,4 @@
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>The header-time pixel check every decoder runs before it allocates image-sized buffers.</summary>
 internal static class PixelLimit

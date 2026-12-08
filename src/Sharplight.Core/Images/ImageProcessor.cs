@@ -1,6 +1,6 @@
 using Sharplight.Vision;
 
-namespace Sharplight.Imaging;
+namespace Sharplight.Images;
 
 /// <summary>
 /// Applies an <see cref="ImageProcessorConfig"/> to images: antialiased resize (Pillow semantics: its fixed-point 8-bit passes, rounding and clamping bit for bit, like

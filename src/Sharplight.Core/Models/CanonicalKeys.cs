@@ -349,7 +349,7 @@ public static class CanonicalKeys
     /// <summary>Label names of a classifier head (string[]).</summary>
     public const string ClassifierLabels = "classifier.labels";
     /// <summary>
-    /// The host-side image preprocessing of an image model as the JSON of an <see cref="Imaging.ImageProcessorConfig"/> (string); adapters store it
+    /// The host-side image preprocessing of an image model as the JSON of an <see cref="Sharplight.Images.ImageProcessorConfig"/> (string); adapters store it
     /// in the configuration of the model's feature-extractor component.
     /// </summary>
     public const string ImageProcessor = "image_processor.json";

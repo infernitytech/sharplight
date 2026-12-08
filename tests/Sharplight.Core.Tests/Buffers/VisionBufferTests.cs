@@ -1,6 +1,6 @@
 using System.Buffers;
 using System.IO.Compression;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Runtime;
 using Sharplight.Tests;
 using Sharplight.ThreeD;

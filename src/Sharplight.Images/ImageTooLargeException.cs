@@ -1,4 +1,4 @@
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>
 /// The image header declares more pixels than the caller's limit (<c>maxPixels</c> of <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, long)"/>).

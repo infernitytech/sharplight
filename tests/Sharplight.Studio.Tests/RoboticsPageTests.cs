@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Robotics;
 using Sharplight.Studio.Models;

@@ -1,12 +1,12 @@
 using Sharplight.Vision;
 
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>
 /// Decodes an encoded image file to an <see cref="RgbImage"/> (8-bit RGB, the pixels every vision task takes) by sniffing its format: the one way an
 /// application turns image bytes into an image. Decoding is Skia's (SkiaSharp, a native library per platform, #2296): JPEG, PNG, WebP, GIF (first
 /// frame), BMP, ICO and WBMP; JPEG and WebP through libjpeg-turbo and libwebp, bit-exact with Pillow. JPEG 2000, TIFF, Netpbm, PSD, TGA, HEIF / AVIF
-/// and JPEG XL are not supported. Encoding PNG is <see cref="Imaging.PngCodec"/>'s job. Thread-safe (no shared state).
+/// and JPEG XL are not supported. Encoding PNG is <see cref="PngCodec"/>'s job. Thread-safe (no shared state).
 /// </summary>
 public static class ImageCodec
 {

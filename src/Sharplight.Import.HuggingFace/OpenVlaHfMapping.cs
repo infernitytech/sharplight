@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Sharplight.Architectures;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Robotics;
 using Sharplight.Tasks;
 

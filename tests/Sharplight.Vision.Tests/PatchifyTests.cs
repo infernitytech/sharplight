@@ -13,7 +13,7 @@ public class PatchifyTests
             planes[i] = i;
         }
 
-        var patches = new Sharplight.Imaging.ProcessedImage(planes, 5, 4, 5, 4, 1, 1, 0, 0).Patchify(2).ToArray();
+        var patches = new Sharplight.Images.ProcessedImage(planes, 5, 4, 5, 4, 1, 1, 0, 0).Patchify(2).ToArray();
         Assert.Equal(2 * 2 * 3 * 2 * 2, patches.Length);
         Assert.Equal([0f, 1f, 5f, 6f], patches[..4]);                       // patch (0, 0), red plane
         Assert.Equal([2f, 3f, 7f, 8f], patches[(3 * 2 * 2)..((3 * 2 * 2) + 4)]);   // patch (0, 1), red plane
@@ -21,5 +21,5 @@ public class PatchifyTests
 
     [Fact]
     public void A_patch_larger_than_the_image_is_rejected()
-        => Assert.Throws<ArgumentException>(() => new Sharplight.Imaging.ProcessedImage(new float[3 * 4], 2, 2, 2, 2, 1, 1, 0, 0).Patchify(3));
+        => Assert.Throws<ArgumentException>(() => new Sharplight.Images.ProcessedImage(new float[3 * 4], 2, 2, 2, 2, 1, 1, 0, 0).Patchify(3));
 }

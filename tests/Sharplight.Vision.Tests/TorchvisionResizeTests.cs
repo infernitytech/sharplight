@@ -1,5 +1,5 @@
 using System.Security.Cryptography;
-using Sharplight.Imaging;
+using Sharplight.Images;
 
 namespace Sharplight.Vision.Tests;
 

@@ -1,9 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Imaging;
 using Sharplight.Runtime;
 using Sharplight.Vision;
 
-namespace Sharplight.ImageCodecs.Tests;
+namespace Sharplight.Images.Tests;
 
 /// <summary>#1055: <see cref="ImageCodecDecoder"/> is the engine's <see cref="IImageDecoder"/>, registered by <c>services.AddImageCodecs()</c>.</summary>
 public sealed class ImageCodecDecoderTests

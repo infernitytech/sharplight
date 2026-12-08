@@ -1,9 +1,9 @@
 using Sharplight.Graph;
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 
 namespace Sharplight.Import.Onnx;
 
-// ImageDecoder of runtime bytes: the IR ImageDecode op (a CPU kernel; the CPU provider decodes with its IImageDecoder, OnnxImageDecoder over Sharplight.ImageCodecs). Constant bytes fold at import
+// ImageDecoder of runtime bytes: the IR ImageDecode op (a CPU kernel; the CPU provider decodes with its IImageDecoder, OnnxImageDecoder over Sharplight.Images). Constant bytes fold at import
 // (OnnxFold.Image.cs). The decoded height and width are both data dependent, but only the outermost IR dim may be symbolic: with a known
 // size (OnnxImportOptions.ImageSizes, or the declared output shape) the output is a fixed [H, W, C]; otherwise it is the flattened
 // [H·W, C] with the height and width published as dynamic symbols (TranslatedTensor.ImageSides, OnnxOutputLayout.OuterSymbols).

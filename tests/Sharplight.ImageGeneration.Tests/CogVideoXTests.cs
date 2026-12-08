@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;

@@ -1,11 +1,11 @@
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Studio.Services.Runtime;
 
 namespace Sharplight.Studio.Tests;
 
 /// <summary>
-/// Chat images decode with <c>Sharplight.ImageCodecs</c> (#2335, before: StbImageSharp, whose JPEG is up to ±2 off Pillow), so the model sees
+/// Chat images decode with <c>Sharplight.Images</c> (#2335, before: StbImageSharp, whose JPEG is up to ±2 off Pillow), so the model sees
 /// the pixels the served API and the reference implementations feed it.
 /// </summary>
 public sealed class ChatImageDecodingTests

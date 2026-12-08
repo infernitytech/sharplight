@@ -10,7 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
-    <ProjectReference Include="../../src/Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Images/Sharplight.Images.csproj" />
     <Content Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

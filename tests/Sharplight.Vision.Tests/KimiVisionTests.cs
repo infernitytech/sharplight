@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;

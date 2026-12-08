@@ -8,6 +8,6 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <InternalsVisibleTo Include="Sharplight.Import.Onnx" />
-    <InternalsVisibleTo Include="Sharplight.ImageCodecs.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Images.Tests" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 using Sharplight.Runtime;
 
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>
 /// The <see cref="IImageDecoder"/> over <see cref="ImageCodec"/> (Skia: JPEG, PNG, WebP, GIF, BMP, ICO, WBMP; JPEG and WebP bit-exact with Pillow)

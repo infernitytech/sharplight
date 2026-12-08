@@ -266,9 +266,9 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
     private static string FixedSquare(string processorJson, int size)
     {
         using var document = JsonDocument.Parse(processorJson);
-        var processor = Imaging.ImageProcessorConfig.FromJson(document.RootElement);
-        return processor.ResizeMode == Imaging.ImageResizeMode.None
-            ? (processor with { ResizeMode = Imaging.ImageResizeMode.Exact, Width = size, Height = size }).ToJson().ToJsonString()
+        var processor = Sharplight.Images.ImageProcessorConfig.FromJson(document.RootElement);
+        return processor.ResizeMode == Sharplight.Images.ImageResizeMode.None
+            ? (processor with { ResizeMode = Sharplight.Images.ImageResizeMode.Exact, Width = size, Height = size }).ToJson().ToJsonString()
             : processorJson;
     }
 

@@ -67,7 +67,7 @@ public sealed class MapAndImageDecoderTests
     [InlineData("Grayscale", new[] { 77, 2, 48, 8 })]
     public void ImageDecoder_DecodesConstantBytes(string pixelFormat, int[] expected)
     {
-        byte[] png = Imaging.PngCodec.Encode(new Vision.RgbImage(2, 2, new byte[] { 255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9 })).ToArray();
+        byte[] png = Sharplight.Images.PngCodec.Encode(new Vision.RgbImage(2, 2, new byte[] { 255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9 })).ToArray();
         int channels = pixelFormat == "Grayscale" ? 1 : 3;
         var model = new TestModel().Opset(20).InitRaw(TestModel.TensorProto("bytes", UInt8, [png.Length], png))
             .Output(TestModel.ValueInfo("y", UInt8, 2, 2, channels))

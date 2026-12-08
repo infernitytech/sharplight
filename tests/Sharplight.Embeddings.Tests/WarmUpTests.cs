@@ -59,7 +59,7 @@ public sealed class WarmUpTests
             // The image path (#1522): the vision encoder is compiled and run by the preparation, not by the first page.
             "visual" => Wrap((IVisualDocumentEmbedder)await provider.CreateAsync<IMultiVectorEmbedder>(model, ct), async c =>
             {
-                using var page = await c.EmbedImagesAsync([Sharplight.Imaging.PngCodec.Read(Path.Combine(AppContext.BaseDirectory, "Fixtures", "visual-page-0.png"))], ct);
+                using var page = await c.EmbedImagesAsync([Sharplight.Images.PngCodec.Read(Path.Combine(AppContext.BaseDirectory, "Fixtures", "visual-page-0.png"))], ct);
             }),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };

@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Vision;
 
@@ -8,7 +8,7 @@ namespace Sharplight.Hosting.Tests;
 
 /// <summary>
 /// #1055: hosted chat models decode image parts through the registered <c>IImageDecoder</c> (<c>services.AddImageCodecs()</c>), and Hosting itself
-/// carries no codecs (no StbImageSharp, no Sharplight.ImageCodecs).
+/// carries no codecs (no StbImageSharp, no Sharplight.Images).
 /// </summary>
 public sealed class ChatImageDecoderTests
 {
@@ -34,7 +34,7 @@ public sealed class ChatImageDecoderTests
     {
         var references = typeof(ModelHostManager).Assembly.GetReferencedAssemblies().Select(name => name.Name).ToArray();
         Assert.DoesNotContain("StbImageSharp", references);
-        Assert.DoesNotContain("Sharplight.ImageCodecs", references);
+        Assert.DoesNotContain("Sharplight.Images", references);
     }
 
     private static ModelServiceOptions ServiceOf(IServiceCollection services)

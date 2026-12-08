@@ -33,7 +33,7 @@
     <ProjectReference Include="../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
     <ProjectReference Include="../../src/Sharplight.Hosting/Sharplight.Hosting.csproj" />
     <!-- Decodes the image files of the image option (ImageLoader); the engine libraries take RGB pixels. -->
-    <ProjectReference Include="../../src/Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Images/Sharplight.Images.csproj" />
     <ProjectReference Include="../../src/Sharplight.AspNetCore/Sharplight.AspNetCore.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
