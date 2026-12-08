@@ -65,7 +65,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 Q4_K_M (405 GB, in
   `~/models/gguf/DeepSeek-V3.1/` on fedora-ws; #1102, benchmarks/1102.md): the automatic depth, ranks (5 of 8) and 2048-row passes pick right on
   the real and emulated slow drives; its 1.5-2 s decode passes keep the prediction gate in its 64-pass trial for a whole short generation.
-  Decode tier (#1099, §376; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
+  Decode tier (#1099, §376; CUDA and Vulkan (#1309, benchmarks/1309.md), `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
   (`DeviceExpertTier`): every (layer, expert) at its own place in its layer's banks, greedily by count as long as its bytes overlap no expert
   taken before, so no id remapping and no new compilation (UD quants with different expert sizes per layer just overlap differently).
   `CompiledModel.RunTier` splits a decode pass (≤ `SparseExpertRows` rows) of a disk layer: the held experts on its streamed compilation with
@@ -73,7 +73,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   32 / R per id (so the first decode pass after a prompt fills from the prompt's routing); every 32 decode passes the choice is redone (held
   experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
   refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
-  `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Not on Vulkan yet (#1309). Decode text differs from the CPU-only run only at near-ties.
+  `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Vulkan's bank ranges are the arena buffers' device addresses (one
+  arena per streamed-weight rank, shared by the layers). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
 - Split decode reproducibility (#1411): `RunSplit`'s GPU share comes from `SplitBalance` (wall-clock pass times, a neighbor share probed every 8
   passes), and the GPU's sparse products round differently from the CPU's int-dot products, so resident-expert decode with CPU experts is not
   reproducible run to run (Mistral Small 4 119B Q4_K_M on the 5090: top-1 logprobs move by up to 0.25 nats, greedy text diverges at near ties).
@@ -91,6 +92,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
   `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
+- Derived weights (#1886): `WeightInfo.Derived` (`DerivedWeightSource`: reordered / gathered rows, conversions) caches its `byte[]` until
+  `IWeightSource.Release`. Whoever copies a weight into its own memory releases the source afterwards (package writers; the CPU in
+  `CpuCompiledSegment.LoadWeight`, test `DerivedWeightCopyTests`), or every derived weight lives twice — Evo 2 40B held 20 GB of reordered
+  projections twice and was OOM-killed. GPU upload paths: #1895. Placement counts mapped CPU weights against the cgroup's total memory, so a
+  `systemd-run -p MemoryMax=` below the model's mapped size fails placement ("Model does not fit") even though mapped pages are reclaimable.
 
 - Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA, Vulkan and Metal (#487);
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
@@ -102,6 +108,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
   headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
   `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` (`TaskLoadOptions.LoadTiming`) prints lack, headroom and the new reserve.
+  Resident weight bytes (#1576): pipeline devices are filled with `IComputeDevice.ResidentWeightBytes(weight, readers, options)` (largest answer of
+  the pipeline devices, at most the stored size; default the stored size), the fallback, streamed / sparse banks and `PagedBytes` keep the stored
+  bytes. CUDA answers with the lowering's own rule (`GraphLowerer.ResidentWeightBytes`): NVFP4_GS weights taking the planar repack (#1269) count
+  ~9 % less. A new size-changing repack must be reported there too. `PlacementPlanner.Estimate` (no device) and `WeightSplitting` still count stored bytes.
 
 - Weight splitting (#747, #758, #768): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
@@ -111,7 +121,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Split `MatMul` products store their columns in place into the joining `Concat` (marked `split_products`, #759, `GraphLowerer.SplitProducts.cs`):
   `Y_STRIDE` = the concatenation's width; split-K partials stay dense rows of N (only reductions store with `Y_STRIDE`); paths not audited
   for it (int8 / fp8 / fp4 / library / split-f16 / gemm_sg / fused split-K) compute densely and copy (`→columns` launch); off with
-  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. `SplitProductColumnsTests` (Vulkan: lowering without a device + in-place vs copy form bit for bit).
+  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. Only concatenations with strided slices (`StridedProductColumns`: more than one row) take their
+  products out of the multi-output groups; a single row (last-row logits) keeps one `matvec_sk_multi` (#1001). Strided products join a
+  matvec-only group instead (#1885, `_multiMatvecOf`, `FindSplitProductMatvecGroups`): only `matvec_sk_multi` / `mmvq_multi` (per-member row
+  stride `MVM_YS` / `MQM_YS`) serve their 1-2-row steps, never the dense GEMM forms; a member that falls back to a dense product + `→columns`
+  copy disables the group (the copy precedes the group launch); off with `SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0`. `SplitProductColumnsTests` (Vulkan: lowering
+  without a device + in-place vs copy form bit for bit, incl. gemm_cm2 split-K at long K); `bench/SplitHeadBench` (split LM head, phone-like profile, logits SHA).
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
@@ -133,3 +148,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   1.21-1.37x (Apple 10), 1.41-1.43x (RTX 4090 CUDA) for dense Q4_K_M LLMs. When a lowering adds scratch, re-run that test. `Estimate`'s
   `ActivationBytes` = arena + graph I/O + 256 MiB granule + resident share / 25; `ResolveBatchTokens` bounds rows by the arena alone against
   `LargestWeightBuffer`, with R = slots logits rows.
+- Native heap retention (#1632): CPU buffers come from glibc `malloc`, which keeps freed blocks below its (dynamic, up to 32 MB) mmap
+  threshold in its per-thread arenas. Without a trim, a test process that loads and disposes models in turn held 23.6 GB anonymous in its
+  24 GB scope (9.3 GB of it free blocks; 7.6 → 2.9 GB after one `malloc_trim(0)` between MusicGen tests), and cgroup-based
+  `AvailableMemory` counted the retained bytes as used ("has no room"). `NativeHeapTrim` (Sharplight.Cpu) trims once per 64 MiB released by
+  disposed segments and before `CpuDevice.AvailableMemory`; `SHARPLIGHT_CPU_HEAP_TRIM=0` turns it off. To check a live process:
+  `grep Anonymous /proc/<pid>/smaps_rollup`, then `gdb -p <pid> -batch -ex 'call (int)malloc_trim(0)'` and compare.
+- Lazily derived weights (`WeightInfo.Derived`, `DerivedWeightSource`: reordered / gathered rows, conversions, repacked quantized formats) cache their
+  bytes until `IWeightSource.Release()`. Every consumer that copies a weight into memory of its own releases it afterwards: package writers, the CPU
+  segment (#1886) and the GPU segments' upload (`WeightMaterialization`, #1895: after the last buffer of the segment that reads the source; the
+  background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A later read
+  produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).

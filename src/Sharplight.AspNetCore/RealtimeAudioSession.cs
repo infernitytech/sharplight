@@ -35,7 +35,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         FullMode = BoundedChannelFullMode.Wait,
     });
 
-    private readonly PcmDecoder _decoder = new(inputFormat);
+    private PcmDecoder _decoder = new(inputFormat);
+    private int _inputRate = inputRate;
+    private long _receivedSamples;
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _inputEnded;
     private int _quotaExceeded;
@@ -55,8 +57,36 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
     /// </summary>
     internal SharplightRequestFeature? Usage { get; init; }
 
+    /// <summary>The pool of the session's receive / message / PCM buffers (the request's <see cref="ServerBuffers.Pool"/>).</summary>
+    internal BufferPool BufferPool { get; init; } = BufferPool.Shared;
+
     /// <summary>How often the session reports its audio to the request's <see cref="ILiveAudioBudget"/> (<see cref="AudioApiOptions.LiveAudioReportInterval"/>).</summary>
     internal TimeSpan AudioReportInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The sample rate of the client's audio (<see cref="Input"/>'s buffers).</summary>
+    protected int InputRate => Volatile.Read(ref _inputRate);
+
+    /// <summary>
+    /// The samples of client audio queued so far (read on the receive loop, e.g. in <see cref="HandleEventAsync"/>, it counts every buffer received before the event).
+    /// </summary>
+    protected long ReceivedSamples => Interlocked.Read(ref _receivedSamples);
+
+    /// <summary>The type of the first event the session sends (<c>session.created</c>).</summary>
+    protected virtual string CreatedEvent => "session.created";
+
+    /// <summary>Changes the client's audio format; only before the first audio (on the receive loop, from <see cref="HandleEventAsync"/>).</summary>
+    /// <param name="format">The sample format.</param>
+    /// <param name="rate">The sample rate.</param>
+    protected void SetInputFormat(AudioConversationApi.PcmFormat format, int rate)
+    {
+        if (Interlocked.Read(ref _receivedSamples) > 0)
+        {
+            throw new InvalidOperationException("The input format cannot change after the first audio.");
+        }
+
+        _decoder = new PcmDecoder(format);
+        Volatile.Write(ref _inputRate, rate);
+    }
 
     /// <summary>The input event types the session takes, for the error on an unknown one.</summary>
     protected virtual string KnownEvents => "input_audio_buffer.append or input_audio_buffer.end";
@@ -88,7 +118,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         var metered = metering is null ? Task.CompletedTask : MeterAsync(run, metering.Token);
         try
         {
-            await SendAsync(new JsonObject { ["type"] = "session.created", ["session"] = session }, run.Token);
+            await SendAsync(new JsonObject { ["type"] = CreatedEvent, ["session"] = session }, run.Token);
             await RunCoreAsync(run.Token);
             if (Volatile.Read(ref _quotaExceeded) != 0)
             {
@@ -185,17 +215,17 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
     private async Task ReceiveAsync(CancellationTokenSource stop)
     {
-        var buffer = new byte[64 * 1024];
-        using var message = new MemoryStream();
+        // The message is received straight into a pooled writer that the session reuses (#1517).
+        using var message = new PooledBufferWriter<byte>(BufferPool);
         try
         {
             while (true)
             {
-                message.SetLength(0);
-                WebSocketReceiveResult received;
+                message.Clear();
+                ValueWebSocketReceiveResult received;
                 do
                 {
-                    received = await socket.ReceiveAsync(buffer, stop.Token);
+                    received = await socket.ReceiveAsync(message.GetMemory(64 * 1024), stop.Token);
                     if (received.MessageType == WebSocketMessageType.Close)
                     {
                         // A close before the input ended abandons the session; after it, it is the reply to the server's close (or an early goodbye).
@@ -208,8 +238,8 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
                         return;
                     }
 
-                    message.Write(buffer, 0, received.Count);
-                    if (message.Length > MaxMessageBytes)
+                    message.Advance(received.Count);
+                    if (message.WrittenCount > MaxMessageBytes)
                     {
                         await TrySendErrorAsync("invalid_request_error", $"A message is larger than {MaxMessageBytes} bytes.", "message_too_large");
                         await CloseAsync(WebSocketCloseStatus.MessageTooBig, "message too large");
@@ -221,11 +251,11 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
                 if (received.MessageType == WebSocketMessageType.Binary)
                 {
-                    await AppendAsync(message.GetBuffer().AsSpan(0, (int)message.Length).ToArray(), stop.Token);
+                    await AppendAsync(message.WrittenMemory, stop.Token);
                 }
                 else
                 {
-                    await HandleJsonAsync(message.GetBuffer().AsMemory(0, (int)message.Length), stop.Token);
+                    await HandleJsonAsync(message.WrittenMemory, stop.Token);
                 }
             }
         }
@@ -279,7 +309,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         }
     }
 
-    private async Task AppendAsync(byte[] bytes, CancellationToken cancellationToken)
+    private async Task AppendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _quotaExceeded) != 0)
         {
@@ -293,14 +323,16 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
             return;
         }
 
-        var samples = _decoder.Decode(bytes);
+        var samples = _decoder.Decode(bytes.Span);
         if (samples.Length > 0)
         {
             OnAudio();
             try
             {
-                await _input.Writer.WriteAsync(new AudioBuffer(samples, inputRate), cancellationToken);
-                Usage?.AddInputAudio(TimeSpan.FromSeconds((double)samples.Length / inputRate));
+                int rate = InputRate;
+                await _input.Writer.WriteAsync(new AudioBuffer(samples, rate), cancellationToken);
+                Interlocked.Add(ref _receivedSamples, samples.Length);
+                Usage?.AddInputAudio(TimeSpan.FromSeconds((double)samples.Length / rate));
             }
             catch (ChannelClosedException)
             {
@@ -314,9 +346,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         => await SendRawAsync(Encoding.UTF8.GetBytes(HttpJson.ToJson(message)), WebSocketMessageType.Text, cancellationToken);
 
     /// <summary>Sends a binary message.</summary>
-    protected async Task SendBinaryAsync(byte[] bytes, CancellationToken cancellationToken) => await SendRawAsync(bytes, WebSocketMessageType.Binary, cancellationToken);
+    protected async Task SendBinaryAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) => await SendRawAsync(bytes, WebSocketMessageType.Binary, cancellationToken);
 
-    private async Task SendRawAsync(byte[] bytes, WebSocketMessageType type, CancellationToken cancellationToken)
+    private async Task SendRawAsync(ReadOnlyMemory<byte> bytes, WebSocketMessageType type, CancellationToken cancellationToken)
     {
         await _send.WaitAsync(cancellationToken);
         try

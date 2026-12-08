@@ -4,7 +4,7 @@ namespace Sharplight.Graph;
 
 /// <summary>
 /// Rollback of recurrent state for speculative decoding: the contract every recurrent op (<c>CausalConv1d</c>,
-/// <c>GatedDeltaRule</c>, <c>SelectiveScan</c>, <c>Wkv7</c>, <c>Wkv6</c>) implements in its rollback form, which
+/// <c>GatedDeltaRule</c>, <c>SelectiveScan</c>, <c>ModalScan</c>, <c>Wkv7</c>, <c>Wkv6</c>) implements in its rollback form, which
 /// <see cref="MultiSequence.Transform(ComputeGraph, int, int, int, int)"/> emits when asked for rollback rows.
 /// <para>
 /// A speculative (tentative) run feeds a slot's pending token plus draft tokens, of which only a prefix will be kept. Instead of
@@ -25,7 +25,7 @@ namespace Sharplight.Graph;
 /// defined by each provider (replay must reproduce the op's arithmetic bit for bit, so a provider may record what its kernel
 /// actually reads); <see cref="RecordWidth"/> only fixes its size.
 /// </summary>
-internal static class RecurrentRollback
+public static class RecurrentRollback
 {
     /// <summary>Attribute holding K, the most rows of one tentative run (and of one replay).</summary>
     public const string RowsAttribute = "rollback_rows";
@@ -40,7 +40,7 @@ internal static class RecurrentRollback
     /// <summary>Inputs the rollback form appends to the multi-sequence form (commits, records).</summary>
     public const int TrailingInputs = 2;
 
-    private static readonly HashSet<string> s_ops = ["CausalConv1d", "GatedDeltaRule", "SelectiveScan", "Wkv7", "Wkv6"];
+    private static readonly HashSet<string> s_ops = ["CausalConv1d", "GatedDeltaRule", "SelectiveScan", "ModalScan", "Wkv7", "Wkv6"];
 
     /// <summary>The recurrent ops that have a rollback form.</summary>
     public static IReadOnlySet<string> Ops => s_ops;
@@ -86,7 +86,7 @@ internal static class RecurrentRollback
 
     /// <summary>
     /// Floats per record row of a recurrent op, from its token inputs: <c>CausalConv1d</c> C (x [T, C]); <c>GatedDeltaRule</c>
-    /// HV · (DK + DV + G + 1) (k, v, g and beta per value head; G = DK for a per-channel decay, else 1); <c>SelectiveScan</c> H · (P + 1) + G · N (x and dt per head, B);
+    /// HV · (DK + DV + G + 1) (k, v, g and beta per value head; G = DK for a per-channel decay, else 1); <c>SelectiveScan</c> H · (P + 1) + G · N (x and dt per head, B); <c>ModalScan</c> C (x [T, C]);
     /// <c>Wkv7</c> 5 · H · N (w, k, v, a, b); <c>Wkv6</c> 3 · H · N (k, v, w).
     /// </summary>
     /// <param name="op">Op name.</param>
@@ -97,6 +97,7 @@ internal static class RecurrentRollback
         "CausalConv1d" => inputs[0].Shape[1].Fixed,
         "GatedDeltaRule" => inputs[2].Shape[1].Fixed * (inputs[0].Shape[2].Fixed + inputs[2].Shape[2].Fixed + (inputs[3].Shape.Rank == 3 ? inputs[0].Shape[2].Fixed : 1) + 1),
         "SelectiveScan" => inputs[0].Shape[1].Fixed * (inputs[0].Shape[2].Fixed + 1) + inputs[4].Shape[1].Fixed * inputs[4].Shape[2].Fixed,
+        "ModalScan" => inputs[0].Shape[1].Fixed,
         "Wkv7" => 5 * inputs[0].Shape[1].Fixed * inputs[0].Shape[2].Fixed,
         "Wkv6" => 3 * inputs[0].Shape[1].Fixed * inputs[0].Shape[2].Fixed,
         _ => throw new NotSupportedException($"Op {op} has no rollback form."),

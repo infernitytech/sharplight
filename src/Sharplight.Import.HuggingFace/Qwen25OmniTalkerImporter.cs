@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -54,136 +55,127 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
         using var full = HfConfig.Load(dir);
         var talkerJson = full.Root.GetProperty("talker_config");
         using var config = HfConfig.Parse(talkerJson.GetRawText(), dir);
-        var checkpoint = SafetensorsCheckpoint.Open(dir, torch);
-        try
+        using var scope = new ImporterScope();
+        var checkpoint = scope.Own(SafetensorsCheckpoint.Open(dir, torch));
+        var decoder = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+        SafetensorsTensor? codecEmbedding = null;
+        SafetensorsTensor? projection = null;
+        SafetensorsTensor? projectionBias = null;
+        foreach (var (name, tensor) in checkpoint.Tensors)
         {
-            var decoder = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
-            SafetensorsTensor? codecEmbedding = null;
-            SafetensorsTensor? projection = null;
-            SafetensorsTensor? projectionBias = null;
-            foreach (var (name, tensor) in checkpoint.Tensors)
+            if (!name.StartsWith(Prefix, StringComparison.Ordinal))
             {
-                if (!name.StartsWith(Prefix, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                string local = name[Prefix.Length..];
-                switch (local)
-                {
-                    case "model.embed_tokens.weight":
-                        codecEmbedding = tensor;
-                        break;
-                    case "thinker_to_talker_proj.weight":
-                        projection = tensor;
-                        break;
-                    case "thinker_to_talker_proj.bias":
-                        projectionBias = tensor;
-                        break;
-                    case "codec_head.weight":
-                        decoder["lm_head.weight"] = tensor;
-                        break;
-                    default:
-                        if (local.StartsWith("model.", StringComparison.Ordinal) && !local.EndsWith(".inv_freq", StringComparison.Ordinal))
-                        {
-                            decoder[local] = tensor;
-                        }
-                        else if (!local.EndsWith(".inv_freq", StringComparison.Ordinal))
-                        {
-                            throw new NotSupportedException($"{dir}: unmapped talker tensor '{name}'.");
-                        }
-
-                        break;
-                }
+                continue;
             }
 
-            if (codecEmbedding is null || projection is null || projectionBias is null || !decoder.ContainsKey("lm_head.weight"))
+            string local = name[Prefix.Length..];
+            switch (local)
             {
-                throw new NotSupportedException($"{dir}: the checkpoint has no talker (talker.model.embed_tokens, talker.thinker_to_talker_proj, talker.codec_head): a thinker-only copy?");
+                case "model.embed_tokens.weight":
+                    codecEmbedding = tensor;
+                    break;
+                case "thinker_to_talker_proj.weight":
+                    projection = tensor;
+                    break;
+                case "thinker_to_talker_proj.bias":
+                    projectionBias = tensor;
+                    break;
+                case "codec_head.weight":
+                    decoder["lm_head.weight"] = tensor;
+                    break;
+                default:
+                    if (local.StartsWith("model.", StringComparison.Ordinal) && !local.EndsWith(".inv_freq", StringComparison.Ordinal))
+                    {
+                        decoder[local] = tensor;
+                    }
+                    else if (!local.EndsWith(".inv_freq", StringComparison.Ordinal))
+                    {
+                        throw new NotSupportedException($"{dir}: unmapped talker tensor '{name}'.");
+                    }
+
+                    break;
             }
-
-            if (!checkpoint.Tensors.TryGetValue(ThinkerEmbedding, out var thinkerEmbedding))
-            {
-                throw new NotSupportedException($"{dir}: the checkpoint has no '{ThinkerEmbedding}' (the talker's text bos / eos / pad rows).");
-            }
-
-            var mapping = new Qwen2VlHfMapping();
-            var options = new HuggingFaceImportOptions();
-            var md = new Dictionary<string, object>(mapping.MapHyperParameters(config, options), StringComparer.Ordinal);
-            var weights = new Dictionary<string, WeightInfo>(mapping.MapWeights(config, decoder, options), StringComparer.Ordinal);
-            int hidden = config.Int("hidden_size");
-            int width = config.GetInt("embedding_size") ?? (int)codecEmbedding.Shape[1];
-            if (codecEmbedding.Shape[1] != width || projection.Shape[1] != width || projection.Shape[0] != hidden)
-            {
-                throw new NotSupportedException($"{dir}: talker embedding [{string.Join(", ", codecEmbedding.Shape)}] / projection [{string.Join(", ", projection.Shape)}] do not match embedding_size {width} → hidden {hidden}.");
-            }
-
-            // Every input row is an embedding row the host computes: the graph's token table is one zero row.
-            weights["token_embedding.weight"] = new WeightInfo
-            {
-                Name = "token_embedding.weight", Type = DataType.F32, Shape = new Shape(1, hidden), Source = new MemoryWeightSource(new byte[hidden * sizeof(float)]),
-            };
-            string a = Architecture + ".";
-            weights[a + "codec_embedding.weight"] = codecEmbedding.ToWeightInfo().As(a + "codec_embedding.weight");
-            weights[a + "projection.weight"] = projection.ToWeightInfo().As(a + "projection.weight");
-            weights[a + "projection.bias"] = HfTransforms.ToF32(projectionBias.ToWeightInfo(), a + "projection.bias");
-
-            var (names, bos) = ReadVoices(Path.Combine(dir, Qwen25OmniToken2WavImporter.SpeakersFile), torch);
-            int textEos = Int(talkerJson, "tts_text_end_token_id", 151861);
-            int textPad = Int(talkerJson, "tts_text_pad_token_id", 151859);
-            int[] textRows = [.. bos.Append(textEos).Append(textPad).Distinct()];
-            var table = thinkerEmbedding.ToWeightInfo();
-            if (table.Shape[1].Fixed != width || textRows.Any(id => id >= table.Shape[0].Fixed))
-            {
-                throw new NotSupportedException($"{dir}: the thinker embedding {table.Shape} does not hold the talker's text rows of width {width}.");
-            }
-
-            weights[a + "text_rows.weight"] = HfTransforms.ToF32(table.GatherRows(a + "text_rows.weight", textRows.Select(id => ((long)id, 1L))), a + "text_rows.weight");
-
-            HfTokenizerTranslator.AddTo(md, dir, full);
-            md[CanonicalKeys.Architecture] = Architecture;
-            md[CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " talker";
-            md[CanonicalKeys.SourceArchitecture] = "qwen2_5_omni";
-            md[a + "embedding_size"] = width;
-            md[a + "codec.pad"] = Int(talkerJson, "tts_codec_pad_token_id", 8292);
-            md[a + "codec.bos"] = Int(talkerJson, "tts_codec_start_token_id", 8293);
-            md[a + "codec.eos"] = Int(talkerJson, "tts_codec_end_token_id", 8294);
-            md[a + "codec.mask"] = Int(talkerJson, "tts_codec_mask_token_id", 8296);
-            md[a + "text.eos"] = textEos;
-            md[a + "text.pad"] = textPad;
-            md[a + "text_rows"] = textRows;
-            md[a + "voices"] = names;
-            md[a + "voice_bos"] = bos;
-
-            // Qwen2_5OmniForConditionalGeneration.generate's talker defaults.
-            md[a + "sampling.temperature"] = 0.9f;
-            md[a + "sampling.top_k"] = 40;
-            md[a + "sampling.top_p"] = 0.8f;
-            md[a + "sampling.repetition_penalty"] = 1.05f;
-            md[a + "max_codes"] = 4096;
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = Architecture,
-                Metadata = md,
-                Weights = weights,
-                OwnedResources = [checkpoint],
-                Path = path,
-            };
         }
-        catch
+
+        if (codecEmbedding is null || projection is null || projectionBias is null || !decoder.ContainsKey("lm_head.weight"))
         {
-            checkpoint.Dispose();
-            throw;
+            throw new NotSupportedException($"{dir}: the checkpoint has no talker (talker.model.embed_tokens, talker.thinker_to_talker_proj, talker.codec_head): a thinker-only copy?");
         }
+
+        if (!checkpoint.Tensors.TryGetValue(ThinkerEmbedding, out var thinkerEmbedding))
+        {
+            throw new NotSupportedException($"{dir}: the checkpoint has no '{ThinkerEmbedding}' (the talker's text bos / eos / pad rows).");
+        }
+
+        var mapping = new Qwen2VlHfMapping();
+        var options = new HuggingFaceImportOptions();
+        var md = new Dictionary<string, object>(mapping.MapHyperParameters(config, options), StringComparer.Ordinal);
+        var weights = new Dictionary<string, WeightInfo>(mapping.MapWeights(config, decoder, options), StringComparer.Ordinal);
+        int hidden = config.Int("hidden_size");
+        int width = config.GetInt("embedding_size") ?? (int)codecEmbedding.Shape[1];
+        if (codecEmbedding.Shape[1] != width || projection.Shape[1] != width || projection.Shape[0] != hidden)
+        {
+            throw new NotSupportedException($"{dir}: talker embedding [{string.Join(", ", codecEmbedding.Shape)}] / projection [{string.Join(", ", projection.Shape)}] do not match embedding_size {width} → hidden {hidden}.");
+        }
+
+        // Every input row is an embedding row the host computes: the graph's token table is one zero row.
+        weights["token_embedding.weight"] = new WeightInfo
+        {
+            Name = "token_embedding.weight", Type = DataType.F32, Shape = new Shape(1, hidden), Source = new MemoryWeightSource(new byte[hidden * sizeof(float)]),
+        };
+        string a = Architecture + ".";
+        weights[a + "codec_embedding.weight"] = codecEmbedding.ToWeightInfo().As(a + "codec_embedding.weight");
+        weights[a + "projection.weight"] = projection.ToWeightInfo().As(a + "projection.weight");
+        weights[a + "projection.bias"] = WeightValues.ToF32(projectionBias.ToWeightInfo(), a + "projection.bias");
+
+        var (names, bos) = ReadVoices(Path.Combine(dir, Qwen25OmniToken2WavImporter.SpeakersFile), torch);
+        int textEos = talkerJson.Int("tts_text_end_token_id", 151861);
+        int textPad = talkerJson.Int("tts_text_pad_token_id", 151859);
+        int[] textRows = [.. bos.Append(textEos).Append(textPad).Distinct()];
+        var table = thinkerEmbedding.ToWeightInfo();
+        if (table.Shape[1].Fixed != width || textRows.Any(id => id >= table.Shape[0].Fixed))
+        {
+            throw new NotSupportedException($"{dir}: the thinker embedding {table.Shape} does not hold the talker's text rows of width {width}.");
+        }
+
+        weights[a + "text_rows.weight"] = WeightValues.ToF32(table.GatherRows(a + "text_rows.weight", textRows.Select(id => ((long)id, 1L))), a + "text_rows.weight");
+
+        HfTokenizerTranslator.AddTo(md, dir, full);
+        md[CanonicalKeys.Architecture] = Architecture;
+        md[CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " talker";
+        md[CanonicalKeys.SourceArchitecture] = "qwen2_5_omni";
+        md[a + "embedding_size"] = width;
+        md[a + "codec.pad"] = talkerJson.Int("tts_codec_pad_token_id", 8292);
+        md[a + "codec.bos"] = talkerJson.Int("tts_codec_start_token_id", 8293);
+        md[a + "codec.eos"] = talkerJson.Int("tts_codec_end_token_id", 8294);
+        md[a + "codec.mask"] = talkerJson.Int("tts_codec_mask_token_id", 8296);
+        md[a + "text.eos"] = textEos;
+        md[a + "text.pad"] = textPad;
+        md[a + "text_rows"] = textRows;
+        md[a + "voices"] = names;
+        md[a + "voice_bos"] = bos;
+
+        // Qwen2_5OmniForConditionalGeneration.generate's talker defaults.
+        md[a + "sampling.temperature"] = 0.9f;
+        md[a + "sampling.top_k"] = 40;
+        md[a + "sampling.top_p"] = 0.8f;
+        md[a + "sampling.repetition_penalty"] = 1.05f;
+        md[a + "max_codes"] = 4096;
+        return new ModelSource
+        {
+            Format = FormatName,
+            Architecture = Architecture,
+            Metadata = md,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // spk_dict.pt: {name: {"bos_token": int, "cond": ..., "ref_mel": ...}} → the voice names and their text bos ids, by name (as token2wav lists them).
     private static (string[] Names, int[] Bos) ReadVoices(string path, TorchCheckpointOptions? torch)
     {
-        var options = TorchCheckpointOptions.CopyOf(torch);
-        options.AllowPermuted = true;
-        using var file = TorchCheckpointFile.Open(path, options);
+        using var file = TorchCheckpointFile.Open(path, TorchCheckpointOptions.With(torch, allowPermuted: true));
         var names = new List<string>();
         var bos = new List<int>();
         foreach (var (key, value) in file.Integers.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -232,7 +224,4 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
             return null;
         }
     }
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 }

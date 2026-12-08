@@ -8,11 +8,15 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
     <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
+    <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
+    <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
     <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Import.Kokoro" />
+    <InternalsVisibleTo Include="Sharplight.Import.Safetensors" />
     <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
     <InternalsVisibleTo Include="Sharplight.Import.Snac" />
+    <InternalsVisibleTo Include="Sharplight.Import.VoxCpm" />
     <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
     <InternalsVisibleTo Include="Sharplight.Import.PyTorch.Tests" />
   </ItemGroup>

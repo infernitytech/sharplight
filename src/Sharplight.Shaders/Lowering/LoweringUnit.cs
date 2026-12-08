@@ -37,10 +37,41 @@ internal sealed class LoweringUnit
     public Node? ConvHead;
 
     /// <summary>
+    /// With <see cref="ConvHead"/> an int8 convolution: the group's second materialized value, the codes only int8 convolutions read
+    /// besides the group (a residual block's quantized output, whose dequantized value the group also stores), written only in their int8
+    /// channels-last form by the convolution's store (#1722).
+    /// </summary>
+    public Value? ConvCodes;
+
+    /// <summary>
+    /// A max pool whose output only this group reads, where the group stores the int8 channels-last codes of int8 convolutions
+    /// (#1735: ResNet's QDQ after the stem's max pool): the group's kernel takes each element's window maximum itself, so the pool's
+    /// f32 output is never stored (<see cref="GraphLowerer"/> PlanPoolHeads).
+    /// </summary>
+    public Node? PoolHead;
+
+    /// <summary>
+    /// On a unit with an int8 <see cref="ConvHead"/>: the unit of the folded max pool (<see cref="PoolHead"/>) over this unit's codes and
+    /// its group, computed in the convolution's store (#1904, <c>CI8_POOL</c>), so the codes never reach memory and that unit has no launch
+    /// (<see cref="GraphLowerer"/> PlanConvPools).
+    /// </summary>
+    public LoweringUnit? PoolTail;
+
+    /// <summary>
     /// A weight matmul whose output only feeds this group: the split-f16 GEMM applies the group in its store (bias, activation,
     /// per-column scale, residual), other kernels run the matmul and the group as separate launches.
     /// </summary>
     public Node? MatMulHead;
+
+    /// <summary>
+    /// On a unit with a <see cref="MatMulHead"/> (#1710): the Slice nodes splitting the group's output along its last axis into two or
+    /// three column ranges, each read only by one plain elementwise group (the member units, which stay in place): a QDQ encoder's merged
+    /// q / k / v projection. The int8 MMA GEMM then stores every member group's output itself; the members run for the other batches.
+    /// </summary>
+    public List<(Node Slice, LoweringUnit Group)>? SlicedEpilogues;
+
+    /// <summary>The unit whose <see cref="SlicedEpilogues"/> lists this member group (#1710).</summary>
+    public LoweringUnit? SliceHead;
 
     /// <summary>
     /// An Add of a constant row vector (a bias) that is the only consumer of this single-node unit's MatMul: single activation
@@ -69,25 +100,92 @@ internal sealed class LoweringUnit
     /// <summary>True when the unit only re-interprets memory (no launch).</summary>
     public bool IsView => Node is { Op.Category: OpCategory.View };
 
-    /// <summary>All graph nodes this unit implements, in execution order.</summary>
+    /// <summary>All graph nodes this unit implements, in execution order (a new collection on every read).</summary>
+    /// <remarks>
+    /// Filled into one list instead of spreading temporary arrays (#1952: the lowerer reads it in every pass over the units, which made this
+    /// getter the largest single cost of lowering a graph of thousands of units).
+    /// </remarks>
     public IEnumerable<Node> Nodes
     {
         get
         {
             if (Fused is null)
             {
-                return BiasAdd is null ? [.. Absorbed ?? [], Node!] : [.. Gathers ?? [], .. Absorbed ?? [], Node!, BiasAdd];
+                if (BiasAdd is null && Absorbed is null or { Count: 0 })
+                {
+                    return [Node!];
+                }
+
+                var plain = new List<Node>((Gathers?.Count ?? 0) + (Absorbed?.Count ?? 0) + 2);
+                if (BiasAdd is not null && Gathers is not null)
+                {
+                    plain.AddRange(Gathers);
+                }
+
+                if (Absorbed is not null)
+                {
+                    plain.AddRange(Absorbed);
+                }
+
+                plain.Add(Node!);
+                if (BiasAdd is not null)
+                {
+                    plain.Add(BiasAdd);
+                }
+
+                return plain;
             }
 
-            Node[] dual = Dual is { } pair ? [pair.A, pair.B] : ConvHead is not null ? [ConvHead] : MatMulHead is not null ? [MatMulHead] : [];
-            Node[] head = NormHead is null ? [] : [NormHead];
-            Node[] tail = NormTail is null ? [] : [NormTail];
+            var nodes = new List<Node>((Gathers?.Count ?? 0) + Fused.Count + 4 + (PoolTail is null ? 0 : 4));
+            if (Gathers is not null)
+            {
+                nodes.AddRange(Gathers);
+            }
+
             if (ExpertSum is { } sum)
             {
-                return [.. Gathers ?? [], sum.Product, .. Fused, sum.Permute, sum.Reduce];
+                nodes.Add(sum.Product);
+                nodes.AddRange(Fused);
+                nodes.Add(sum.Permute);
+                nodes.Add(sum.Reduce);
+                return nodes;
             }
 
-            return [.. Gathers ?? [], .. dual, .. head, .. Fused, .. tail];
+            if (Dual is { } pair)
+            {
+                nodes.Add(pair.A);
+                nodes.Add(pair.B);
+            }
+            else if (ConvHead is not null)
+            {
+                nodes.Add(ConvHead);
+            }
+            else if (MatMulHead is not null)
+            {
+                nodes.Add(MatMulHead);
+            }
+
+            if (NormHead is not null)
+            {
+                nodes.Add(NormHead);
+            }
+            else if (PoolHead is not null)
+            {
+                nodes.Add(PoolHead);
+            }
+
+            nodes.AddRange(Fused);
+            if (NormTail is not null)
+            {
+                nodes.Add(NormTail);
+            }
+
+            if (PoolTail is not null)
+            {
+                nodes.AddRange(PoolTail.Nodes);
+            }
+
+            return nodes;
         }
     }
 }

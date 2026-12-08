@@ -1,0 +1,8 @@
+ready=1 after 21 s
+== closed c4
+{"concurrency": 4, "requests": 16, "errors": 0, "wall_s": 30.908778053999413, "agg_tok_s": 132.51898838718412, "out_tokens": 4096, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 40.03161766904532, "ttft_p50_ms": 1173.5184284916613, "ttft_p95_ms": 14
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 28.967534262978006, "agg_tok_s": 424.1990322146505, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 32.68566399684856, "ttft_p50_ms": 802.0842145197093, "ttft_p95_ms": 19
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 63.27235273196129, "agg_tok_s": 776.8321846387015, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0104166666666, "shared_prefix_words": 0, "per_stream_tok_s": 15.05600127160037, "ttft_p50_ms": 2994.4297565089073, "t
+done qwen27b-fp8.sharplight-cuda-itl20

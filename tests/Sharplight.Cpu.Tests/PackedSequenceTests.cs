@@ -62,6 +62,70 @@ public class PackedSequenceTests
         Kit.AssertClose([.. exp], got, 2e-5, 2e-4);
     }
 
+    /// <summary>
+    /// Prefix spans [T, 4] (#2074): a shared prefix leads the pass, every sequence but the last sees it; each sequence's rows match causal
+    /// attention over its own copy of prefix + sequence, the prefix rows causal attention over the prefix alone.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 2, 6), InlineData(2, 1, 1)]
+    public void AttentionWithPrefixSpans(int Hq, int Hkv, int prefix)
+    {
+        int D = 16;
+        float scale = 0.25f;
+        int[] lengths = [5, 1, 9, 3];
+        int T = prefix + lengths.Sum();
+        var spans = new int[T * 4];
+        for (int t = 0; t < prefix; t++)
+        {
+            spans[t * 4 + 3] = prefix;
+        }
+
+        int first = prefix;
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            for (int t = first; t < first + lengths[i]; t++)
+            {
+                spans[t * 4 + 1] = i < lengths.Length - 1 ? prefix : 0;
+                spans[t * 4 + 2] = first;
+                spans[t * 4 + 3] = lengths[i];
+            }
+
+            first += lengths[i];
+        }
+
+        var q = Kit.Rand(T * Hq * D, 1);
+        var k = Kit.Rand(T * Hkv * D, 2);
+        var v = Kit.Rand(T * Hkv * D, 3);
+        var tg = new TestGraph();
+        var Tm = TestGraph.T;
+        var qi = tg.InF("q", Tm, Hq, D);
+        var ki = tg.InF("k", Tm, Hkv, D);
+        var vi = tg.InF("v", Tm, Hkv, D);
+        var si = tg.In("spans", DataType.I32, Tm, PrefixSpans.Columns);
+        tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si], Attributes.From(("scale", scale), ("causal", true))));
+        using var m = Kit.Compile(tg.B.Build());
+        Kit.Set(m, qi, q);
+        Kit.Set(m, ki, k);
+        Kit.Set(m, vi, v);
+        Kit.Set(m, si, spans);
+        var p = Kit.P(T);
+        m.Run(p);
+        var got = Kit.Out(m, "o", p);
+        var exp = new List<float>(Ref.Attention(Slice(q, 0, prefix, Hq * D), prefix, Hq, D, Slice(k, 0, prefix, Hkv * D), Slice(v, 0, prefix, Hkv * D), prefix, Hkv, D, scale, 0, true));
+        first = prefix;
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            int len = lengths[i];
+            int shared = i < lengths.Length - 1 ? prefix : 0;
+            float[] Pair(float[] x, int width) => [.. Slice(x, 0, shared, width), .. Slice(x, first, len, width)];
+            var pair = Ref.Attention(Pair(q, Hq * D), shared + len, Hq, D, Pair(k, Hkv * D), Pair(v, Hkv * D), shared + len, Hkv, D, scale, 0, true);
+            exp.AddRange(pair.AsSpan(shared * Hq * D).ToArray());
+            first += len;
+        }
+
+        Kit.AssertClose([.. exp], got, 2e-5, 2e-4);
+    }
+
     /// <summary>Sliding windows (symmetric when bidirectional) and ALiBi distance biases within packed sequences.</summary>
     [Theory]
     [InlineData(false, 3, false), InlineData(true, 3, false), InlineData(false, 0, true), InlineData(true, 0, true), InlineData(false, 4, true)]
@@ -120,15 +184,27 @@ public class PackedSequenceTests
     /// </summary>
     [Theory]
     [InlineData(4, 4), InlineData(4, 2), InlineData(3, 1)]
-    public void AttentionWithinSpansDisentangled(int Hq, int Hkv)
+    public void AttentionWithinSpansDisentangled(int Hq, int Hkv) => CheckDisentangled(Hq, Hkv, 8, [5, 1, 40, 3, 70], batched: false);
+
+    /// <summary>
+    /// The disentangled bias in the batched form (<c>sequence_rows</c> = <c>sequence_keys</c>, #1569): bias rows [B·R, H, 2W], distances within
+    /// each sequence, the same as packed spans of equal length. Value width 8 runs the tiled row / lane paths, 12 the general path.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 2, 8, 3, 2)]
+    [InlineData(4, 4, 8, 4, 37)]
+    [InlineData(3, 1, 8, 2, 70)]
+    [InlineData(4, 2, 12, 3, 37)]
+    public void BatchedAttentionDisentangled(int Hq, int Hkv, int Dv, int batch, int rows)
+        => CheckDisentangled(Hq, Hkv, Dv, [.. Enumerable.Repeat(rows, batch)], batched: true);
+
+    private static void CheckDisentangled(int Hq, int Hkv, int Dv, int[] lengths, bool batched)
     {
         int D = 16;
-        int Dv = 8;
         int W = 6;
         float scale = 0.25f;
         long[] index = [5, 4, 3, 2, 1, 0, 1, 2, 3];   // distances -4..4
         int R = (index.Length - 1) / 2;
-        int[] lengths = [5, 1, 40, 3, 70];
         var (spans, T) = RowSpans(lengths);
         var q = Kit.Rand(T * Hq * D, 1);
         var k = Kit.Rand(T * Hkv * D, 2);
@@ -139,14 +215,24 @@ public class PackedSequenceTests
         var qi = tg.InF("q", Tm, Hq, D);
         var ki = tg.InF("k", Tm, Hkv, D);
         var vi = tg.InF("v", Tm, Hkv, Dv);
-        var si = tg.In("spans", DataType.I32, Tm, 2);
+        var si = batched ? null : tg.In("spans", DataType.I32, Tm, 2);
         var bi = tg.InF("bias", Tm, Hq, 2 * W);
-        tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si, bi], Attributes.From(("scale", scale), ("causal", false), (DisentangledAttention.IndexAttribute, index))));
+        var attributes = Attributes.From(("scale", scale), ("causal", false), (DisentangledAttention.IndexAttribute, index));
+        if (batched)
+        {
+            attributes = attributes.With(BatchedAttention.RowsAttribute, (long)lengths[0]).With(BatchedAttention.KeysAttribute, (long)lengths[0]);
+        }
+
+        tg.B.Output("o", tg.B.Emit1("Attention", si is null ? [qi, ki, vi, bi] : [qi, ki, vi, si, bi], attributes));
         using var m = Kit.Compile(tg.B.Build(), maxTokens: T, ctx: T);
         Kit.Set(m, qi, q);
         Kit.Set(m, ki, k);
         Kit.Set(m, vi, v);
-        Kit.Set(m, si, spans);
+        if (si is not null)
+        {
+            Kit.Set(m, si, spans);
+        }
+
         Kit.Set(m, bi, bias);
         var p = Kit.P(T);
         m.Run(p);

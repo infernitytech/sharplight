@@ -62,13 +62,13 @@ internal static class FluxFolder
             var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder_2"), Path.Combine(path, "tokenizer_2"), weights, resources, torch);
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = FluxConfig.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer")) with
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer")) with
                 {
                     Kontext = File.Exists(Path.Combine(path, "model_index.json"))
                         && File.ReadAllText(Path.Combine(path, "model_index.json")).Contains("\"FluxKontext", StringComparison.Ordinal),
                 };
-            var vae = VaeConfig.FromDiffusers(ReadJson(path, "vae"), FluxConfig.RgbFactors);
-            var clip = ClipTextConfig.FromTransformers(ReadJson(path, "text_encoder"));
+            var vae = VaeConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "vae"), FluxConfig.RgbFactors);
+            var clip = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, "text_encoder"));
             var vocabulary = ClipVocabulary.FromFolder(Path.Combine(path, "tokenizer"));
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             return FluxSource.Create("diffusers", displayName, path, weights, config, resources, vae, clip, vocabulary, t5);
@@ -83,11 +83,5 @@ internal static class FluxFolder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, "config.json")));
-        return document.RootElement.Clone();
     }
 }

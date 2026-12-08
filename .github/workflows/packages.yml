@@ -5,7 +5,7 @@ name: Packages
 # A push to a release/* branch (cut with `nbgv prepare-release`, see docs/releasing.md) also publishes them to nuget.org: job
 # publish hands them to prerelease.yml (artifact nuget-org-push), the one workflow nuget.org's trusted publishing policy accepts
 # (#1386). Nothing is published to nuget.org for main or a pull request, not even by a manual run.
-# main is not packed here (#891): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
+# main is not packed here (#891; ci.yml only validates the packages, #1834): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
 # Packages feed and, once a day, the newest one to nuget.org as 0.X.0-alpha.<height> (#1061); ci.yml checks the documentation
 # of API breaks on every push.
 
@@ -54,6 +54,13 @@ jobs:
           merge-multiple: true
           path: native/sharplight_audio/out
 
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
+
       # Sharplight's own FFmpeg libraries (native.yml) that Sharplight.Video copies next to its output and packs.
       - uses: actions/download-artifact@v4
         with:
@@ -96,8 +103,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools
-          sparse-checkout-cone-mode: true
+          # tools/nuget-org-packages.sh reads the library set from src/*/*.csproj (#2250): the project files only, not all of src/.
+          sparse-checkout: |
+            /tools/
+            /src/*/*.csproj
+          sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v4
         with:

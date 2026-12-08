@@ -154,7 +154,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         string normalized = options.NormalizedText(text);
         var audio = await BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = new List<float>();
+            using var parts = new AudioParts();
             var noise = NoiseFor(options);
             var voice = VoiceFor(options?.Voice, cancellationToken);
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
@@ -165,10 +165,10 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                     latents.Add(latent);
                 }
 
-                samples.AddRange(Decode(latents, cancellationToken).Samples.Span);
+                parts.Add(Decode(latents, cancellationToken));
             }
 
-            return new AudioBuffer(samples.ToArray(), SampleRate);
+            return parts.ToBuffer(SampleRate, _model.BufferPool);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice?.ToString() ?? DefaultVoice);
     }
@@ -211,7 +211,8 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 + "(kyutai/pocket-tts-without-voice-cloning ships them zeroed; the gated kyutai/pocket-tts has them).");
         }
 
-        var mono = recording.ConvertTo(SampleRate, 1).Samples.Span;
+        using var monoAudio = recording.ConvertTo(SampleRate, 1);
+        var mono = monoAudio.Samples.Span;
         if (mono.Length > MaxCloneSeconds * SampleRate)
         {
             mono = mono[..(MaxCloneSeconds * SampleRate)];
@@ -473,14 +474,14 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public AudioBuffer Decode(IReadOnlyList<float[]> latents, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(latents);
-        var samples = new List<float>(latents.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < latents.Count; start += PocketTtsAdapter.CodecChunkFrames)
         {
             int end = Math.Min(latents.Count, start + PocketTtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(latents, start, end, cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(latents, start, end, cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     // Decodes latents [first, end) of a chunk with up to CodecContextFrames frames of context before them (their audio is dropped); the chunk's first samples fade in.
@@ -535,7 +536,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        return new AudioBuffer(audio, SampleRate);
+        return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
     }
 
     // Runs rows through the step graph from cache row `position` (the voice's rows first when given) and returns the last row's hidden state and end-of-speech logit.
@@ -735,12 +736,12 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             _hidden = hidden;
             _latent = latent;
             _text = w[Prefix + "conditioner.embed.weight"];
-            _inputLinear = WeightConversions.ReadFloats(w[Prefix + "input_linear.weight"]);
-            Mean = WeightConversions.ReadFloats(w[Prefix + "emb_mean"]);
-            Std = WeightConversions.ReadFloats(w[Prefix + "emb_std"]);
+            _inputLinear = WeightValues.ReadFloats(w[Prefix + "input_linear.weight"]);
+            Mean = WeightValues.ReadFloats(w[Prefix + "emb_mean"]);
+            Std = WeightValues.ReadFloats(w[Prefix + "emb_std"]);
             // llama.cpp's GGUF keeps the start latent only through input_linear (bos_row).
-            BosRow = w.TryGetValue(Prefix + "bos_emb", out var bos) ? Project(WeightConversions.ReadFloats(bos)) : WeightConversions.ReadFloats(w[Prefix + "bos_row"]);
-            BosBeforeVoice = w.TryGetValue(Prefix + "bos_before_voice", out var before) ? WeightConversions.ReadFloats(before) : null;
+            BosRow = w.TryGetValue(Prefix + "bos_emb", out var bos) ? Project(WeightValues.ReadFloats(bos)) : WeightValues.ReadFloats(w[Prefix + "bos_row"]);
+            BosBeforeVoice = w.TryGetValue(Prefix + "bos_before_voice", out var before) ? WeightValues.ReadFloats(before) : null;
             Time = new float[steps][];
             for (int i = 0; i < steps; i++)
             {
@@ -775,7 +776,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         public float[][] Time { get; }
 
-        public float[] TextRow(int token) => WeightConversions.ReadFloats(_text, (long)token * _hidden, _hidden);
+        public float[] TextRow(int token) => WeightValues.ReadFloats(_text, (long)token * _hidden, _hidden);
 
         // input_linear: [hidden, latent] times a latent.
         public float[] Project(ReadOnlySpan<float> latent)
@@ -799,7 +800,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         private static float[] TimeEmbedding(IReadOnlyDictionary<string, WeightInfo> w, int index, float t, int width)
         {
             string n = $"flow_lm.flow_net.time_embed.{index}.";
-            var freqs = WeightConversions.ReadFloats(w[n + "freqs"]);
+            var freqs = WeightValues.ReadFloats(w[n + "freqs"]);
             var features = new float[2 * freqs.Length];
             for (int i = 0; i < freqs.Length; i++)
             {
@@ -815,7 +816,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
 
             h = Dense(w, n + "mlp.2", h, width);
-            var alpha = WeightConversions.ReadFloats(w[n + "mlp.3.alpha"]);
+            var alpha = WeightValues.ReadFloats(w[n + "mlp.3.alpha"]);
             double mean = h.Average(v => (double)v);
             double variance = h.Sum(v => (v - mean) * (v - mean)) / (h.Length - 1);
             double scale = 1.0 / Math.Sqrt(variance + 1e-5);
@@ -829,8 +830,8 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         private static float[] Dense(IReadOnlyDictionary<string, WeightInfo> w, string name, float[] x, int width)
         {
-            var weight = WeightConversions.ReadFloats(w[name + ".weight"]);
-            var bias = WeightConversions.ReadFloats(w[name + ".bias"]);
+            var weight = WeightValues.ReadFloats(w[name + ".weight"]);
+            var bias = WeightValues.ReadFloats(w[name + ".bias"]);
             var y = new float[width];
             for (int o = 0; o < width; o++)
             {

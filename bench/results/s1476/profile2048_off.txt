@@ -1,0 +1,40 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 2, vocab 248320, device sampling: True, KV paged 288 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 197.4 ms; recorded True replayed False record 9.8 submit 0.0 wait 181.5 gpu 191.9
+[run 2] 0+2048x1: 194.6 ms; recorded False replayed True record 0.0 submit 3.6 wait 190.5 gpu 190.4
+[run 3] 0+2048x1: 196.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 195.6 gpu 195.6
+[run 4] 0+2048x1: 196.9 ms; recorded False replayed True record 0.0 submit 0.0 wait 196.4 gpu 196.4
+| 0 | 2048 (1) | 197.4 | 812 / 0 | 196.64 / 197.58, 196.54; mean 197.35 ± 0.38 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 1968.25 ms
+   466.498 ms  23.7%    560x  min    794.6 us  matmul2 [5120→17408]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+   365.050 ms  18.5%    480x  min    702.6 us  matmul [5120→10240+6144] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+   247.062 ms  12.6%    560x  min    425.6 us  matmul [17408→5120] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+   194.362 ms   9.9%    640x  min    275.8 us  matmul [6144→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+   134.271 ms   6.8%     80x  min   1664.8 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+   102.837 ms   5.2%    160x  min    618.8 us  matmul [5120→12288+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    76.077 ms   3.9%   1280x  min     22.6 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    67.236 ms   3.4%    480x  min    118.6 us  delta_chunk delta_chunk_rows T=2048,U=1,R=1,empty_runs=0|2,3
+    66.724 ms   3.4%     80x  min    826.0 us  matmul [17408→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    59.951 ms   3.0%    160x  min    355.8 us  attention ·gate →fp8 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    48.466 ms   2.5%    560x  min     82.7 us  matmul [17408→5120] nvfp4p_gs x→fp4 quantize_fp4 T=2048,U=1,R=1,empty_runs=0|2,3
+    41.976 ms   2.1%    480x  min     82.3 us  conv1d conv1d_tokens T=2048,U=1,R=1,empty_runs=0|2,3
+    34.573 ms   1.8%    480x  min     56.2 us  delta_chunk delta_chunk_prep T=2048,U=1,R=1,empty_runs=0|2,3
+    18.694 ms   0.9%    480x  min     34.5 us  RmsNorm+fused[Silu,Mul] main T=2048,U=1,R=1,empty_runs=0|2,3
+    16.414 ms   0.8%    480x  min     32.8 us  matmul [5120→96] f16 split-k gemm_cm2 T=2048,U=1,R=1,empty_runs=0|2,3
+    11.160 ms   0.6%    160x  min     65.7 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     9.748 ms   0.5%     10x  min    967.7 us  matmul [5120→248320] f8e4m3_b128g matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     2.033 ms   0.1%    480x  min      2.7 us  matmul split-k reduce splitk_reduce T=2048,U=1,R=1,empty_runs=0|2,3
+     1.590 ms   0.1%    480x  min      2.2 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=1,R=1,empty_runs=0|2,3
+     1.247 ms   0.1%    480x  min      1.3 us  conv1d conv1d_state T=2048,U=1,R=1,empty_runs=0|2,3
+     0.737 ms   0.0%    480x  min      0.9 us  delta_rule delta_rule T=2048,U=1,R=1,empty_runs=0|2,3
+     0.675 ms   0.0%     20x  min      3.1 us  gather gather T=2048,U=1,R=1,empty_runs=0|2,3
+     0.570 ms   0.0%     10x  min     56.2 us  sample sample T=2048,U=1,R=1,empty_runs=0|2,3
+     0.303 ms   0.0%     10x  min     29.5 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 0.2 s

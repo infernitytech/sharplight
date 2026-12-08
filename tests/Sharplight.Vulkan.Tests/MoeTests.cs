@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -17,9 +18,17 @@ public sealed class MoeTests
     private static bool IntDot(string fmt, int items, int k)
         => items <= 128 && (k % 256 == 0 && fmt is "q4_k" or "q5_k" or "q6_k" or "iq4_xs" || k % 32 == 0 && fmt is "q8_0" or "q4_0" or "q5_0" or "iq4_nl" or "mxfp4");
 
-    private static double Atol(string fmt, int items, int k) => IntDot(fmt, items, k) ? 3.0 : Atol(items);
+    // Above the matvec, K-quant experts may run on CUDA's expert-grouped int8 MMA GEMM (GeForce Ada since #1580, GeForce Blackwell
+    // since #1684, elsewhere with SHARPLIGHT_NATIVE_MOE_INT8=1), which quantizes the activations to q8_1 rows: the same error as the
+    // integer-dot matvec. Int8GemmExactActivations checks its arithmetic tightly (#1874).
+    private static bool Int8Gemm(string fmt, int k)
+        => k % 256 == 0 && fmt is "q4_k" or "q5_k" or "q6_k" && Gpu.Device?.Info.Features is { } f && f.Contains(DeviceFeatures.NativeGemmInt8)
+           && (Sharplight.Shaders.DiagnosticSwitches.NativeMoeInt8
+               ?? (f.Contains(DeviceFeatures.NativeGemmInt8Preferred) || f.Contains(DeviceFeatures.HalfRateF32Accumulation)));
 
-    private static double Rtol(string fmt, int items, int k) => IntDot(fmt, items, k) ? 1e-2 : Rtol(items);
+    private static double Atol(string fmt, int items, int k) => IntDot(fmt, items, k) || Int8Gemm(fmt, k) ? 3.0 : Atol(items);
+
+    private static double Rtol(string fmt, int items, int k) => IntDot(fmt, items, k) || Int8Gemm(fmt, k) ? 1e-2 : Rtol(items);
 
     /// <summary>ids pattern: "random" (all experts), "few" (only experts 1 and 5 get tokens), "one" (a single expert).</summary>
     private static int[] Ids(string pattern, int t, int s, int e)
@@ -63,6 +72,23 @@ public sealed class MoeTests
     [InlineData("mxfp4", 1, 4, false)]
     [InlineData("mxfp4", 5, 4, false)]
     public void IntDotExactActivations(string fmt, int t, int s, bool perSlot) => Run(fmt, t, s, perSlot, "random", exactInt8: true);
+
+    /// <summary>
+    /// Activations exactly representable in 8 bits per block above the matvec range: where K-quant experts run on the expert-grouped
+    /// int8 MMA GEMM (CUDA, <see cref="Int8Gemm"/>) it must match as tightly as the f16 paths (#1874).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 70, 2, false, "one")]
+    [InlineData("q4_k", 70, 2, false, "few")]
+    [InlineData("q4_k", 70, 4, true, "random")]
+    [InlineData("q5_k", 70, 4, false, "random")]
+    [InlineData("q6_k", 70, 4, false, "random")]
+    public void Int8GemmExactActivations(string fmt, int t, int s, bool perSlot, string pattern)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(Int8Gemm(fmt, 512), "The expert-grouped int8 MMA GEMM does not serve these experts on this device.");
+        Run(fmt, t, s, perSlot, pattern, exactInt8: true);
+    }
 
     /// <summary>The same at K = 96, where the quantized rows of odd tokens or items are only 8-byte aligned (#517): moe_mmvq, MXFP4 repacked (N a multiple of 16) and not.</summary>
     [Theory]
@@ -471,9 +497,13 @@ public sealed class MoeTests
         var down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", type, 0.1f, E, K, N), ids]), Bias("down_b", K));
         var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]);                    // [T, K, 1]
         tg.B.Output("y", summed);
+
+        // Above the matvec's 128 items, K-quant experts may run on CUDA's expert-grouped int8 MMA GEMM, whose q8_1 activations of
+        // all three products add up to |d| ~3.1 on outputs ~11 (#1877); the GEMM's arithmetic is checked by Int8GemmExactActivations.
+        double atol = t * s > 128 && Int8Gemm(fmt, K) ? 5.0 : 2.0;
         Diff.Check("MatMulId.routed." + fmt, tg.B.Build(),
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
-            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+            atol: atol, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }
 
     /// <summary>
@@ -552,9 +582,13 @@ public sealed class MoeTests
         var norm = tg.B.RmsNorm(h, tg.WF("nw", Rnd.F(K, 7, 1f), K), 1e-6f);
         tg.B.Output("h", h);
         tg.B.Output("y", norm);
+
+        // Above the matvec's 128 items, K-quant experts may run on CUDA's expert-grouped int8 MMA GEMM, whose q8_1 activations of
+        // all three products reach |d| ~2.6 on h ~9 (#1878); the GEMM's arithmetic is checked by Int8GemmExactActivations.
+        double atol = t * s > 128 && Int8Gemm(fmt, K) ? 4.0 : 2.0;
         Diff.Check("MatMulId.sum-residual." + fmt, tg.B.Build(),
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
-            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+            atol: atol, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }
 
     /// <summary>Two routed expert sums read by one residual Add group with an RmsNorm: one is summed there, the other keeps its launch.</summary>

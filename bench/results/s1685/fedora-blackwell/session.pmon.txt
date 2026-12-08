@@ -1,0 +1,4446 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 8 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 1 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 0 - - - - other --cr
+0 39014 G 1 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 0 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 8 0 - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G 1 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 8 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      54638   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 8 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 2 0 - - - - other
+    0      54638     C      1      0      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     82     45      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 4 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     89     46      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     94     49      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 11 4 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     83     43      -      -      -      -    sharplight     
+0 3766 C+G 11 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     87     48      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G 3 2 - - - - other
+    0      54638     C     91     50      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 4 - - - - other --cr
+0 39014 G 3 2 - - - - other
+    0      54638     C     85     52      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G 3 0 - - - - other
+    0      54638     C     89     24      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G 3 2 - - - - other
+    0      54638     C     91     55      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     94     23      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     91     53      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      54638     C     94     23      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G 3 2 - - - - other
+    0      54638     C     83     45      -      -      -      -    sharplight     
+0 3766 C+G 4 2 - - - - other
+0 3908 G 0 0 - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 3766 C+G 1 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      0      0      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G 2 0 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G 1 0 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      1      0      -      -      -      -    sharplight     
+0 59098 G 0 0 - - - - other
+0 59131 G - - - - - - other
+0 59170 G 2 0 - - - - other
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 1 0 - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 60479 G - - - - - - other
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 61819 G - - - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 62490 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 63028 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 63623 G 0 0 - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 64260 C+G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 64813 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674   C+G      -      -      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+    0      58674     C     60     34      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     93     53      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 7 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     90     51      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 7 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     90     51      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     98     55      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     90     61      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     98     45      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     93     40      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G - - - - - - other
+    0      58674     C     98     39      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     94     42      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G 3 2 - - - - other
+    0      58674     C     90     33      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+    0      58674     C     94     40      -      -      -      -    sharplight     
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 16 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 19 9 - - - - other --cr
+0 39014 G 8 4 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 6 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G 0 0 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 7 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G 6 0 - - - - other --cr
+0 39014 G 2 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 6 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503   C+G      1      0      -      -      -      -    sharplight     
+0 3766 C+G 5 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      66503   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     25     12      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     94     43      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     95     45      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     91     42      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     88     42      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 5 2 - - - - other --cr
+0 39014 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     89     42      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     87     38      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 14 5 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     84     35      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     98     37      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     91     37      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     88     39      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     91     41      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     81     31      -      -      -      -    sharplight     
+0 3766 C+G 7 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     84     30      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      66503     C     95     40      -      -      -      -    sharplight     
+0 3766 C+G 17 7 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G - - - - - - other
+    0      66503     C     75     33      -      -      -      -    sharplight     
+0 3766 C+G 13 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 13 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C      1      0      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     75     36      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     94     46      -      -      -      -    sharplight     
+0 3766 C+G 10 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     84     39      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     91     42      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 23 10 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     71     31      -      -      -      -    sharplight     
+0 3766 C+G 4 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     83     35      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     87     30      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     88     32      -      -      -      -    sharplight     
+0 3766 C+G 23 8 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     67     28      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     91     34      -      -      -      -    sharplight     
+0 3766 C+G 11 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 11 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     75     29      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 23 9 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     67     25      -      -      -      -    sharplight     
+0 3766 C+G 11 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     79     30      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G - - - - - - other
+    0      68756     C     98     40      -      -      -      -    sharplight     
+0 3766 C+G 11 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     87     34      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      68756     C     95     35      -      -      -      -    sharplight     
+0 3766 C+G 11 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 22 7 - - - - other --cr
+0 39014 G 2 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 8 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 8 0 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     31     14      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     97     45      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     91     43      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     98     45      -      -      -      -    sharplight     
+0 3766 C+G 14 7 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     77     34      -      -      -      -    sharplight     
+0 3766 C+G 14 7 - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     80     35      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 16 5 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     67     25      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     84     34      -      -      -      -    sharplight     
+0 3766 C+G 7 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     84     33      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 14 6 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     83     33      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 14 6 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     75     29      -      -      -      -    sharplight     
+0 3766 C+G 7 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 4 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      71154     C     75     29      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     84     30      -      -      -      -    sharplight     
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     90     35      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     95     43      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      71154     C     98     46      -      -      -      -    sharplight     
+0 3766 C+G 27 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 1 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G - - - - - - other
+    0      73541   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 6 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     69     26      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     94     40      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     43      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     38      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     34      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     38      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     98     43      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     98     36      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     37      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     45      -      -      -      -    sharplight     
+0 3766 C+G 6 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     88     34      -      -      -      -    sharplight     
+0 3766 C+G 16 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     82     35      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     43      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     94     44      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     97     16      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     94     35      -      -      -      -    sharplight     
+0 3766 C+G 11 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     86     31      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     98      8      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 11 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     87     32      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     91     31      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     91      7      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     83     28      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G 15 6 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     79     31      -      -      -      -    sharplight     
+0 3766 C+G 11 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     83      6      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95     29      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      73541   C+G     98     40      -      -      -      -    sharplight     
+0 3766 C+G 14 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     84      6      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     99     37      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     99     33      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     95      7      -      -      -      -    sharplight     
+0 3766 C+G 10 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      73541   C+G     88     38      -      -      -      -    sharplight     
+0 3766 C+G 5 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 15 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     45     15      -      -      -      -    sharplight     
+0 82127 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     92     41      -      -      -      -    sharplight     
+0 82127 C+G - - - - - - other
+0 3766 C+G 6 1 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 13 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     75     34      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G 9 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     83     28      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     94     43      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G 6 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     89     27      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     94     42      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     93     35      -      -      -      -    sharplight     
+0 82127 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     96     36      -      -      -      -    sharplight     
+0 3766 C+G 10 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     87     38      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     97     33      -      -      -      -    sharplight     
+0 3766 C+G 6 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     91     37      -      -      -      -    sharplight     
+0 3766 C+G 6 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     87     36      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     93     31      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     90     47      -      -      -      -    sharplight     
+0 3766 C+G 10 5 - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 19 10 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     66     33      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 12 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     84     14      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 13 5 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     84     28      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G 9 5 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     88     33      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     94     14      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     89     29      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      81964   C+G     94     38      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     90     16      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 15 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     82     23      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 19 9 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     78     34      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     94     21      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     93     21      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G 11 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 11 5 - - - - other --cr
+0 39014 G 7 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     68     25      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 15 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     83     25      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     90     20      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     94     22      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     98     42      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G 7 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     83     18      -      -      -      -    sharplight     
+0 87831 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     90     20      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G 14 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     84     25      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 40 18 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      81964   C+G     54     24      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 29 7 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 15 2 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G      -      -      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 8 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 1 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+    0      89116   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     86     27      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 14 5 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 1 - - - - other
+    0      89116   C+G     76     30      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     89     29      -      -      -      -    sharplight     
+0 3766 C+G 13 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 13 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     68     23      -      -      -      -    sharplight     
+0 91090 C+G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 14 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     81     23      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 17 6 - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     80     31      -      -      -      -    sharplight     
+0 91090 C+G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     81     24      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 10 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     80     32      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 24 7 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     70     21      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 6 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     88     34      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 6 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     84     28      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      89116   C+G     91     32      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 3 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     84     30      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 4 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     87     28      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     98     43      -      -      -      -    sharplight     
+0 91090 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     93     33      -      -      -      -    sharplight     
+0 3766 C+G 7 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     85     47      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     91     36      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     96     16      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 3 - - - - other --cr
+0 39014 G 6 3 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     85     40      -      -      -      -    sharplight     
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 6 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     88     23      -      -      -      -    sharplight     
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     98     23      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     94     48      -      -      -      -    sharplight     
+0 3766 C+G 15 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     78     14      -      -      -      -    sharplight     
+0 95773 C+G - - - - - - other
+0 3766 C+G 4 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     94     28      -      -      -      -    sharplight     
+0 95773 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     97     45      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     94     21      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     97     32      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     98     42      -      -      -      -    sharplight     
+0 95773 C+G - - - - - - other
+0 3766 C+G 7 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     91     21      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     90     34      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     94     35      -      -      -      -    sharplight     
+0 95773 G - - - - - - other
+0 3766 C+G 7 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     86     20      -      -      -      -    sharplight     
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0      89116   C+G     94     35      -      -      -      -    sharplight     
+0 3766 C+G 24 13 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G 14 7 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 1 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 14 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 5 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 6 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 12 13 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 14 - - - - other --cr
+0 39014 G 1 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 9 13 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 3 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 3 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 7 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 4 7 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 6 - - - - other --cr
+0 39014 G 0 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 6 10 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 3 - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G 1 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 5 11 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G 1 3 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 4 13 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G 2 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 2 8 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 4 - - - - other
+0 3766 C+G 6 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 3 - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 6 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 7 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 8 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 2 3 - - - - other
+0 3766 C+G 2 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 7 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 8 - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 2 7 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     110892   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 7 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 1 0 - - - - other
+    0     110892   C+G      0      0      -      -      -      -    sharplight     
+0 3766 C+G 6 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 2 0 - - - - other
+    0     110892   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 8 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 2 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892   C+G      -      -      -      -      -      -    sharplight     
+0 3766 C+G 10 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C      7      2      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     87     57      -      -      -      -    sharplight     
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     92     54      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 39014 G 3 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 1 - - - - other
+    0     110892     C     91     53      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     90     61      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     93     57      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 2 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     93     67      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 6 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     91     39      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 9 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     87     21      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     110892     C     88     46      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     98     71      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     93     30      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 7 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     88     26      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     94     61      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 13 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 7 5 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     73     51      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     90     56      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     94     56      -      -      -      -    sharplight     
+0 111648 G 3 1 - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 3 - - - - other
+    0     110892     C     89     51      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 1 - - - - other
+    0     110892     C     90     54      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 2 - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 3 - - - - other
+    0     110892     C     82     47      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     90     54      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     98     63      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     86     45      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 113379 C+G 7 4 - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 4 - - - - other
+    0     110892     C     87     60      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 113379 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     85     54      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 113379 C+G 7 4 - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     98     58      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 113379 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 7 4 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 3 - - - - other
+    0     110892     C     77     35      -      -      -      -    sharplight     
+0 111648 G - - - - - - other
+0 113379 G - - - - - - other
+0 3766 C+G 3 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     91     41      -      -      -      -    sharplight     
+0 113379 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 7 3 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     86     49      -      -      -      -    sharplight     
+0 113379 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     86     49      -      -      -      -    sharplight     
+0 113379 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 6 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 6 3 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 10 4 - - - - other
+    0     110892     C     71     34      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 1 - - - - other --cr
+0 39014 G 3 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     86     46      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     90     53      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     97     54      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 10 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     87     49      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 2 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     94     51      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 2 - - - - other
+0 3985 G 3 1 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     90     57      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 6 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     85     42      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 10 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 3 - - - - other
+    0     110892     C     81     50      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 10 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 3 2 - - - - other
+    0     110892     C     81     47      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 13 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G 3 2 - - - - other
+    0     110892     C     80     42      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 3 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 4 - - - - other
+    0     110892     C     86     45      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 9 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 9 5 - - - - other
+    0     110892     C     75     35      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 10 6 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 4 - - - - other
+    0     110892     C     80     43      -      -      -      -    sharplight     
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 3766 C+G 6 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G 3 2 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     83     41      -      -      -      -    sharplight     
+0 117351 G 3 2 - - - - other
+0 3766 C+G 12 8 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+    0     110892     C     84     57      -      -      -      -    sharplight     
+0 117351 G - - - - - - other
+0 3766 C+G 12 5 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 5 1 - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G 0 0 - - - - other
+0 3985 G 0 0 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G 0 0 - - - - other
+0 3766 C+G 9 9 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 6 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 0 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 4 7 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 2 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 1 2 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 9 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 10 13 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 6 8 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 7 12 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 7 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 1 2 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 7 11 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 4 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 4 6 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 4 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 5 8 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 5 8 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 3766 C+G 3 4 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 6 8 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G 2 4 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 2 4 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 2 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 6 9 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G - - - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 7 10 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 8 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 2 1 - - - - other --cr
+0 39014 G 0 1 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 2 2 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 1 - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 10 2 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 4 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 1 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 6 1 - - - - other --cr
+0 39014 G 2 0 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 2 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 3 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 9 2 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 10 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 3 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 10 2 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 1 - - - - other --cr
+0 39014 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 12 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 4 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G 1 0 - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 7 1 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 12 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 9 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 1 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 10 2 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 4 1 - - - - other --cr
+0 39014 G 0 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 12 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 1 0 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 2 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 8 2 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 0 0 - - - - other
+0 117351 G - - - - - - other
+0 3766 C+G 11 3 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 4332 G - - - - - - other
+    0       6128   C+G      -      -      -      -      -      -    sharplight-serv
+0 12143 C+G 0 0 - - - - other --cr
+0 39014 G 1 0 - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G 1 0 - - - - other
+0 117351 G - - - - - - other

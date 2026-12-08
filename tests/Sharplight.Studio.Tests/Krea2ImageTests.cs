@@ -70,7 +70,7 @@ public sealed class Krea2ImageTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, "krea2-turbo-studio-1024.png"), PngCodec.Encode(image));
+            File.WriteAllBytes(Path.Combine(output, "krea2-turbo-studio-1024.png"), PngCodec.Encode(image).ToArray());
         }
     }
 

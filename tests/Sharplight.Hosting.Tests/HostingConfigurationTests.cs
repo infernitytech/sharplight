@@ -46,9 +46,9 @@ public sealed class HostingConfigurationTests
               "disabledFeatures": [ "paged_kv" ],
               "defaults": { "device": "0", "contextLength": 8192, "idleTimeout": "10m", "lazy": true, "experts": { "cache": "4G" }, "maxQueue": 8 },
               "models": [
-                { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false, "prefixCache": false },
+                { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false },
                 { "name": "whisper", "path": "/models/whisper.slm", "kind": "task", "task": "speech-recognition", "slots": 2,
-                  "auxiliary": { "vocoder": "/v.slm" }, "workers": [ "a:1", "b:2" ] }
+                  "auxiliary": { "vocoder": "/v.slm" } }
               ]
             }
             """));
@@ -65,12 +65,10 @@ public sealed class HostingConfigurationTests
         Assert.Equal(["qwen", "whisper"], options.Models.Select(model => model.Name));
         Assert.Equal(HostedModelKind.TaskModel, options.Models[1].Kind);
         Assert.Equal("/v.slm", options.Models[1].Auxiliary!["vocoder"]);
-        Assert.Equal(["a:1", "b:2"], options.Models[1].Workers!);
 
         var qwen = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         Assert.False(qwen.Lazy);
         Assert.True(qwen.Pinned);
-        Assert.False(qwen.PrefixCache);
         Assert.Equal(8, qwen.MaxQueue);
         Assert.Equal(TimeSpan.FromMinutes(10), qwen.IdleTimeout);
         Assert.Equal(4 * GiB, qwen.Experts.CacheBytes);
@@ -179,13 +177,11 @@ public sealed class HostingConfigurationTests
         Assert.True(typeof(HostedModelTuning).IsAssignableFrom(typeof(HostedModelOptions)));
         var defaults = new HostedModelTuning
         {
-            Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, MicroBatches = 2, KvCacheTokens = 4096, KvCacheType = "q8_0",
+            Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
-            Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast,
-            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
-            PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32, MaxInterTokenLatency = TimeSpan.FromMilliseconds(20),
-            KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
-            NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
+            Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
+            Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false },
+            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, SpokenFirstAudioHold = TimeSpan.FromMilliseconds(250), IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
         {
@@ -203,7 +199,11 @@ public sealed class HostingConfigurationTests
         // Experts merge member by member (HostedExpertOptions.Resolve) into the engine's ExpertOptions.
         Assert.All(new[] { fromDefaults.Experts, fromModel.Experts }, experts =>
             Assert.Equal((true, GiB, 4, 2), (experts.OnDisk, experts.CacheBytes, experts.ReadDepth, experts.PredictionLayers)));
-        foreach (var property in typeof(HostedModelTuning).GetProperties().Where(p => p.Name != nameof(HostedModelTuning.Experts)))
+        // Performance overrides merge member by member (HostedPerformanceOptions.Resolve) into the engine's PerformanceOptions.
+        Assert.All(new[] { fromDefaults.Performance, fromModel.Performance }, performance =>
+            Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false }, performance));
+        foreach (var property in typeof(HostedModelTuning).GetProperties()
+            .Where(p => p.Name is not (nameof(HostedModelTuning.Experts) or nameof(HostedModelTuning.Performance))))
         {
             var resolved = typeof(HostedModelSettings).GetProperty(property.Name)
                 ?? throw new InvalidOperationException($"HostedModelSettings has no {property.Name}");
@@ -212,10 +212,25 @@ public sealed class HostingConfigurationTests
         }
     }
 
+    /// <summary>#1966: the <c>performance</c> object binds from configuration as from the hosting JSON; a misspelled member is an error.</summary>
     [Fact]
-    public void SlotsDefaultToFourForChatAndOneForTaskModels()
+    public void PerformanceOverridesBindFromConfiguration()
     {
-        Assert.Equal(4, HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" }).Slots);
+        var bound = Bind(Json("""{ "defaults": { "performance": { "bf16ResidualStream": false, "bf16GatedActivations": true, "f16RerankerAttention": false } } }"""));
+        Assert.False(bound.Defaults.Performance!.Bf16ResidualStream);
+        Assert.True(bound.Defaults.Performance!.Bf16GatedActivations);
+        Assert.Null(bound.Defaults.Performance!.FusedAttentionGate);
+        Assert.False(bound.Defaults.Performance!.F16RerankerAttention);
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "performance": { "bf16Residual": false } } }"""));
+    }
+
+    [Fact]
+    public void SlotsDefaultToOneAndConcurrentRequestsFollowTheSetting()
+    {
+        var chat = HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" });
+        Assert.Equal(1, chat.Slots);
+        Assert.Null(chat.ConcurrentRequests);
+        Assert.Equal(6, HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" }, new HostedModelTuning { Slots = 6 }).ConcurrentRequests);
         Assert.Equal(1, HostedModelSettings.Resolve(new HostedModelOptions { Name = "s", Path = "/s", Kind = HostedModelKind.TaskModel, Task = ModelKinds.SpeechToSpeech }).Slots);
         Assert.Equal(6, HostedModelSettings.Resolve(new HostedModelOptions { Name = "s", Path = "/s", Kind = HostedModelKind.TaskModel }, new HostedModelTuning { Slots = 6 }).Slots);
     }

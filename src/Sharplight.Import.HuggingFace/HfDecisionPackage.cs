@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -119,7 +120,7 @@ internal sealed class HfDecisionPackage
         foreach (var (name, tensor) in file.Tensors)
         {
             string canonical = s_head.GetValueOrDefault(name) ?? throw new NotSupportedException($"{HeadPath}: unexpected decision head tensor '{name}'.");
-            weights[canonical] = HfTransforms.Plain(tensor.ToWeightInfo(), canonical);
+            weights[canonical] = WeightTransforms.Plain(tensor.ToWeightInfo(), canonical);
         }
 
         return weights;

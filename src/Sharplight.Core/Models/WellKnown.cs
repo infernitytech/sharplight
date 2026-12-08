@@ -141,11 +141,18 @@ public static class WellKnown
 
     /// <summary>
     /// Symbol of whether a multi-sequence step's runs table may hold empty runs (runs of 0 rows, #1057): 1 for a step padded to a shape
-    /// bucket (<see cref="Sharplight.Llm.Serving.EngineOptions.StepShapeBuckets"/>: the run table filled up to the slot count), 0 for a step whose
+    /// bucket (<c>EngineOptions.StepShapeBuckets</c>: the run table filled up to the slot count), 0 for a step whose
     /// every run has rows, so that the longest run has at most rows - runs + 1 rows. Kernel choices that rely on that bound (the mixed
     /// attention step skipping its flash half when no run can be long) apply only at 0. Unbound, it counts as 1 (bound 1).
     /// </summary>
     public const string EmptyRunsStepSymbol = "empty_runs";
+
+    /// <summary>
+    /// Symbol of whether a multi-sequence step has a run shorter than <see cref="Runtime.CompileOptions.BatchInvariantFlashRunRows"/> rows (#1453):
+    /// 0 when every run is at least that long (prompt chunks only), 1 otherwise. Batch-invariant compiles (<see cref="Runtime.CompileOptions.BatchInvariant"/>)
+    /// run split-K decoding for the short runs at every step and skip its launches at 0. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string ShortRunsStepSymbol = "short_runs";
 
     /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
@@ -174,6 +181,30 @@ public static class WellKnown
     /// indices (as floats); the embedder activates, folds (<see cref="SparseFoldIndexWeight"/>) and pools them.
     /// </summary>
     public const string SparseEmbedGraph = "sparse_embed";
+    /// <summary>
+    /// Packed-sequence graph of a masked language model over biological sequences (<see cref="Models.CanonicalKeys.BioSequenceAlphabet"/> set: ESM-2)
+    /// with the inputs of <see cref="EmbedGraph"/>: output <see cref="TokenFeaturesOutput"/> [T, V + H], per token the masked-LM logits over the
+    /// V vocabulary entries followed by the H values of the final (normed) hidden state.
+    /// </summary>
+    public const string PredictMaskedGraph = "predict_masked";
+    /// <summary>Name of the output of <see cref="PredictMaskedGraph"/>.</summary>
+    public const string TokenFeaturesOutput = "token_features";
+    /// <summary>
+    /// Packed-sequence graph of a biological sequence model with a contact-prediction head (ESM's <c>contact_head</c>) with the inputs of
+    /// <see cref="EmbedGraph"/>: output <see cref="AttentionQueriesKeysOutput"/> [T, channels · 2·D], every attention layer's rotated queries
+    /// (multiplied by the attention scale) and keys, from which the client computes the attention maps and the contact map on the host.
+    /// </summary>
+    public const string PredictContactsGraph = "predict_contacts";
+    /// <summary>Name of the output of <see cref="PredictContactsGraph"/>: per row and channel (layer-major, then head) D query values, then D key values.</summary>
+    public const string AttentionQueriesKeysOutput = "attention_qk";
+    /// <summary>
+    /// Packed-sequence graph of a protein language model with a folding head (ESMFold) with the inputs of <see cref="EmbedGraph"/>: output
+    /// <see cref="FoldingSequenceStateOutput"/> [T, C_s], per token the folding trunk's initial sequence state (every hidden state of the language
+    /// model mixed and projected); the folding trunk and the structure module run on the host.
+    /// </summary>
+    public const string PredictStructureGraph = "predict_structure";
+    /// <summary>Name of the output of <see cref="PredictStructureGraph"/>.</summary>
+    public const string FoldingSequenceStateOutput = "sequence_state";
     /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
     public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>
@@ -284,7 +315,7 @@ public static class WellKnown
     public const string DraftSampleFromAnchor = "draft_sample_from_anchor";
     /// <summary>
     /// A DSpark block drafter with a confidence head (bool property; absent: false): its logits rows carry a second column, the predicted
-    /// probability that the row's draft is accepted, which <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.MinConfidence"/> cuts drafts at.
+    /// probability that the row's draft is accepted, which the block drafter's minimum confidence (Sharplight Server) cuts drafts at.
     /// </summary>
     public const string DraftConfidence = "draft_confidence";
     /// <summary>
@@ -345,6 +376,12 @@ public static class WellKnown
     /// features from caches of earlier rows, with the outputs of <see cref="EncodeGraph"/> for those rows (see <c>ConformerEncoder.BuildStream</c>).
     /// </summary>
     public const string EncodeStreamGraph = "encode_stream";
+    /// <summary>
+    /// Name of the window form of a speech encoder whose attention was trained with limited context (Parakeet Unified, <c>conformer_asr</c>): the
+    /// <see cref="EncodeGraph"/> with an <see cref="InputRole.RowSpans"/> input [rows, 2] that limits every row's attention (first key, key count). Live
+    /// transcription runs it over a sliding window of audio (NeMo's buffered streaming).
+    /// </summary>
+    public const string EncodeWindowGraph = "encode_window";
     /// <summary>Name of the output of <see cref="EncodeGraph"/> (the encoded source sequence, one row per source token).</summary>
     public const string EncoderOutput = "encoder_output";
 

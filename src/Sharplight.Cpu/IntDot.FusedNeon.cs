@@ -17,8 +17,12 @@ internal static unsafe partial class IntDot
     private const int SdotNeonDot = 1;
     private const int SdotNeonWiden = 2;
     private const int SdotEmulated = 3;
+    private const int SdotV128 = 4;
 
-    /// <summary>The fused sdot form this process uses (<see cref="SdotNone"/> on x86 unless the emulation is switched on).</summary>
+    /// <summary>
+    /// The fused sdot form this process uses: the Arm64 forms on <c>neon</c> / <c>neondot</c>, <see cref="IntDotSdotV128"/> on the generic
+    /// <c>v128</c> tier without SSSE3 (WebAssembly, SSE2-only x86; #2124), else <see cref="SdotNone"/> unless the SSSE3 emulation is switched on.
+    /// </summary>
     private static readonly int s_sdotKind = SelectSdotKind();
 
     /// <summary>Whether <paramref name="f"/> has an Arm64 fused dot (<see cref="FusedDotSdot{TOps}"/>).</summary>
@@ -26,8 +30,11 @@ internal static unsafe partial class IntDot
         f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q5_0 or WeightFormat.Q4_K or WeightFormat.Q6_K or WeightFormat.Q4_1
             or WeightFormat.Q5_1 or WeightFormat.Q5_K or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS;
 
-    /// <summary>Whether this process runs the Arm64 fused dots (the <c>neon</c> / <c>neondot</c> tiers, or their x86 emulation).</summary>
+    /// <summary>Whether this process runs the sdot-form fused dots (the <c>neon</c> / <c>neondot</c> tiers, their x86 emulation, <see cref="IntDotSdotV128"/>).</summary>
     public static bool UsesSdotFusedDot => s_sdotKind != SdotNone;
+
+    /// <summary>Whether this process runs the fused dots on <see cref="IntDotSdotV128"/> (WebAssembly, the generic 128-bit tier without SSSE3).</summary>
+    public static bool UsesPairDotForm => s_sdotKind == SdotV128;
 
     /// <summary>
     /// Dot product of one weight row in format <paramref name="f"/> (<see cref="HasSdotFusedDot"/>) with a quantized activation row,
@@ -102,6 +109,7 @@ internal static unsafe partial class IntDot
     {
         SdotNeonDot => FusedDotSdot<IntDotSdotNeon>(f, row, x, k),
         SdotNeonWiden => FusedDotSdot<IntDotSdotWidenNeon>(f, row, x, k),
+        SdotV128 => FusedDotSdot<IntDotSdotV128>(f, row, x, k),
         _ => FusedDotSdot<IntDotSdotSsse3>(f, row, x, k),
     };
 
@@ -115,6 +123,9 @@ internal static unsafe partial class IntDot
                 break;
             case SdotNeonWiden:
                 FusedDot2Sdot<IntDotSdotWidenNeon>(f, row0, row1, x, k, out r0, out r1);
+                break;
+            case SdotV128:
+                FusedDot2Sdot<IntDotSdotV128>(f, row0, row1, x, k, out r0, out r1);
                 break;
             default:
                 FusedDot2Sdot<IntDotSdotSsse3>(f, row0, row1, x, k, out r0, out r1);
@@ -139,6 +150,13 @@ internal static unsafe partial class IntDot
             && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
         {
             return SdotEmulated;
+        }
+
+        // The generic 128-bit tier without SSSE3 (WebAssembly SIMD128, an x86 host without SSSE3 or capped by DOTNET_EnableSSSE3=0):
+        // widening 16-bit pair dots (#2124). With SSSE3 the tier keeps Decode + DotSsse3.
+        if (CpuIsa.Level == CpuIsaLevel.Vector128 && !Ssse3.IsSupported && IntDotSdotV128.IsSupported)
+        {
+            return SdotV128;
         }
 
         return SdotNone;
@@ -186,7 +204,7 @@ internal static unsafe partial class IntDot
     {
         var lanes = TOps.Dot(Vector128<int>.Zero, Vector128.Load((sbyte*)p + 2), qa);
         lanes = TOps.Dot(lanes, Vector128.Load((sbyte*)p + 18), qb);
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+        return Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
     }
 
     /// <summary>Two rows of <see cref="DotQ8_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
@@ -271,7 +289,7 @@ internal static unsafe partial class IntDot
         var w0 = (bits & mask).AsSByte() - eight;
         var w1 = Vector128.ShiftRightLogical(bits, 4).AsSByte() - eight;
         var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, qa), w1, qb);
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+        return Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
     }
 
     /// <summary>Two rows of <see cref="DotQ4_0Sdot{TOps}"/> in one pass: the activation codes and scales loaded once per block pair, each row on its own two accumulators as alone.</summary>
@@ -388,7 +406,7 @@ internal static unsafe partial class IntDot
         var w0 = (bits & mask).AsSByte() - offLow;
         var w1 = Vector128.ShiftRightLogical(bits, 4).AsSByte() - offHigh;
         var lanes = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w0, qa), w1, qb);
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
+        return Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), xs * Quant.H(p), acc);
     }
 
     /// <summary>Two rows of <see cref="DotQ5_0Sdot{TOps}"/> in one pass (the same spread as one row).</summary>
@@ -510,11 +528,11 @@ internal static unsafe partial class IntDot
                 Vector128.ShiftRightLogical(b1, 4).AsSByte(), Vector128.Load(q + 48));
             int sc0 = (int)(scaleBytes & 0xFF);
             int sc1 = (int)((scaleBytes >> 8) & 0xFF);
-            acc0 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * sc0), Vector128.Load(laneScales), acc0);
-            acc1 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * sc1), Vector128.Load(laneScales + 8), acc1);
+            acc0 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * sc0), Vector128.Load(laneScales), acc0);
+            acc1 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * sc1), Vector128.Load(laneScales + 8), acc1);
         }
 
-        total = Vector128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
+        total = Vec128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
     }
 
     /// <summary>
@@ -533,10 +551,10 @@ internal static unsafe partial class IntDot
         var m03 = Vector128.WidenLower(minPairs);
         var m47 = Vector128.WidenUpper(minPairs);
         var m = Vector128.ConvertToSingle(Vector128.WidenLower(m03).AsInt32()) * Vector128.Load(groupSums);
-        m = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenUpper(m03).AsInt32()), Vector128.Load(groupSums + 4), m);
-        m = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenLower(m47).AsInt32()), Vector128.Load(groupSums + 8), m);
-        m = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenUpper(m47).AsInt32()), Vector128.Load(groupSums + 12), m);
-        mins = Vector128.FusedMultiplyAdd(m, Vector128.Create(dmin), mins);
+        m = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenUpper(m03).AsInt32()), Vector128.Load(groupSums + 4), m);
+        m = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenLower(m47).AsInt32()), Vector128.Load(groupSums + 8), m);
+        m = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(Vector128.WidenUpper(m47).AsInt32()), Vector128.Load(groupSums + 12), m);
+        mins = Vec128.FusedMultiplyAdd(m, Vector128.Create(dmin), mins);
     }
 
     /// <summary>
@@ -603,7 +621,7 @@ internal static unsafe partial class IntDot
                 laneScales + 24, acc1);
         }
 
-        return Vector128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
+        return Vec128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
     }
 
     /// <summary>Low nibbles of <paramref name="ql"/> with bits 4-5 of <paramref name="high"/> (the qh pair already shifted there), minus 32.</summary>
@@ -622,6 +640,6 @@ internal static unsafe partial class IntDot
         where TOps : struct, IIntDotSdotOps
     {
         var lanes = TOps.Dot(Vector128<int>.Zero, w0, Vector128.Load(q)) * s0 + TOps.Dot(Vector128<int>.Zero, w1, Vector128.Load(q + 16)) * s1;
-        return Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), Vector128.Load(laneScales), acc);
+        return Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes), Vector128.Load(laneScales), acc);
     }
 }

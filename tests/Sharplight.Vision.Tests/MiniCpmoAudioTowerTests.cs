@@ -2,6 +2,7 @@ using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Speech;
 
@@ -16,7 +17,7 @@ namespace Sharplight.Vision.Tests;
 /// the 32-s concatenation is two (a full window and 235 frames: odd, so the zero padding the reference batches with reaches the last second's rows).
 /// Measured on the CPU (#171): 5.4e-5 of 7 and 1.2e-4 of 15 (the CPU case allows 1e-4 of the peak). The GPU case (1e-2, f16 GEMMs over 24 layers) on
 /// CUDA (RTX PRO 4500 Blackwell, #778): 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Metal (Apple M6, #887): 9.4e-3 of 7 and 1.7e-2 of 15.2
-/// (rms 5.6e-4 / 4.5e-4); Vulkan: #886.
+/// (rms 5.6e-4 / 4.5e-4); Vulkan (RTX 4090, #886): 1.1e-2 of 7 and 2.4e-2 of 15.2 (rms 7.4e-4 / 4.6e-4).
 /// </summary>
 public class MiniCpmoAudioTowerTests
 {
@@ -117,7 +118,8 @@ public class MiniCpmoAudioTowerTests
     /// those tensors (byte ranges of the release's shard 4, ~650 MB), the 4.5 test wavs and <c>reference/</c> from <c>minicpmo_audio_reference.py</c> on that
     /// folder (itself 8.6e-6 of 10.5 / 7.8e-5 of 30 from openbmb's remote code, <c>minicpmo_audio_remote_check.py</c>). The tower is built from the mapping's
     /// audio part alone, as the full checkpoint is 17 GB. GPU on CUDA (RTX PRO 4500 Blackwell, #778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 /
-    /// 9.5e-4). Metal (Apple M6, #887): 3.5e-3 of 10.5 and 4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4).
+    /// 9.5e-4). Metal (Apple M6, #887): 3.5e-3 of 10.5 and 4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4). Vulkan (RTX 4090, #886): 2.6e-3 of 10.5 and 4.4e-2 of
+    /// 30.1 (rms 3.9e-4 / 9.3e-4).
     /// </summary>
     [Theory]
     [InlineData("assistant_male_voice-16k", false)]

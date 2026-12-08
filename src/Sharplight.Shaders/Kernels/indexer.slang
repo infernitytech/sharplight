@@ -302,7 +302,8 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     uint L = visible_keys(p, t, slot);
     uint g = gid.x * WG + tid;
 #if CAND_FORCED
-    // Groups of one position: forced positions score +inf, those outside the listed groups -inf.
+    // Groups of one position: forced positions score +inf, those outside the listed groups -inf (written as 1.0 / 0.0: Tint rejects the
+    // constant-folded bitcast of an infinity's bits, #2146).
     build_candidate_bits(p, t, tid);
     if (g >= L)
     {
@@ -311,7 +312,7 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     float forcedScore[SH];
     if (is_forced(g, L) || !is_member(g, L))
     {
-        [ForceUnroll] for (uint s = 0; s < SH; s++) forcedScore[s] = is_forced(g, L) ? asfloat(0x7F800000u) : asfloat(0xFF800000u);
+        [ForceUnroll] for (uint s = 0; s < SH; s++) forcedScore[s] = is_forced(g, L) ? (1.0 / 0.0) : (-1.0 / 0.0);
     }
     else
     {
@@ -517,7 +518,7 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     }
     head_scores(p, t, acc, best);
 #else
-    [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = asfloat(0xFF800000u);
+    [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (-1.0 / 0.0);
     uint end = min(L, (g + 1) * GROUP);
 #if CAND_GROUP > 0
     if (!is_candidate(p, t, g))
@@ -539,13 +540,13 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     uint last = (L - 1) / GROUP;
     if (g + LOCAL > last)
     {
-        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = asfloat(0x7F800000u);
+        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
     }
 #endif
 #if SINK > 0
     if (g < SINK)
     {
-        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = asfloat(0x7F800000u);
+        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
     }
 #endif
     [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = best[s];
@@ -572,7 +573,7 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     uint head = gid.x % SH;
     uint tid = ltid.x;
     uint slot;
-    uint L = visible_keys(p, t, slot);
+    uint L = SL_UNIFORM(visible_keys(p, t, slot));   // guards the selection's barriers (WGSL uniformity, #2146)
     uint candidates = candidate_groups(L);
 #if CAND_FORCED
     // Count the candidates per chunk of positions, then list them all in ascending order when there are at most KG.
@@ -599,7 +600,7 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         sVisible = total;
     }
     GroupMemoryBarrierWithGroupSync();
-    bool listed = sVisible <= KG;   // uniform
+    bool listed = SL_UNIFORM(sVisible <= KG);   // uniform (SL_UNIFORM: a workgroup read, non-uniform to WGSL's analysis)
     if (listed)
     {
         uint at = sOffsets[tid];
@@ -668,7 +669,7 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    bool listed = sVisible <= KG;   // uniform: sSel / sCount hold every visible candidate
+    bool listed = SL_UNIFORM(sVisible <= KG);   // uniform: sSel / sCount hold every visible candidate
 #else
     bool listed = false;
 #endif

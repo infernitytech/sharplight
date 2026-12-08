@@ -31,6 +31,16 @@ internal static class ModelSpecParser
         return model;
     }
 
+    private static bool ParseOnOff(string value)
+    {
+        return value.ToLowerInvariant() switch
+        {
+            "on" or "true" => true,
+            "off" or "false" => false,
+            _ => throw new FormatException(value),
+        };
+    }
+
     private static void Apply(HostedModelOptions model, string setting, string fullText)
     {
         var keyValue = setting.Split(NameSeparator, 2);
@@ -76,11 +86,37 @@ internal static class ModelSpecParser
                 case "precision":
                     model.MatrixPrecision = Enum.Parse<Runtime.MatrixPrecision>(value, ignoreCase: true);
                     break;
+                case "batch-invariant":
+                    model.BatchInvariant = value.ToLowerInvariant() switch
+                    {
+                        "on" or "true" => true,
+                        "off" or "false" => false,
+                        _ => throw new FormatException(value),
+                    };
+                    break;
+                case "bf16-residual":
+                    (model.Performance ??= new HostedPerformanceOptions()).Bf16ResidualStream = ParseOnOff(value);
+                    break;
+                case "bf16-gated-activations":
+                    (model.Performance ??= new HostedPerformanceOptions()).Bf16GatedActivations = ParseOnOff(value);
+                    break;
+                case "bf16-projection-outputs":
+                    (model.Performance ??= new HostedPerformanceOptions()).Bf16ProjectionOutputs = ParseOnOff(value);
+                    break;
+                case "fused-attention-gate":
+                    (model.Performance ??= new HostedPerformanceOptions()).FusedAttentionGate = ParseOnOff(value);
+                    break;
+                case "f16-reranker-attention":
+                    (model.Performance ??= new HostedPerformanceOptions()).F16RerankerAttention = ParseOnOff(value);
+                    break;
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;
                 case "own-voice":
                     model.OwnVoice = bool.Parse(value);
+                    break;
+                case "first-audio-hold-ms":
+                    model.SpokenFirstAudioHold = TimeSpan.FromMilliseconds(double.Parse(value, CultureInfo.InvariantCulture));
                     break;
                 case "audio-features":
                     model.AudioFeatureExtraction = Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);

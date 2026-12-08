@@ -114,10 +114,28 @@ public static class ModelKinds
     public const string TimeSeriesForecasting = "time-series";
 
     /// <summary>
+    /// Protein or nucleotide sequences in, embeddings, masked-residue predictions and variant effect scores out (<c>Sharplight.Bio.IBioSequenceModel</c>:
+    /// ESM-2 protein language models).
+    /// </summary>
+    public const string BioSequence = "bio-sequence";
+
+    /// <summary>
+    /// A protein sequence in, its predicted 3D structure out: atom coordinates with per-residue confidence (pLDDT), pTM and the predicted aligned
+    /// error, writable as PDB (<c>Sharplight.Bio.IProteinStructurePredictor</c>: ESMFold).
+    /// </summary>
+    public const string ProteinStructure = "protein-structure";
+
+    /// <summary>
     /// An image (or a prompt) in, a 3D object out: a triangle mesh with vertex colours, or a coloured point cloud (<c>Sharplight.ThreeD.IMeshGenerator</c>;
     /// image-to-3D models such as TripoSR, Hunyuan3D and TRELLIS, reconstruction models such as VGGT).
     /// </summary>
     public const string ThreeDGeneration = "3d-generation";
+
+    /// <summary>
+    /// Camera images, a language instruction (and the robot's state) in, the next robot action(s) out: vision-language-action policies
+    /// (<c>Sharplight.Robotics.IRobotActionPredictor</c>: OpenVLA).
+    /// </summary>
+    public const string RobotAction = "robot-action";
 
     /// <summary>
     /// A prompt with questions and their options in, one score per option out: decision models with a span scoring head

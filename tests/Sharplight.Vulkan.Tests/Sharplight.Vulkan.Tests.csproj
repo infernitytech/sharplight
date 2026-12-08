@@ -15,10 +15,12 @@
     <ProjectReference Include="../../src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <ProjectReference Include="../../src/Sharplight.Metal/Sharplight.Metal.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
+    <ProjectReference Include="../../src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
+    <Compile Include="../Shared/DerivedWeightUploadCheck.cs" Link="Shared/DerivedWeightUploadCheck.cs" />
     <Compile Include="../Shared/FileWeights.cs" Link="Shared/FileWeights.cs" />
     <Compile Include="../Shared/EncodedFileRangeSource.cs" Link="Shared/EncodedFileRangeSource.cs" />
     <Compile Include="../Shared/ReversedBlockEncoding.cs" Link="Shared/ReversedBlockEncoding.cs" />

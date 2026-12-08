@@ -25,10 +25,12 @@ usage: python3 tools/affected-tests.py [--base REF] [--head REF] [--committed] [
                   CUDA code changed, metal on macOS)
   --max-classes N most test classes one changed type may select in a suite before it falls back to its named test class (12)
   --gpu-cap M     most estimated minutes of GPU test runs in one plan (10); the rest is left to the nightly runs
-  --run           run the printed commands one after another, stopping at the first failure
+  --run           run the printed commands one after another, stopping at the first failure; on macOS the GPU runs hold the
+                  machine-wide GPU lock (#1898, tools/gpu_lock.py), so they wait while another slot's GPU tests or benchmark run
 """
 
 import argparse
+import contextlib
 import os
 import platform
 import re
@@ -39,19 +41,22 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import gpu_lock  # tools/gpu_lock.py
+
 # Minutes of a whole-suite run, measured CPU-only on fedora-ws (Ryzen 9 7950X, Release, ~/models provisioned, other agents busy beside it;
 # main 5222599a, 2026-12-03, #1064). GPU cases skipped there; a run on a GPU provider counts GPU_FACTOR times these, the kernel suite
 # its own GPU figure. Unknown suites count DEFAULT_SUITE_MINUTES.
 SUITE_MINUTES = {
     "Sharplight.Audio.Tests": 0.1,
     "Sharplight.AudioModels.Tests": 0.1,
+    "Sharplight.Bashkit.Tests": 0.1,
     "Sharplight.Core.Tests": 0.2,
     "Sharplight.Cpu.Tests": 0.3,
     "Sharplight.Cuda.Tests": 7.6,  # NVRTC code generation of every kernel family (CPU)
-    "Sharplight.Distributed.Tests": 0.7,
     "Sharplight.Embeddings.Tests": 3.5,
     "Sharplight.Extensions.AI.Tests": 0.3,
     "Sharplight.Families.Tests": 5.9,
+    "Sharplight.Hip.Tests": 0.1,  # hiprtc cases skip without ROCm (~4 min with it, #2065)
     "Sharplight.Hosting.Tests": 0.1,
     "Sharplight.Hub.Tests": 0.1,
     "Sharplight.ImageCodecs.Tests": 0.1,
@@ -62,6 +67,7 @@ SUITE_MINUTES = {
     "Sharplight.Import.PyTorch.Tests": 0.1,
     "Sharplight.Metal.Tests": 1.5,
     "Sharplight.ModelFeed.Tests": 0.1,
+    "Sharplight.Native.Tests": 0.1,
     "Sharplight.Package.Tests": 0.2,
     "Sharplight.Serving.Tests": 1.2,
     "Sharplight.Speech.Tests": 2.8,
@@ -630,6 +636,11 @@ def commands(plan, test_classes):
     return builds, runs
 
 
+def uses_gpu(command, env):
+    """True for a test run that uses the GPU: a run on a GPU provider, or the Metal suite (Metal-only, whatever the provider switch says)."""
+    return bool(env.get("SHARPLIGHT_TEST_PROVIDER")) or "Sharplight.Metal.Tests" in command
+
+
 def format_command(command, env):
     return " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items()) + (" " if env else "") + command
 
@@ -676,12 +687,18 @@ def report(options, merge_base, files, plan, test_classes):
         print(f"(The whole suites of all {len(plan.reached)} test projects the change reaches: ~{whole:.0f} min CPU-only, plus Sharplight.slnx.)")
     if any(env.get("SHARPLIGHT_TEST_PROVIDER") for _, env, _ in runs):
         print("GPU runs need a GPU session (an issue with requires gpu); without one they skip, which is no evidence.")
+    if platform.system() == "Darwin" and any(uses_gpu(command, env) for command, env, _ in runs):
+        print("macOS: GPU runs wait for the machine-wide GPU lock (#1898, tools/gpu_lock.py) while another slot's tests or benchmark use the GPU.")
     if not options.run:
         return 0
-    for command, env, _ in builds + runs + [(c, {}, 0) for c in plan.checks]:
+    gpu_runs = {id(run) for run in runs if uses_gpu(run[0], run[1])}
+    for item in builds + runs + [(c, {}, 0) for c in plan.checks]:
+        command, env, _ = item
         print(f"\n$ {format_command(command, env)}", flush=True)
         started = time.time()
-        code = subprocess.run(command, shell=True, cwd=ROOT, env={**os.environ, **env}).returncode
+        # One GPU for every slot of the Mac mini: GPU runs wait for the machine-wide lock (#1898, tools/gpu_lock.py).
+        with (gpu_lock.hold(command) if id(item) in gpu_runs else contextlib.nullcontext({})) as lock_env:
+            code = subprocess.run(command, shell=True, cwd=ROOT, env={**os.environ, **env, **lock_env}).returncode
         print(f"(exit {code}, {(time.time() - started) / 60:.1f} min)", flush=True)
         if code != 0:
             return code

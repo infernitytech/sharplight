@@ -98,7 +98,8 @@ public sealed class ArchitectureCatalog
     /// <see cref="AdapterOptions.PackageGraphs"/> and the requested options call for a rebuild from its stored weights and metadata (see
     /// <see cref="Models.PackageGraphs"/>), otherwise the matching adapter builds it (a composite adapter that accepts the whole set first,
     /// see <see cref="ICompositeModelAdapter"/>) and the definition gets a <see cref="ModelDefinition.BuildRecord"/>. Then the graph optimization
-    /// phase runs unless the definition already carries the current pipeline id or <see cref="AdapterOptions.OptimizeGraphs"/> is false (see
+    /// phase runs (without <see cref="AdapterOptions.DisabledGraphPasses"/>) unless the definition already carries the pipeline's id or
+    /// <see cref="AdapterOptions.OptimizeGraphs"/> is false (see
     /// <see cref="GraphOptimizer.PrepareForLoad"/>).
     /// </summary>
     /// <param name="sources">The sources to build from.</param>
@@ -125,17 +126,19 @@ public sealed class ArchitectureCatalog
 
             var stored = StoredOrRebuilt(prebuilt, options, log);
             cancellationToken.ThrowIfCancellationRequested();
-            return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log);
+            return KvCacheScales.Apply(GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log, options.DisabledGraphPasses));
         }
 
         var definition = BuildRecorded(sources, WithCheckpointKvCache(sources.Primary, options, log));
         cancellationToken.ThrowIfCancellationRequested();
-        return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
+        return KvCacheScales.Apply(GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log, options.DisabledGraphPasses));
     }
 
     /// <summary>
-    /// The options with the KV cache type the checkpoint declares (<see cref="CanonicalKeys.KvCacheQuantization"/>: <c>fp8</c> → <c>f8e4m3_b32</c>,
-    /// as vLLM follows such a checkpoint with its FP8 cache, #1023) when the load did not ask for one (<see cref="AdapterOptions.RequireKvCacheType"/>
+    /// The options with the KV cache type the checkpoint declares (<see cref="CanonicalKeys.KvCacheQuantization"/>: <c>fp8</c> → <c>f8e4m3</c>
+    /// when its static k / v scales are 1 (<see cref="CanonicalKeys.KvCacheUnitScales"/>, vLLM's FP8 cache, #1956) or per-tensor scales are
+    /// recorded (<see cref="CanonicalKeys.KvCacheKeyScales"/>, applied by <see cref="KvCacheScales"/>, #1975), else <c>f8e4m3_b32</c>; vLLM
+    /// follows such a checkpoint with its FP8 cache, #1023) when the load did not ask for one (<see cref="AdapterOptions.RequireKvCacheType"/>
     /// unset); otherwise <paramref name="options"/> unchanged. A declared quantization Sharplight has no cache for is logged and left at the default.
     /// </summary>
     internal static AdapterOptions WithCheckpointKvCache(ModelSource source, AdapterOptions options, Action<string>? log)
@@ -147,7 +150,7 @@ public sealed class ArchitectureCatalog
 
         if (options.RequireKvCacheType)
         {
-            if (!(declared == "fp8" && options.KvCacheType == DataType.F8E4M3_B32))
+            if (!(declared == "fp8" && (options.KvCacheType == DataType.F8E4M3_B32 || options.KvCacheType == DataType.F8E4M3)))
             {
                 log?.Invoke($"KV cache: {options.KvCacheType} as requested (the checkpoint declares a {declared} KV cache).");
             }
@@ -161,8 +164,22 @@ public sealed class ArchitectureCatalog
             return options;
         }
 
-        log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales "
-            + "every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
+        if (source.Metadata.TryGetValue(CanonicalKeys.KvCacheUnitScales, out var unit) && unit is true)
+        {
+            log?.Invoke($"KV cache: {DataType.F8E4M3} (the checkpoint declares an FP8 KV cache with unit k / v scales: E4M3 codes of the values, as vLLM "
+                + "stores them). Set the KV cache type (e.g. --kv-type f8e4m3_b32 or f16) to override.");
+            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
+        }
+
+        if (source.Metadata.ContainsKey(CanonicalKeys.KvCacheKeyScales) || source.Metadata.ContainsKey(CanonicalKeys.KvCacheValueScales))
+        {
+            log?.Invoke($"KV cache: {DataType.F8E4M3} (the checkpoint declares an FP8 KV cache with calibrated per-tensor k / v scales: E4M3 codes of "
+                + "the values divided by them, as vLLM stores them). Set the KV cache type (e.g. --kv-type f8e4m3_b32 or f16) to override.");
+            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
+        }
+
+        log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache whose k / v scales are not per-tensor, or a package "
+            + "built before #1975 that did not record them; the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
         return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
     }
 
@@ -334,6 +351,7 @@ public sealed class ArchitectureCatalog
             EmbeddingNormalize = options.EmbeddingNormalize ?? recorded.EmbeddingNormalize,
             Dimensions = options.Dimensions.Count > 0 ? options.Dimensions : recorded.Dimensions,
             OptimizeGraphs = options.OptimizeGraphs,
+            DisabledGraphPasses = options.DisabledGraphPasses,
         };
     }
 

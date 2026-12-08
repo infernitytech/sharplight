@@ -46,12 +46,12 @@ internal static unsafe class NativeDeviceWriter
             {
                 StructSize = (uint)sizeof(NativeDevice),
                 Kind = KindOf(device.Info.Kind),
-                Id = Put(strings[0], ref text),
-                Provider = Put(strings[1], ref text),
-                Name = Put(strings[2], ref text),
-                Vendor = Put(strings[3], ref text),
-                Driver = Put(strings[4], ref text),
-                Uuid = Put(strings[5], ref text),
+                Id = Utf8Block.Put(strings[0], ref text),
+                Provider = Utf8Block.Put(strings[1], ref text),
+                Name = Utf8Block.Put(strings[2], ref text),
+                Vendor = Utf8Block.Put(strings[3], ref text),
+                Driver = Utf8Block.Put(strings[4], ref text),
+                Uuid = Utf8Block.Put(strings[5], ref text),
                 TotalMemory = (ulong)(status?.TotalBytes ?? device.TotalBytes),
                 FreeMemory = (ulong)Math.Max(0, status?.FreeBytes ?? device.TotalBytes),
                 FreeMemoryIsExact = status is { IsExact: true } ? 1 : 0,
@@ -60,7 +60,7 @@ internal static unsafe class NativeDeviceWriter
             };
             foreach (var feature in features[i])
             {
-                *arrays++ = Put(feature, ref text);
+                *arrays++ = Utf8Block.Put(feature, ref text);
             }
         }
 
@@ -69,18 +69,6 @@ internal static unsafe class NativeDeviceWriter
 
     private static string?[] Strings(HostDevice device)
         => [device.Id, device.Info.Provider, device.Name, device.Info.Vendor, device.Info.Driver, device.Info.Uuid];
-
-    private static byte* Put(string? text, ref byte* next)
-    {
-        if (text is null)
-        {
-            return null;
-        }
-
-        var start = next;
-        next += Utf8.Write(text, start);
-        return start;
-    }
 
     private static int KindOf(DeviceKind kind) => kind switch
     {

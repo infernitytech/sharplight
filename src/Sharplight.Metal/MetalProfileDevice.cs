@@ -35,6 +35,7 @@ internal sealed class MetalProfileDevice : IComputeDevice
             Vendor = profile.Vendor,
             Features = new HashSet<string>(profile.Features, StringComparer.OrdinalIgnoreCase),
             SubmissionBudgetMs = profile.SubmissionBudgetMs,
+            PrefersGraphFrontEnds = true,
             ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
             // As the live device reports it, so a package precompiled for this profile sizes its passes like the load on the Mac (#1262).
             PreferredPrefillRows = MetalDeviceProperties.PreferredPrefillRowsOf(profile.Kind),
@@ -45,11 +46,14 @@ internal sealed class MetalProfileDevice : IComputeDevice
         _code = new MetalCodeGenerator(profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), 0,
-            profile.Properties.TryGetValue("apple_family", out var family) && int.TryParse(family, NumberStyles.None, CultureInfo.InvariantCulture, out int generation) ? generation : 0,
-            options.Storage);
+            IntProperty(profile, "apple_family"), IntProperty(profile, MetalDeviceProperties.GpuCoresCapability), options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }
+
+    /// <summary>The non-negative integer property <paramref name="name"/> of <paramref name="profile"/>, 0 when it has none (profiles of known families, older profiles).</summary>
+    private static int IntProperty(DeviceProfile profile, string name)
+        => profile.Properties.TryGetValue(name, out var text) && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : 0;
 
     /// <summary>The persistent artifact store this device's compilations consult and record into.</summary>
     public ArtifactStore? ArtifactStore { get; }

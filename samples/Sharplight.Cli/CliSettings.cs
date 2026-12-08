@@ -14,7 +14,6 @@ namespace Sharplight.Cli;
 /// <param name="GpuCount">Physical GPUs the model is placed over, starting at the selected device (1: the selected device only).</param>
 /// <param name="GpuMemoryLimitBytes">Hard memory cap per device slot, or null for what the device reports as available.</param>
 /// <param name="MmprojPath">Vision projector for GGUF models, or null.</param>
-/// <param name="DraftPath">Draft file for speculative decoding (the <c>draft</c> auxiliary source), or null.</param>
 /// <param name="ImagePaths">Images to describe (the prompt is then formatted with the chat template).</param>
 /// <param name="ImageTokens">Per-image token budget, or null for the model default.</param>
 /// <param name="AudioPaths">Recordings (WAV) put in the user message after the prompt; they run through the serving engine (<see cref="MediaChat"/>).</param>
@@ -27,8 +26,6 @@ namespace Sharplight.Cli;
 /// <param name="Generation">Prompt and sampling choices.</param>
 /// <param name="StoreRoot">The model store that stored names resolve in and pulls go to.</param>
 /// <param name="Pull">Whether and how a model that is not stored is pulled.</param>
-/// <param name="Workers">Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for a local run.</param>
-/// <param name="RemoteOnly">Place no layers on the local devices: every stage runs on <paramref name="Workers"/>.</param>
 internal sealed record CliSettings(
     string? ModelPath,
     bool ListDevices,
@@ -37,7 +34,6 @@ internal sealed record CliSettings(
     int GpuCount,
     long? GpuMemoryLimitBytes,
     string? MmprojPath,
-    string? DraftPath,
     IReadOnlyList<string> ImagePaths,
     ImageTokenLimits? ImageTokens,
     IReadOnlyList<string> AudioPaths,
@@ -49,6 +45,4 @@ internal sealed record CliSettings(
     string? TracePath,
     GenerationSettings Generation,
     string StoreRoot,
-    PullSettings Pull,
-    IReadOnlyList<string> Workers,
-    bool RemoteOnly);
+    PullSettings Pull);

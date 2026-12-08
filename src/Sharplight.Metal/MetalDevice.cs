@@ -82,9 +82,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
     /// <summary>Artifact store keys of the segments this device compiled (<see cref="StoredSegmentKey"/>; tests).</summary>
     internal ConcurrentQueue<string> StoredSegmentKeys { get; } = new();
 
-    /// <summary>Cache keys of the kernels whose pipelines this device holds (tests).</summary>
-    internal IReadOnlyCollection<string> PipelineKernelKeys => [.. _pipelines.Keys];
-
     /// <summary>Waits for the pending pipelines to be written into the artifact store's archive (tests); the device's disposal does it too.</summary>
     internal void FlushStoredArchive() => _archiveSaves?.Flush();
 
@@ -124,7 +121,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         ArtifactStore = ArtifactStore.For(options);
         Code = new MetalCodeGenerator(properties.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0, properties.AppleFamily, options.Storage);
+            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0, properties.AppleFamily, properties.GpuCores, options.Storage);
         _kernelBinaries = !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
         ArtifactTargets = _kernelBinaries ? [Code.CreateCodeTarget(info.Provider), CreateArchiveTarget()] : [Code.CreateCodeTarget(info.Provider)];
         _limits = DeviceMemoryLimits.For(options);
@@ -141,8 +138,84 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
 
     internal MetalDeviceProperties Properties { get; }
 
-    /// <summary>The retained <c>MTLCommandQueue</c>; command queues are thread-safe, so segments of different models share it.</summary>
+    /// <summary>
+    /// The retained <c>MTLCommandQueue</c> (command queues are thread-safe, so segments of different models share it), unless
+    /// <c>SHARPLIGHT_MTL_QUEUE_PER_MODEL=1</c> gives each model a queue of its own (<see cref="AcquireQueue"/>).
+    /// </summary>
     internal nint Queue { get; }
+
+    /// <summary>The models' own command queues by model (<see cref="CompileOptions.SharedWeights"/>), with the segments using each.</summary>
+    private readonly Dictionary<object, (nint Queue, int Segments)> _modelQueues = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The command queue for a segment of <paramref name="model"/>: <see cref="Queue"/>, or with <c>SHARPLIGHT_MTL_QUEUE_PER_MODEL=1</c> (#1424) one
+    /// queue per model on the device, shared by all its graphs and segments, so a model's command buffers keep their commit order while those of
+    /// different models do not wait for each other. On one queue the GPU starts a command buffer only after the ones committed before it: a TTS
+    /// step (~4 ms) committed behind a language model's decode step (~35 ms) waits for the whole step; on queues of their own the GPU runs both at
+    /// once. Models exchange data only through the host (a graph reading another graph's output waits for its pending work), so no order between
+    /// their queues is needed. Off by default: on the Apple M6 (MiniCPM-o 4.5 speaking while its text is generated) the overlap slowed the
+    /// language model's steps ~1.7x for the whole answer, and with the residency set attached to several queues a CPU load right after the answer
+    /// intermittently found no host memory (docs/benchmarks/1424.md); the serving scheduler's hold for the first audio
+    /// (<c>IHiddenStateSink.HoldsGeneration</c>) gets the voice's first audio as early on the one queue. Release with <see cref="ReleaseQueue"/>.
+    /// </summary>
+    /// <param name="model">The model (its <see cref="CompileOptions.SharedWeights"/>), or null for the default queue.</param>
+    internal nint AcquireQueue(object? model)
+    {
+        if (model is null || !DiagnosticSwitches.QueuePerModel)
+        {
+            return Queue;
+        }
+
+        lock (_modelQueues)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_modelQueues.TryGetValue(model, out var entry))
+            {
+                _modelQueues[model] = (entry.Queue, entry.Segments + 1);
+                return entry.Queue;
+            }
+
+            nint queue = ObjCRuntime.Send(Properties.Handle, Selectors.NewCommandQueue);
+            if (queue == 0)
+            {
+                // Metal limits the queues per device; the default queue still works (in commit order with the other models).
+                return Queue;
+            }
+
+            Residency?.Attach(queue);
+            _modelQueues[model] = (queue, 1);
+            return queue;
+        }
+    }
+
+    /// <summary>Releases a queue of <see cref="AcquireQueue"/> (the model's own queue goes when its last segment releases it).</summary>
+    /// <param name="model">The model passed to <see cref="AcquireQueue"/>.</param>
+    /// <param name="queue">The queue it returned.</param>
+    internal void ReleaseQueue(object? model, nint queue)
+    {
+        if (model is null || queue == Queue)
+        {
+            return;
+        }
+
+        lock (_modelQueues)
+        {
+            if (!_modelQueues.TryGetValue(model, out var entry) || entry.Queue != queue)
+            {
+                return;
+            }
+
+            if (entry.Segments > 1)
+            {
+                _modelQueues[model] = (entry.Queue, entry.Segments - 1);
+                return;
+            }
+
+            _modelQueues.Remove(model);
+            Residency?.Detach(queue);
+            Foundation.Release(queue);
+        }
+    }
 
     /// <summary>
     /// The device's residency set (macOS 15+, attached to <see cref="Queue"/>) holding every buffer it allocates or wraps; null where
@@ -343,7 +416,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
         catch
         {
-            WaitQuietly(pipelines);
+            TaskWaiting.WaitQuietly(pipelines);
             throw;
         }
 
@@ -387,18 +460,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
             Pipeline(kernel, cache, stored);
             device.Add();
         }, ct);
-
-    private static void WaitQuietly(Task task)
-    {
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            // The caller is already failing; the pipeline error would only hide the original one.
-        }
-    }
 
     /// <summary>
     /// The pipeline of <paramref name="kernel"/>, created on first use (thread-safe); its library comes from the kernel's metallib in
@@ -1259,6 +1320,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         _archiveSaves?.Dispose();
         _recorder?.Dispose();
         _archive?.Dispose();
+        lock (_modelQueues)
+        {
+            foreach (var (queue, _) in _modelQueues.Values)
+            {
+                Residency?.Detach(queue);
+                Foundation.Release(queue);
+            }
+
+            _modelQueues.Clear();
+        }
+
         Residency?.Dispose();
         Foundation.Release(Queue);
         if (DiagnosticSwitches.LoadTiming)

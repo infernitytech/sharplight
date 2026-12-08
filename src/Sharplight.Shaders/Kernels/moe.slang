@@ -62,8 +62,7 @@ void moe_matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform M
     {
         float w[8];
         load8(wb, ROW_BYTES, row, g, w);
-        float4* xq = (float4*)(xp + g * 8);
-        acc += dot8m(w, xq[0], xq[1]);
+        acc += dot8m(w, MV_F4(xp + g * 8), MV_F4(xp + g * 8 + 4));
     }
     float s = WaveActiveSum(acc);
     if (lane == 0) p.y[uint64_t(item) * N + row] = s;
@@ -160,7 +159,7 @@ struct GatherParams
 void moe_gather_x16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform GatherParams p)
 {
     uint tile = gid.y, r = gid.x, tid = ltid.x;
-    if (tile >= p.scratch[0] || r >= p.scratch[3 + 3 * tile]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0]) || r >= SL_UNIFORM(p.scratch[3 + 3 * tile])) return;   // before barriers (WGSL uniformity, #2146)
     uint o = p.scratch[2 + 3 * tile] + r;
     uint item = p.scratch[ROW_BASE + o];
     uint word = f16_range_row(p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE, uint64_t(p.xs) + uint64_t(o) * K * 2, tid);
@@ -181,10 +180,10 @@ void moe_gather_x16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     if (r >= p.scratch[3 + 3 * tile]) return;
     uint o = p.scratch[2 + 3 * tile] + r;
     uint item = p.scratch[ROW_BASE + o];
-    float4* xp = (float4*)(p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE + c);
-    float4 a = xp[0], b = xp[1];
-    ((uint4*)(p.xs + uint64_t(o) * K + c))[0] = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                       f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+    float* xp = p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE + c;
+    float4 a = CV_F4(xp), b = CV_F4(xp + 4);
+    CV_ST16(p.xs + uint64_t(o) * K + c, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                              f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
 }
 #endif
 #endif
@@ -268,8 +267,18 @@ void moe_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 // per expert) and the store writes MOE_EPI(m0, m1, e, n) of both products (defined by the including generated source, as for matmul.slang's
 // expert-grouped gemm_cm2). MOE_EPI1(m, e, n, t, s) (moe_gemm_cm, single matrix): the store writes the group over the product of expert e,
 // column n, token t and slot s instead (e.g. the down projection's router weight). Both may read the tables of MOE_EPI_FIELDS.
+// MOE_Y16 (DUAL, #1423): the store writes the group's values as the expert-sorted f16 rows the down projection reads (y16 + 2 N o for
+// sorted position o, as matmul.slang's dual gemm_cm2 MOE_Y16) instead of f32 rows per item into y, so the down projection skips its
+// moe_gather_x16. MOE_Y16_RS (byte offset of the rows' scale words in y16): a value of 2^15 or more is stored as an f16 infinity with
+// its f32 value at y[o, n] and the row's scale word set to 1; moe_range_fixup then brings the rows to the ranged gather's form.
 #ifndef DUAL
 #define DUAL 0
+#endif
+#ifndef MOE_Y16
+#define MOE_Y16 0
+#endif
+#if MOE_Y16 && !DUAL
+#error "moe_gemm_cm's sorted f16 store (MOE_Y16) is a form of the dual store"
 #endif
 struct GemmParams
 {
@@ -285,6 +294,9 @@ struct GemmParams
     float* y;
 #ifdef MOE_EPI_FIELDS
     MOE_EPI_FIELDS   // tables the expert epilogue reads (e.g. the experts' biases, the router weights)
+#endif
+#if MOE_Y16
+    uint8_t* y16;   // MOE_Y16: the expert-sorted f16 rows the down projection reads (layout of moe_gather_x16)
 #endif
     uint T;
 };
@@ -307,7 +319,7 @@ void moe_gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Gem
     GRID_BIND(p);
     uint tid = ltid.x;
     uint tile = gid.y;
-    if (tile >= p.scratch[0]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0])) return;   // tiles of the routing: before barriers (WGSL uniformity, #2146)
     uint e = p.scratch[1 + 3 * tile], rowOff = p.scratch[2 + 3 * tile], nrows = p.scratch[3 + 3 * tile];
     uint n0 = gid.x * BN;
     uint8_t* wb = rowStart(p.w, EXPERT_BYTES, e);
@@ -627,7 +639,7 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     uint tid = ltid.x;
     uint sg = tid / 32, lane = tid % 32;
     uint tile = gid.y;
-    if (tile >= p.scratch[0]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0])) return;   // tiles of the routing: before barriers (WGSL uniformity, #2146)
     uint e = p.scratch[1 + 3 * tile], rowOff = p.scratch[2 + 3 * tile], nrows = p.scratch[3 + 3 * tile];
     uint n0 = gid.x * GBO;
     uint wm = (sg / WARPS_N) * (FRAG_M * 16);
@@ -798,7 +810,20 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
 #else
         float inv = 1.0;
 #endif
-#if DUAL
+#if DUAL && MOE_Y16
+        float v = MOE_EPI(tacc[i] * inv, tacc2[i] * inv, e, n);
+        uint64_t o = uint64_t(rowOff + r);
+        uint h = f32tof16(v);
+#ifdef MOE_Y16_RS
+        if (abs(v) >= 32768.0)
+        {
+            h = 0x7C00u;
+            p.y[o * N + n] = v;
+            *(uint*)(uint64_t(p.y16) + MOE_Y16_RS + o * 4) = 1u;
+        }
+#endif
+        *(uint16_t*)(uint64_t(p.y16) + (o * N + n) * 2) = uint16_t(h);
+#elif DUAL
         p.y[uint64_t(item) * N + n] = MOE_EPI(tacc[i] * inv, tacc2[i] * inv, e, n);
 #else
         p.y[uint64_t(item) * N + n] = MOE_EPI1(tacc[i] * inv, e, n, item / S, item % S);

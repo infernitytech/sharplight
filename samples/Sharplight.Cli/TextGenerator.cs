@@ -9,8 +9,8 @@ using Sharplight.Templating;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// Generates text for a text prompt through a one-slot <see cref="InferenceEngine"/> (text only: no vision or audio tower) and streams it to the
-/// console with timing statistics; with speculative decoding (<see cref="GenerationSettings.DraftTokens"/>) its decoder verifies the drafts.
+/// Generates text for a text prompt through a one-request <see cref="IGenerationEngine"/> (text only: no vision or audio tower) and streams it to the
+/// console with timing statistics.
 /// Prompts with images, recordings or videos go through <see cref="MediaChat"/>.
 /// </summary>
 internal sealed class TextGenerator
@@ -30,13 +30,6 @@ internal sealed class TextGenerator
     public void Run(TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var model = _loaded.Model;
-        int drafts = _settings.DraftTokens;
-        bool mtp = _settings.SpeculateMtp > 0;
-        if (mtp && !model.HasDraftHead)
-        {
-            throw new SampleException("The model has no multi-token-prediction head (--speculate-mtp).");
-        }
-
         int[] prompt;
         if (_settings.UseChatTemplate)
         {
@@ -48,19 +41,13 @@ internal sealed class TextGenerator
             prompt = model.Tokenizer.Encode(_settings.Prompt, addSpecial: true, parseSpecial: true);
         }
 
-        // One text-only slot (no vision / audio tower loaded), speculating with the model's draft head or n-gram drafts when asked to.
+        // One text-only session (no vision / audio tower loaded), decoding one token per step.
         using var engine = model.CreateEngine(new ChatModelOptions
         {
-            Slots = 1,
-            MtpDraftTokens = mtp ? drafts : 0,
-            NgramDraftTokens = mtp ? 0 : drafts,
+            MaxConcurrentRequests = 1,
             RgbImage = false,
             AudioInput = false,
         });
-        if (drafts > 0 && !engine.Speculates)
-        {
-            log.WriteLine("speculative decoding is not available for this model; decoding without it");
-        }
 
         float temperature = _settings.Temperature;
         var request = new GenerationRequest
@@ -94,12 +81,6 @@ internal sealed class TextGenerator
         double decodeSeconds = (total - prefill).TotalSeconds;
         string statistics = $"prompt: {usage.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms ({usage.PromptTokens / Math.Max(1e-9, prefill.TotalSeconds):F1} tok/s)"
             + $" | generated: {usage.CompletionTokens} tok, {Math.Max(0, usage.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s";
-        if (drafts > 0)
-        {
-            var m = engine.GetMetrics();
-            statistics += $" | {(mtp ? "mtp" : "n-gram")} drafts: {m.AcceptedDraftTokens}/{m.DraftTokens} accepted ({m.DraftAcceptanceRate:P0})";
-        }
-
         log.WriteLine(statistics);
     }
 

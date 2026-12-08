@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using Sharplight.Vision;
@@ -6,7 +7,7 @@ namespace Sharplight.Imaging;
 
 /// <summary>
 /// PNG encoding for 8-bit RGB images (<see cref="RgbImage"/>) with the BCL's zlib, so generated images can be saved without an imaging
-/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba"/>). Decoding image files is <c>Sharplight.ImageCodecs.ImageCodec</c>'s
+/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba(RgbImage, ReadOnlySpan{byte}, CompressionLevel, BufferPool?)"/>). Decoding image files is <c>Sharplight.ImageCodecs.ImageCodec</c>'s
 /// job (every format, PNG included); the engine's own decoder here (non-interlaced 8-bit PNGs, alpha as a separate plane) is internal and serves the
 /// chat layer's default image decoder, which cannot depend on that package.
 /// </summary>
@@ -22,62 +23,65 @@ public static class PngCodec
 
     private static ReadOnlySpan<byte> Signature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    /// <summary>Encodes an image as PNG bytes.</summary>
+    /// <summary>Encodes an image as PNG bytes into a buffer rented from <paramref name="pool"/>.</summary>
     /// <param name="image">The image (validated: positive size, <c>3 · Width · Height</c> bytes).</param>
     /// <param name="level">The zlib compression level.</param>
+    /// <param name="pool">The pool of the result (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
+    /// <returns>The PNG file; dispose it (<c>ToArray()</c> keeps a copy).</returns>
     /// <exception cref="ArgumentException">The image has no pixels or the wrong number of bytes.</exception>
-    public static byte[] Encode(RgbImage image, CompressionLevel level = CompressionLevel.Optimal)
+    public static PooledBuffer<byte> Encode(RgbImage image, CompressionLevel level = CompressionLevel.Optimal, BufferPool? pool = null)
     {
-        using var stream = new MemoryStream();
-        Write(stream, image, level);
-        return stream.ToArray();
+        ArgumentNullException.ThrowIfNull(image);
+        using var writer = new PooledBufferWriter<byte>(pool);
+        Encode(image, writer, level);
+        return writer.DetachBuffer();
     }
 
-    /// <summary>Encodes an image with an alpha channel (a cut-out) as RGBA PNG bytes.</summary>
+    /// <summary>Encodes an image as PNG bytes appended to <paramref name="destination"/>.</summary>
+    /// <param name="image">The image (validated: positive size, <c>3 · Width · Height</c> bytes).</param>
+    /// <param name="destination">Receives the PNG file.</param>
+    /// <param name="level">The zlib compression level.</param>
+    /// <exception cref="ArgumentException">The image has no pixels or the wrong number of bytes.</exception>
+    public static void Encode(RgbImage image, IBufferWriter<byte> destination, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(destination);
+        image.Validate();
+        WritePng(destination, image, default, hasAlpha: false, level);
+    }
+
+    /// <summary>Encodes an image with an alpha channel (a cut-out) as RGBA PNG bytes into a buffer rented from <paramref name="pool"/>.</summary>
     /// <param name="image">The image.</param>
     /// <param name="alpha">The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque).</param>
     /// <param name="level">The zlib compression level.</param>
+    /// <param name="pool">The pool of the result (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
+    /// <returns>The PNG file; dispose it (<c>ToArray()</c> keeps a copy).</returns>
     /// <exception cref="ArgumentException">The image or the alpha plane has the wrong size.</exception>
-    public static byte[] EncodeRgba(RgbImage image, ReadOnlySpan<byte> alpha, CompressionLevel level = CompressionLevel.Optimal)
+    public static PooledBuffer<byte> EncodeRgba(RgbImage image, ReadOnlySpan<byte> alpha, CompressionLevel level = CompressionLevel.Optimal, BufferPool? pool = null)
     {
         ArgumentNullException.ThrowIfNull(image);
+        using var writer = new PooledBufferWriter<byte>(pool);
+        EncodeRgba(image, alpha, writer, level);
+        return writer.DetachBuffer();
+    }
+
+    /// <summary>Encodes an image with an alpha channel (a cut-out) as RGBA PNG bytes appended to <paramref name="destination"/>.</summary>
+    /// <param name="image">The image.</param>
+    /// <param name="alpha">The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque).</param>
+    /// <param name="destination">Receives the PNG file.</param>
+    /// <param name="level">The zlib compression level.</param>
+    /// <exception cref="ArgumentException">The image or the alpha plane has the wrong size.</exception>
+    public static void EncodeRgba(RgbImage image, ReadOnlySpan<byte> alpha, IBufferWriter<byte> destination, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(destination);
         image.Validate();
         if (alpha.Length != image.Width * image.Height)
         {
             throw new ArgumentException($"Expected {image.Width * image.Height} alpha bytes, got {alpha.Length}.", nameof(alpha));
         }
 
-        using var stream = new MemoryStream();
-        stream.Write(Signature);
-        var header = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(header, image.Width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), image.Height);
-        header[8] = 8;
-        header[9] = ColorRgba;
-        WriteChunk(stream, "IHDR"u8, header);
-        using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
-        {
-            var row = new byte[(image.Width * 4) + 1];
-            var rgb = image.Rgb.Span;
-            for (int y = 0; y < image.Height; y++)
-            {
-                for (int x = 0; x < image.Width; x++)
-                {
-                    int i = (y * image.Width) + x;
-                    row[1 + (4 * x)] = rgb[3 * i];
-                    row[2 + (4 * x)] = rgb[(3 * i) + 1];
-                    row[3 + (4 * x)] = rgb[(3 * i) + 2];
-                    row[4 + (4 * x)] = alpha[i];
-                }
-
-                zlib.Write(row);
-            }
-        }
-
-        WriteChunk(stream, "IDAT"u8, compressed.ToArray());
-        WriteChunk(stream, "IEND"u8, []);
-        return stream.ToArray();
+        WritePng(destination, image, alpha, hasAlpha: true, level);
     }
 
     /// <summary>Writes an image as a PNG file.</summary>
@@ -100,16 +104,25 @@ public static class PngCodec
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(image);
-        image.Validate();
-        stream.Write(Signature);
-        var header = new byte[13];
+        using var writer = new PooledBufferWriter<byte>();
+        Encode(image, writer, level);
+        stream.Write(writer.WrittenSpan);
+    }
+
+    // Signature, IHDR, one IDAT (rows compressed into a pooled buffer first: the chunk's length precedes its data) and IEND.
+    private static void WritePng(IBufferWriter<byte> destination, RgbImage image, ReadOnlySpan<byte> alpha, bool hasAlpha, CompressionLevel level)
+    {
+        destination.Write(Signature);
+        Span<byte> header = stackalloc byte[13];
         BinaryPrimitives.WriteInt32BigEndian(header, image.Width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), image.Height);
+        BinaryPrimitives.WriteInt32BigEndian(header[4..], image.Height);
         header[8] = 8;
-        header[9] = ColorRgb;
-        WriteChunk(stream, "IHDR"u8, header);
-        WriteChunk(stream, "IDAT"u8, CompressRows(image, level));
-        WriteChunk(stream, "IEND"u8, []);
+        header[9] = hasAlpha ? ColorRgba : ColorRgb;
+        WriteChunk(destination, "IHDR"u8, header);
+        using var compressed = new PooledBufferWriter<byte>();
+        CompressRows(image, alpha, hasAlpha, level, compressed);
+        WriteChunk(destination, "IDAT"u8, compressed.WrittenSpan);
+        WriteChunk(destination, "IEND"u8, []);
     }
 
     /// <summary>Decodes PNG bytes (the alpha channel, if any, is dropped).</summary>
@@ -198,26 +211,52 @@ public static class PngCodec
     /// <summary>Reads a PNG file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a PNG this decoder supports, or it is damaged.</exception>
-    internal static RgbImage Read(string path) => Decode(File.ReadAllBytes(path));
+    public static RgbImage Read(string path) => Decode(File.ReadAllBytes(path));
 
     internal static byte[] CompressRows(RgbImage image, CompressionLevel level)
     {
+        using var compressed = new PooledBufferWriter<byte>();
+        CompressRows(image, default, hasAlpha: false, level, compressed);
+        return compressed.WrittenSpan.ToArray();
+    }
+
+    // Filter type 0 (none) per row; RGBA rows interleave the alpha plane into a pooled row buffer.
+    private static void CompressRows(RgbImage image, ReadOnlySpan<byte> alpha, bool hasAlpha, CompressionLevel level, IBufferWriter<byte> destination)
+    {
         int stride = image.Width * 3;
-        using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
+        var rgb = image.Rgb.Span;
+        using var stream = new BufferWriterStream(destination);
+        using var zlib = new ZLibStream(stream, level, leaveOpen: true);
+        if (!hasAlpha)
         {
             Span<byte> filter = [0];
             for (int y = 0; y < image.Height; y++)
             {
                 zlib.Write(filter);
-                zlib.Write(image.Rgb.Span.Slice(y * stride, stride));
+                zlib.Write(rgb.Slice(y * stride, stride));
             }
+
+            return;
         }
 
-        return compressed.ToArray();
+        using var rowBuffer = BufferPool.Shared.Rent<byte>((image.Width * 4) + 1);
+        var row = rowBuffer.Span;
+        row[0] = 0;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                int i = (y * image.Width) + x;
+                row[1 + (4 * x)] = rgb[3 * i];
+                row[2 + (4 * x)] = rgb[(3 * i) + 1];
+                row[3 + (4 * x)] = rgb[(3 * i) + 2];
+                row[4 + (4 * x)] = alpha[i];
+            }
+
+            zlib.Write(row);
+        }
     }
 
-    /// <summary>Inflates the image data and reverses the per-row filters; returns the raw samples, rows without filter bytes.</summary>
     private static byte[] Unfilter(Stream compressed, PngHeader header)
     {
         int bytesPerPixel = header.Channels;
@@ -282,7 +321,9 @@ public static class PngCodec
     private static RgbImage ToRgb(byte[] samples, PngHeader header, byte[]? palette)
     {
         int pixels = header.Width * header.Height;
-        var rgb = new byte[pixels * 3];
+        var buffer = BufferPool.Shared.Rent<byte>(pixels * 3);
+        var image = new RgbImage(header.Width, header.Height, buffer);
+        var rgb = buffer.Span;
         for (int i = 0; i < pixels; i++)
         {
             int source = i * header.Channels;
@@ -297,6 +338,7 @@ public static class PngCodec
                     int entry = samples[source] * 3;
                     if (palette is null || entry + 2 >= palette.Length)
                     {
+                        image.Dispose();
                         throw new InvalidDataException("PNG palette index outside the palette.");
                     }
 
@@ -312,7 +354,7 @@ public static class PngCodec
             }
         }
 
-        return new RgbImage(header.Width, header.Height, rgb);
+        return image;
     }
 
     /// <summary>The alpha plane of the decoded samples, or null when every pixel is opaque.</summary>
@@ -369,6 +411,18 @@ public static class PngCodec
         }
 
         return alpha.AsSpan().ContainsAnyExcept((byte)255) ? alpha : null;
+    }
+
+    internal static void WriteChunk(IBufferWriter<byte> destination, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
+    {
+        Span<byte> word = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(word, data.Length);
+        destination.Write(word);
+        destination.Write(type);
+        destination.Write(data);
+        uint crc = Crc(Crc(0xFFFFFFFFu, type), data) ^ 0xFFFFFFFFu;
+        BinaryPrimitives.WriteUInt32BigEndian(word, crc);
+        destination.Write(word);
     }
 
     internal static void WriteChunk(Stream stream, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)

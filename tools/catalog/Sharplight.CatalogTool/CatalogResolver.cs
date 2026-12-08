@@ -130,12 +130,21 @@ internal sealed class CatalogResolver(HubClient hub, Action<string> log)
             return (set, null);
         }
 
+        if (files.Where(file => file.Sha256 is null && file.GitOid is null).Select(file => file.Path).ToList() is { Count: > 0 } unverifiable)
+        {
+            string why = repository.Gated ? $"the repository is gated and the Hub hides LFS checksums without access: set {HubClientOptions.TokenVariable} for an account that accepted its terms"
+                : "the Hub lists no checksum";
+            _failures.Add($"{entryId}: {set.Repository}@{revision}: {string.Join(", ", unverifiable)}: {why}");
+            return (set, null);
+        }
+
         var pinned = set with
         {
             Repository = repository.Id,
             Revision = repository.Commit,
             Files = [.. files.Select(file => new CatalogFile { Path = file.Path, Size = file.Size, Sha256 = file.Sha256, GitOid = file.GitOid })],
             Primary = primary,
+            Gated = repository.Gated ? true : null,
         };
         return (pinned, repository);
     }

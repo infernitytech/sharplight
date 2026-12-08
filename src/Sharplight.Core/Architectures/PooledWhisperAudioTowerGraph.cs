@@ -62,8 +62,8 @@ internal static class PooledWhisperAudioTowerGraph
 
         // Whisper's encoder MLP is GELU; the activation key is the projector's (ReLU).
         x = AudioTowerLayers.Build(b, x, p with { Activation = "gelu" }, spans);
-        x = TowerBlocks.LayerNorm(b, x, P + "output_norm", p.Eps);
-        x = AudioTowerLayers.Linear(b, x, P + "projector.1", "audio.projector1");
+        x = b.LayerNormModule(x, P + "output_norm", p.Eps);
+        x = b.LinearModule(x, P + "projector.1", "audio.projector1");
         x = TowerBlocks.Activation(b, x, p.Activation);
         if (p.PoolStep > 1)
         {
@@ -72,7 +72,7 @@ internal static class PooledWhisperAudioTowerGraph
             x = b.Emit1("Reduce", [x], Attributes.From(("mode", "mean"), ("axes", new long[] { 1 }), ("keepdims", false)), "audio.pooled");
         }
 
-        x = AudioTowerLayers.Linear(b, x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
+        x = b.LinearModule(x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
         b.Output(ChunkedAudioTowerGraph.EmbeddingsOutput, x);
         return b.Build();
     }

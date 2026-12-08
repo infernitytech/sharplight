@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -35,13 +36,16 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly int _dv;
     private readonly bool _kHalf;
     private readonly bool _vHalf;
-    private readonly WeightFormat? _kQuant;   // q8_0 / q4_0 / f8e4m3_b32 caches: rows are dequantized before use
+    private readonly WeightFormat? _kQuant;   // q8_0 / q4_0 / f8e4m3_b32 / f8e4m3 caches: rows are dequantized before use
     private readonly WeightFormat? _vQuant;
+    private readonly float _keyScale;    // f8e4m3 caches' static per-tensor scales (#1975): the codes are of x / scale; 1 otherwise
+    private readonly float _valueScale;
     private readonly Action<int> _body;
     private readonly TRef? _rows;        // multi-sequence: [T, 4] (slot, pos, ...) per query row
     private readonly TRef? _runs;        // multi-sequence with _rowWindow: [U, 4] (slot, first row, row count, first position) per run
     private readonly bool _rowWindow;    // bidirectional: the window counts back from each row's own position, later rows of its run stay visible
-    private readonly TRef? _spans;       // packed sequences: [T, 2] (first key row, count) per query row
+    private readonly TRef? _spans;       // packed sequences: [T, 2] (first key row, count) per query row, or [T, 4] (shared prefix first row, count, own first row, count)
+    private readonly bool _prefixSpans;  // spans [T, 4]: each row also sees its prefix span (#2074)
     private readonly long _slotCtx;      // multi-sequence: rows per slot in the cache
     private readonly KvPages? _pages;    // paged multi-sequence cache
     private readonly TRef? _selection;   // sparse attention: [T, K] or [T, Hs, K] key positions per query row (and selection head; < 0: none)
@@ -49,6 +53,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly long _compressedSlotRows;    // multi-sequence: compressed cache rows per slot
     private readonly KvPages? _compressedPages;   // paged multi-sequence: the block table addressing the compressed cache
     private readonly bool _cHalf;
+    private readonly bool _maskSequenceColumns;   // batched form: mask rows hold the keys of their own sequence only ([T, L])
+    private readonly bool _maskHeads;     // batched form: one mask per query head shared by all sequences ([Hq, R, L])
     private readonly long _sequenceRows;  // > 0: batched form, query rows [b·R, (b+1)·R) see key rows [b·L, (b+1)·L)
     private readonly long _sequenceKeys;  // L of the batched form
     private readonly TRef? _lookahead;    // cached attention: i32 [A], rows of the pass each query row also sees after its own (A = 1: none)
@@ -64,7 +70,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     [ThreadStatic] private static float[]? s_row;
     [ThreadStatic] private static long[]? s_positions;
 
-    public override string Name => (_offsetScalar is null ? "Attention" : "CachedAttention") + (_tiledLanes > 0 ? ".tiled" : "");
+    public override string Name => (_offsetScalar is null ? "Attention" : "CachedAttention") + (_tiledLanes > 0 ? _accelerated ? ".accelerate" : ".tiled" : "");
 
     /// <summary>Cache types, rows and strides, and the last run's key range and split count (per-instance profile, #369).</summary>
     public override string Detail => $"T={_t} past={_past} k {_k.Type} {_k.Dims[0]}x{_k.Dims[1]}x{_k.Dims[2]} s{_k.Strides[0]}/{_k.Strides[1]} splits {_splits}";
@@ -73,7 +79,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         TRef? rows = null, int slots = 1, TRef? sinks = null, TRef? spans = null, int valueDims = 0, int chunk = 0, float[]? alibiSlopes = null,
         KvPages? pages = null, float[]? positionBias = null, int positionBiasRange = 0, TRef? selection = null, CompressedKv? compressed = null, long sequenceRows = 0, long sequenceKeys = 0,
         TRef? relativeBias = null, int relativeExtent = 0, TRef? lookahead = null, bool lookaheadBlock = false, TRef? disentangled = null,
-        int[]? disentangledIndex = null, TRef? runs = null, bool rowWindow = false)
+        int[]? disentangledIndex = null, TRef? runs = null, bool rowWindow = false, float keyScale = 1f, float valueScale = 1f)
     {
         if (rowWindow && (causal || window <= 0 || (rows is not null && runs is null)))
         {
@@ -98,6 +104,15 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _relativeExtent = relativeExtent;
         _sequenceRows = sequenceRows;
         _sequenceKeys = sequenceKeys;
+        // A batched per-row mask of L columns holds only its sequence's keys (see BatchedAttention.HasSequenceMask).
+        _maskSequenceColumns = sequenceRows > 0 && mask is { Rank: 2 } && mask.Dims[1] == sequenceKeys;
+        // A batched per-head mask [Hq, R, L]: row t mod R of head h for every sequence (see BatchedAttention.HasHeadMask).
+        _maskHeads = mask is { Rank: 3 };
+        if (_maskHeads && (sequenceRows <= 0 || mask!.Dims[0] != q.Dims[1] || mask.Dims[1] != sequenceRows || mask.Dims[2] != sequenceKeys))
+        {
+            throw new ArgumentException($"Attention: a per-head mask must be [Hq, R, L] of the batched form, got [{string.Join(", ", mask!.Dims)}].");
+        }
+
         _selection = selection;
         _compressed = compressed;
         if (compressed is not null)
@@ -117,6 +132,12 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _chunk = chunk;
         _pages = pages;
         _spans = spans;
+        _prefixSpans = spans is { Rank: 2 } && spans.Dims[1] == PrefixSpans.Columns;
+        if (_prefixSpans && (window > 0 || alibiSlopes is not null || positionBias is not null || disentangled is not null || lookahead is not null))
+        {
+            throw new ArgumentException("Attention: prefix spans [T, 4] take no window, ALiBi, position bias, disentangled bias or lookahead.");
+        }
+
         _rows = rows;
         _slotCtx = k.Dims[0] / Math.Max(1, slots);
         _window = window;
@@ -138,6 +159,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _vHalf = v.Type == DataType.F16;
         _kQuant = QuantizedFormat(k.Type);
         _vQuant = QuantizedFormat(v.Type);
+        _keyScale = k.Type == DataType.F8E4M3 ? keyScale : 1f;
+        _valueScale = v.Type == DataType.F8E4M3 ? valueScale : 1f;
         if (_hq % _hkv != 0)
         {
             throw new ArgumentException("Hq must be a multiple of Hkv.");
@@ -237,11 +260,21 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         else if (_spans is not null)
         {
             int* sp = (int*)_spans.P;
+            int width = _prefixSpans ? 4 : 2;
             for (long t = 0; t < _t; t++)
             {
-                if (sp[t * 2] < 0 || sp[t * 2 + 1] < 0 || sp[t * 2] + (long)sp[t * 2 + 1] > _s)
+                int* r = sp + t * width;
+                for (int c = 0; c < width; c += 2)
                 {
-                    throw new InvalidOperationException($"Attention span of row {t} ({sp[t * 2]}, {sp[t * 2 + 1]}) exceeds the {_s} key rows.");
+                    if (r[c] < 0 || r[c + 1] < 0 || r[c] + (long)r[c + 1] > _s)
+                    {
+                        throw new InvalidOperationException($"Attention span of row {t} ({r[c]}, {r[c + 1]}) exceeds the {_s} key rows.");
+                    }
+                }
+
+                if (_prefixSpans && r[1] > 0 && r[3] > 0 && r[0] < r[2] + (long)r[3] && r[2] < r[0] + (long)r[1])
+                {
+                    throw new InvalidOperationException($"Attention prefix span of row {t} ({r[0]}, {r[1]}) overlaps its own span ({r[2]}, {r[3]}).");
                 }
             }
         }
@@ -344,6 +377,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 int h = (int)(task - t * _hq);
                 int hk = h / group;
                 long n;
+                long* positions = null;   // listed keys: a selection's positions or the keys of prefix spans
                 long kvBase = 0;
                 int slot = -1;   // paged: the query's slot
                 long j0 = 0;
@@ -352,6 +386,12 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 {
                     j0 = t / _sequenceRows * _sequenceKeys;
                     n = j0 + _sequenceKeys;
+                    queryPosition = j0 + t % _sequenceRows;   // distances within the sequence: key row j is at j - j0, the query at t mod R
+                }
+                else if (_spans is not null && _prefixSpans)
+                {
+                    // Prefix spans: the keys are listed (prefix span, then the own span), see SpanKeys.
+                    positions = SpanKeys(t, out n);
                     queryPosition = t;
                 }
                 else if (_spans is not null)
@@ -411,7 +451,6 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 float* q = _q.F(task);
                 float* o = (float*)_y.P + task * _dv;
                 new Span<float>(o, _dv).Clear();
-                long* positions = null;
                 if (_selection is not null && _compressed is null)
                 {
                     // Sparse attention: the scores are kept per selected entry, entries index the visible selected positions.
@@ -441,7 +480,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 }
 
                 n = Math.Max(n, j0);
-                float* mrow = MaskRow(t);
+                float* mrow = MaskRow(t, h);
                 long mstride = _mask is null ? 0 : MaskColumnStride;
                 if (_chunk > 0)
                 {
@@ -465,8 +504,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     float dot;
                     if (_kQuant is { } kFormat)
                     {
-                        Quant.Dequantize(kFormat, _k.P + off / 32 * Quant.BlockBytes(kFormat), _d, rowBuf);
-                        dot = Simd.Dot(q, rowBuf, _d);
+                        Quant.Dequantize(kFormat, _k.P + off / Quant.BlockSize(kFormat) * Quant.BlockBytes(kFormat), _d, rowBuf);
+                        dot = Simd.Dot(q, rowBuf, _d) * _keyScale;
                     }
                     else
                     {
@@ -579,8 +618,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     long off = (slot >= 0 ? _pages!.Row(slot, j) : kvBase + j) * vs0 + hk * vs1;
                     if (_vQuant is { } vFormat)
                     {
-                        Quant.Dequantize(vFormat, _v.P + off / 32 * Quant.BlockBytes(vFormat), _dv, rowBuf);
-                        Simd.Axpy(o, rowBuf, sc[entry], _dv);
+                        Quant.Dequantize(vFormat, _v.P + off / Quant.BlockSize(vFormat) * Quant.BlockBytes(vFormat), _dv, rowBuf);
+                        Simd.Axpy(o, rowBuf, sc[entry] * _valueScale, _dv);
                     }
                     else if (_vHalf)
                     {
@@ -608,8 +647,27 @@ internal sealed unsafe partial class AttentionOp : CpuOp
             }
         }
     }
-    /// <summary>The additive mask row of query row <paramref name="t"/> (a one-row mask serves every query), or null without a mask.</summary>
-    private float* MaskRow(long t) => _mask is null ? null : (float*)_mask.P + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]);
+
+    /// <summary>
+    /// The additive mask row of query row <paramref name="t"/> and query head <paramref name="h"/> (a one-row mask serves every query, only a
+    /// per-head mask [Hq, R, L] depends on the head), or null without a mask; indexed by key row (times <see cref="MaskColumnStride"/>), so a
+    /// batched mask of the sequence's own keys is offset back by the sequence's first key row.
+    /// </summary>
+    private float* MaskRow(long t, long h)
+    {
+        if (_mask is null)
+        {
+            return null;
+        }
+
+        float* m = (float*)_mask.P;
+        if (_maskHeads)
+        {
+            return m + h * _mask.Strides[0] + t % _sequenceRows * _mask.Strides[1] - t / _sequenceRows * _sequenceKeys * MaskColumnStride;
+        }
+
+        return m + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]) - (_maskSequenceColumns ? t / _sequenceRows * _sequenceKeys * MaskColumnStride : 0);
+    }
 
     /// <summary>Element stride between the key columns of the mask.</summary>
     private long MaskColumnStride => _mask!.Strides[^1];
@@ -642,6 +700,38 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         {
             long j = row[i * entryStride];
             if (j >= 0 && j < visible)
+            {
+                buffer[count++] = j;
+            }
+        }
+
+        return (long*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref buffer[0]);
+    }
+
+    /// <summary>
+    /// The visible keys of query row <paramref name="t"/> under prefix spans [T, 4]: its prefix span, then its own span (causal: rows up to
+    /// <paramref name="t"/> only), in the per-thread buffer of <see cref="SelectedPositions"/> (prefix spans take no selection).
+    /// </summary>
+    private long* SpanKeys(long t, out long count)
+    {
+        int* sp = (int*)_spans!.P + t * 4;
+        var buffer = s_positions;
+        long need = (long)sp[1] + sp[3];
+        if (buffer is null || buffer.Length < need)
+        {
+            s_positions = buffer = GC.AllocateUninitializedArray<long>((int)Math.Max(need, 1024), pinned: true);   // pinned: its address is handed out
+        }
+
+        count = 0;
+        for (int c = 0; c < 4; c += 2)
+        {
+            long end = sp[c] + (long)sp[c + 1];
+            if (_causal)
+            {
+                end = Math.Min(end, t + 1);
+            }
+
+            for (long j = sp[c]; j < end; j++)
             {
                 buffer[count++] = j;
             }

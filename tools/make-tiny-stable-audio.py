@@ -34,6 +34,10 @@ def build(out, tokenizer_source):
 
     torch.manual_seed(0)
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
+    if tokenizer.model_max_length > 4096:
+        # google-t5/t5-base sets no length; transformers 5 then reports a huge sentinel the pipeline can't pad to (and the importer can't read).
+        # Stable Audio Open's tokenizer uses 128.
+        tokenizer.model_max_length = 128
     text = T5EncoderModel(T5Config(vocab_size=32128, d_model=32, d_kv=8, d_ff=64, num_layers=2, num_heads=4, relative_attention_num_buckets=32,
                                    relative_attention_max_distance=128, feed_forward_proj="relu", is_encoder_decoder=False)).eval()
     projection = StableAudioProjectionModel(text_encoder_dim=32, conditioning_dim=32, min_value=0, max_value=512)

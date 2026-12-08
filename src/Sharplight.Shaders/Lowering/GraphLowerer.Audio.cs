@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using Sharplight.Models;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -7,6 +9,8 @@ namespace Sharplight.Shaders.Lowering;
 // Sequence convolutions over a time axis (audio codecs, vocoders, speech encoders).
 internal sealed partial class GraphLowerer
 {
+    private readonly Dictionary<Value, TensorRef> _lstmWeights = [];
+
     /// <summary>
     /// Conv1d (see <c>StandardOps.Conv1d</c>) as a generated kernel: one thread per output (position, channel) sums the taps of its group's
     /// input channels with zero padding. The input length is read at run time, so the time axis may be symbolic. Weights of any float type
@@ -76,6 +80,16 @@ internal sealed partial class GraphLowerer
     private const long Conv1dGemmDefaultMinRows = 16;
 
     /// <summary>
+    /// Metal's bound in place of <see cref="Conv1dGemmDefaultMinRows"/> (#1860, Apple M6, docs/benchmarks/1860.md): below
+    /// <see cref="Conv1dMidRowMinProduct"/> the direct kernel takes about the same time per layer from 16 to 96 rows (32 ↔ 32 k3 4.4-4.6 µs),
+    /// and the im2col GEMM's time steps up from 48 rows (5.1 → 7.3 µs), so at 48-96 rows the GEMM is 1.1-1.6x slower on every 32-channel shape.
+    /// From 128 rows the direct kernel's time steps up too and the GEMM wins or ties (32 ↔ 64 k3 1.42x, 32 ↔ 32 k5 1.48x, 32 ↔ 32 k3 1.00x at
+    /// 128 rows, 1.4-2.3x at 256). At 16-32 rows the GEMM is 4-22 % faster on 32 ↔ 64 k3 and 32 ↔ 32 k5 / k7 but 13 % slower on 32 ↔ 32 k3:
+    /// a single bound gives up the former for the 48-96-row losses.
+    /// </summary>
+    private const long Conv1dMetalSmallMinRows = 128;
+
+    /// <summary>
     /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
     /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
     /// kernel reads it once per row. RTX 5090, CUDA (#1045, docs/benchmarks/1045.md): from 2^16 the im2col form wins at 1 row too
@@ -108,7 +122,10 @@ internal sealed partial class GraphLowerer
     {
         long product = outputs * reduction;
         long first = DiagnosticSwitches.Conv1dGemmMinRows
-            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
+            ?? (product >= Conv1dFewRowMinProduct ? 1
+                : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows
+                : _opt.Target == ShaderTarget.Metal ? Conv1dMetalSmallMinRows
+                : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
@@ -159,7 +176,10 @@ internal sealed partial class GraphLowerer
         EmitGen($"conv1d-im2col {n.Output.Name}", [n], [y.Shape[0], channels], y.Symbol, [x], [columns], body, scalars: [("tin", tin)]);
         var weight = w with { Shape = [outputs, k], Strides = [k, 1] };
         var plan = PlanMatMul(n, columns, weight, gemmOnly: minRows > MatvecMaxRows);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
+        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) >= minRows;
         if (bias is not null)
         {
             EmitGen($"conv1d-bias {n.Output.Name}", [n], y.Shape, y.Symbol, [bias], [y], "p.out0[idx] = p.out0[idx] + p.in0[d1];", outsAreReads: true);
@@ -182,6 +202,12 @@ internal sealed partial class GraphLowerer
         var strides = a.Get("strides", new long[] { 1, 1 });
         var pads = a.Get("pads", new long[] { 0, 0, 0, 0 });
         long groups = a.Get("groups", 1L);
+        if (PointwiseSequenceConv2dGemm(n, w, strides, pads, groups))
+        {
+            LowerPointwiseSequenceConv2d(n, x, w, bias, y);
+            return;
+        }
+
         long channels = x.Shape[1];
         long width = x.Shape[2];
         long outputs = w.Shape[0];
@@ -214,7 +240,46 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
+    /// True when SequenceConv2d <paramref name="n"/> is a pointwise (1×1, stride 1, no padding, one group) convolution of a constant kernel
+    /// the matmul kernels can read (#1420): output channels for a GEMM tile, input channels in 32-value blocks. <c>SHARPLIGHT_SEQCONV2D_GEMM=0</c>
+    /// keeps the direct kernel.
+    /// </summary>
+    private static bool PointwiseSequenceConv2dGemm(Node n, TensorRef w, long[] strides, long[] pads, long groups)
+        => DiagnosticSwitches.SequenceConv2dGemm && groups == 1 && w.Shape[2] == 1 && w.Shape[3] == 1 && strides.All(s => s == 1) && pads.All(p => p == 0)
+           && n.Inputs[1].Kind is ValueKind.Weight or ValueKind.Constant && w.Shape[0] >= 32 && w.Shape[1] >= 64 && w.Shape[1] % 32 == 0
+           && WeightFormat(w.Type) is not null;
+
+    /// <summary>
+    /// Pointwise SequenceConv2d <paramref name="n"/> (<see cref="PointwiseSequenceConv2dGemm"/>) as one GEMM over every (time step, feature
+    /// position) (#1420): y[t, o, u] = Σ_c w[o, c] · x[t, c, u] + b[o]. One launch transposes x [T, C, W] to rows [T, W, C], the matmul kernels
+    /// of the weight's type multiply them with the [O, C] view of the kernel into [T, W, O], and one launch transposes that back to [T, O, W]
+    /// with the bias. FastConformer's second subsampling convolution (256 → 256 over [735, 256, 32], 3.1 GFLOP) took 9.5 ms of the M6's
+    /// encoder on the direct kernel.
+    /// </summary>
+    private void LowerPointwiseSequenceConv2d(Node n, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y)
+    {
+        long channels = x.Shape[1];
+        long width = x.Shape[2];
+        long outputs = w.Shape[0];
+        var rows = Temp(DataType.F32, [x.Shape[0], width, channels], x.Symbol);
+        EmitGen($"seqconv2d-rows {n.Output.Name}", [n], rows.Shape, rows.Symbol, [x], [rows],
+            $"p.out0[idx] = p.in0[(d0 * {channels}u + d2) * {width}u + d1];");
+        var product = Temp(DataType.F32, [y.Shape[0], width, outputs], y.Symbol);
+        var weight = w with { Shape = [outputs, channels], Strides = [channels, 1] };
+        var plan = WithDenseOutput(PlanMatMul(n, rows, weight, gemmOnly: width > MatvecMaxRows), product);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        var outer = _launchCondition;
+        EmitWideFewRowMma(plan);
+        EmitMatMulLaunches(plan, half: null);
+        _launchCondition = outer;
+        string biasTerm = bias is null ? "" : " + p.in1[d1]";
+        TensorRef[] inputs = bias is null ? [product] : [product, bias];
+        EmitGen($"seqconv2d-cols {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y],
+            $"p.out0[idx] = p.in0[(d0 * {width}u + d2) * {outputs}u + d1]{biasTerm};");
+    }
+
+    /// <summary>
+    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): Metal 4 tensor operations with f16 products where those are allowed (<see cref="RelativeAttentionTensorOps"/>), the 8x8 f32 simdgroup-matrix kernel on Metal (<see cref="RelativeAttentionFragments"/>), else the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
     /// otherwise one workgroup per (query row, head). The scores are computed twice
     /// (once for the softmax maximum and sum, once per tile of keys whose weights the threads then apply to their output dimensions), so
     /// nothing scales with the row count but the loop trip counts.
@@ -222,6 +287,14 @@ internal sealed partial class GraphLowerer
     private void LowerRelativeAttention(Node n)
     {
         const int Threads = 64;
+        if (n.Inputs[0].Shape.Rank == 3 && n.Inputs[3].Shape.Rank == 3 && !n.Inputs[0].Shape[2].IsSymbolic && !n.Inputs[3].Shape[2].IsSymbolic
+            && RelativeAttentionTensorOps(n, n.Inputs[0].Shape[2].Fixed, n.Inputs[3].Shape[2].Fixed))
+        {
+            // The operands as f16 rows (#1837: written by their producers where they can), not the f32 copies below.
+            LowerTensorOpRelativeAttention(n, n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null, Produce(n.Output));
+            return;
+        }
+
         var qc = AsDenseF32(Ref(n.Inputs[0]), "relattn-qc");
         var qp = AsDenseF32(Ref(n.Inputs[1]), "relattn-qp");
         var k = AsDenseF32(Ref(n.Inputs[2]), "relattn-k");
@@ -229,6 +302,12 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
+        if (RelativeAttentionFragments(v.Shape[2]))
+        {
+            LowerFragmentRelativeAttention(n, qc, qp, k, v, pos, spans, y);
+            return;
+        }
+
         if (RelativeAttentionTiled(v.Shape[2]))
         {
             LowerTiledRelativeAttention(n, qc, qp, k, v, pos, spans, y);
@@ -328,7 +407,8 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// ConvTranspose1d (see <c>StandardOps.ConvTranspose1d</c>) as a generated kernel: one thread per output (position, channel) gathers the input
+    /// ConvTranspose1d (see <c>StandardOps.ConvTranspose1d</c>): dense ones of a constant kernel as a GEMM and an overlap-add
+    /// (<see cref="LowerConvTranspose1dGemm"/>, #1869), others as a generated kernel: one thread per output (position, channel) gathers the input
     /// positions whose taps land on it.
     /// </summary>
     private void LowerConvTranspose1d(Node n)
@@ -345,6 +425,13 @@ internal sealed partial class GraphLowerer
         long perGroup = channels / groups;
         long outPerGroup = w.Shape[1];
         long taps = w.Shape[2];
+        KernelArg tin = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
+        if (ConvTranspose1dGemm(n, channels, outPerGroup * taps, groups))
+        {
+            LowerConvTranspose1dGemm(n, x, bias, y, tin, stride, cropLeft, outPerGroup, taps);
+            return;
+        }
+
         string weight = ToFloat(w.Type, $"p.in1[((g * {perGroup}u + c) * {outPerGroup}u + oi) * {taps}u + k]");
         string biasInit = bias is null ? "0.0" : "p.in2[o]";
         string body = $$"""
@@ -364,9 +451,104 @@ internal sealed partial class GraphLowerer
               }
               p.out0[idx] = acc;
             """;
-        KernelArg tin = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
         TensorRef[] inputs = bias is null ? [x, w] : [x, w, bias];
         EmitGen($"convt1d {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+    }
+
+    /// <summary>
+    /// True when ConvTranspose1d <paramref name="n"/> runs as a GEMM and an overlap-add (<see cref="LowerConvTranspose1dGemm"/>): one group, a
+    /// constant f32 / f16 / bf16 kernel, input channels the matmul kernels can walk (≥ 64, in 32-value blocks), ≥ 32 product columns
+    /// (output channels · taps) and a product of at least <see cref="Conv1dMidRowMinProduct"/> weight elements (smaller ones keep the direct
+    /// kernel, as a Conv1d's few rows). <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel.
+    /// </summary>
+    private static bool ConvTranspose1dGemm(Node n, long channels, long columns, long groups)
+    {
+        var weight = n.Inputs[1];
+        return DiagnosticSwitches.ConvTranspose1dGemm && groups == 1 && weight.Kind is ValueKind.Weight or ValueKind.Constant
+            && (weight.Type == DataType.F32 || weight.Type == DataType.F16 || weight.Type == DataType.BF16)
+            && channels >= 64 && channels % 32 == 0 && columns >= 32 && channels * columns >= Conv1dMidRowMinProduct;
+    }
+
+    /// <summary>
+    /// Dense ConvTranspose1d <paramref name="n"/> (<see cref="ConvTranspose1dGemm"/>) as the CPU's form (#1433): the matmul kernels of the
+    /// weight's type multiply the input rows [T, C] with the kernel viewed as [C, O·K] into a scratch Z [T, O·K] (through its transpose
+    /// [O·K, C], derived on the host at upload like the Lstm's), and one launch adds every Z[t, o·K + k] to output row t·stride + k − crop_left
+    /// (one thread per output value, K / stride taps each) with the bias. The direct kernel read the weight strided once per output row:
+    /// Mimi's first decoder transposed convolution (1024 → 512, K 16, stride 8) took 2.4 ms per streaming frame and 634 ms for a 112-frame
+    /// window on the M6 (#1869).
+    /// </summary>
+    private void LowerConvTranspose1dGemm(Node n, TensorRef x, TensorRef? bias, TensorRef y, KernelArg tin, long stride, long cropLeft, long outputs, long taps)
+    {
+        long channels = x.Shape[1];
+        long columns = outputs * taps;
+        var weight = ConvTranspose1dColumnWeight(n.Inputs[1], channels, columns);
+        var z = Temp(DataType.F32, [x.Shape[0], columns], x.Symbol);
+        var plan = WithDenseOutput(PlanMatMul(n, x, weight), z);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        var outer = _launchCondition;
+        EmitWideFewRowMma(plan);
+        EmitMatMulLaunches(plan, half: null);
+        _launchCondition = outer;
+        // Output u takes the taps k ≡ u + crop_left (mod stride) of input rows t = (u + crop_left − k) / stride, t falling as k rises (k ≤ u + crop_left keeps t ≥ 0).
+        string biasInit = bias is null ? "0.0" : "p.in1[o]";
+        string body = $$"""
+              uint u = d0, o = d1;
+              int num = int(u) + {{cropLeft}};
+              float acc = {{biasInit}};
+              for (int k = num % {{stride}}; k < {{taps}} && k <= num; k += {{stride}}) {
+                int ti = (num - k) / {{stride}};
+                if (ti >= int(p.tin)) { continue; }
+                acc += p.in0[uint(ti) * {{columns}}u + o * {{taps}}u + uint(k)];
+              }
+              p.out0[idx] = acc;
+            """;
+        TensorRef[] inputs = bias is null ? [z] : [z, bias];
+        EmitGen($"convt1d-add {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+    }
+
+    /// <summary>
+    /// The kernel [C, O, K] of a dense ConvTranspose1d as the [O·K, C] matmul weight (its [C, O·K] view transposed), in its own type, transposed
+    /// on the host when uploaded (<see cref="DerivedWeightCache"/>: once per process for a model weight).
+    /// </summary>
+    private TensorRef ConvTranspose1dColumnWeight(Value weight, long channels, long columns)
+    {
+        var type = weight.Type;
+        byte[] Transposed()
+        {
+            byte[] source;
+            if (weight.Kind == ValueKind.Constant)
+            {
+                source = weight.ConstantData!;
+            }
+            else
+            {
+                source = new byte[type.ByteSize(channels * columns)];
+                weight.Weight!.Source.Read(0, source);
+            }
+
+            int element = (int)type.ByteSize(1);
+            var result = new byte[source.Length];
+            for (long c = 0; c < channels; c++)
+            {
+                for (long j = 0; j < columns; j++)
+                {
+                    source.AsSpan((int)(((c * columns) + j) * element), element).CopyTo(result.AsSpan((int)(((j * channels) + c) * element), element));
+                }
+            }
+
+            return result;
+        }
+
+        WeightInfo Create() => new()
+        {
+            Name = $"{weight.Name}:{type.Name}:convt1d-columns",
+            Type = type,
+            Shape = new Shape(columns, channels),
+            Source = new TransientWeightSource(type.ByteSize(channels * columns), Transposed),
+        };
+
+        var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("convt1d-columns", type.Name, channels, columns), Create) : Create();
+        return new TensorRef(NewBuffer(BufferKind.Weight, info.Name, info.ByteSize, w: info), 0, type, [columns, channels], [channels, 1], null);
     }
 
     /// <summary>Interpolate1d (see <c>StandardOps.Interpolate1d</c>) as a generated kernel: one thread per output (position, channel).</summary>
@@ -406,17 +588,121 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Lstm (see <c>StandardOps.Lstm</c>): one workgroup walks the time steps (<c>lstm.slang</c>); with spans one workgroup per sequence.
+    /// The kernel reads the recurrent weights transposed (<see cref="LstmRecurrentWeights"/>), so the threads of a step read adjacent
+    /// columns (#1858). On CUDA and NVIDIA Vulkan a launch with no more sequences than SMs splits each step's recurrent product over twice
+    /// the threads (<see cref="LstmKSplit"/>, #1894, #1921).
     /// </summary>
     private void LowerLstm(Node n)
     {
         var gates = AsDenseF32(Ref(n.Inputs[0]), "lstm-gates");
-        var w = AsDenseF32(Ref(n.Inputs[1]), "lstm-w");
+        var w = LstmRecurrentWeights(n.Inputs[1]);
         var spans = n.Inputs.Length > 2 ? DenseInput(n.Inputs[2], "lstm-spans") : null;
         var y = Produce(n.Output);
-        long h = w.Shape[1];
-        var macros = Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256), ("SPANS", spans is not null));
-        Emit($"lstm {n.Output.Name}", [n], [Always(Lib("lstm.slang", "lstm", macros), b => new Grid(spans is null ? 1u : (uint)Rows(b, spans)))],
+        long h = w.Shape[0];
+        CompiledKernel Kernel(int ks) => Lib("lstm.slang", "lstm", Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256),
+            ("SPANS", spans is not null), ("WF16", w.Type == DataType.F16), ("KS", ks)));
+        long Sequences(Bindings b) => spans is null ? 1 : Rows(b, spans);
+        Grid LstmGrid(Bindings b) => new((uint)Sequences(b));
+        long most = spans is null ? 1 : spans.Shape[0];
+        int split = DiagnosticSwitches.LstmKSplit ?? LstmKSplit(w.Type);
+        KernelVariant[] variants = DiagnosticSwitches.LstmKSplit is null && split > 1 && most > _opt.ComputeUnits
+            ? [new(b => Sequences(b) <= _opt.ComputeUnits, Kernel(split), LstmGrid), new(b => Sequences(b) > _opt.ComputeUnits, Kernel(1), LstmGrid)]
+            : [Always(Kernel(split), LstmGrid)];
+        Emit($"lstm {n.Output.Name}", [n], variants,
             [Pointer(gates), Pointer(w), Pointer(y), .. spans is null ? [] : (KernelArg[])[Pointer(spans)], TokenArg(gates)],
             spans is null ? [gates, w] : [gates, w, spans], [y]);
+    }
+
+    /// <summary>
+    /// The K split of <c>lstm.slang</c> for launches with at most <see cref="LoweringOptions.ComputeUnits"/> sequences (#1894): 2 on CUDA,
+    /// where one workgroup per SM is latency-bound on its step's recurrent product and 512 threads halve it (RTX 5090, gliner_small's
+    /// H = 256: 230 → 121 µs per launch at 1-64 sequences, H = 512 8 x 40: 2.65 → 1.05 ms), while more sequences than SMs need a second
+    /// wave of the larger workgroups and lose (220 x 17: 281 → 394 µs), so they keep 1. 2 on NVIDIA Vulkan (<see cref="Runtime.DeviceFeatures.MatrixMmaLayout"/>)
+    /// for f16 weights only (#1921, RTX 4090, 128 SMs: H = 256 1-64 x 17 1.4-1.6x, H = 512 8 x 40 1.28x, about even at 128 sequences; f32
+    /// weights gain nothing, 0-8 % slower). 1 elsewhere (the Apple M6 lost with it, #1858). <c>SHARPLIGHT_LSTM_KS</c> overrides it for every launch
+    /// (<see cref="LowerLstm"/>).
+    /// </summary>
+    private int LstmKSplit(DataType weights) => _opt.ComputeUnits > 0 && (_opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx
+        || _opt.Target == ShaderTarget.SpirV && _opt.Has(Runtime.DeviceFeatures.MatrixMmaLayout) && weights == DataType.F16) ? 2 : 1;
+
+    /// <summary>
+    /// The recurrent weights of an Lstm ([4H, H]) as the dense [H, 4H] transpose <c>lstm.slang</c> reads, f32 or f16: a weight or constant
+    /// is transposed on the host when uploaded (f16 stays f16, f32 / bf16 become f32, or f16 under <see cref="Runtime.MatrixPrecision.Reduced"/>),
+    /// a computed value by a copy kernel (f32).
+    /// </summary>
+    private TensorRef LstmRecurrentWeights(Value weight)
+    {
+        if (_lstmWeights.TryGetValue(weight, out var cached))
+        {
+            return cached;
+        }
+
+        TensorRef r;
+        if (weight.Kind is ValueKind.Weight or ValueKind.Constant && weight.Type.BlockSize == 1 && weight.Shape.Rank == 2
+            && (weight.Type == DataType.F32 || weight.Type == DataType.F16 || weight.Type == DataType.BF16))
+        {
+            long rows = weight.Shape[0].Fixed;
+            long columns = weight.Shape[1].Fixed;
+            var sourceType = weight.Type;
+            // f16 weights stay f16; f32 / bf16 ones become f16 only under MatrixPrecision.Reduced: they feed the recurrent state, which the
+            // other precisions keep f32-accurate (as ConvValueBf16).
+            var type = sourceType == DataType.F16 || _opt.Compile.AllowReducedPrecision ? DataType.F16 : DataType.F32;
+            byte[] Original()
+            {
+                if (weight.Kind == ValueKind.Constant)
+                {
+                    return weight.ConstantData!;
+                }
+
+                var bytes = new byte[sourceType.ByteSize(rows * columns)];
+                weight.Weight!.Source.Read(0, bytes);
+                return bytes;
+            }
+
+            byte[] Transposed()
+            {
+                var source = Original();
+                if (type != sourceType)
+                {
+                    var values = WeightValues.Decode(sourceType, source);
+                    source = type == DataType.F16
+                        ? MemoryMarshal.AsBytes(values.Select(v => (Half)Math.Clamp(v, -65504f, 65504f)).ToArray().AsSpan()).ToArray()
+                        : MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                }
+
+                int element = type.BlockBytes;
+                var result = new byte[source.Length];
+                for (long row = 0; row < rows; row++)
+                {
+                    for (long c = 0; c < columns; c++)
+                    {
+                        source.AsSpan((int)((row * columns + c) * element), element).CopyTo(result.AsSpan((int)((c * rows + row) * element), element));
+                    }
+                }
+
+                return result;
+            }
+
+            WeightInfo Create() => new()
+            {
+                Name = $"{weight.Name}:{type.Name}:lstm-transposed",
+                Type = type,
+                Shape = new Shape(columns, rows),
+                Source = new TransientWeightSource(type.ByteSize(rows * columns), Transposed),
+            };
+
+            var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("lstm-transposed", type.Name, rows, columns), Create) : Create();
+            r = new TensorRef(NewBuffer(BufferKind.Weight, info.Name, info.ByteSize, w: info), 0, type, [columns, rows], [rows, 1], null);
+        }
+        else
+        {
+            var w = Ref(weight);
+            var view = w with { Shape = [w.Shape[1], w.Shape[0]], Strides = [w.Strides[1], w.Strides[0]] };
+            r = Temp(DataType.F32, view.Shape, null);
+            EmitCopy(view, r, "lstm-w-transpose");
+        }
+
+        _lstmWeights[weight] = r;
+        return r;
     }
 }

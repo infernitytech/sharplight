@@ -72,7 +72,7 @@ public sealed class OffloadTeardownRealTests
         var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, Log = Console.Error.WriteLine });
         try
         {
-            host.Register(new ModelRegistration { Name = Name, Loader = new LlmChatModelLoader(TestHost.Loader, Name, path, options, new ChatModelOptions { Slots = 2 }) });
+            host.Register(new ModelRegistration { Name = Name, Loader = new LlmChatModelLoader(TestHost.Loader, Name, path, options, new ChatModelOptions { MaxConcurrentRequests = 2 }) });
             var reply = await GenerateAsync(host, 8);
             Assert.NotEmpty(reply);
             if (offloaded)

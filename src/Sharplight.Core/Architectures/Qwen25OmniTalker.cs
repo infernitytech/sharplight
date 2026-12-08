@@ -1,8 +1,6 @@
-using System.Numerics;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -92,6 +90,34 @@ internal sealed class Qwen25OmniTalker : ITaskClient
 
     /// <summary>The talker decoder's width.</summary>
     public int Width { get; }
+
+    /// <summary>
+    /// <paramref name="sampling"/> restricted to the codes a decoder with <paramref name="codebookSize"/> codes takes, plus the ends (<see cref="CodecPad"/>,
+    /// <see cref="CodecEnd"/>): the talker's head is wider than token2wav's codebook (8448 vs 8192 in the releases), and a code in between would fail the
+    /// decoder (#1503: random-weight models pick them; the releases' own talkers practically never do).
+    /// </summary>
+    /// <param name="sampling">The sampling settings.</param>
+    /// <param name="codebookSize">The decoder's codebook size (<see cref="Qwen25OmniToken2Wav.CodebookSize"/>).</param>
+    public SamplingOptions DecodableOnly(SamplingOptions sampling, int codebookSize)
+    {
+        ArgumentNullException.ThrowIfNull(sampling);
+        long vocabulary = _model.Definition.Weights[Qwen25OmniTalkerAdapter.Prefix + "codec_embedding.weight"].Shape[0].Fixed;
+        if (codebookSize >= vocabulary)
+        {
+            return sampling;
+        }
+
+        var bias = new Dictionary<int, float>(sampling.LogitBias ?? new Dictionary<int, float>());
+        for (int code = Math.Max(codebookSize, 0); code < vocabulary; code++)
+        {
+            if (code != CodecPad && code != CodecEnd)
+            {
+                bias[code] = float.NegativeInfinity;
+            }
+        }
+
+        return sampling with { LogitBias = bias };
+    }
 
     /// <summary>Whether <paramref name="model"/> is a Qwen2.5-Omni talker.</summary>
     /// <param name="model">A loaded model.</param>
@@ -250,10 +276,10 @@ internal sealed class Qwen25OmniTalker : ITaskClient
 
             // generate: inputs_embeds[:, -2] += codec_pad embedding, inputs_embeds[:, -1] += codec_bos embedding, then thinker_to_talker_proj.
             var first = (float[])prompt.Clone();
-            AddInPlace(first.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
-            AddInPlace(first.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
+            DenseMath.AddInPlace(first.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
+            DenseMath.AddInPlace(first.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
             int next = axes.Max() + 1;
-            var logits = Process(session, tables.Project(first, rows), rows, axes, next);
+            var logits = SpeechSessionRows.Process(session, tables.Project(first, rows), rows, axes, DecoderHyperParameters.MRopeAxes, next);
             var codes = new List<int>();
             var row = new float[e];
             for (int step = 0; step < steps; step++)
@@ -283,9 +309,9 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                     }
 
                     replyRow.Span.CopyTo(row);
-                    AddInPlace(row, tables.CodecRow(code));
+                    DenseMath.AddInPlace(row, tables.CodecRow(code));
                     int position = session.RopePosition;
-                    logits = Process(session, tables.Project(row, 1), 1, [position, position, position, position], position + 1);
+                    logits = SpeechSessionRows.Process(session, tables.Project(row, 1), 1, [position, position, position, position], DecoderHyperParameters.MRopeAxes, position + 1);
                 }
             }
 
@@ -351,20 +377,6 @@ internal sealed class Qwen25OmniTalker : ITaskClient
         return result;
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count, int[] positions, int next)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = positions,
-            PositionAxes = DecoderHyperParameters.MRopeAxes,
-            NextPosition = next,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     private static void AddRows(Span<float> target, ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         for (int i = 0; i < target.Length; i++)
@@ -373,33 +385,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
         }
     }
 
-    private static void AddInPlace(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
-    }
-
     private static int[] Ints(string list) => [.. list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)];
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
-    }
 
     /// <summary>The host-side tables: the projection (read once), the codec embedding (rows read on demand) and the text rows.</summary>
     private sealed class Tables
@@ -418,9 +404,9 @@ internal sealed class Qwen25OmniTalker : ITaskClient
             string p = Qwen25OmniTalkerAdapter.Prefix;
             _width = width;
             _inputs = inputs;
-            _weight = WeightConversions.ReadFloats(w[p + "projection.weight"]);
-            _bias = WeightConversions.ReadFloats(w[p + "projection.bias"]);
-            _text = WeightConversions.ReadFloats(w[p + "text_rows.weight"]);
+            _weight = WeightValues.ReadFloats(w[p + "projection.weight"]);
+            _bias = WeightValues.ReadFloats(w[p + "projection.bias"]);
+            _text = WeightValues.ReadFloats(w[p + "text_rows.weight"]);
             _codec = w[p + "codec_embedding.weight"];
             if (_weight.Length != width * inputs || _bias.Length != width || _text.Length != textRows.Length * inputs || _codec.Shape[1].Fixed != inputs)
             {
@@ -436,7 +422,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
             {
                 if (!_codecRows.TryGetValue(code, out var row))
                 {
-                    row = WeightConversions.ReadFloats(_codec, (long)code * _inputs, _inputs);
+                    row = WeightValues.ReadFloats(_codec, (long)code * _inputs, _inputs);
                     _codecRows[code] = row;
                 }
 
@@ -455,7 +441,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                 {
                     int r = k / _width;
                     int o = k % _width;
-                    y[k] = Dot(_weight.AsSpan(o * _inputs, _inputs), x.AsSpan(r * _inputs, _inputs)) + _bias[o];
+                    y[k] = DenseMath.Dot(_weight.AsSpan(o * _inputs, _inputs), x.AsSpan(r * _inputs, _inputs)) + _bias[o];
                 }
             });
             return y;

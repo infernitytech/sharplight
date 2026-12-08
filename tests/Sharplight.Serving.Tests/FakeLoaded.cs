@@ -9,7 +9,7 @@ internal sealed class FakeLoaded : LoadedModel, IChatModel
     private readonly FakePool _pool;
     private readonly long _bytes;
     public FakeBatchDecoder Decoder { get; }
-    public InferenceEngine Engine { get; }
+    public IGenerationEngine Engine { get; }
     public ModelService Service { get; }
     public Sharplight.Llm.LlmModel? Model => null;
     public bool Disposed { get; private set; }
@@ -27,7 +27,7 @@ internal sealed class FakeLoaded : LoadedModel, IChatModel
         Kind = kind;
         Decoder = dec;
         pool.Charge(bytes);
-        Engine = new InferenceEngine(dec, new FakeTokenizer());
+        Engine = T.Sequential(dec);
         Service = new ModelService(Engine, ApiHost.Template, new ModelServiceOptions { ModelName = "x", DefaultMaxTokens = 64 });
     }
     public override HostedModelKind Kind { get; }

@@ -57,9 +57,9 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speech tokenizer on the first call.</param>
     public int[] SpeechTokens(ReadOnlySpan<float> samples16, int? maxTokens, CancellationToken cancellationToken = default)
     {
-        var features = _tokenFeatures.Extract(samples16);
+        using var features = _tokenFeatures.Extract(samples16);
         int frames = maxTokens is { } limit ? Math.Min(features.Frames, limit * 4) : features.Frames;
-        var mel = TimeMajor(features);
+        var mel = features.ToTimeMajor();
         return SpeechTokens(mel.AsSpan(0, frames * features.Channels).ToArray(), frames, cancellationToken);
     }
 
@@ -108,8 +108,8 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
     public float[] XVector(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
-        var features = _speakerFeatures.Extract(samples16);
-        return XVector(TimeMajor(features), features.Frames, cancellationToken);
+        using var features = _speakerFeatures.Extract(samples16);
+        return XVector(features.ToTimeMajor(), features.Frames, cancellationToken);
     }
 
     /// <summary>The CAM++ x-vector of mean-normalized filter-bank frames [frames, 80] (time-major).</summary>
@@ -152,9 +152,9 @@ internal sealed class S3SpeechEncoders : IDisposable
     /// <param name="frames">The frames.</param>
     public float[] PromptMel(ReadOnlySpan<float> samples24, out int frames)
     {
-        var features = _promptFeatures.Extract(samples24);
+        using var features = _promptFeatures.Extract(samples24);
         frames = features.Frames;
-        return TimeMajor(features);
+        return features.ToTimeMajor();
     }
 
     /// <inheritdoc/>
@@ -164,21 +164,6 @@ internal sealed class S3SpeechEncoders : IDisposable
         _speakerEncoder?.Dispose();
     }
 
-    /// <summary>Channel-major features as time-major rows [frames, channels].</summary>
-    /// <param name="features">The features.</param>
-    public static float[] TimeMajor(AudioFeatures features)
-    {
-        var result = new float[features.Values.Length];
-        for (int c = 0; c < features.Channels; c++)
-        {
-            for (int f = 0; f < features.Frames; f++)
-            {
-                result[(f * features.Channels) + c] = features.Values[(c * features.Frames) + f];
-            }
-        }
-
-        return result;
-    }
 
     private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);
 }

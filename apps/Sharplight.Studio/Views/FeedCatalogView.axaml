@@ -170,7 +170,7 @@
               </WrapPanel>
               <StackPanel x:Name="FeedRatings" Spacing="3" IsVisible="{Binding Ratings.HasRatings}" Margin="0,4,0,0" Background="Transparent"
                           ToolTip.Tip="{Binding Ratings.ToolTip}">
-                <TextBlock Classes="section" Text="RATINGS (INFORMAL)" />
+                <TextBlock Classes="section" Text="Ratings (informal)" />
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding Ratings.HasQualityScore}">
                   <TextBlock Classes="caption" Text="Quality" Width="60" VerticalAlignment="Center" />
                   <TextBlock x:Name="FeedQualityScore" Text="{Binding Ratings.QualityScoreText}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -184,7 +184,7 @@
                            IsVisible="{Binding Ratings.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
               <StackPanel x:Name="FeedVariants" Spacing="3" IsVisible="{Binding HasVariants}" Margin="0,4,0,0">
-                <TextBlock Classes="section" Text="VARIANTS OF THIS MODEL" />
+                <TextBlock Classes="section" Text="Variants of this model" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" FontSize="11"
                            Text="Fit on this machine with the default load settings and one chat at a time, from the feed's memory figures." />
                 <ItemsControl ItemsSource="{Binding Variants}">
@@ -222,7 +222,7 @@
                 <TextBlock TextWrapping="Wrap" Text="{Binding DeprecationText}" />
               </Border>
               <StackPanel Spacing="3" IsVisible="{Binding HasDependencies}">
-                <TextBlock Classes="section" Text="INSTALLED TOGETHER WITH" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
+                <TextBlock Classes="section" Text="Installed together with" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
                 <ItemsControl ItemsSource="{Binding Dependencies}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="x:String">

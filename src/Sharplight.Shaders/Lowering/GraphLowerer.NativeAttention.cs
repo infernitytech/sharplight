@@ -39,6 +39,18 @@ internal sealed partial class GraphLowerer
     private static int NativeAttentionFragments(long headSize) => DiagnosticSwitches.NativeAttentionFragments ?? (headSize <= 64 ? 2 : 1);
 
     /// <summary>
+    /// 16-key steps per f16 chunk of the P · V products of <c>attn_prefill_native.cu</c> (<c>FN_PV16</c>, #1548), 0 for f32 sums: 2 on devices
+    /// whose f32-accumulating f16 MMAs run at half rate (<see cref="DeviceFeatures.HalfRateF32Accumulation"/>, GeForce cards), unless the
+    /// precision is <see cref="MatrixPrecision.Full"/>. Each chunk of 32 keys sums its products in an f16 accumulator and is then added to
+    /// the f32 output accumulators. RTX 5090, 8,192 causal rows of 32 / 8 heads at head size 128 (bench/s58_attn): 2.46 → 2.08 ms; mean
+    /// error 1.3e-5 → 5e-5 (the reference rounded to f16: 4.7e-5, to bf16: 3.7e-4; docs/benchmarks/1548.md). The bound of a chunk is
+    /// 32 times the largest value magnitude (probabilities ≤ 1), so values above ~2,000 could overflow it. <c>SHARPLIGHT_ATTN_PV16=n</c> sets it.
+    /// </summary>
+    private int NativeAttentionHalfPv()
+        => Math.Max(0, DiagnosticSwitches.NativeAttentionHalfPv
+                       ?? (_opt.Has(DeviceFeatures.HalfRateF32Accumulation) && _opt.Compile.MatrixPrecision != MatrixPrecision.Full ? 2 : 0));
+
+    /// <summary>
     /// Stages of the key / value ring of <c>attn_prefill_native.cu</c> (<c>FN_STAGES</c>): three above head size 64, where one block has
     /// the SM to itself and a tile's copy takes about as long as its multiplication, when they fit the shared memory; else two (at head
     /// size 64 a third stage would leave room for two blocks per SM instead of three). <c>SHARPLIGHT_ATTN_STAGES=n</c> sets the count.
@@ -68,16 +80,27 @@ internal sealed partial class GraphLowerer
     {
         long keys = NativeAttentionKeys(Math.Max(plan.D, plan.DV));
         int block = NativeAttentionRawBlockBytes(plan);
-        // FN_F8REG pads raw key rows of head sizes 256 and 512 by 16 bytes (FN_KRS).
-        long keyPad = registers && plan.D >= 256 ? 16 : 0;
+        // FN_F8REG pads raw key rows of head sizes 256 and 512, and f8e4m3 rows (D bytes), by 16 bytes (FN_KRS).
+        long keyPad = registers && (plan.D >= 256 || plan.K.Type == DataType.F8E4M3) ? 16 : 0;
         return (int)(block > 0 ? keys * ((plan.D + plan.DV) / 32 * block + keyPad) : keys * (plan.D + plan.DV) * 2);
     }
 
     /// <summary>
     /// Bytes per 32-value block of the raw cache rows <c>attn_prefill_native.cu</c> stages and converts (<c>FN_RAW</c>): 36 for
-    /// f8e4m3_b32 (<see cref="NativeAttentionFp8"/>), 34 for q8_0 (<see cref="NativeAttentionQ8"/>), 0 for f16 caches.
+    /// f8e4m3_b32 and 32 for f8e4m3 (<see cref="NativeAttentionFp8"/>), 34 for q8_0 (<see cref="NativeAttentionQ8"/>), 0 for f16 caches.
     /// </summary>
-    private static int NativeAttentionRawBlockBytes(AttentionPlan plan) => NativeAttentionFp8(plan) ? 36 : NativeAttentionQ8(plan) ? 34 : 0;
+    private static int NativeAttentionRawBlockBytes(AttentionPlan plan)
+        => NativeAttentionFp8(plan) ? (plan.K.Type == DataType.F8E4M3 ? 32 : 36) : NativeAttentionQ8(plan) ? 34 : 0;
+
+    /// <summary>
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (per-tensor FP8 without a scale, #1956),
+    /// the FP8 caches the native attention kernels read as raw rows.
+    /// </summary>
+    private static bool Fp8KvCaches(AttentionPlan plan)
+        => (plan.K.Type == DataType.F8E4M3_B32 || plan.K.Type == DataType.F8E4M3) && plan.V.Type == plan.K.Type;
+
+    /// <summary>The <c>FN_KVF8</c> / <c>ND_KVF8</c> form of <paramref name="plan"/>'s FP8 caches: 1 for f8e4m3_b32, 2 for f8e4m3.</summary>
+    private static string Fp8KvForm(AttentionPlan plan) => plan.K.Type == DataType.F8E4M3 ? "2" : "1";
 
     /// <summary>
     /// Dynamic shared memory of <c>attn_prefill_native.cu</c> with <paramref name="stages"/> stages: the stages, the score exchange and,
@@ -97,11 +120,10 @@ internal sealed partial class GraphLowerer
     private int NativeAttentionSharedBytes(AttentionPlan plan) => NativeAttentionSharedBytes(plan, NativeAttentionStages(plan), NativeAttentionFp8Registers(plan));
 
     /// <summary>
-    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which <c>attn_prefill_native.cu</c> reads as raw rows
-    /// (<c>FN_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (<see cref="Fp8KvCaches"/>), which
+    /// <c>attn_prefill_native.cu</c> reads as raw rows (<c>FN_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
     /// </summary>
-    private static bool NativeAttentionFp8(AttentionPlan plan)
-        => DiagnosticSwitches.NativeAttentionFp8 && plan.K.Type == DataType.F8E4M3_B32 && plan.V.Type == DataType.F8E4M3_B32;
+    private static bool NativeAttentionFp8(AttentionPlan plan) => DiagnosticSwitches.NativeAttentionFp8 && Fp8KvCaches(plan);
 
     /// <summary>
     /// True when <paramref name="plan"/>'s key and value caches are both q8_0, which <c>attn_prefill_native.cu</c> reads as raw rows
@@ -142,7 +164,8 @@ internal sealed partial class GraphLowerer
     /// with runs, ceil(rows / tile rows) + runs, a bound on the tiles of all runs together, which the kernel enumerates (no empty blocks for
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
-    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false)
+    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false,
+        bool queryHalf = false, bool fp4Out = false, IReadOnlyDictionary<string, string>? epilogue = null)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -170,16 +193,35 @@ internal sealed partial class GraphLowerer
         macros["FN_STAGES"] = NativeAttentionStages(plan).ToString(CultureInfo.InvariantCulture);
         macros["FN_MR"] = fragments.ToString(CultureInfo.InvariantCulture);
         macros["FN_BC"] = NativeAttentionKeys(Math.Max(plan.D, plan.DV)).ToString(CultureInfo.InvariantCulture);
+        macros["FN_PV16"] = NativeAttentionHalfPv().ToString(CultureInfo.InvariantCulture);
         bool headGroups = headBlocks && NativeAttentionHeadGroups(plan);
         macros["FN_HG"] = headGroups ? "1" : "0";
         if (NativeAttentionFp8(plan))
         {
-            macros["FN_KVF8"] = "1";
+            macros["FN_KVF8"] = Fp8KvForm(plan);
             macros["FN_F8REG"] = NativeAttentionFp8Registers(plan) ? "1" : "0";
         }
         else if (NativeAttentionQ8(plan))
         {
             macros["FN_KVQ8"] = "1";
+        }
+
+        if (queryHalf)
+        {
+            macros["FN_Q16"] = "1";
+        }
+
+        if (fp4Out)
+        {
+            // #1276: the o projection's FP4 rows (E2M1 conversions of the family-specific architecture).
+            macros["FN_F4OUT"] = "1";
+            macros["SL_FAMILY_ARCH"] = "1";
+        }
+
+        foreach (var (name, value) in epilogue ?? new Dictionary<string, string>())
+        {
+            // #1480: the output gate (FN_GATE) and the E4M3 rows (FN_F8OUT) of PlanAttentionGate.
+            macros[name] = value;
         }
 
         if (tail)
@@ -272,10 +314,11 @@ internal sealed partial class GraphLowerer
     /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles and gains from the split
     /// (<see cref="NativeTailPays"/>); grid y = tiles + extra rows.
     /// </summary>
-    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles)
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false, bool fp4Out = false,
+        IReadOnlyDictionary<string, string>? epilogue = null)
     {
         var q = plan.Q;
-        var plain = NativeFlashVariant(plan, when, tail: true);
+        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf, fp4Out: fp4Out, epilogue: epilogue);
         var pays = new bool[tiles + 1];
         for (int n = NativeTailMinTiles; n <= tiles; n++)
         {
@@ -315,7 +358,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the split-K decode attention of <paramref name="plan"/> runs on the hand-written tensor-core kernel
     /// (<see cref="DeviceFeatures.NativeAttention"/>, <c>attn_decode_native.cu</c>) in place of <c>decode</c>: f16 caches (q8_0 caches too at
-    /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
+    /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 / f8e4m3 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
     /// value head sizes of 64, 128, 256 or 512 (the wide form above 128 when its ring fits the shared memory), at most 8 heads per block,
     /// the forms <see cref="NativeFlashAttention"/> serves (no score biases, spans, masks, selections, compressed entries or relative
     /// biases). The fused combine of narrow groups keeps <c>decode</c> only with <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> (#679).
@@ -377,11 +420,10 @@ internal sealed partial class GraphLowerer
         => DiagnosticSwitches.NativeWideDecodeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0;
 
     /// <summary>
-    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which the form for head sizes 64 and 128 reads
-    /// (<c>ND_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>.
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (<see cref="Fp8KvCaches"/>), which the
+    /// form for head sizes 64 and 128 reads (<c>ND_KVF8</c> 1 / 2) unless <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>.
     /// </summary>
-    private static bool NativeDecodeFp8(AttentionPlan plan)
-        => DiagnosticSwitches.NativeDecodeFp8 && plan.K.Type == DataType.F8E4M3_B32 && plan.V.Type == DataType.F8E4M3_B32;
+    private static bool NativeDecodeFp8(AttentionPlan plan) => DiagnosticSwitches.NativeDecodeFp8 && Fp8KvCaches(plan);
 
     /// <summary>
     /// <c>attn_decode_native.cu</c> for the macros <paramref name="decodeMacros"/> of <c>decode</c> (the plan's and the split rule's); it
@@ -392,7 +434,7 @@ internal sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var name in (string[])["HQ", "HKV", "D", "VRS", "QS0", "QS1", "SCALE", "WINDOW", "CHUNK", "HAS_SOFTCAP", "SOFTCAP", "HAS_SINKS",
                      "MULTI_SEQ", "SLOT_CTX", "PAGED", "PAGE_BS", "PAGE_MB", "RT_N_PAST", "MIX_RUN", "HPW", "DEC_BC", "DEC_MIN_KEYS", "DEC_MAX_SPLITS",
-                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS", "DEC_ONE_RANGE_WG"])
+                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS", "DEC_ONE_RANGE_WG", "DEC_MIX_PARTS", "DEC_MIX_ONE_RANGE_WG"])
         {
             if (decodeMacros.TryGetValue(name, out var value))
             {
@@ -408,7 +450,7 @@ internal sealed partial class GraphLowerer
 
         if (NativeDecodeFp8(plan))
         {
-            macros["ND_KVF8"] = "1";
+            macros["ND_KVF8"] = Fp8KvForm(plan);
         }
 
         int shared = 0;

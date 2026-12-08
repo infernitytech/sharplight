@@ -69,7 +69,7 @@ public class LlamaCppReferenceTests
     private float[] Encode(LlmModel model, float[] image, int n)
     {
         using var enc = model.CreateVisionEncoder();
-        return enc.Encode(enc.Preprocessor.Patchify(image, n, n));
+        return enc.EncodeToArray(enc.Preprocessor.Patchify(image, n, n));
     }
 
     private void Check(string what, float[] emb, int rows, int dim, Expected e, double tolerance = 2e-3, double sumTolerance = 2e-4)
@@ -132,6 +132,19 @@ public class LlamaCppReferenceTests
         // llama.cpp's CPU backend multiplies bf16 weights with bf16-rounded activations (and f16 flash attention): it differs from
         // itself by ~2e-3 between flash-attention settings, so allow 1e-2 on these O(1) values.
         Check("27B rainbow 224", Encode(model, Rainbow(224), 224), 49, 5120, Rainbow27, tolerance: 1e-2);
+    }
+
+    // Qwen4-35B-A3B (ggml-org's Q8_0 mmproj, projector qwen3vl_merger: 27 layers of 1152, 2048-wide output, no DeepStack blocks), llama.cpp
+    // b13001's CUDA build (#1402).
+    private static readonly Expected RainbowQwen4 = new(24.220825f, [0.0148f, 0.0927f, 0.2581f], [0.2572f, 0.2155f, -0.1742f], [0.0323f, -0.0345f, 0.0352f], [-0.0586f, 0.0333f, -0.0031f]);
+
+    /// <summary>The Qwen4-35B-A3B tower from ggml-org's Q8_0 mmproj, beside the qwen4exp language model.</summary>
+    [Fact]
+    public void Qwen4_35b_a3b_tower_matches_llama_cpp()
+    {
+        Assert.SkipUnless(File.Exists(Env.GgufQwen4) && File.Exists(Env.MmprojQwen4), "Qwen4-35B-A3B GGUF or mmproj not available");
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Env.GgufQwen4, Devices = [Env.Cpu()], ContextLength = 64, Auxiliary = { [AuxiliaryRoles.Mmproj] = Env.MmprojQwen4 }, ImageTokens = new ImageTokenLimits(null, 64) }, cancellationToken: TestContext.Current.CancellationToken));
+        Check("Qwen4-35B-A3B rainbow 224", Encode(model, Rainbow(224), 224), 49, 2048, RainbowQwen4, tolerance: 1e-2);
     }
 
     // Qwen3-VL-2B (F16 mmproj): rows of 8192 = the 2048-wide embedding followed by the three DeepStack blocks (tower layers 5, 11, 17).

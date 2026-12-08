@@ -14,6 +14,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
+    <Compile Include="../Shared/CountingBufferPool.cs" Link="Shared/CountingBufferPool.cs" />
     <ProjectReference Include="../../src/Sharplight.AspNetCore/Sharplight.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Sharplight.Extensions.AI/Sharplight.Extensions.AI.csproj" />
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
@@ -26,5 +27,9 @@
   <ItemGroup>
     <!-- Real chat templates for prompt tests (#1394). -->
     <None Include="../Sharplight.Core.Tests/Templating/Templates/Qwen4-35B-A3B.jinja;../Sharplight.Core.Tests/Templating/Templates/Qwen3.8-27B.jinja" Link="Templates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- transformers reference of ESM-2 8M for the /v1/bio/* test (#1832). -->
+    <None Include="../Sharplight.Embeddings.Tests/Fixtures/esm2_t6_8M_UR50D.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Sharplight.Embeddings.Tests/Fixtures/evo-tiny-random-evo.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Sharplight.Embeddings.Tests/Fixtures/esmfold_v1.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

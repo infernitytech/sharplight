@@ -22,6 +22,9 @@ public sealed class ModelPuller
     /// <summary>The folder under <c>source/</c> that holds a catalog install's companions.</summary>
     private const string CompanionDirectoryName = "companions";
 
+    /// <summary>The roles of the paired packages a conversion may write beside the package (<see cref="ConversionOptions.PairedModels"/>).</summary>
+    private static readonly string[] PairedRoles = [AuxiliaryRoles.SpeechGenerator, AuxiliaryRoles.SpeechDecoder];
+
     private readonly HubClient _hub;
     private readonly FileDownloader _downloader;
     private readonly ModelStore _store;
@@ -74,7 +77,7 @@ public sealed class ModelPuller
 
         using var pullLock = ModelStore.Lock(directory, name);
         var existing = ModelStore.ReadManifest(directory);
-        if (existing is not null && existing.Commit == repository.Commit && !options.Force && File.Exists(existing.PackagePath))
+        if (existing is not null && existing.Commit == repository.Commit && !options.Force && existing.PackagesExist)
         {
             logger?.LogInformation("{Name} is up to date (commit {Commit}).", name, Short(repository.Commit));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
@@ -136,7 +139,7 @@ public sealed class ModelPuller
     /// <param name="options">Precompile device, logging, progress (the revision is the catalog's); or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels downloads (they resume on the next install) and the steps between them.</param>
     /// <returns>The stored model and timings.</returns>
-    /// <exception cref="HubException">A repository is gated without a token, a download failed or did not match its checksum, the disk is too full, or the model cannot be converted.</exception>
+    /// <exception cref="HubException">The variant needs a host feature this version lacks, a repository is gated without a token, a download failed or did not match its checksum, the disk is too full, or the model cannot be converted.</exception>
     public async Task<PullResult> PullAsync(CatalogInstallPlan plan, PullOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -149,15 +152,24 @@ public sealed class ModelPuller
 
         using var pullLock = ModelStore.Lock(directory, name);
         var existing = ModelStore.ReadManifest(directory);
-        if (existing is not null && plan.IsInstalledAs(existing) && !options.Force && File.Exists(existing.PackagePath))
+        if (existing is not null && plan.IsInstalledAs(existing) && !options.Force && existing.PackagesExist)
         {
             logger?.LogInformation("{Name} ({Variant}) is installed (commit {Commit}).", plan.Entry.Name, variant.Label, Short(variant.Revision));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
         }
 
+        if (plan.MissingFeatures is { Count: > 0 } missing)
+        {
+            throw new HubException($"{plan.Entry.Name} ({variant.Label}) needs a newer version of Sharplight (catalog features: {string.Join(", ", missing)}).");
+        }
+
         if (plan.Entry.Gated && _hub.Options.Token is null)
         {
-            throw new HubException($"{plan.Entry.Name} needs a gated repository. Accept its terms on {new Uri(_hub.Options.Endpoint, variant.Repository)}, "
+            // Catalogs resolved before #1907 mark only the entry: then the variant's repository is the one to accept.
+            var gated = new CatalogFileSet[] { variant }.Concat(plan.Companions).Where(set => set.Gated == true).Select(set => set.Repository)
+                .Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty(variant.Repository)
+                .Select(repository => new Uri(_hub.Options.Endpoint, repository).ToString()).ToList();
+            throw new HubException($"{plan.Entry.Name} needs {(gated.Count == 1 ? "a gated repository" : "gated repositories")}. Accept the terms on {string.Join(" and ", gated)}, "
                 + $"create an access token and set {HubClientOptions.TokenVariable}.");
         }
 
@@ -166,29 +178,48 @@ public sealed class ModelPuller
         var sourceDirectory = PrepareDirectories(directory, variant.Revision);
         var filesDirectory = Path.Combine(sourceDirectory, RepoPath.Name(variant.Repository));
         var planned = Plan(variant, filesDirectory).ToList();
+        var joins = PlannedJoin.Of(variant, filesDirectory).ToList();
         var auxiliary = new List<KeyValuePair<string, string>>();
         foreach (var companion in plan.Companions)
         {
             if (companion.IntoVariantFolder)
             {
                 planned.AddRange(Plan(companion, filesDirectory));
+                joins.AddRange(PlannedJoin.Of(companion, filesDirectory));
                 continue;
             }
 
             if (companion.BesideVariantFolder)
             {
-                planned.AddRange(Plan(companion, Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository))));
+                var besideDirectory = Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository));
+                planned.AddRange(Plan(companion, besideDirectory));
+                joins.AddRange(PlannedJoin.Of(companion, besideDirectory));
                 continue;
             }
 
             var companionDirectory = Path.Combine(sourceDirectory, CompanionDirectoryName, companion.Id, RepoPath.Name(companion.Repository));
             planned.AddRange(Plan(companion, companionDirectory));
+            joins.AddRange(PlannedJoin.Of(companion, companionDirectory));
             auxiliary.AddRange(companion.AllRoles.Select(role => new KeyValuePair<string, string>(role, PrimaryPath(companionDirectory, companion))));
         }
 
-        EnsureFreeSpace(directory, planned);
+        foreach (var join in joins)
+        {
+            join.Resume();
+        }
+
+        // Parts of a file joined by an earlier, interrupted install are not downloaded again.
+        var joinedParts = joins.Where(join => join.IsDone).SelectMany(join => join.Parts.Select(part => part.Path)).ToHashSet(StringComparer.Ordinal);
+        var downloads = planned.Where(file => !joinedParts.Contains(file.LocalPath)).ToList();
+        EnsureFreeSpace(directory, downloads, planned.Sum(file => file.File.Size), joins.Sum(join => join.ExtraBytes));
         var stopwatch = Stopwatch.StartNew();
-        long transferred = await DownloadAsync(planned, options, cancellationToken).ConfigureAwait(false);
+        long transferred = await DownloadAsync(downloads, options, cancellationToken).ConfigureAwait(false);
+        foreach (var join in joins)
+        {
+            logger?.LogInformation("Joining {PartCount} parts into {FileName} ({Size})", join.Parts.Count, Path.GetFileName(join.Into), ByteCount.Format(join.Size));
+            await join.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var downloadTime = stopwatch.Elapsed;
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -210,9 +241,10 @@ public sealed class ModelPuller
             Size = file.File.Size,
             Sha256 = file.File.Sha256,
         });
-        var manifest = Register(directory, pending, packageBytes => new ModelManifest
+        var manifest = Register(directory, pending, conversion, (packageBytes, paired) => new ModelManifest
         {
             PackageBytes = packageBytes,
+            PairedPackages = paired,
             Repository = variant.Repository,
             Tag = plan.StoreTag,
             Alias = ModelManifest.AliasFor(variant.Repository),
@@ -274,12 +306,19 @@ public sealed class ModelPuller
 
         Directory.CreateDirectory(sourceDirectory);
         File.WriteAllText(commitFile, commit);
-        File.Delete(Path.Combine(directory, ModelStore.PendingPackageFileName));
+        DeletePackages(Path.Combine(directory, ModelStore.PendingPackageFileName));
         return sourceDirectory;
     }
 
     /// <summary>Checks that the remaining downloads plus the package (written next to the sources) fit on the volume.</summary>
-    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files)
+    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files) => EnsureFreeSpace(directory, files, files.Sum(planned => planned.File.Size), 0);
+
+    /// <summary>
+    /// Checks that the remaining downloads plus the larger of the package (from <paramref name="sourceBytes"/>) and the extra space
+    /// of joining parts (<paramref name="joinBytes"/>, <see cref="PlannedJoin.ExtraBytes"/>; the package is written after the joins)
+    /// fit on the volume.
+    /// </summary>
+    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files, long sourceBytes, long joinBytes)
     {
         long remaining = 0;
         foreach (var (_, file, local) in files)
@@ -289,8 +328,8 @@ public sealed class ModelPuller
             remaining += Math.Max(0, file.Size - onDisk);
         }
 
-        long package = (long)(files.Sum(planned => planned.File.Size) * PackageSizeFactor);
-        long needed = remaining + package + SpaceMargin;
+        long package = (long)(sourceBytes * PackageSizeFactor);
+        long needed = remaining + Math.Max(package, joinBytes) + SpaceMargin;
         long free = FreeSpace(directory);
         if (free < needed)
         {
@@ -348,9 +387,10 @@ public sealed class ModelPuller
     private static ModelManifest Register(string directory, string pending, HubRepository repository, ModelSelection selection,
         ConversionResult conversion, IReadOnlyList<string> precompiled, PullOptions options)
     {
-        return Register(directory, pending, packageBytes => new ModelManifest
+        return Register(directory, pending, conversion, (packageBytes, paired) => new ModelManifest
         {
             PackageBytes = packageBytes,
+            PairedPackages = paired,
             Repository = repository.Id,
             Tag = selection.Tag,
             Alias = ModelManifest.AliasFor(repository.Id),
@@ -367,20 +407,52 @@ public sealed class ModelPuller
         });
     }
 
-    /// <summary>Moves the pending package into place and writes the manifest last (the model counts as stored only then).</summary>
-    private static ModelManifest Register(string directory, string pending, Func<long, ModelManifest> manifest)
+    /// <summary>
+    /// Moves the pending package and its paired packages (<see cref="ConversionResult.PairedPackages"/>: <c>model.slm.pending</c>'s
+    /// <c>model.slm.speech-generator.slm</c> becomes <c>model.speech-generator.slm</c>, which the package importer pairs with <c>model.slm</c> by name) into
+    /// place, deletes paired packages an earlier pull left that this conversion did not write, and writes the manifest last (the model counts as stored only then).
+    /// </summary>
+    private static ModelManifest Register(string directory, string pending, ConversionResult conversion,
+        Func<long, IReadOnlyDictionary<string, string>, ModelManifest> manifest)
     {
         var packagePath = Path.Combine(directory, ModelStore.PackageFileName);
         File.Delete(Path.Combine(directory, ModelStore.ManifestFileName));
         File.Move(pending, packagePath, overwrite: true);
-        var stored = manifest(new FileInfo(packagePath).Length);
+        long bytes = new FileInfo(packagePath).Length;
+        var paired = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var role in PairedRoles)
+        {
+            var target = ModelPackageImporter.PairedPackagePath(packagePath, role);
+            if (conversion.PairedPackages.TryGetValue(role, out var written))
+            {
+                File.Move(written.PackagePath, target, overwrite: true);
+                bytes += new FileInfo(target).Length;
+                paired[role] = Path.GetFileName(target);
+            }
+            else
+            {
+                File.Delete(target);
+            }
+        }
+
+        var stored = manifest(bytes, paired);
         ModelStore.WriteManifest(stored);
         return stored;
     }
 
+    /// <summary>Deletes a package and the paired packages named after it (<see cref="ModelPackageImporter.PairedPackagePath"/>).</summary>
+    private static void DeletePackages(string package)
+    {
+        File.Delete(package);
+        foreach (var role in PairedRoles)
+        {
+            File.Delete(ModelPackageImporter.PairedPackagePath(package, role));
+        }
+    }
+
     private ConversionResult ConvertAndVerify(string primary, string? projector, string? audio, string destination, Action<string>? log)
     {
-        var options = new ConversionOptions();
+        var options = new ConversionOptions { PairedModels = true };
         ConversionResult result;
         try
         {
@@ -393,7 +465,7 @@ public sealed class ModelPuller
             throw new HubException($"Cannot convert the model: {error.Message}", inner: error);
         }
 
-        Verify(destination);
+        Verify(destination, result);
         return result;
     }
 
@@ -402,14 +474,14 @@ public sealed class ModelPuller
         ConversionResult result;
         try
         {
-            result = _converter.Convert(primary, destination, new ConversionOptions(), auxiliary.Count == 0 ? null : auxiliary, PackageLogProgress.For(log));
+            result = _converter.Convert(primary, destination, new ConversionOptions { PairedModels = true }, auxiliary.Count == 0 ? null : auxiliary, PackageLogProgress.For(log));
         }
         catch (NotSupportedException error)
         {
             throw new HubException($"Cannot convert the model: {error.Message}", inner: error);
         }
 
-        Verify(destination);
+        Verify(destination, result);
         return result;
     }
 
@@ -446,6 +518,24 @@ public sealed class ModelPuller
         }
 
         return _converter.Convert(primary, destination, options, progress: PackageLogProgress.For(log));
+    }
+
+    /// <summary>Checks that the package and its paired packages open and hold at least one graph; deletes them all when one does not.</summary>
+    private static void Verify(string package, ConversionResult conversion)
+    {
+        try
+        {
+            Verify(package);
+            foreach (var paired in conversion.PairedPackages.Values)
+            {
+                Verify(paired.PackagePath);
+            }
+        }
+        catch (HubException)
+        {
+            DeletePackages(package);
+            throw;
+        }
     }
 
     /// <summary>Checks that the package opens and holds at least one graph.</summary>

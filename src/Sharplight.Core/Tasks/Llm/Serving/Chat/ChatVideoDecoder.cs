@@ -50,13 +50,22 @@ public sealed class ChatVideoDecoder
         int[] indices = ChatVideoSampling.FrameIndices(total, count);
         var (width, height) = Sampling.FrameSize(info.Width, info.Height, count);
         var frames = new List<RgbImage>(count);
-        ReadOnlyMemory<byte> previous = default;
-        await foreach (VideoFrame frame in _decoder.ReadFramesAsync(path, new VideoDecodeOptions { FrameIndices = indices }, cancellationToken).ConfigureAwait(false))
+        VideoFrame? previous = null;
+        try
         {
-            // A repeated pick (a video shorter than the frame count) comes as the same pixels: reuse the resized image.
-            bool repeated = frames.Count > 0 && frame.Data.Equals(previous);
-            frames.Add(repeated ? frames[^1] : Resized(frame, width, height));
-            previous = frame.Data;
+            await foreach (VideoFrame frame in _decoder.ReadFramesAsync(path, new VideoDecodeOptions { FrameIndices = indices }, cancellationToken).ConfigureAwait(false))
+            {
+                // A repeated pick (a video shorter than the frame count) comes as the same pixels (a copy of the decoded frame): reuse the resized image.
+                bool repeated = previous is not null && frame.Data.Span.SequenceEqual(previous.Data.Span);
+                frames.Add(repeated ? frames[^1] : Resized(frame, width, height));
+                // The decoder's pooled frames go back once resized, except the last one, which the next comparison needs (#1514).
+                previous?.Dispose();
+                previous = frame;
+            }
+        }
+        finally
+        {
+            previous?.Dispose();
         }
 
         if (frames.Count == 0)
@@ -74,7 +83,18 @@ public sealed class ChatVideoDecoder
         if (includeAudio && info.AudioCodec is not null
             && await _decoder.ReadAudioAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false) is { FrameCount: > 0 } track)
         {
-            audio = track.ConvertTo(track.SampleRate, 1);
+            // The clip owns the mono track: the decoded one when it already is mono, else the mix (the decoded track goes back to its pool).
+            if (track.Channels == 1)
+            {
+                audio = track;
+            }
+            else
+            {
+                using (track)
+                {
+                    audio = track.ConvertTo(track.SampleRate, 1);
+                }
+            }
         }
 
         return new VideoClip(frames, ChatVideoSampling.SampledFramesPerSecond(total, fps, count)) { Audio = audio };
@@ -133,16 +153,18 @@ public sealed class ChatVideoDecoder
         _ => ".bin",
     };
 
-    /// <summary>A decoded frame resized with torchvision's antialiased bicubic (what qwen-vl-utils applies).</summary>
+    /// <summary>A decoded frame resized with torchvision's antialiased bicubic on uint8 (what qwen-vl-utils applies), bit for bit.</summary>
     private static RgbImage Resized(VideoFrame frame, int width, int height)
     {
         RgbImage image = frame.ToImage();
         if (image.Width == width && image.Height == height)
         {
-            return image;
+            // The frame goes back to the decoder's pool after this, so the prompt keeps a copy.
+            return new RgbImage(width, height, image.Rgb.ToArray());
         }
 
-        byte[] resized = VisionPreprocessor.Resize(image.Rgb.ToArray(), image.Width, image.Height, width, height, ImageResampleFilter.Bicubic);
+        byte[] resized = VisionPreprocessor.Resize(MemoryArrays.Indexable(image.Rgb), image.Width, image.Height, width, height, ImageResampleFilter.Bicubic,
+            ImageResizeReference.Torchvision);
         return new RgbImage(width, height, resized);
     }
 }

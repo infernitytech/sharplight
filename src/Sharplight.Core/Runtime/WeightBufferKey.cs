@@ -13,7 +13,7 @@ namespace Sharplight.Runtime;
 /// <param name="Type">Storage type.</param>
 /// <param name="ByteLength">Bytes of the tensor as stored.</param>
 /// <param name="Layout">Provider-defined name of the device layout ("" = as stored).</param>
-internal readonly record struct WeightBufferKey(IWeightSource Source, DataType Type, long ByteLength, string Layout)
+public readonly record struct WeightBufferKey(IWeightSource Source, DataType Type, long ByteLength, string Layout)
 {
     /// <summary>The key of <paramref name="weight"/> in device layout <paramref name="layout"/>.</summary>
     public static WeightBufferKey For(WeightInfo weight, string layout = "") => new(weight.Source, weight.Type, weight.ByteSize, layout);

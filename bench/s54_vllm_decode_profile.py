@@ -4,7 +4,7 @@
 the second, warm run. Kernels are summed by name over the decode steps (steps with one row per sequence), divided by the step
 count, and printed heaviest first with the step's total.
 
-With --words the prompts are random English words (the vocabulary of loadgen.py, the serving benchmark's prompts) tokenized and cut
+With --words the prompts are random English words (the vocabulary of the serving benchmark's loadgen.py) tokenized and cut
 to --depth tokens instead of random token ids (section 64: random-token prompts make the generated text, and so the expert routing of
 the decode steps, more concentrated than serving text). The distinct generated texts and the most common one are printed.
 
@@ -26,11 +26,12 @@ from collections import defaultdict
 
 
 def WORDS():
-    """The prompt vocabulary of loadgen.py (read from its source: importing it would run its command line)."""
-    import ast
-    import re
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "loadgen.py")).read()
-    return ast.literal_eval(re.search(r"WORDS = (\(.*?\))\.split\(\)", src, re.S).group(1)).split()
+    """The prompt vocabulary of the serving benchmark's load generator (loadgen.py in the sharplight-server repository since #1947; a copy)."""
+    return ("time year people way day man thing woman life child world school state family student group country problem hand part "
+            "place case week company system program question work government number night point home water room mother area money story "
+            "fact month lot right study book eye job word business issue side kind head house service friend father power hour game line "
+            "end member law car city community name president team minute idea kid body information back parent face others level office "
+            "door health person art war history party result change morning reason research girl guy moment air teacher force education").split()
 
 
 def run_vllm(a):
@@ -66,6 +67,21 @@ def run_vllm(a):
             texts = [o.outputs[0].text for o in outs]
             common = max(set(texts), key=texts.count)
             print(f"{len(set(texts))} distinct generations of {len(texts)}; most common ({texts.count(common)}x): {common[:120]!r}")
+    if not a.prefill:
+        # #1943: the wall-clock decode step without the profiler (whose host-side overhead stretches the step period): the same
+        # prompts run to 1 and to --steps tokens, decode step = (t_steps - t_1) / (steps - 1), the best of three pairs.
+        import time
+        best = None
+        for _ in range(3):
+            ts = []
+            for n in (1, a.steps):
+                prompts = [TokensPrompt(prompt_token_ids=prompt()) for _ in range(a.seqs)]
+                t0 = time.perf_counter()
+                llm.generate(prompts, SamplingParams(max_tokens=n, ignore_eos=True, temperature=0), use_tqdm=False)
+                ts.append(time.perf_counter() - t0)
+            step = (ts[1] - ts[0]) / (a.steps - 1) * 1000
+            best = step if best is None else min(best, step)
+        print(f"wall decode step (no profiler, best of 3): {best:.2f} ms")
     files = sorted(glob.glob(os.path.join(trace_dir, "*.json*")), key=os.path.getmtime)
     return files[-1]
 
@@ -132,6 +148,37 @@ def report(a, marker, ranges, events):
     print(f"{n} x {marker} (first {a.skip} left out): GPU time per step {span / 1000:.2f} ms (annotated range), kernel sum {total / 1000:.2f} ms")
     for name, us in sorted(per.items(), key=lambda kv: -kv[1])[: a.top]:
         print(f"{us / n / 1000:8.3f} ms {100 * us / n / total:5.1f}% {count[name] / n:6.1f}x  {us / max(count[name], 1):9.1f} us/call  {name[:150]}")
+    if a.prefill or n < 2:
+        return
+    # #1943: the annotated range covers the forward only; the LM head, the sampler and the host's work between steps run outside it.
+    # The whole step is the period from one decode range's start to the next one's: kernels summed over that window, and the GPU idle
+    # time inside it (period - union of kernel intervals) = the host gaps the step pays.
+    per = defaultdict(float)
+    count = defaultdict(int)
+    busy = 0.0
+    period = 0.0
+    evs = sorted(events, key=lambda e: e["ts"])
+    for st, nx in zip(steps, steps[1:]):
+        t0, t1 = st["ts"], nx["ts"]
+        period += t1 - t0
+        end = t0
+        for e in evs:
+            if e["ts"] < t0:
+                continue
+            if e["ts"] >= t1:
+                break
+            per[e["name"]] += e["dur"]
+            count[e["name"]] += 1
+            s0, s1 = max(e["ts"], end), min(e["ts"] + e["dur"], t1)
+            if s1 > s0:
+                busy += s1 - s0
+            end = max(end, min(e["ts"] + e["dur"], t1))
+    m = n - 1
+    total = sum(per.values()) / m
+    print(f"full step (range start to next range start, {m} periods): period {period / m / 1000:.2f} ms, kernel sum {total / 1000:.2f} ms, "
+          f"GPU idle {(period - busy) / m / 1000:.2f} ms")
+    for name, us in sorted(per.items(), key=lambda kv: -kv[1])[: a.top]:
+        print(f"{us / m / 1000:8.3f} ms {100 * us / m / total:5.1f}% {count[name] / m:6.1f}x  {us / max(count[name], 1):9.1f} us/call  {name[:150]}")
 
 if __name__ == "__main__":
     main()

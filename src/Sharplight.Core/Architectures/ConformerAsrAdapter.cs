@@ -21,9 +21,14 @@ namespace Sharplight.Architectures;
 /// <c>decoder.blank_id</c>, transducers: <c>decoder.layer_count</c> (LSTM layers), optional <c>decoder.durations</c> (TDT: the frame advances
 /// the joint's duration logits stand for), <c>decoder.max_symbols_per_step</c> (default 10), <c>joint.activation</c> (default "relu").
 /// Streaming models (Nemotron ASR streaming, <see cref="ConformerEncoder"/>'s causal keys) also have <c>encoder.attention.left_context</c> and
-/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; transducers
+/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; optional
+/// <c>encoder.attention.lookaheads</c> (long[]): every lookahead the model was trained with — file transcription takes the longest, live transcription the one
+/// whose chunk is nearest its update interval (#2252); transducers
 /// with such an encoder also get <see cref="WellKnown.EncodeStreamGraph"/>, the cache-aware streaming form of the encoder and its head, see
-/// <c>ConformerEncoder.BuildStream</c>) and
+/// <c>ConformerEncoder.BuildStream</c>). Models trained with limited attention context for buffered streaming (Parakeet Unified, NeMo's
+/// <c>chunked_limited_with_rc</c>) have the menus <c>encoder.attention.window.left</c>, <c>.chunk</c> and <c>.right</c> (long[], rows: the left context, chunk and
+/// right context sizes they were trained with); their transducers also get <see cref="WellKnown.EncodeWindowGraph"/> (the offline encoder with a
+/// <see cref="InputRole.RowSpans"/> input), while the offline <see cref="WellKnown.EncodeGraph"/> keeps full attention. Then
 /// an optional language prompt: <c>prompt.count</c> (one-hot size), <c>prompt.default_id</c>, <c>prompt.dictionary</c> ("name=index" pairs separated by commas),
 /// <c>prompt.mix</c> (default false; true: a tag such as "ru-en" whose parts are all in the dictionary averages their slots; GigaAM's Zapformer takes the prompt itself) with
 /// the weights <c>prompt.linear_1.hidden.weight</c> [P, H] with <c>.bias</c>, <c>prompt.linear_1.prompt.weight</c> [P, count] and <c>prompt.linear_2.weight</c> [H, P] with
@@ -75,6 +80,18 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         {
             graphs[WellKnown.EncodeStreamGraph] = BuildEncodeStream();
         }
+
+        // Buffered streaming (Parakeet Unified): the offline encoder over a sliding window with the attention limits the model was trained with.
+        long[] windowLeft = src.Arch("encoder.attention.window.left", Array.Empty<long>());
+        long[] windowChunk = src.Arch("encoder.attention.window.chunk", Array.Empty<long>());
+        long[] windowRight = src.Arch("encoder.attention.window.right", Array.Empty<long>());
+        var windowed = transducer && streaming is null && windowLeft.Length > 0 && windowChunk.Length > 0 && windowRight.Length > 0
+            && encoder is ConformerEncoder windowEncoder ? windowEncoder : null;
+        if (windowed is not null)
+        {
+            graphs[WellKnown.EncodeWindowGraph] = BuildEncodeWindow();
+        }
+
         if (transducer)
         {
             graphs[WellKnown.TransducerPredictGraph] = BuildPredict();
@@ -100,8 +117,21 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         var encoderConfig = new Dictionary<string, object>();
         if (src.Arch("encoder.attention.chunked", false))
         {
-            encoderConfig["chunkRows"] = src.Arch("encoder.attention.lookahead", 0) + 1;
+            long lookahead = src.Arch("encoder.attention.lookahead", 0);
+            encoderConfig["chunkRows"] = lookahead + 1;
             encoderConfig["leftContext"] = src.Arch("encoder.attention.left_context", 0);
+            long[] lookaheads = src.Arch("encoder.attention.lookaheads", Array.Empty<long>());
+            if (lookaheads.Length > 0)
+            {
+                encoderConfig["chunkChoices"] = lookaheads.Append(lookahead).Where(l => l >= 0).Distinct().Order().Select(l => l + 1).ToArray();
+            }
+        }
+
+        if (windowed is not null)
+        {
+            encoderConfig["windowLeft"] = windowLeft;
+            encoderConfig["windowChunk"] = windowChunk;
+            encoderConfig["windowRight"] = windowRight;
         }
 
         if (streaming is not null)
@@ -122,7 +152,9 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         {
             Role = ModelComponentRoles.Encoder,
             Config = SpeechRecognitionDescription.JsonConfig(encoderConfig),
-            Graphs = streaming is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeStreamGraph] : [WellKnown.EncodeGraph],
+            Graphs = streaming is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeStreamGraph]
+                : windowed is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeWindowGraph]
+                : [WellKnown.EncodeGraph],
             WeightPrefixes = ["encoder.", "ctc.", "joint.encoder.", "prompt."],
             SymbolBounds = new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = maxFrames },
         };
@@ -170,6 +202,14 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
             return b.Build();
         }
 
+        // The offline encoder with a row-spans input (Parakeet Unified's buffered streaming), same head.
+        ComputeGraph BuildEncodeWindow()
+        {
+            var b = new GraphBuilder(WellKnown.EncodeWindowGraph, Lookup);
+            Head(b, windowed!.Build(b, limited: true));
+            return b.Build();
+        }
+
         // The language prompt projector and the output projection (joint space or CTC logits) over the encoder rows.
         void Head(GraphBuilder b, Value x)
         {
@@ -178,9 +218,9 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
             {
                 using var _ = b.Group("prompt");
                 var prompt = b.Input("prompt", InputRole.Other, DataType.F32, new Shape(1, src.Arch<int>("prompt.count")));
-                var hiddenPart = Linear(b, x, "prompt.linear_1.hidden");
+                var hiddenPart = b.LinearModule(x, "prompt.linear_1.hidden");
                 var promptPart = b.Linear(prompt, "prompt.linear_1.prompt.weight", null);
-                fused = Linear(b, b.Unary("Relu", b.Add(hiddenPart, promptPart)), "prompt.linear_2");
+                fused = b.LinearModule(b.Unary("Relu", b.Add(hiddenPart, promptPart)), "prompt.linear_2");
             }
 
             using (b.Group("output"))
@@ -188,11 +228,11 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                 b.Output(WellKnown.HiddenOutput, x);
                 if (transducer)
                 {
-                    b.Output(WellKnown.EncoderOutput, Linear(b, fused, "joint.encoder", "encoder_output"));
+                    b.Output(WellKnown.EncoderOutput, b.LinearModule(fused, "joint.encoder", "encoder_output"));
                 }
                 else
                 {
-                    b.Output(WellKnown.LogitsOutput, Linear(b, x, "ctc", "logits"));
+                    b.Output(WellKnown.LogitsOutput, b.LinearModule(x, "ctc", "logits"));
                 }
             }
         }
@@ -220,7 +260,7 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                 string p = $"decoder.lstm.{l}.";
                 var h = b.Slice(hidden, 0, l, 1);
                 var c = b.Slice(cell, 0, l, 1);
-                var gates = b.Add(Linear(b, x, p + "input"), Linear(b, h, p + "hidden"));
+                var gates = b.Add(b.LinearModule(x, p + "input"), b.LinearModule(h, p + "hidden"));
                 var input = b.Unary("Sigmoid", b.Slice(gates, 1, 0, jointSize));
                 var forget = b.Unary("Sigmoid", b.Slice(gates, 1, jointSize, jointSize));
                 var candidate = b.Unary("Tanh", b.Slice(gates, 1, 2 * jointSize, jointSize));
@@ -232,7 +272,7 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
 
             using (b.Group("output"))
             {
-                b.Output(WellKnown.TransducerPrediction, Linear(b, x, "decoder.projection", "prediction"));
+                b.Output(WellKnown.TransducerPrediction, b.LinearModule(x, "decoder.projection", "prediction"));
                 b.Output(WellKnown.TransducerHiddenState, lstmLayers == 1 ? hiddenOut[0] : b.Concat(0, hiddenOut));
                 b.Output(WellKnown.TransducerCellState, lstmLayers == 1 ? cellOut[0] : b.Concat(0, cellOut));
             }
@@ -260,13 +300,10 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                     "tanh" => b.Unary("Tanh", joint),
                     var other => throw new NotSupportedException($"{Architecture}: unknown joint.activation '{other}'."),
                 };
-                b.Output(WellKnown.LogitsOutput, Linear(b, joint, "joint.output", "logits"));
+                b.Output(WellKnown.LogitsOutput, b.LinearModule(joint, "joint.output", "logits"));
             }
 
             return b.Build();
         }
-
-        static Value Linear(GraphBuilder b, Value v, string module, string? name = null)
-            => b.Linear(v, module + ".weight", b.HasWeight(module + ".bias") ? module + ".bias" : null, name);
     }
 }

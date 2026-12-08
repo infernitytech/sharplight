@@ -30,6 +30,33 @@ internal static class MiniCpmoToken2WavGraphs
     /// <summary>The encoder graph's name.</summary>
     public const string EncodeGraph = "t2w_encode";
 
+    /// <summary>The name of the encoder graph over device-resident conformer caches (#1583).</summary>
+    public const string StateEncodeGraph = "t2w_encode_states";
+
+    /// <summary>0 … P − 1 [P]: the cached rows of a token-rate layer's state (encoder over states).</summary>
+    public const string CacheRowsInput = "cache_rows";
+
+    /// <summary>0 … 2P − 1 [2P]: the cached rows of a frame-rate layer's state (encoder over states).</summary>
+    public const string UpCacheRowsInput = "up_cache_rows";
+
+    /// <summary>The rows of [cache, chunk] a token-rate layer writes back [K], from <see cref="KeepToScalar"/> on (encoder over states).</summary>
+    public const string KeepInput = "conformer_keep";
+
+    /// <summary>The rows of [cache, chunk] a frame-rate layer writes back [KU], from <see cref="UpKeepToScalar"/> on (encoder over states).</summary>
+    public const string UpKeepInput = "conformer_up_keep";
+
+    /// <summary>Rows a token-rate layer writes back (symbol).</summary>
+    public const string KeepSymbol = "K";
+
+    /// <summary>Rows a frame-rate layer writes back (symbol).</summary>
+    public const string UpKeepSymbol = "KU";
+
+    /// <summary>The first row of a token-rate layer's state the kept rows go to.</summary>
+    public const string KeepToScalar = "t2w_conformer_to";
+
+    /// <summary>The first row of a frame-rate layer's state the kept rows go to.</summary>
+    public const string UpKeepToScalar = "t2w_conformer_up_to";
+
     /// <summary>The estimator graph's name.</summary>
     public const string EstimateGraph = "t2w_estimate";
 
@@ -138,14 +165,19 @@ internal static class MiniCpmoToken2WavGraphs
     /// <param name="block">The block.</param>
     public static string BlockConvInput(int block) => $"block_conv.{block}";
 
-    /// <summary>Builds the encoder graph.</summary>
+    /// <summary>
+    /// Builds the encoder graph. With <paramref name="states"/> (#1583) the conformer caches are device states instead of inputs and outputs: a layer
+    /// reads its P (2P) cached rows (<see cref="CacheRowsInput"/>), attends them and the chunk's rows as before, and writes the rows of [cache, chunk]
+    /// that stay (<see cref="KeepInput"/>: the chunk's rows after the cache, or the trim's last rows behind the prompt's) back into its state.
+    /// </summary>
     /// <param name="weights">Looks up the weights.</param>
     /// <param name="layers">Conformer layers at the token rate (6).</param>
     /// <param name="upLayers">Conformer layers at the frame rate (4).</param>
     /// <param name="lookahead">The pre-lookahead tokens (3).</param>
-    public static ComputeGraph BuildEncoder(Func<string, WeightInfo?> weights, int layers, int upLayers, int lookahead)
+    /// <param name="states">The device caches, or <see langword="null"/> for caches as inputs.</param>
+    public static ComputeGraph BuildEncoder(Func<string, WeightInfo?> weights, int layers, int upLayers, int lookahead, MiniCpmoToken2WavFlowStates? states = null)
     {
-        var b = new GraphBuilder(EncodeGraph, weights);
+        var b = new GraphBuilder(states is null ? EncodeGraph : StateEncodeGraph, weights);
         var T = Dim.Sym(WellKnown.TokenSymbol);
         var P = Dim.Sym(PromptSymbol);
         var one = Dim.Of(1);
@@ -162,10 +194,32 @@ internal static class MiniCpmoToken2WavGraphs
         var lookaheadCache = b.Input(LookaheadCacheInput, InputRole.Other, DataType.F32, new Shape(2, Hidden));
         var upsampleCache = b.Input(UpsampleCacheInput, InputRole.Other, DataType.F32, new Shape(4, Hidden));
         var speaker = b.Input(SpeakerInput, InputRole.Other, DataType.F32, new Shape(1, 192));
-        var caches = new Value[layers + upLayers];
-        for (int i = 0; i < caches.Length; i++)
+        var caches = new LayerCache[layers + upLayers];
+        if (states is null)
         {
-            caches[i] = b.Input(LayerCacheInput(i), InputRole.Other, DataType.F32, new Shape(i < layers ? P : P + P, Heads, 2 * HeadDim));
+            for (int i = 0; i < caches.Length; i++)
+            {
+                caches[i] = new LayerCache(b.Input(LayerCacheInput(i), InputRole.Other, DataType.F32, new Shape(i < layers ? P : P + P, Heads, 2 * HeadDim)), null, null, null);
+            }
+        }
+        else
+        {
+            if (states.Layers.Length != caches.Length || states.TokenLayers != layers)
+            {
+                throw new ArgumentException($"The states hold {states.Layers.Length} conformer layers, the encoder has {layers} + {upLayers}.", nameof(states));
+            }
+
+            var cacheRows = b.Input(CacheRowsInput, InputRole.Other, DataType.I32, new Shape(P));
+            var upCacheRows = b.Input(UpCacheRowsInput, InputRole.Other, DataType.I32, new Shape(P + P));
+            var keep = b.Input(KeepInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(KeepSymbol)));
+            var upKeep = b.Input(UpKeepInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(UpKeepSymbol)));
+            for (int i = 0; i < caches.Length; i++)
+            {
+                var state = b.State(states.Layers[i]);
+                caches[i] = i < layers
+                    ? new LayerCache(b.Gather(state, cacheRows), state, keep, KeepToScalar)
+                    : new LayerCache(b.Gather(state, upCacheRows), state, upKeep, UpKeepToScalar);
+            }
         }
 
         var embedded = b.Gather(b.Weight(Flow + "input_embedding.weight"), tokens, "t2w.token_embedding");
@@ -175,10 +229,10 @@ internal static class MiniCpmoToken2WavGraphs
 
         // PreLookaheadLayer.forward_chunk: the lookahead rows (zero for the last chunk) after the chunk's, the cached rows in front of the second convolution.
         string pre = Flow + "encoder.pre_lookahead_layer.";
-        var h = Conv(b, embedded, pre + "conv1", 0, 0);
+        var h = b.Conv1dModule(embedded, pre + "conv1", 0, 0);
         h = b.Concat(0, lookaheadCache, b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f))));
         b.Output(LookaheadCacheOutput, b.Gather(h, lookaheadTail));
-        h = Conv(b, h, pre + "conv2", 0, 0);
+        h = b.Conv1dModule(h, pre + "conv2", 0, 0);
         x = b.Add(h, x);
         for (int i = 0; i < layers; i++)
         {
@@ -189,7 +243,7 @@ internal static class MiniCpmoToken2WavGraphs
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
         x = b.Concat(0, upsampleCache, x);
         b.Output(UpsampleCacheOutput, b.Gather(x, upsampleTail));
-        x = Conv(b, x, Flow + "encoder.up_layer.conv", 0, 0);
+        x = b.Conv1dModule(x, Flow + "encoder.up_layer.conv", 0, 0);
         x = Embed(b, x, Flow + "encoder.up_embed.out");
         var upPositions = PositionEmbeddings(b, upDistances, "t2w.up_positions");
         for (int i = 0; i < upLayers; i++)
@@ -197,7 +251,7 @@ internal static class MiniCpmoToken2WavGraphs
             x = Layer(b, x, caches[layers + i], upPositions, upRows, $"{Flow}encoder.up_encoders.{i}.", LayerCacheOutput(layers + i));
         }
 
-        x = Norm(b, x, Flow + "encoder.after_norm", 1e-5f);
+        x = b.LayerNormModule(x, Flow + "encoder.after_norm", 1e-5f);
         b.Output(MuOutput, b.Linear(x, Flow + "encoder_proj.weight", Flow + "encoder_proj.bias", MuOutput));
 
         b.Output(SpeakerOutput, SpeakerCondition(b, speaker));
@@ -258,7 +312,7 @@ internal static class MiniCpmoToken2WavGraphs
             frequencies[i] = MathF.Exp(-MathF.Log(10000f) * i / half);
         }
 
-        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
+        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", new Shape(1, half), frequencies));
         var c = b.Concat(1, b.Unary("Cos", angles), b.Unary("Sin", angles));
         c = b.Linear(b.Silu(b.Linear(c, e + "t_embedder.mlp.0.weight", e + "t_embedder.mlp.0.bias")), e + "t_embedder.mlp.2.weight", e + "t_embedder.mlp.2.bias");
         return b.Silu(c);
@@ -297,11 +351,11 @@ internal static class MiniCpmoToken2WavGraphs
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(6), Chunk(7));
         h = b.Concat(0, b.Slice(conv, 1, 0, Hidden), h);
         var tail = b.Gather(h, convTail);
-        h = Conv(b, h, p + "conv.block.1", 0, 0);
-        h = b.Unary("Mish", Norm(b, h, p + "conv.block.3", 1e-5f));
+        h = b.Conv1dModule(h, p + "conv.block.1", 0, 0);
+        h = b.Unary("Mish", b.LayerNormModule(h, p + "conv.block.3", 1e-5f));
         h = b.Concat(0, b.Slice(conv, 1, Hidden, Hidden), h);
         b.Output(BlockConvOutput(index), b.Concat(1, tail, b.Gather(h, convTail)));
-        h = Conv(b, h, p + "conv.block.6", 0, 0);
+        h = b.Conv1dModule(h, p + "conv.block.6", 0, 0);
         x = b.Add(x, b.Mul(Chunk(8), h));
 
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(3), Chunk(4));
@@ -309,20 +363,33 @@ internal static class MiniCpmoToken2WavGraphs
         return b.Add(x, b.Mul(Chunk(5), h), p + "out");
     }
 
+    // A conformer layer's cache: its rows [P or 2P, heads, 2 · head dim], and with device caches the state, the rows to keep and their offset scalar.
+    private sealed record LayerCache(Value Cache, Value? State, Value? Keep, string? KeepTo);
+
     // x · (1 + scale) + shift.
     internal static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
 
-    internal static Value HeadNorm(GraphBuilder b, Value x, string module) => Norm(b, x, module, 1e-5f);
+    internal static Value HeadNorm(GraphBuilder b, Value x, string module) => b.LayerNormModule(x, module, 1e-5f);
 
-    // A conformer layer over the cached keys: pre-norm relative-position attention and a SiLU feed-forward block.
-    private static Value Layer(GraphBuilder b, Value x, Value cache, Value positions, Value rows, string p, string cacheOutput)
+    // A conformer layer over the cached keys: pre-norm relative-position attention and a SiLU feed-forward block. The chunk's keys | values are an output,
+    // or with a state the kept rows of [cache, chunk] are written back into it (the write depends on the cache's read, so it comes after it).
+    private static Value Layer(GraphBuilder b, Value x, LayerCache layer, Value positions, Value rows, string p, string cacheOutput)
     {
         using var _ = b.Group(p.TrimEnd('.'));
-        var h = Norm(b, x, p + "norm_mha", 1e-12f);
+        var cache = layer.Cache;
+        var h = b.LayerNormModule(x, p + "norm_mha", 1e-12f);
         var q = b.Reshape(b.Linear(h, p + "self_attn.linear_q.weight", p + "self_attn.linear_q.bias"), 0, Heads, HeadDim);
         var k = b.Reshape(b.Linear(h, p + "self_attn.linear_k.weight", p + "self_attn.linear_k.bias"), 0, Heads, HeadDim);
         var v = b.Reshape(b.Linear(h, p + "self_attn.linear_v.weight", p + "self_attn.linear_v.bias"), 0, Heads, HeadDim);
-        b.Output(cacheOutput, b.Concat(2, k, v));
+        if (layer.State is { } state)
+        {
+            b.CacheWrite(state, b.Gather(b.Concat(0, cache, b.Concat(2, k, v)), layer.Keep!), layer.KeepTo!);
+        }
+        else
+        {
+            b.Output(cacheOutput, b.Concat(2, k, v));
+        }
+
         var cachedKeys = b.Slice(cache, 2, 0, HeadDim);
         k = b.Concat(0, cachedKeys, k);
         v = b.Concat(0, b.Slice(cache, 2, HeadDim, HeadDim), v);
@@ -332,7 +399,7 @@ internal static class MiniCpmoToken2WavGraphs
         var attention = b.Emit1("RelativeAttention", [content, position, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim))), p + "attn");
         attention = b.Gather(b.Reshape(attention, 0, Hidden), rows);
         x = b.Add(x, b.Linear(attention, p + "self_attn.linear_out.weight", p + "self_attn.linear_out.bias"));
-        h = Norm(b, x, p + "norm_ff", 1e-12f);
+        h = b.LayerNormModule(x, p + "norm_ff", 1e-12f);
         var ff = b.Linear(b.Silu(b.Linear(h, p + "feed_forward.w_1.weight", p + "feed_forward.w_1.bias")), p + "feed_forward.w_2.weight", p + "feed_forward.w_2.bias");
         return b.Add(x, ff, p + "out");
     }
@@ -341,15 +408,9 @@ internal static class MiniCpmoToken2WavGraphs
     internal static Value Embed(GraphBuilder b, Value x, string module)
     {
         x = b.Linear(x, module + ".0.weight", module + ".0.bias");
-        x = Norm(b, x, module + ".1", 1e-5f);
+        x = b.LayerNormModule(x, module + ".1", 1e-5f);
         return b.Scale(x, MathF.Sqrt(Hidden));
     }
-
-    internal static Value Conv(GraphBuilder b, Value x, string module, long padLeft, long padRight)
-        => b.Emit1("Conv1d", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("pad_left", padLeft), ("pad_right", padRight)));
-
-    internal static Value Norm(GraphBuilder b, Value x, string module, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));
 
     // ESPnet's relative positional encoding: sin and cos of distance · 10000^(−2i/d), interleaved: [rows, d].
     internal static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
@@ -361,7 +422,7 @@ internal static class MiniCpmoToken2WavGraphs
             frequencies[i] = MathF.Exp(2 * i * -(MathF.Log(10000f) / Hidden));
         }
 
-        var table = b.Constant(name + ".frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies));
+        var table = b.Constant(name + ".frequencies", new Shape(1, half), frequencies);
         var angles = b.Mul(b.Emit1("Cast", [distances], Attributes.From(("type", "f32"))), table);
         var sine = b.Reshape(b.Unary("Sin", angles), 0, half, 1);
         var cosine = b.Reshape(b.Unary("Cos", angles), 0, half, 1);

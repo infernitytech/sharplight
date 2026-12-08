@@ -71,6 +71,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     private readonly double? _boundaryTimestep;
     private readonly string? _defaultNegative;
     private readonly float[] _rgbFactors;
+    private readonly float[] _laterFrameRgbFactors;
     private readonly bool _holdOneStage;
     private readonly bool _wholeVideoDecoder;
     private readonly Dictionary<string, CompiledModel> _compiled = new(StringComparer.Ordinal);
@@ -113,6 +114,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         _rgbFactors = rgbFactors ?? (vae.Config.TryGetValue(DiffusionConfigKeys.LatentRgbFactors, out var factors)
             ? [.. factors.EnumerateArray().Select(f => f.GetSingle())]
             : []);
+        // A caller's own factors cover every latent frame; the VAE's later-frame map belongs to its own first-frame map.
+        _laterFrameRgbFactors = rgbFactors is null && vae.Config.TryGetValue(VideoConfigKeys.LaterFrameRgbFactors, out var later)
+            ? [.. later.EnumerateArray().Select(f => f.GetSingle())]
+            : _rgbFactors;
         _wholeVideoDecoder = vae.Graphs.Contains(VideoDiffusionGraphs.VaeDecode);
         _tileFrames = vae.ConfigValue(VideoConfigKeys.DecodeTileFrames, 0);
         _decodeChunkFrames = Math.Max(1, vae.ConfigValue(VideoConfigKeys.DecodeChunkFrames, 1));
@@ -184,6 +189,34 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         return serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model
             : serviceKey is null && serviceType.IsInstanceOfType(this) ? this
             : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1474): compiles the text encoders and the (first) denoiser at the model's default size and frame count and runs
+    /// nothing through them: a denoising run is far too long for a load. The VAE decoders (whole-video, causal or tiled, chosen per
+    /// request), the image encoders of image-to-video, the second expert of two-expert models and graphs for other sizes or frame counts
+    /// still compile on the request that needs them. Models that hold one stage at a time (they barely fit the device) compile only the
+    /// text encoders, the first stage of a request.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(() =>
+        {
+            Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, null, cancellationToken);
+            if (_secondTokenizer is not null)
+            {
+                Compiled(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
+            }
+
+            if (!_holdOneStage)
+            {
+                Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, null, cancellationToken);
+            }
+
+            return true;
+        }, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -299,7 +332,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                 cancellationToken.ThrowIfCancellationRequested();
                 int current = latentFrame;
                 int count = latentFrame == 0 ? firstChunk : chunk;
-                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height),
+                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height, _model.BufferPool),
                     cancellationToken).ConfigureAwait(false);
                 frames.AddRange(decoded);
                 if (latentFrame == 0)
@@ -629,7 +662,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(count);
         for (int f = 0; f < count; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -788,7 +821,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(pixels.Length / frameValues);
         for (int f = 0; f < pixels.Length / frameValues; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -1060,7 +1093,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var states = new List<float>();
         foreach (var input in lastImage is null ? [image] : new[] { image, lastImage })
         {
-            encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), processor.Process(input).Patchify(patch));
+            using (var processed = processor.Process(input, _model.BufferPool))
+            {
+                using var patches = processed.Patchify(patch, _model.BufferPool);
+                encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), patches.Span);
+            }
+
             var parameters = new RunParameters();
             encoder.Run(parameters);
             var hidden = new float[encoder.OutputShape(VideoDiffusionGraphs.ImageHidden, parameters).Aggregate(1L, (a, b) => a * b)];
@@ -1096,7 +1134,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         for (int t = 0; t < run.LatentFrames; t++)
         {
             var frame = t == 0 && firstFrame is not null ? firstFrame : LatentFrame(latents, t, run);
-            previews.Add(LatentPreview.Render(frame, run.LatentChannels, run.LatentHeight, run.LatentWidth, _rgbFactors));
+            previews.Add(LatentPreview.Render(frame, run.LatentChannels, run.LatentHeight, run.LatentWidth, t == 0 ? _rgbFactors : _laterFrameRgbFactors));
         }
 
         return previews;

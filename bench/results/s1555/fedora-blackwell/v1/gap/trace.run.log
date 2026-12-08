@@ -1,0 +1,6 @@
+ready=1 after 6 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 12.637667113973293, "agg_tok_s": 3889.325423491596, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 73.18583857815817, "ttft_p50_ms": 428.2892130140681, "ttft_p95_ms": 1
+== long c16
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 12.178062035993207, "agg_tok_s": 672.6850278630466, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8001, "shared_prefix_words": 0, "per_stream_tok_s": 55.37873386067114, "ttft_p50_ms": 1106.620620994363, "ttft_p95_ms": 414
+done e4b-fp8-itl20.trace

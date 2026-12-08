@@ -45,7 +45,7 @@ public class HyV4FlashVisionTests
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
         Assert.Equal((20, 15, 315), (pre.MergedWidth, pre.MergedHeight, pre.TokenCount));
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         string backend = slot!.Device.GetType().Name;
         foreach (var (file, name, bound) in new[] { (llamaCpp, "libmtmd", 6e-3), (transformers, "transformers", gpu ? 3e-3 : 5e-4) })
         {

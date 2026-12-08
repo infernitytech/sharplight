@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -85,7 +86,7 @@ internal sealed class PaliGemmaHfMapping : IHfArchitectureMapping
         var vision = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
-            if (TextName(name) is { } textName)
+            if (HfLanguageModelNames.TextName(name) is { } textName)
             {
                 textTensors[textName] = tensor;
             }
@@ -124,26 +125,4 @@ internal sealed class PaliGemmaHfMapping : IHfArchitectureMapping
            && text.TryGetProperty("model_type", out var type) && type.ValueKind == JsonValueKind.String
             ? type.GetString()
             : null;
-
-    // The language model's tensors under the names a Gemma checkpoint uses; null for the vision tower and the projector.
-    private static string? TextName(string name)
-    {
-        foreach (var (prefix, replacement) in s_prefixes)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return replacement + name[prefix.Length..];
-            }
-        }
-
-        return null;
-    }
-
-    private static readonly (string Prefix, string Replacement)[] s_prefixes =
-    [
-        ("language_model.model.", "model."),
-        ("language_model.lm_head.", "lm_head."),
-        ("model.language_model.", "model."),
-        ("lm_head.", "lm_head."),
-    ];
 }

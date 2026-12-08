@@ -1,4 +1,3 @@
-using System.Numerics;
 using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -162,7 +161,7 @@ internal sealed class MiniCpmoChatTts : ITaskClient
             if (ids[i] == _speakerToken && next < _speakers)
             {
                 var projected = tables.Project(speaker.Slice(next++ * LlmHiddenSize, LlmHiddenSize));
-                float scale = 1f / MathF.Max(MathF.Sqrt(Dot(projected, projected)), 1e-12f);
+                float scale = 1f / MathF.Max(MathF.Sqrt(DenseMath.Dot(projected, projected)), 1e-12f);
                 for (int j = 0; j < Width; j++)
                 {
                     row[j] = projected[j] * scale;
@@ -520,24 +519,6 @@ internal sealed class MiniCpmoChatTts : ITaskClient
         }
     }
 
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
-    }
-
     /// <summary>The host-side tables: the text embedding, the code embeddings, the speaker projector and the quantizer's output projections.</summary>
     private sealed class Tables
     {
@@ -561,14 +542,14 @@ internal sealed class MiniCpmoChatTts : ITaskClient
             _width = width;
             _llmWidth = llmWidth;
             _codebooks = codebooks;
-            _text = WeightConversions.ReadFloats(w[p + "emb_text.weight"]);
-            _code = [.. Enumerable.Range(0, codebooks).Select(k => WeightConversions.ReadFloats(w[$"{p}emb_code.{k}.weight"]))];
-            _w1 = WeightConversions.ReadFloats(w[p + "projector.linear1.weight"]);
-            _b1 = WeightConversions.ReadFloats(w[p + "projector.linear1.bias"]);
-            _w2 = WeightConversions.ReadFloats(w[p + "projector.linear2.weight"]);
-            _b2 = WeightConversions.ReadFloats(w[p + "projector.linear2.bias"]);
-            _projectW = [.. Enumerable.Range(0, groups).Select(g => WeightConversions.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.weight"]))];
-            _projectB = [.. Enumerable.Range(0, groups).Select(g => WeightConversions.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.bias"]))];
+            _text = WeightValues.ReadFloats(w[p + "emb_text.weight"]);
+            _code = [.. Enumerable.Range(0, codebooks).Select(k => WeightValues.ReadFloats(w[$"{p}emb_code.{k}.weight"]))];
+            _w1 = WeightValues.ReadFloats(w[p + "projector.linear1.weight"]);
+            _b1 = WeightValues.ReadFloats(w[p + "projector.linear1.bias"]);
+            _w2 = WeightValues.ReadFloats(w[p + "projector.linear2.weight"]);
+            _b2 = WeightValues.ReadFloats(w[p + "projector.linear2.bias"]);
+            _projectW = [.. Enumerable.Range(0, groups).Select(g => WeightValues.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.weight"]))];
+            _projectB = [.. Enumerable.Range(0, groups).Select(g => WeightValues.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.bias"]))];
             _dims = (int)w[$"{p}dvae.vq.0.project_out.weight"].Shape[1].Fixed;
             GroupWidth = _projectB[0].Length;
             if (codebooks % groups != 0)
@@ -593,13 +574,13 @@ internal sealed class MiniCpmoChatTts : ITaskClient
         // projector: linear1 (LLM width → width), ReLU, linear2.
         public float[] Project(ReadOnlySpan<float> hidden)
         {
-            var inner = Linear(_w1, _b1, hidden, _llmWidth);
+            var inner = DenseMath.Linear(_w1, _b1, hidden, _llmWidth);
             for (int i = 0; i < inner.Length; i++)
             {
                 inner[i] = MathF.Max(inner[i], 0f);
             }
 
-            return Linear(_w2, _b2, inner, _width);
+            return DenseMath.Linear(_w2, _b2, inner, _width);
         }
 
         // GFSQ._embed and DVAE.forward's interleave: per step and group g (codebooks 2g, 2g+1 are its two residual quantizers) the FSQ codes
@@ -646,18 +627,6 @@ internal sealed class MiniCpmoChatTts : ITaskClient
             }
 
             return features;
-        }
-
-        private static float[] Linear(float[] weight, float[] bias, ReadOnlySpan<float> x, int inputs)
-        {
-            int outputs = weight.Length / inputs;
-            var y = new float[outputs];
-            for (int o = 0; o < outputs; o++)
-            {
-                y[o] = Dot(weight.AsSpan(o * inputs, inputs), x) + bias[o];
-            }
-
-            return y;
         }
     }
 }

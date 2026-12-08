@@ -23,6 +23,8 @@ public sealed class RecurrentFormInvarianceTests
     [InlineData(128, 4, true, true)]
     [InlineData(96, 2, false, true)]
     [InlineData(16, 6, false, false)]
+    [InlineData(40, 24, true, true)]   // long filters: conv1d_tokens' per-tap loads (CONV_STATE_LOADS, #1955)
+    [InlineData(64, 128, false, false)]   // Evo2's HCL filter length; the register windows did not compile (#1955)
     public void CausalConv(int channels, int taps, bool silu, bool bias)
     {
         var tg = new TG();
@@ -31,6 +33,21 @@ public sealed class RecurrentFormInvarianceTests
         var state = tg.State("cs", DataType.F32, StateKind.Recurrent, taps - 1, channels);
         Value[] inputs = bias ? [x, w, state, tg.RandW("b", DataType.F32, 1f, channels)] : [x, w, state];
         tg.B.Output("y", tg.B.Emit("CausalConv1d", inputs, Attributes.From(("activation", silu ? "silu" : "none"), ("bias", bias)), writes: [state])[0]);
+        Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
+    }
+
+    /// <summary>ModalScan (StripedHyena): channels, poles.</summary>
+    [Theory]
+    [InlineData(48, 8)]
+    [InlineData(37, 3)]
+    public void ModalScan(int channels, int poles)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        var state = tg.State("ms", DataType.F32, StateKind.Recurrent, channels, poles, 2);
+        Value[] inputs = [x, tg.WF("poles", SsmTests.ModalPoles(channels, poles, 5), channels, poles, 2),
+            tg.WF("residues", Rnd.F((long)channels * poles * 2, 6, 0.5f), channels, poles, 2), state];
+        tg.B.Output("y", tg.B.Emit("ModalScan", inputs, null, writes: [state])[0]);
         Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
     }
 

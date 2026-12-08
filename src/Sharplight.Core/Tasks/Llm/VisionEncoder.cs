@@ -20,6 +20,12 @@ public sealed class VisionEncoder : IDisposable
     private readonly Value? _windowSpans, _windowOrder, _layout, _trunkOrder, _patchRows, _vitSpans, _mergedSpans, _convNeighbors, _resamplerQueries, _resamplerSpans;
     private readonly string _output = VisionParameters.EmbeddingsOutput;
 
+    /// <summary>
+    /// The pool <see cref="Encode(RgbImage)"/> rents its results from: the model's <see cref="Tasks.TaskModel.BufferPool"/>
+    /// (<see cref="Tasks.TaskLoadOptions.BufferPool"/>), else <see cref="Sharplight.BufferPool.Shared"/>.
+    /// </summary>
+    public BufferPool BufferPool { get; private set; } = BufferPool.Shared;
+
     /// <summary>The model the encoder belongs to.</summary>
     public ModelDefinition Definition { get; }
     /// <summary>Canonical vision-tower parameters (patch size, merge unit, image statistics).</summary>
@@ -52,7 +58,16 @@ public sealed class VisionEncoder : IDisposable
     /// </summary>
     internal static VisionEncoder Create(ModelDefinition def, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback = null, ImageTokenLimits? limits = null,
         IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null,
-        MatrixPrecision? matrixPrecision = null, CancellationToken cancellationToken = default)
+        MatrixPrecision? matrixPrecision = null, CancellationToken cancellationToken = default, BufferPool? pool = null)
+    {
+        var encoder = CreateCore(def, devices, fallback, limits, disabledFeatures, cacheFor, multimodal, matrixPrecision, cancellationToken);
+        encoder.BufferPool = pool ?? BufferPool.Shared;
+        return encoder;
+    }
+
+    private static VisionEncoder CreateCore(ModelDefinition def, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback, ImageTokenLimits? limits,
+        IReadOnlySet<string>? disabledFeatures, Func<IComputeDevice, ICompilationCache?>? cacheFor, IMultimodalArchitecture? multimodal,
+        MatrixPrecision? matrixPrecision, CancellationToken cancellationToken)
     {
         var precision = matrixPrecision ?? MatrixPrecision.Strict;
         var p = VisionParameters.Of(def) ?? throw new NotSupportedException("This model has no vision tower (for GGUF models pass the projector file as the \"mmproj\" auxiliary file).");
@@ -183,18 +198,71 @@ public sealed class VisionEncoder : IDisposable
     /// <summary>Resizes, normalizes and patchifies an image (see <see cref="VisionPreprocessor"/>).</summary>
     internal PreprocessedImage Preprocess(RgbImage image) => Preprocessor.Process(image);
 
-    /// <summary>Preprocesses and encodes an image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
-    public float[] Encode(RgbImage image) => Encode(Preprocess(image));
+    /// <summary>
+    /// Preprocesses and encodes an image: [tokens, <see cref="EmbeddingSize"/>] row-major, rented from <see cref="BufferPool"/>. The caller
+    /// owns the result and disposes it once the rows are consumed (uploaded to the decoder).
+    /// </summary>
+    public PooledBuffer<float> Encode(RgbImage image) => Encode(Preprocess(image));
 
-    /// <summary>Encodes a preprocessed image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
+    /// <summary>Preprocesses and encodes an image into a fresh array (callers that keep the rows; tests).</summary>
+    internal float[] EncodeToArray(RgbImage image) => EncodeToArray(Preprocess(image));
+
+    /// <summary>Encodes a preprocessed image into a buffer rented from <see cref="BufferPool"/> (the caller disposes it).</summary>
     /// <exception cref="InvalidOperationException">The image has more patches than the encoder was compiled for.</exception>
-    internal float[] Encode(PreprocessedImage image)
+    internal PooledBuffer<float> Encode(PreprocessedImage image)
     {
         if (Parameters.Sam is not null)
         {
-            return EncodeViews(image);
+            var views = BufferPool.Rent<float>(checked(image.TokenCount * EmbeddingSize));
+            try
+            {
+                EncodeViews(image, views.Span);
+                return views;
+            }
+            catch
+            {
+                views.Dispose();
+                throw;
+            }
         }
 
+        int rows = RunTower(image);
+        var result = BufferPool.Rent<float>(checked(rows * EmbeddingSize));
+        try
+        {
+            _compiled.GetOutput<float>(_output, result.Span);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Encodes a preprocessed image into a fresh array: for callers that keep the rows (the serving engine's media cache, embedder and scorer
+    /// batches), where a pooled buffer would only add a copy.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The image has more patches than the encoder was compiled for.</exception>
+    internal float[] EncodeToArray(PreprocessedImage image)
+    {
+        if (Parameters.Sam is not null)
+        {
+            var views = new float[(long)image.TokenCount * EmbeddingSize];
+            EncodeViews(image, views);
+            return views;
+        }
+
+        int rows = RunTower(image);
+        var result = new float[(long)rows * EmbeddingSize];
+        _compiled.GetOutput<float>(_output, result);
+        return result;
+    }
+
+    /// <summary>Sets the tower's inputs for <paramref name="image"/> and runs it; returns the output rows.</summary>
+    private int RunTower(PreprocessedImage image)
+    {
         int n = image.PatchCount;
         int merged = n / Parameters.MergeUnit;
         if (n > MaxPatches)
@@ -306,9 +374,7 @@ public sealed class VisionEncoder : IDisposable
         _run.Symbols[VisionParameters.PatchSymbol] = n;
         _run.Symbols[VisionParameters.MergedSymbol] = merged;
         _compiled.Run(_run);
-        var result = new float[(long)rows * EmbeddingSize];
-        _compiled.GetOutput<float>(_output, result);
-        return result;
+        return rows;
     }
 
     /// <summary>
@@ -317,7 +383,7 @@ public sealed class VisionEncoder : IDisposable
     /// (<see cref="SamParameters.Newlines"/>) the tiles' rows one tile after the other, the global view's, the separator (if
     /// <see cref="SamParameters.Separator"/>).
     /// </summary>
-    private float[] EncodeViews(PreprocessedImage image)
+    private void EncodeViews(PreprocessedImage image, Span<float> result)
     {
         var sam = Parameters.Sam!;
         int width = EmbeddingSize;
@@ -329,7 +395,11 @@ public sealed class VisionEncoder : IDisposable
             throw new ArgumentException("The image was not preprocessed for this encoder's views (global view and tiles).", nameof(image));
         }
 
-        var result = new float[(long)image.TokenCount * width];
+        if (result.Length != image.TokenCount * width)
+        {
+            throw new ArgumentException("The destination does not hold the image's rows.", nameof(result));
+        }
+
         int row = 0;
         var newline = new float[width];
         var separator = new float[width];
@@ -347,7 +417,7 @@ public sealed class VisionEncoder : IDisposable
             {
                 foreach (var v in views)
                 {
-                    v.CopyTo(result.AsSpan(row * width));
+                    v.CopyTo(result[(row * width)..]);
                     row += ft * ft;
                 }
             }
@@ -358,11 +428,11 @@ public sealed class VisionEncoder : IDisposable
                 {
                     for (int tc = 0; tc < image.TileColumns; tc++)
                     {
-                        views[tr * image.TileColumns + tc].AsSpan(y * ft * width, ft * width).CopyTo(result.AsSpan(row * width));
+                        views[tr * image.TileColumns + tc].AsSpan(y * ft * width, ft * width).CopyTo(result[(row * width)..]);
                         row += ft;
                     }
 
-                    newline.CopyTo(result.AsSpan(row++ * width));
+                    newline.CopyTo(result[(row++ * width)..]);
                 }
             }
         }
@@ -371,20 +441,22 @@ public sealed class VisionEncoder : IDisposable
         var globalRows = RunView(_compiled, image.Patches.AsSpan(0, globalLen), f * f, newline, separator);
         for (int y = 0; y < f; y++)
         {
-            globalRows.AsSpan(y * f * width, f * width).CopyTo(result.AsSpan(row * width));
+            globalRows.AsSpan(y * f * width, f * width).CopyTo(result[(row * width)..]);
             row += f;
             if (sam.Newlines)
             {
-                newline.CopyTo(result.AsSpan(row++ * width));
+                newline.CopyTo(result[(row++ * width)..]);
             }
         }
 
         if (sam.Separator)
         {
-            separator.CopyTo(result.AsSpan(row++ * width));
+            separator.CopyTo(result[(row++ * width)..]);
         }
 
-        return result;
+        // Rented memory: rows a layout leaves unwritten are zero, as in a fresh array.
+        result[(row * width)..].Clear();
+
     }
 
     private float[] RunView(CompiledModel model, ReadOnlySpan<float> pixels, int rows, float[] newline, float[] separator)

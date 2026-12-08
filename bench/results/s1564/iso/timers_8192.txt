@@ -1,0 +1,17 @@
+# EXP_TIME (experiments.patch): clock64 per consumer warp (lane 0) / producer thread, one launch after 20 warm-up launches, NVFP4_GS, 8,192 rows
+# wait = full-barrier waits of the consumers, head-wait = the part in a tile's first 3 K steps, store = store() incl. the MMA drain
+o_t:   consumer warps 27200: wait 6.6% store 15.6% of 505736 clk; producer 3400: empty-wait 73.5% of 493388 clk (head-wait 1.3%)
+dn_t:  consumer warps 27200: wait 10.5% store 5.2% of 1334599 clk; producer 3400: empty-wait 72.4% of 1323743 clk (head-wait 0.6%)
+qkv_t: consumer warps 27200: wait 6.4% store 15.3% of 767656 clk; producer 3400: empty-wait 70.5% of 755795 clk (head-wait 1.0%)
+gu_t:  consumer warps 27200: wait 7.3% store 14.4% of 3027825 clk; producer 3400: empty-wait 69.3% of 3013240 clk (head-wait 0.4%)
+o_tns (EXP_NOSTORE): wait 11.7% store 0.0% of 424374 clk; producer empty-wait 71.7%
+# NVFP4 (GS=0) inputs, F4_REL=1 (release after the last fragment loads) vs base, dn:
+dn_t:   wait 9.5% store 5.2% of 1333323 clk
+dn_tr1: wait 4.8% store 5.1% of 1338608 clk   (waits halve, total unchanged)
+# o on fewer SMs (SMS=N persistent blocks): store clk per tile = total x store share / tiles per block
+SMS=170 o: store 15.7% of 509284 clk (6.02 tiles) -> 13.3k clk per tile
+SMS=85  o: store 11.2% of 941410 clk (12.05 tiles) -> 8.7k
+SMS=43  o: store 10.8% of 1848610 clk (23.8 tiles) -> 8.4k
+# F4_TSTORE with EXP_NOTMA (math + shared staging, no global write): store 8.0% of 460260 clk vs 15.6% of 503901 with the tensor stores
+o_tts: wait 5.4% store 15.6% of 503901 clk
+o_tnt: wait 4.3% store 8.0% of 460260 clk   (sustained 194.6 us vs 222)

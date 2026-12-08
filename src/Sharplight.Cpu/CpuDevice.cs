@@ -58,6 +58,8 @@ internal sealed class CpuDevice : IComputeDevice
     {
         get
         {
+            // Memory freed by disposed segments that glibc still holds counts as used in the cgroup's figures (#1632).
+            NativeHeapTrim.TrimPending();
             // Bounded by the container's (or Windows job's) memory limit, which the machine's figures do not show.
             long available = HostCpuInfo.AvailableMemory() ?? Info.TotalMemory;
             return _options?.MemoryBudget is { } budget ? Math.Min(budget, available) : available;

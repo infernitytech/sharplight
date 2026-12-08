@@ -104,7 +104,7 @@ internal sealed partial class OptHfMapping : HfDecoderFamilyMapping
         }
 
         long rows = w.Shape[0].Fixed - PositionOffset;
-        collector.Add(HfTransforms.Plain(w.RowSlice("", PositionOffset, rows), "position_embedding.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", PositionOffset, rows), "position_embedding.weight"));
         return true;
     }
 }

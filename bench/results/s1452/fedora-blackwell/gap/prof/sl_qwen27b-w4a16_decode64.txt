@@ -1,0 +1,38 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 71.5 | 1305 / 0 | 53.19 / 54.09, 53.02; mean 56.01 ± 6.11 |
+--- profile batch 64 (greedy)
+GPU time 1148.67 ms
+   347.813 ms  30.3%   2560x  min    121.1 us  matmul [5120→17408] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+   235.973 ms  20.5%    960x  min    228.4 us  delta_rule delta_rule T=64,U=64,R=64,empty_runs=0|2,3
+   138.668 ms  12.1%   1280x  min    103.5 us  matmul [17408→5120] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+   120.545 ms  10.5%    880x  min    119.4 us  matmul [5120→10240+6144] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    68.591 ms   6.0%   1260x  min     41.4 us  matmul [6144→5120] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    46.698 ms   4.1%   6140x  min      2.2 us  matmul split-k reduce splitk_reduce T=64,U=64,R=64,empty_runs=0|2,3
+    36.345 ms   3.2%    320x  min    108.4 us  matmul [5120→12288+1024+1024] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    21.853 ms   1.9%     20x  min   1047.4 us  matmul [5120→248320] q8_0r mmq gemm_mmq T=64,U=64,R=64,empty_runs=0|2,3
+    18.669 ms   1.6%   2560x  min      4.3 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+    18.413 ms   1.6%    320x  min     52.4 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    12.434 ms   1.1%    960x  min      8.4 us  conv1d conv1d T=64,U=64,R=64,empty_runs=0|2,3
+    11.872 ms   1.0%   1280x  min      6.4 us  fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+    10.583 ms   0.9%    960x  min      8.3 us  matmul [5120→96] f16 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+     9.504 ms   0.8%   1280x  min      4.5 us  matmul [17408→5120] q4z_g32 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+     8.070 ms   0.7%    960x  min      4.9 us  RmsNorm+fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     7.859 ms   0.7%    880x  min      6.4 us  matmul [5120→10240+6144] split-k reduce splitk_reduce T=64,U=64,R=64,empty_runs=0|2,3
+     7.369 ms   0.6%   1260x  min      3.0 us  matmul [6144→5120] q4z_g32 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+     6.437 ms   0.6%     80x  min     75.1 us  matmul [5120→10240] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     4.958 ms   0.4%     80x  min     57.6 us  matmul [5120→6144] q4z_g32 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+     4.631 ms   0.4%    960x  min      2.2 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=64,U=64,R=64,empty_runs=0|2,3
+     2.992 ms   0.3%    320x  min      5.6 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     2.888 ms   0.3%    320x  min      6.1 us  matmul [5120→12288+1024+1024] split-k reduce splitk_reduce T=64,U=64,R=64,empty_runs=0|2,3
+     2.140 ms   0.2%    320x  min      3.4 us  fused[Sigmoid,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     1.348 ms   0.1%     20x  min     56.0 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     1.141 ms   0.1%     20x  min     53.4 us  matmul [6144→5120] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     0.397 ms   0.0%     40x  min      4.1 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.188 ms   0.0%     20x  min      5.9 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.152 ms   0.0%     20x  min      3.9 us  matmul [5120→248320] q8_0r x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+     0.138 ms   0.0%     20x  min      3.1 us  matmul [6144→5120] f16 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+

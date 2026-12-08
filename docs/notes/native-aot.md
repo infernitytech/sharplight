@@ -62,7 +62,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing; `SHARPLIGHT_SMOKE_CONTEXT` / `_KV_TOKENS` / `_NO_PREPARE=1`
   for a customer's options and a cold load, #684; publish once and pass `C_API_LIB` + `C_API_INCLUDE=<lib>/include` to rerun). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
   builds each RID on its runner, `packaging/c-api/package.sh` lays out `sharplight-c-<version>-<rid>` and refuses unlisted publish files (add a
-  new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
+  new native dependency there; osx-* lists `libsharplight_cpu.dylib`, the CPU provider's optional SME kernel, #1803, which `SmeInt8` finds beside
+  the library through `@loader_path`), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
   RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I
   tools/aot-check/sysroot.py <rid> <dir>)` for `publish.sh` (needs clang + lld; no Docker, fetches only the image's sysroot layer), package.sh's
   `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
@@ -82,6 +83,24 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `NativeModel.Live`; `Release` drains then aborts it). Check with `SHARPLIGHT_SMOKE_SPEECH_MODEL=~/models/speech-gguf/canary-180m-flash-Q8_0.gguf
   SHARPLIGHT_SMOKE_SPEECH_WAV=~/models/audio/jfk.wav [SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu SHARPLIGHT_SMOKE_SPEECH_PACE=1] tools/c-api-check/run.sh`;
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
+  Tasks (#1485, c-api.md "Tasks"): `task` accepts every `TaskKindClients.ClientTypes` kind (hosted kind from `TaskKindClients.HostedKind`);
+  request functions go through `NativeEngine.OnTask<TClient, T>` (lease + `ITaskClientModel.FindClient`, concurrent calls allowed) and write
+  results with `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`; `Exports` is partial: one `Exports.<Area>.cs` per task family). Smoke:
+  `SHARPLIGHT_SMOKE_EMBED_MODEL` / `_RERANK_MODEL` (Qwen3-0.6B GGUF works for both) / `_CLASSIFY_MODEL` / `_TTS_MODEL` + `_TTS_PROJECTOR`
+  (~/models/tts/qwen3-tts-gguf customvoice + its mmproj) on `SHARPLIGHT_SMOKE_TASK_DEVICE`. canary-* GGUFs need a language since #1462 and fail
+  the speech smoke step (it passes none); use whisper-tiny there (as CI does).
+  Buffers (#1518, c-api.md "Output buffers"): large result arrays are reserved with `NativeBlock.ReserveOutput` (the host's
+  `sharplight_output_allocator` when the options carry one, else the block); a writer that lets the engine fill a reserved part
+  (`NativeTaskResults.EmbeddingInto`, #1531) wraps it in `NativeMemoryManager<T>` and calls `NativeBlock.Free` when the engine throws; per-call recording copies come from `NativeBuffers.Pool`
+  (`NativeRecording`, disposed by the export). In-process tests of writers and exports: `tests/Sharplight.Native.Tests` (exports are callable
+  through `&Exports.X` function pointers; a stale model handle fails after the arguments are read).
+  Text / retrieval tasks (#1490): `Exports.TextTasks.cs` + `NativeTextTaskResults` (entity offsets are converted from UTF-16 to UTF-8 byte
+  offsets of the input). These kinds load from `.slm` only: convert with `samples/Sharplight.Convert` (`sharplight-convert convert <hf dir>
+  <out.slm>`; ~2-7 s each on CPU) — answerai-colbert-small-v1, splade-ettin-encoder-17m-gooaq, DeBERTa-v3-base-mnli-fever-anli,
+  wikineural-multilingual-ner, gliner/gliner_small-v2.1, timeseries/chronos-bolt-tiny; span scoring has a GGUF
+  (~/models/gguf/tiny-random-vllm-decision2-f32.gguf). Smoke: `SHARPLIGHT_SMOKE_{COLBERT,SPLADE,ZERO_SHOT,NER,GLINER,DECISION,FORECAST}_MODEL`.
+  Span scoring with images and typed decisions (#1497): `SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL` = tiny-random-clef-vl (artifact
+  `models/tiny-random-clef-vl-issue-1249.tar.gz`) converted to `.slm`; `SHARPLIGHT_SMOKE_DECISION_MODEL` also runs `sharplight_model_decide`.
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
@@ -93,3 +112,56 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Arm64 needs no setting (#707): at ILC's default `Dp` / `Rdm` are run-time checks (optimistic sets) with the `sdot` code compiled, `Sve` is
   compiled out; check what ILC made of an `IsSupported` with `<IlcArg Include="--codegenopt:JitDisasm=Name" />` (+ `JitStdOutFile`), which works for
   cross targets without a linker (docs/native-aot.md "CPU instruction set").
+- Rust bindings (#2089, docs/rust.md): `bindings/rust/sharplight-sys/src/bindings.rs` is generated from `sharplight.h` by
+  `bindings/rust/sharplight-sys/tools/generate.sh` (bindgen-cli + libclang): rerun it and commit after every header change (its test fails on a
+  stale file when bindgen is installed, and compares struct sizes with `cc`). The safe crate `sharplight` wraps a function when Rust exposes it.
+  Locally: `SHARPLIGHT_LIBRARY=<publish dir> cargo test --manifest-path bindings/rust/Cargo.toml` (models default to `~/models`, missing ones skip).
+- C++ bindings (#2090, docs/cpp.md): header-only `bindings/cpp/include/sharplight/*.hpp`, linked against the library (not loaded). A new
+  result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). The headers ship in the C API
+  package / NuGet with a CMake config (`bindings/cpp/cmake/`, #2117); c-api.yml builds them with GCC, Clang, Apple clang and MSVC
+  `/W4 /WX` (`bindings/cpp/tools/ci-test.sh`), so no constructor parameter named like a member, `detail::flag` for flags, `detail::env`
+  instead of `std::getenv`. Never call the C API after `main`
+  returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
+- Node.js bindings (#2091, docs/node.md): `bindings/node` is a koffi package over the C API. A C API change is mirrored in
+  `bindings/node/lib/native.js` (struct layouts, prototypes; since #2118 Node wraps every function, and a function missing from the library is an ABI mismatch at load); `bindings/node/test/layout.test.js` compiles a C program
+  against `sharplight.h` and fails on a size or offset drift. Locally: `cd bindings/node && npm install && SHARPLIGHT_LIBRARY=<publish dir>
+  npm test` (models default to `~/models`, missing ones skip). koffi runs native calls on its own stack (raised to 16 MiB in native.js).
+- Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
+  field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
+  compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
+  from a package.sh folder; c-api.yml's "Python wheel" step tests the installed wheel on every desktop runtime. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> pytest bindings/python/tests` (models default to `~/models`, missing ones skip).
+  A new binding (#2045): structs after `SpeechResult` in `_native.py` (STRUCTS picks them up for the layout test), results copied into
+  frozen dataclasses, every callback through `_core._Guard` (never let an exception unwind into the library), helpers from `_core` (task
+  modules are mixins of `Model`; they must not import `_engine` at module level), tests that skip without their model, docs/python.md's table.
+  Vision / generation / audio tasks (#2046): one module per group (`_vision.py`, `_generation.py`, `_audio_tasks.py`, mixins of `Model`, helpers from `_core`;
+  images in `_images.py`); options with an `output` field get `_images.Output`, so large result arrays land in Python buffers without a
+  copy. Their tests find models through `SHARPLIGHT_TEST_<NAME>` / `SHARPLIGHT_SMOKE_<NAME>` (`tests/task_models.py`); the C API loads
+  `.slm` / GGUF only, so convert HF folders with `samples/Sharplight.Convert` first.
+
+- WebAssembly (#2092, docs/native-aot.md "WebAssembly"): Mono `browser-wasm` (`wasm-tools` workload; `dotnet workload install wasm-tools` works
+  without root on the agent machines' user-level SDKs), not NativeAOT. `tools/wasm-check` (not in the slnx) + `run.sh MODEL` (interpreter;
+  `WASM_AOT=1` AOT, ~5.5 min publish); Node comes from PATH or the workload's Emscripten Node pack. Pitfalls met: an SDK `Microsoft.NET.Sdk`
+  + `RuntimeIdentifier=browser-wasm` project fails (CoreCLR wasm runtime pack, `wasm-props.json` missing; with `UseMonoRuntime` the
+  native relink can't find CoreLib) — use `Microsoft.NET.Sdk.WebAssembly`; `dotnet build` only stages `dotnet.js` (assets via static web
+  assets), so run from `dotnet publish`'s `wwwroot`; `dotnet.run(args)` ignores its arguments under Node — pass them with
+  `withApplicationArguments`; resource strings are stripped unless `UseSystemResourceKeys=false`. The CPU tier there is `v128` without
+  FMA or packed int8 dots: a kernel whose only 128-bit path is NEON runs its scalar loop in WebAssembly (and on x86 below AVX2), so give
+  new kernels a generic `Vector128` branch (`Simd.V128.cs`). The emitted symbol map (`WasmEmitSymbolMap`) covers the runtime only; profile
+  with `-p:WasmNativeStrip=false` and `node --cpu-prof`.
+  Threads (#2125): `WASM_THREADS=N run.sh` (WasmEnableThreads) runs only in a browser — the threaded runtime refuses Node — so
+  `browser-run.mjs` serves `wwwroot` cross-origin isolated and drives headless Chrome over CDP (Node's WebSocket, no packages; page and
+  worker console lines; `WASM_CHECK_STACKS_AFTER_S=N` prints every worker's call stack for hangs, readable with `WasmNativeStrip=false`).
+  A thread only starts on a pre-started web worker (`pthreadPoolInitialSize`): too small a pool hangs in `Thread.Start` with no error, so
+  size it (2 × hardwareConcurrency + 8) and bound the thread pool. Every FS call (incl. the model's mmap) runs on the page's thread. Each
+  flavor (st / mt × interp / aot) has its own obj folder: an interpreter publish after an AOT one in the same obj failed to start.
+- Browser sample (#2126, docs/web.md): `samples/Sharplight.WebSample` + `test/run.sh MODEL` (publish + headless Chromium via Playwright;
+  on 9031898e6dc8 Playwright's Chromium needs `LD_LIBRARY_PATH=~/.cache/sl-web/chromelibs` for libnss3 / libnspr4, and
+  `CHROMIUM=~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`). Pitfalls met: an
+  `unsafe` class can't hold `async` methods (CS8652 "updated memory safety rules") — keep `unsafe` blocks local; the worker imports
+  `_framework/dotnet.js` by name, so `WasmFingerprintAssets=false` (import maps don't reach workers); on single-threaded wasm queued work
+  items run back to back without returning to JavaScript, so a stream needs a timer (`Task.Delay`) per item to reach the page or let a
+  Stop message in (`Task.Yield` / `Task.Run` don't); MEMFS maps a file in place only for a shared mapping whose contents are a view of
+  the *current* `HEAP8.buffer` (use a getter on `node.contents`; memory growth replaces the buffer). Mono AOT failed on a `[JSExport]`
+  converting `double` ↔ `nuint` (LLVM "Invalid cast" compiling the app's `.bc`); pass addresses as `[JSMarshalAs<JSType.Number>] long`.

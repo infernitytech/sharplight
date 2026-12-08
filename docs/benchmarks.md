@@ -1,5 +1,7 @@
 # Benchmarks: Sharplight vs llama.cpp vs vLLM
 
+> Serving, many-stream, ITL and speculative-decoding results in this file and in `docs/benchmarks/` were measured on the batching engine and its speculators, which are Sharplight Server features since #1947 (the open engine serves one request at a time per session). Kernel, single-stream, load-time and ONNX results are unaffected.
+
 Baseline measured on 2026-11-13. Measurement only: nothing under `src/` or `tests/` was modified. All scripts and raw results
 (JSON/JSONL/text, GPU snapshots, server logs) live in [`bench/`](../bench) and [`bench/results/`](../bench/results).
 
@@ -13319,7 +13321,7 @@ every layer's experts on disk and a 40 MiB cache, a second compilation registeri
 
 ## 88. Multi-node round 1: pipeline parallel over segment workers on loopback (2026-11-22)
 
-Branch `feature/multinode-r1` ([multinode.md](multinode.md)). One pod: AMD EPYC 7443 with a ~10-CPU cgroup quota shared by every job on
+Branch `feature/multinode-r1` (multinode docs, moved to Sharplight Server with #1948). One pod: AMD EPYC 7443 with a ~10-CPU cgroup quota shared by every job on
 the pod (load average 8-14 from other agents during the runs), 62 GB memory cgroup, GPU 0 (RTX PRO 4500 Blackwell 32 GB) for one short
 hold. Workers are separate `sharplight segment-worker` processes on 127.0.0.1; the coordinator is the CLI or `bench/PipelineBench`. All
 "nodes" share the same CPU quota, so CPU throughput figures do not show what independent machines would do; the protocol overhead and the
@@ -13386,7 +13388,7 @@ Q8_0, B = 8, one CPU thread per process:
 The stages overlap (each worker serves the micro-batches in arrival order), but on this pod the stages share one CPU quota and a CPU decode
 step of 8 rows is mostly weight reads: a worker's segment took 205 ms for 8 rows and 151 ms for 4, so splitting the batch saves little per
 stage. Micro-batches pay off where a stage's time grows with its rows (prefill, large batches) on independent machines; inside one serving
-engine they are the next step ([multinode.md](multinode.md)).
+engine they are the next step (multinode docs, moved to Sharplight Server with #1948).
 
 ### 88.5 Failures
 
@@ -18277,7 +18279,7 @@ failed once in six CPU-only runs of the suite (steps `0,0,0,0,0,0,0,1,1,2`, timi
 
 ## 115. Multi-node round 2: f16 / bf16 boundary values halve the bytes per hop; the per-step protocol cost on an idle machine is 0.1 ms, and spinning does not lower it (2026-11-26)
 
-Branch `issue-6` ([multinode.md](multinode.md)). One workstation (Ryzen 9 7950X, RTX 4090 = GPU 0, otherwise idle); the worker is a
+Branch `issue-6` (multinode docs, moved to Sharplight Server with #1948). One workstation (Ryzen 9 7950X, RTX 4090 = GPU 0, otherwise idle); the worker is a
 `sharplight segment-worker --provider cuda` process on 127.0.0.1, the coordinator `bench/PipelineBench` with its GPU hidden. Qwen3-0.6B
 (safetensors, f32 activations). Raw output in [`bench/results/s115/`](../bench/results/s115).
 
@@ -31379,8 +31381,8 @@ Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with tem
 | | single matmuls | gate / up pairs |
 |---|---|---|
 | Blackwell (`block_scaled_fp8`), > 128 SMs, FP8 | 2 rows | 2 rows for K ≤ 4096 |
-| Blackwell, ≤ 128 SMs, FP8 and f16 / bf16 (since #609) | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 5120 (#609; 4096 before), else none |
-| f16 / bf16 above 128 SMs, others, Vulkan, Metal | unchanged | unchanged |
+| Blackwell, ≤ 128 SMs, FP8; f16 / bf16 on any SM count (≤ 128 since #609, above since #619, [benchmarks/619.md](benchmarks/619.md)) | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 5120 (#609; 4096 before), else none |
+| others, Vulkan (FP8 on Blackwell: #617), Metal | unchanged | unchanged |
 
 * The ≤ 128 SM row was first derived from §238.3's row-invariant steps; #609 measured it in plain compiles on the RTX PRO 4500 (§280.4).
 * RTX 4090 (Ada): unmeasured, unchanged. Vulkan keeps `WaveActiveSum` and the skinny GEMM (§216), not measured again: the kernels it compiles did not change.
@@ -31440,9 +31442,9 @@ Final rule against the skinny GEMM (`confirm-*.txt`, rounds 1 / 2):
   down projection at 4 rows), unlike the RTX PRO 6000's 27B (§280.1). On ≤ 128 SMs pairs now move up to K = 5120 (the largest measured), 4 rows:
   the 14B gains -5 / -3 / -2 % instead of #509's -2 / -0.8 / -0.3 %.
 * **bf16 wins on both models at 2-4 rows**, pairs included (`h44` better than `h40` on both); single matmuls and pairs take the FP8 rule's rows and
-  K bounds on Blackwell with ≤ 128 SMs. Above 128 SMs 16-bit weights stay on the skinny GEMM: §280.1 has one model there (Llama-3.1-8B, 2 rows -3 %, pairs
-  lose at 3-4 rows), so that is still open. K bounds for bf16 pairs above K = 4096 and singles above 12288 are not measured (no 14B bf16 fits next to
-  its cache here); they follow FP8's. Matmuls with a bias (Qwen2.5's q / k / v) keep the skinny GEMM as before.
+  K bounds on Blackwell with ≤ 128 SMs. Above 128 SMs 16-bit weights stayed on the skinny GEMM (§280.1: one model, Llama-3.1-8B, 2 rows -3 %, pairs
+  lose at 3-4 rows); #619 measured the RTX PRO 6000 and moved them too ([benchmarks/619.md](benchmarks/619.md): 1.5B -6 to -7 %, 8B -3 to -5 %, 14B 2 rows -3 %). K bounds for bf16 pairs above K = 4096 and singles above 12288 are not measured (no 14B bf16 fits next to
+  its cache here); they follow FP8's (on 188 SMs #619 found them right for the 14B bf16). Matmuls with a bias (Qwen2.5's q / k / v) keep the skinny GEMM as before.
 * Correctness (CUDA, RTX PRO 4500, new defaults): `DualGemmTests`, `Fp8GemmTests`, `MatvecStepKernelCodeTests`, `PlainMatvecRowsTests` (with bf16
   and K = 5120 / 6144 pair cases), `RowInvarianceTests`, `SkinnyGemmTests`, `SplitHalfGemmTests`, `SplitKVariantTests`, `F16RangeTests`: 664 / 0 failed;
   `*MultiGemm*` + `*SharedInput*` methods: 55 / 0 failed.
@@ -37104,6 +37106,8 @@ Accuracy is unchanged:
 
 Measured with a throw-away test that loads the model on the CPU and times `CompileComponent(VisionEncoder, SemanticSegmentGraph).Run` (the
 "before" arm swaps main's `DinatBackbone.cs` into the same build).
+
+GPU runs: Metal (Apple M6) in [benchmarks/1281.md](benchmarks/1281.md) — 2,655 → 312 → 290 ms per semantic graph run (gathers → per-query → #1152 tiled); CUDA in [benchmarks/1152.md](benchmarks/1152.md) (RTX 5090) and [benchmarks/1282.md](benchmarks/1282.md) (RTX 4090, CUDA 404 → 70.6 → 41.0 ms, Vulkan 436 → 66.7 → 42.4 ms).
 
 ## 364. Context matrix, round 1 (#1251): Qwen3.8-27B at 4 and 8 bits from 512 to 32K tokens, Sharplight CUDA against llama.cpp CUDA (same GGUF) and vLLM (same NVFP4 checkpoint), one fixed protocol for every engine. Sharplight leads every cell on the standard quants (prefill 1.19-3.2x llama.cpp, decode 1.03-1.07x; NVFP4 prefill 1.04-1.06x and decode 1.01-1.05x vLLM from 4K up), with PPL equal to llama.cpp's. unsloth's UD-Q4_K_M decodes at 4.5 tok/s, slow IQ4_XS kernels (#1277) (RTX 5090, CUDA) (2026-12-03)
 

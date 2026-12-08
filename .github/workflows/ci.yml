@@ -49,6 +49,13 @@ jobs:
           merge-multiple: true
           path: native/sharplight_audio/out
 
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
+
       # Sharplight's own FFmpeg libraries (native.yml) that Sharplight.Video copies next to its output and packs.
       - uses: actions/download-artifact@v4
         with:
@@ -63,6 +70,7 @@ jobs:
           python3 tools/check-one-type-per-file.py
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
+          python3 tools/check-buffer-ownership.py
           python3 tools/changelog/assemble.py check
           python3 tools/changelog/check-shared-docs.py
 
@@ -89,6 +97,13 @@ jobs:
 
       - name: Build
         run: dotnet build Sharplight.slnx -c Release --no-restore
+
+      # Package validation (#1834): `dotnet pack` compares every baseline package with the last nuget.org version (api/ApiCompat.props)
+      # and fails on a break api/suppressions does not list. Board branches merge without a pull request, so packages.yml's pull_request
+      # pack never sees them; without this step an unlisted break (#1561's SegmentWorkerDevice) first failed prerelease.yml's nuget.org
+      # pack, after the CI run was already green. The packages themselves are thrown away (prerelease.yml packs the published ones).
+      - name: Package validation
+        run: dotnet pack Sharplight.slnx -c Release --no-build -o "$RUNNER_TEMP/package-validation"
 
       # The NativeAOT checks load a small chat model on the CPU (SmolLM2-135M-Instruct Q8_0, 145 MB), cached across runs.
       - name: Cache the NativeAOT check model
@@ -117,6 +132,28 @@ jobs:
       # readable without a token: bench/arm64/read_ci_results.py --workflow ci.yml --aot (#750).
       - name: NativeAOT CLI
         run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
+
+      # Core + the CPU provider + the GGUF importer run in WebAssembly (browser-wasm, Mono interpreter, under Node): tools/wasm-check
+      # publishes without trim warnings, generates 16 greedy tokens and compares them with the host's v128 tier (docs/native-aot.md
+      # "WebAssembly", #2092). Its projects are not in Sharplight.slnx: they need the wasm-tools workload.
+      - name: WebAssembly check
+        run: |
+          dotnet workload install wasm-tools
+          tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
+
+      # The multithreaded WebAssembly build (WasmEnableThreads, #2125): the interpreter build in headless Chrome (preinstalled on the
+      # runner; the threaded runtime refuses Node) with 2 threads on web workers, same ids as the host.
+      - name: WebAssembly check (threads)
+        run: WASM_THREADS=2 tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
+
+      # The browser sample (docs/web.md, #2126) publishes without warnings and chats in headless Chromium: the model downloaded into OPFS
+      # and copied once into WebAssembly memory, tokens streamed from the web worker while the page renders, Stop, a reload from OPFS.
+      - name: Browser sample
+        run: |
+          python3 -m venv "$RUNNER_TEMP/playwright"
+          "$RUNNER_TEMP/playwright/bin/pip" install -q playwright
+          "$RUNNER_TEMP/playwright/bin/playwright" install --with-deps --only-shell chromium
+          PYTHON="$RUNNER_TEMP/playwright/bin/python" samples/Sharplight.WebSample/test/run.sh "$RUNNER_TEMP/aot-model/model.gguf"
 
       # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 

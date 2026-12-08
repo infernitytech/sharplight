@@ -50,6 +50,33 @@ public sealed class TypedLoadOptionTests
         Assert.Equal(12, target.CpuThreads);
     }
 
+    /// <summary>#1966: <c>performance</c> overrides merge member by member (model over defaults), unset members stay the engine's choice.</summary>
+    [Fact]
+    public void HostingJson_ReadsMergesAndWritesPerformanceOverrides()
+    {
+        Assert.Same(PerformanceOptions.Default, HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).Performance);
+
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": false } },
+              "models": [
+                { "name": "a", "path": "/a.slm" },
+                { "name": "b", "path": "/b.slm", "performance": { "bf16ResidualStream": true, "bf16ProjectionOutputs": false } },
+              ],
+            }
+            """);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults).Performance;
+        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults).Performance;
+        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = false, F16RerankerAttention = false }, a);
+        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = true, Bf16ProjectionOutputs = false, FusedAttentionGate = false, F16RerankerAttention = false }, b);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.False(again.Defaults.Performance!.Bf16ResidualStream);
+        Assert.Null(again.Defaults.Performance!.Bf16GatedActivations);
+        Assert.Null(again.Models[0].Performance);
+        Assert.False(again.Models[1].Performance!.Bf16ProjectionOutputs);
+    }
+
     [Fact]
     public void HostingJson_ReadsMergesAndWritesPackageGraphs()
     {
@@ -102,6 +129,71 @@ public sealed class TypedLoadOptionTests
         Assert.False(off.Read(offResult).ReproducibleDecode);
         var (unset, unsetResult) = Parse();
         Assert.Null(unset.Read(unsetResult).ReproducibleDecode);
+    }
+
+    /// <summary><see cref="Llm.LlmLoadOptions.BatchInvariant"/> (#1453): hosting JSON <c>batchInvariant</c> and <c>--batch-invariant on|off</c>.</summary>
+    [Fact]
+    public void BatchInvariant_ReadFromHostingJsonAndTheCommandLine()
+    {
+        Assert.False(HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).BatchInvariant);
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "batchInvariant": true },
+              "models": [
+                { "name": "a", "path": "/a.slm" },
+                { "name": "b", "path": "/b.slm", "batchInvariant": false },
+              ],
+            }
+            """);
+        Assert.True(HostedModelSettings.Resolve(options.Models[0], options.Defaults).BatchInvariant);
+        Assert.False(HostedModelSettings.Resolve(options.Models[1], options.Defaults).BatchInvariant);
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.True(again.Defaults.BatchInvariant);
+        Assert.False(again.Models[1].BatchInvariant);
+
+        var (on, onResult) = Parse("--batch-invariant", "on");
+        Assert.Empty(onResult.Errors);
+        Assert.True(on.Read(onResult).BatchInvariant);
+        var (off, offResult) = Parse("--batch-invariant", "off");
+        Assert.False(off.Read(offResult).BatchInvariant);
+        var (unset, unsetResult) = Parse();
+        Assert.Null(unset.Read(unsetResult).BatchInvariant);
+    }
+
+    /// <summary>The performance options (#1966): <c>--bf16-residual</c> and friends parse to bool?, unset ones stay null.</summary>
+    [Fact]
+    public void PerformanceOptions_ReadFromTheCommandLine()
+    {
+        var (set, setResult) = Parse("--bf16-residual", "off", "--fused-attention-gate", "on", "--f16-reranker-attention", "off");
+        Assert.Empty(setResult.Errors);
+        var runtime = set.Read(setResult);
+        Assert.False(runtime.Bf16Residual);
+        Assert.True(runtime.FusedAttentionGate);
+        Assert.False(runtime.F16RerankerAttention);
+        Assert.Null(runtime.Bf16GatedActivations);
+        Assert.Null(runtime.Bf16ProjectionOutputs);
+
+        var merged = runtime.Performance(new PerformanceOptions { Bf16ResidualStream = true, Bf16GatedActivations = true });
+        Assert.False(merged.Bf16ResidualStream);
+        Assert.True(merged.FusedAttentionGate);
+        Assert.False(merged.F16RerankerAttention);
+        Assert.True(merged.Bf16GatedActivations);
+        Assert.Null(merged.Bf16ProjectionOutputs);
+
+        var (gated, gatedResult) = Parse("--bf16-gated-activations", "on", "--bf16-projection-outputs", "off");
+        Assert.Empty(gatedResult.Errors);
+        var gatedRuntime = gated.Read(gatedResult);
+        Assert.True(gatedRuntime.Bf16GatedActivations);
+        Assert.False(gatedRuntime.Bf16ProjectionOutputs);
+
+        var (unset, unsetResult) = Parse();
+        var none = unset.Read(unsetResult);
+        Assert.Null(none.Bf16Residual);
+        Assert.Null(none.Bf16GatedActivations);
+        Assert.Null(none.Bf16ProjectionOutputs);
+        Assert.Null(none.FusedAttentionGate);
+        Assert.Null(none.F16RerankerAttention);
+        Assert.Equal(PerformanceOptions.Default, none.Performance());
     }
 
     [Theory]

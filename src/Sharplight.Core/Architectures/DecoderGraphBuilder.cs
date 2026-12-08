@@ -37,6 +37,8 @@ internal sealed partial class DecoderGraphBuilder
     private bool _lookaheadBlock;                                 // ... and a block's rows see the whole block beyond a window (PaliGemma)
     private Value? _lookahead;                                    // its value (i32 [A]) once declared
     private Value? _prunedLookahead;                              // ... and that of the pruned rows (i32 [PA], #1326)
+    private List<Value>? _contactTaps;                             // while the predict_contacts graph is built: every layer's queries and keys
+    private int _contactChannels;                                  // ... and the attention heads they had
     private Value? _valueEmbeddings;                              // while a graph with token inputs is built: value_embedding rows [T, KvH·D]
     private readonly int[] _kvExports;                            // layers whose keys and values the decode graphs export (a shared-KV drafter's)
     private Dictionary<int, (Value K, Value V)>? _kvExportValues; // while a trunk graph is built: the exported keys and values by layer
@@ -220,6 +222,21 @@ internal sealed partial class DecoderGraphBuilder
             if (SparseHead.IsPresent(_src))
             {
                 packed[WellKnown.SparseEmbedGraph] = BuildPackedSparse();
+            }
+
+            if (MaskedLmHead.IsPresent(_src))
+            {
+                packed[WellKnown.PredictMaskedGraph] = BuildPackedMaskedLm();
+            }
+
+            if (ContactPredictionHead.IsPresent(_src))
+            {
+                packed[WellKnown.PredictContactsGraph] = BuildPackedContacts();
+            }
+
+            if (ProteinFoldingHead.IsPresent(_src))
+            {
+                packed[WellKnown.PredictStructureGraph] = BuildPackedFolding();
             }
 
             if (GlinerSpanHead.IsPresent(_src))
@@ -512,6 +529,10 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("input"))
         {
             x = TokenEmbeddings(b, RouteAdapters(b, inp.Tokens, inp.RowSpans));
+            if (_src.Arch("token_dropout.mask_id", -1) is >= 0 and var maskId)
+            {
+                x = MaskedTokenDropout.Apply(b, x, inp.Tokens, inp.RowSpans, maskId, _src.Arch("token_dropout.ratio", 0f));
+            }
             if (IsVisualEmbedder)
             {
                 // DeepStack towers (Qwen3-VL retrievers): the media rows carry one more block per DeepStack layer, added after the first layers.
@@ -659,6 +680,69 @@ internal sealed partial class DecoderGraphBuilder
         return b.Build();
     }
 
+    // The predict_masked graph of a biological sequence model (ESM-2): the packed layers, the output norm, the masked-LM head plus the hidden rows.
+    private ComputeGraph BuildPackedMaskedLm()
+    {
+        var b = new GraphBuilder(WellKnown.PredictMaskedGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            MaskedLmHead.Output(b, OutputNorm(b, x), (v, norm) => _norm.Apply(b, v, norm + ".weight", _hp.Eps, "mlm_head_norm"));
+        }
+
+        return b.Build();
+    }
+
+    // The predict_contacts graph of a biological sequence model with a contact head (ESM): the packed layers, exporting every layer's queries
+    // and keys (ContactPredictionHead); the contact map is computed from them on the host.
+    private ComputeGraph BuildPackedContacts()
+    {
+        var b = new GraphBuilder(WellKnown.PredictContactsGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        _contactTaps = [];
+        _contactChannels = 0;
+        try
+        {
+            _ = PackedLayers(b, inp);
+            using (b.Group("output"))
+            {
+                ContactPredictionHead.Output(b, _contactTaps, _contactChannels);
+            }
+        }
+        finally
+        {
+            _contactTaps = null;
+        }
+
+        return b.Build();
+    }
+
+    // The predict_structure graph of a protein language model with a folding head (ESMFold): the packed layers, every hidden state mixed and
+    // projected into the folding trunk's sequence state (ProteinFoldingHead); the folding trunk and the structure module run on the host.
+    private ComputeGraph BuildPackedFolding()
+    {
+        var b = new GraphBuilder(WellKnown.PredictStructureGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        _tapValues = [];
+        try
+        {
+            var x = PackedLayers(b, inp);
+            using (b.Group("output"))
+            {
+                var taps = _tapValues;
+                var states = Enumerable.Range(0, _hp.LogicalLayers).Select(il => taps[il]).Append(OutputNorm(b, x)).ToList();
+                ProteinFoldingHead.Output(b, _src, states);
+            }
+        }
+        finally
+        {
+            _tapValues = null;
+        }
+
+        return b.Build();
+    }
+
     // The span scoring graph of a decision model: the packed layers, the output norm, then the model's span head.
     private ComputeGraph BuildScoreSpans()
     {
@@ -689,7 +773,7 @@ internal sealed partial class DecoderGraphBuilder
             x = b.RmsNorm(x, null, _hp.Eps);
         }
 
-        if (b.HasWeight("embedding_norm.weight"))
+        if (b.HasWeight("embedding_norm.weight") && !EmbeddingNormAfterPositions)
         {
             x = _norm.Apply(b, x, "embedding_norm.weight", _hp.Eps);
         }
@@ -697,15 +781,20 @@ internal sealed partial class DecoderGraphBuilder
         return x;
     }
 
-    // Learned absolute position embeddings (GPT-2, StarCoder): added to the token embeddings when the model has the table.
-    private static Value AddPositionEmbeddings(GraphBuilder b, Value x, Value positions)
+    // embedding_norm.after_positions (ESM-1b): embedding_norm.weight normalizes the sum of the token embeddings (after the token dropout) and the
+    // learned positions instead of the token embeddings alone.
+    private bool EmbeddingNormAfterPositions => _src.Arch("embedding_norm.after_positions", false);
+
+    // Learned absolute position embeddings (GPT-2, StarCoder, ESM-1b): added to the token embeddings when the model has the table; then the
+    // embedding norm when the model applies it after the positions.
+    private Value AddPositionEmbeddings(GraphBuilder b, Value x, Value positions)
     {
-        if (b.TryWeight("position_embedding.weight") is not { } table)
+        if (b.TryWeight("position_embedding.weight") is { } table)
         {
-            return x;
+            x = b.Add(x, b.Gather(table, b.Reshape(positions, 0), "inp_pos_embd"));
         }
 
-        return b.Add(x, b.Gather(table, b.Reshape(positions, 0), "inp_pos_embd"));
+        return EmbeddingNormAfterPositions && b.HasWeight("embedding_norm.weight") ? _norm.Apply(b, x, "embedding_norm.weight", _hp.Eps) : x;
     }
 
     private Value? FrequencyFactors(GraphBuilder b)

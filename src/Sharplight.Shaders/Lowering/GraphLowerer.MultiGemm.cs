@@ -36,18 +36,21 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void FindMultiGemmGroups(List<LoweringUnit> units)
     {
+        // The products of a split weight store into their columns of the concatenation joining them instead (#759), grouped for the
+        // multi-output matvec only (#1885).
+        var strided = StridedSplitProducts(units);
+        FindSplitProductMatvecGroups(units, strided);
         if (!DiagnosticSwitches.MultiGemm)
         {
             return;
         }
 
         var byInput = new Dictionary<Value, List<(Node MatMul, bool Bias)>>();
-        // The products of a split weight store into their columns of the concatenation joining them instead (#759).
-        var splitProducts = SplitProductMatMuls(units);
+        var splitProducts = strided.SelectMany(pieces => pieces).ToHashSet();
         foreach (var unit in units)
         {
             if (unit.Node is not { Op.Name: "MatMul" } matmul || unit.Fused is not null || unit.Absorbed is not null || unit.Halves is not null
-                || unit.Gathers is not null || splitProducts.Contains(matmul))
+                || unit.Gathers is not null || splitProducts.Contains(matmul) || BatchInvariantMatMul(matmul))
             {
                 continue;
             }
@@ -90,6 +93,128 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Moves the later members of every multi-output group (<see cref="_multiGemmOf"/>, <see cref="_multiMatvecOf"/>) right behind the group's
+    /// first member in the final unit order. A group's launches are emitted after its last member, and each member's own launches skip the
+    /// steps they serve, so no reader of a member's product may come before the last member. Sorting by level keeps the members together
+    /// (one input, one level), graph order does not (#1935: <see cref="PrefersGraphOrder"/> kept graph order for MusicGen stereo-medium's
+    /// conditioned decoder step, and the first group of the cross-attention keys and values over the conditioning rows was layer 0's k / v
+    /// and layer 1's k; layer 0's attention read k / v before the group's launch had written them, every step from the first). The members
+    /// read the same activations, so moving them up is legal unless a unit in between produces or writes something else they read; such
+    /// a group is dissolved instead (its members are lowered on their own).
+    /// </summary>
+    private List<LoweringUnit> GatherMultiGemmMembers(List<LoweringUnit> units)
+    {
+        var groups = _multiGemmOf.Values.Concat(_multiMatvecOf.Values).Distinct().ToList();
+        if (groups.Count == 0)
+        {
+            return units;
+        }
+
+        var unitOf = new Dictionary<Node, int>();
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i].Node is { } node)
+            {
+                unitOf[node] = i;
+            }
+        }
+
+        // Units moved behind unit i (by index), in their order.
+        var behind = new Dictionary<int, List<int>>();
+        var moved = new HashSet<int>();
+        foreach (var group in groups)
+        {
+            var indices = group.Members.Select(m => unitOf.TryGetValue(m, out int i) ? i : -1).Order().ToList();
+            if (indices[0] < 0 || indices.Distinct().Count() != indices.Count || indices.Any(moved.Contains) || indices.Any(behind.ContainsKey))
+            {
+                Dissolve(group);
+                continue;
+            }
+
+            int first = indices[0];
+            bool contiguous = indices.Select((u, j) => u == first + j).All(x => x);
+            if (contiguous)
+            {
+                continue;
+            }
+
+            if (!indices.Skip(1).All(u => CanMoveUp(units, u, first)))
+            {
+                Dissolve(group);
+                continue;
+            }
+
+            behind[first] = [.. indices.Skip(1)];
+            moved.UnionWith(indices.Skip(1));
+        }
+
+        if (moved.Count == 0)
+        {
+            return units;
+        }
+
+        var order = new List<LoweringUnit>(units.Count);
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (moved.Contains(i))
+            {
+                continue;
+            }
+
+            order.Add(units[i]);
+            if (behind.TryGetValue(i, out var later))
+            {
+                order.AddRange(later.Select(u => units[u]));
+            }
+        }
+
+        return order;
+
+        void Dissolve(MultiGemmGroup group)
+        {
+            foreach (var member in group.Members)
+            {
+                if (_multiGemmOf.TryGetValue(member, out var g) && g == group)
+                {
+                    _multiGemmOf.Remove(member);
+                }
+
+                if (_multiMatvecOf.TryGetValue(member, out g) && g == group)
+                {
+                    _multiMatvecOf.Remove(member);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when unit <paramref name="index"/> (a group member: a matmul whose product only later units read) may run right after unit
+    /// <paramref name="after"/>: no unit between them produces or writes a value it reads or writes.
+    /// </summary>
+    private static bool CanMoveUp(List<LoweringUnit> units, int index, int after)
+    {
+        var touched = new HashSet<Value>();
+        foreach (var n in units[index].Nodes)
+        {
+            touched.UnionWith(n.Inputs);
+            touched.UnionWith(n.Writes);
+        }
+
+        for (int i = after + 1; i < index; i++)
+        {
+            foreach (var n in units[i].Nodes)
+            {
+                if (n.Outputs.Any(touched.Contains) || n.Writes.Any(touched.Contains))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Records a member's fused split-K launch for its multi-output group (none: no group) and returns the condition its own
     /// launch adds: the bindings the multi-output GEMM does not serve.
     /// </summary>
@@ -115,7 +240,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private KernelVariant[] MemberMatvecVariants(MatMulPlan p, Dictionary<string, string> macros, IEnumerable<KernelVariant> variants)
     {
-        if (!DiagnosticSwitches.MultiMatvec || p.RowsPerLead != 1 || p.K < 1024 || p.K % 8 != 0 || !_multiGemmOf.TryGetValue(p.Node, out var group))
+        if (!DiagnosticSwitches.MultiMatvec || p.RowsPerLead != 1 || p.K < 1024 || p.K % 8 != 0 || !TryGetMatvecGroup(p.Node, out var group))
         {
             return [.. variants];
         }
@@ -418,6 +543,14 @@ internal sealed partial class GraphLowerer
     /// <summary>Marks matmul <paramref name="matmul"/> as lowered; after a group's last member, emits its multi-output GEMM.</summary>
     private void NoteMatMulLowered(Node matmul)
     {
+        if (_multiMatvecOf.TryGetValue(matmul, out var matvecGroup) && ++matvecGroup.Lowered == matvecGroup.Members.Count)
+        {
+            // A split weight's strided products (#1885): only the matvec forms, which store each member with its own row stride.
+            EmitMultiMatvec(matvecGroup);
+            EmitIntDotMultiMatvec(matvecGroup);
+            return;
+        }
+
         if (_multiGemmOf.TryGetValue(matmul, out var group) && ++group.Lowered == group.Members.Count)
         {
             EmitMultiMatvec(group);
@@ -663,7 +796,7 @@ internal sealed partial class GraphLowerer
         long o2 = parts.Count > 2 ? widths[0] + widths[1] : n;
         long rowsMax = Math.Min(first.RowsMax, MultiGemmMaxRows);
         int blockK = DiagnosticSwitches.GemmBlockK == 64 && k % 64 == 0 ? 64 : 32;
-        int TileRows(long rows) => fp8 ? MmqTileRowsFor(rows, fp8: true) : Gemm2TileRowsFor(rows);
+        int TileRows(long rows) => fp8 ? MmqTileRowsFor(rows, n, k, 128, fp8: true) : Gemm2TileRowsFor(rows);
         int Columns(int tileRows) => fp8 ? MmqColumns(tileRows) : Gemm2Columns(tileRows);
         int Split(long rows) => DiagnosticSwitches.MultiGemmSplit ?? (fp8 ? QuantizedGemmSplit(n, k, rows, 128, fp8: true)
             : ChooseSplit(n, k, rows, TileRows(rows), Columns(TileRows(rows)), blockK, GemmWaveTiles));
@@ -791,9 +924,12 @@ internal sealed partial class GraphLowerer
     /// Rows from which the multi-output decode form serves on 64-row token tiles (<see cref="EmitNativeFp8MultiGemm"/>). RTX PRO 4500,
     /// Qwen3-8B-FP8 decode steps (BatchBench <c>--text</c>, GPU ms, two alternated pairs): 48 sequences 15.58-15.59 → 15.45-15.48, 64: 16.65
     /// → 16.48, but 32: 14.66-14.67 → 14.92-14.98 (its 96 blocks of q / k / v run two waves at one block per SM, 42 µs against 40.6 + 2.8
-    /// for the K split). Up to <see cref="NativeFp8ShortTileMaxRows"/> rows the 32-row token tiles serve instead (two blocks per SM).
+    /// for the K split). Up to <see cref="NativeFp8ShortTileMaxRows"/> rows the 32-row token tiles serve instead (two blocks per SM), so
+    /// the bound is their end (#1762; it was 48 from before the short tiles, which left 33-47 rows to the generated GEMM's K split):
+    /// RTX PRO 6000, Qwen3.8-27B-NVFP4 (FP8 q / k / v and delta-net in-projections), 16 decode rows next to a prompt chunk of 17-31 rows
+    /// (GPU ms) 22.03-23.17 → 21.46-22.58, the in-projection [5120 → 10240 + 6144] 79 µs (K split + reduce) → ~63 µs per layer.
     /// </summary>
-    private const long NativeFp8MultiMinRows = 48;
+    private const long NativeFp8MultiMinRows = 33;
 
     /// <summary>
     /// The decode form of the hand-written FP8 GEMM over the group's concatenated weight rows (<c>gemm_fp8_native.cu</c> MULTI: 64-row
@@ -953,16 +1089,53 @@ internal sealed partial class GraphLowerer
         };
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         var rowsOf = first.Rows;
-        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk, widths), serves);
-        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        // Members whose output the gated norm loads as bf16 (#1301: the z gate) store bf16 from their plane's rows on.
+        long[]? y16 = parts.Any(pt => pt.Y16Min > 0) && widths.All(w => w % 4 == 0) ? [.. parts.Select(pt => pt.Y16Min)] : null;
+        if (y16 is null && parts.Any(pt => pt.Y16Min > 0))
+        {
+            return;
+        }
+
+        // #1321: codebook products' decoded panels: up to the tile decode's rows the GEMM decodes every member's codes in its weight tile
+        // loads (as their own launches do), above it reads the panels.
+        var tiles = parts.Select(pt => CodebookTileOf(pt.Weight)).ToList();
+        var cb = tiles[0];
+        if (tiles.Any(t => (t is null) != (cb is null) || (t is not null && (!t.Macros.SequenceEqual(cb!.Macros) || t.MaxRows != cb.MaxRows))))
+        {
+            return;
+        }
+
+        KernelVariant[] Variants(bool sk, IReadOnlyDictionary<string, string> macros, Func<long, bool>? servedRows)
+            => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, macros, sk, widths,
+                y16Min: y16, servedRows: servedRows), serves);
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];
         KernelArg[] biases = bias ? [.. parts.Skip(1).Select(pt => Pointer(pt.Bias!))] : [];
+        TensorRef[] biasReads = bias ? [.. parts.Select(pt => pt.Bias!)] : [];
+        string label = $"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native{(bias ? " fused[Add]" : "")}";
         var outer = _launchCondition;
         _launchCondition = null;
-        EmitNativeF16($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native{(bias ? " fused[Add]" : "")}", group.Members, Variants,
+        Func<long, bool>? panelRows = null;
+        if (cb is not null)
+        {
+            var cbMacros = new Dictionary<string, string>(multi);
+            foreach (var (key, value) in cb.Macros)
+            {
+                cbMacros[key] = value;
+            }
+
+            long most = cb.MaxRows;
+            EmitNativeF16Rows(label + " tile-decode", group.Members, sk => Variants(sk, cbMacros, r => r <= most),
+                [Pointer(first.Activations), Pointer(cb.Codes), Pointer(first.Output), .. firstBias, .. tiles.Skip(1).Select(t => Pointer(t!.Codes)), .. outputs,
+                    .. biases, .. tiles.SelectMany(t => new[] { Pointer(t!.Books), Pointer(t.Scales) }), first.Tokens],
+                [first.Activations, .. tiles.SelectMany(t => new[] { t!.Codes, t.Books, t.Scales }), .. biasReads], [.. parts.Select(pt => pt.Output)]);
+            panelRows = r => r > most;
+        }
+
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        EmitNativeF16Rows(label, group.Members, sk => Variants(sk, multi, panelRows),
             [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. firstBias, .. weights, .. outputs, .. biases, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []], [.. parts.Select(pt => pt.Output)]);
+            [first.Activations, .. parts.Select(pt => pt.Weight), .. biasReads], [.. parts.Select(pt => pt.Output)]);
         _launchCondition = outer;
         group.TallServes = serves;
     }
@@ -987,7 +1160,7 @@ internal sealed partial class GraphLowerer
         if (parts.Any(pt => !pt.Fp8 || pt.Bias is not null || pt.Activations.Buffer != first.Activations.Buffer
                             || pt.Activations.ByteOffset != first.Activations.ByteOffset || pt.MinRows != first.MinRows || pt.MaxRows != first.MaxRows
                             || pt.Weight.Type != first.Weight.Type || pt.Weight.Shape[1] != first.Weight.Shape[1]
-                            || !DenseRowsOf(pt.Output, pt.Weight.Shape[0]) || pt.Weight.Shape[0] % NativeFp8Tile != 0)
+                            || !DenseRowsOf(pt.Output, pt.Weight.Shape[0]) || pt.Weight.Shape[0] % NativeFp8Tile != 0 || pt.KSplit != first.KSplit)
             || DenseScaleCapacityOf(first.Activations) <= 0 || !NativeFp8TensorCopies)
         {
             return;
@@ -1003,8 +1176,11 @@ internal sealed partial class GraphLowerer
         // Members whose output a bf16 reader loads (#1300: the z gate's norm, under Reduced the conv's in-projection) store bf16 from their
         // plane's rows on; every step the form serves has at least MinRows rows.
         long[] y16 = [.. parts.Select(pt => TmaY16Min(pt.Y16Min, first.MinRows))];
-        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16);
-        var streamKVariants = NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
+        // A fixed K split (#1640): the sliced tiles, tile by tile (batch-invariant serving runs no stream-K).
+        int kSplit = first.KSplit;
+        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16,
+            kSplit: kSplit);
+        var streamKVariants = kSplit == 1 && NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
             ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true, y16Min: y16) : [];
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];

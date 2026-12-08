@@ -16,14 +16,19 @@ public sealed class BenchTests
     {
         Gpu.RequireVulkan();
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        GpuNeighbours.WarnIfShared();
     }
 
-    /// <summary>As <see cref="RequireBench"/>, also on the CUDA provider (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>), for benchmarks that compare the two compiles.</summary>
+    /// <summary>
+    /// As <see cref="RequireBench"/>, also on the CUDA and Metal providers (<c>SHARPLIGHT_TEST_PROVIDER=cuda|metal</c>), for benchmarks that
+    /// compare the compiles (Metal since #1046).
+    /// </summary>
     private static void RequireBenchVulkanOrCuda()
     {
-        Assert.SkipUnless(TestSwitches.Provider is "vulkan" or "cuda", "Benchmarks the Vulkan or CUDA provider; the provider under test is " + TestSwitches.Provider);
+        Assert.SkipUnless(TestSwitches.Provider is "vulkan" or "cuda" or "metal", "Benchmarks the Vulkan, CUDA or Metal provider; the provider under test is " + TestSwitches.Provider);
         Gpu.Require();
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        GpuNeighbours.WarnIfShared();
     }
 
     private static CompiledModel Compile(ComputeGraph g, long maxTokens = 8) => CompiledModel.Compile(g, new PlacementOptions
@@ -101,7 +106,31 @@ public sealed class BenchTests
         Console.WriteLine($"BENCH {label,-44} {ms,8:F3} ms  {gflop / ms,8:F1} TFLOP/s  ({gflop:F3} GFLOP)");
     }
 
+    /// <summary>
+    /// ModalScan prefill (#1864): Evo 1 7B's Hyena layer (C = 4096 channels, N = 8 poles) over 1k-32k prompt rows, the sequential scan per channel.
+    /// </summary>
+    [Fact]
+    public void ModalScanPrefill()
+    {
+        RequireBenchVulkanOrCuda();
+        const int C = 4096;
+        const int N = 8;
+        foreach (int rows in new[] { 1, 1024, 8192, 32768 })
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, C);
+            var state = tg.State("ms", DataType.F32, StateKind.Recurrent, C, N, 2);
+            tg.B.Output("y", tg.B.Emit("ModalScan", [x, tg.WF("poles", SsmTests.ModalPoles(C, N, 2), C, N, 2), tg.RandW("residues", DataType.F32, 0.5f, C, N, 2), state],
+                null, writes: [state])[0]);
+            using var m = Compile(tg.B.Build(), rows);
+            Feed(m, x, (long)rows * C);
+            var (ms, _) = Profile(m, rows, iters: 5);
+            Console.WriteLine($"BENCH ModalScan C={C} N={N} T={rows,6} {ms,9:F3} ms  {ms * 1000 / rows,8:F3} µs/row");
+        }
+    }
+
     [Theory]
+    [InlineData("f32")]
     [InlineData("f16")]
     [InlineData("bf16")]
     [InlineData("q8_0")]
@@ -586,6 +615,50 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// f32 SIMT bmm over a K sweep (#1687): <c>MatMul(Mul(a, a), constant [columns, K])</c>, the log-mel graph's filter-bank product
+    /// (#1651; NeMo: rows 2048, columns 128, K 514). K not a multiple of 16 keeps it off the f32 GEMM. Prints the GPU µs per K (min
+    /// over runs, the fused Mul included) and the bmm launches; no step between 31 and 32 K blocks (K 482 → 498).
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 128)]
+    [InlineData(2048, 80)]
+    [InlineData(512, 512)]
+    public void BmmKSweep(int rows, int columns)
+    {
+        RequireBench();
+        foreach (int k in new[] { 66, 130, 258, 386, 402, 418, 434, 450, 466, 482, 498, 506, 514, 530, 642, 770, 1026, 2050, 4098 })
+        {
+            // The log-mel graph's form (#1651): MatMul of a computed activation with a constant [columns, K] filter bank.
+            var tg = new TG();
+            var a = tg.InF("a", rows, k);
+            var filters = new float[columns * k];
+            for (int i = 0; i < filters.Length; i++)
+            {
+                filters[i] = (i * 7919 % 1000) * 1e-3f;
+            }
+
+            var b = tg.B.Constant("filters", DataType.F32, new Shape(columns, k), MemoryMarshal.AsBytes(filters.AsSpan()).ToArray());
+            tg.B.Output("y", tg.B.MatMul(tg.B.Mul(a, a), b));
+            using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = Gpu.Device! }],
+                Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = MatrixPrecision.Strict },
+                DeviceReserveBytes = 0,
+            });
+            Feed(m, a, (long)k * rows);
+            var warm = System.Diagnostics.Stopwatch.StartNew();
+            while (warm.ElapsedMilliseconds < 300)
+            {
+                Profile(m, 1);
+            }
+
+            var (ms, rep) = Profile(m, 1, 100);
+            string kernels = string.Join(" + ", rep.Split('\n').Where(l => l.Contains("bmm", StringComparison.Ordinal)).Select(l => l.Trim()));
+            Console.WriteLine($"BENCH bmm-k {rows}x{k}x{columns} {ms * 1000,8:F1} us | {kernels}");
+        }
+    }
+
+    /// <summary>
     /// Dense Conv1d shapes of the speech / audio models (#951): GPU time of the whole layer. The im2col + GEMM form runs from
     /// <c>Conv1dGemmDefaultMinRows</c> output rows (fewer for wide weights, #985 / #1045: the threshold-region rows); run once more with
     /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0</c> for the direct kernel.
@@ -683,12 +756,299 @@ public sealed class BenchTests
         tg.B.Output("y", y);
         using var m = Compile(tg.B.Build(), rows);
         Feed(m, x, (long)rows * channels);
+        // #1046: the whole execution's GPU time (launches back to back, fastest of 50) after 300 ms of back-to-back runs. Without the warmup
+        // an Apple GPU times microsecond layers at an idle clock (M6: 128 -> 128 k3 at 1 row 16 vs 5 us) that depends on the previous case,
+        // and the profile below times each launch in its own command buffer, which overstates multi-launch forms at few rows.
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Scalars["n_past"] = 0;
+        var seg = (IProfiledSegment)m.Segments[0];
+        var warm = System.Diagnostics.Stopwatch.StartNew();
+        while (warm.ElapsedMilliseconds < 300)
+        {
+            m.Run(p);
+        }
+
+        double runMs = double.MaxValue;
+        for (int i = 0; i < 50; i++)
+        {
+            m.Run(p);
+            runMs = Math.Min(runMs, seg.LastGpuMs);
+        }
+
         var (ms, rep) = Profile(m, rows);
         long outRows = (rows + 2 * pad - dilation * (taps - 1) - 1) / stride + 1;
         double gflop = 2.0 * outRows * outputs * channels * taps * 1e-9;
         string form = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") switch { "0" => "direct", null => "default", var v => "gemm>=" + v };
         Console.WriteLine($"BENCH conv1d {TestSwitches.Provider} {form,-7} {label,-28} {channels}->{outputs} k{taps} s{stride} d{dilation} {outRows} rows {wtype}: "
-            + $"{ms * 1000,9:F1} us {gflop / ms,7:F2} TFLOP/s\n{rep}");
+            + $"run {runMs * 1000,9:F1} us {gflop / runMs,7:F2} TFLOP/s, profile {ms * 1000,9:F1} us\n{rep}");
+    }
+
+    /// <summary>
+    /// Dense Conv1d at few output rows as a model runs it (#1046): 256 (fewer for big weights) dependent same-length layers in one execution, alternating
+    /// <paramref name="channels"/> → <paramref name="outputs"/> and back (one weight product, outputs · channels · taps), stride 1. Reports
+    /// the GPU time per layer (whole execution's GPU time / layers, fastest of 50 after 300 ms of back-to-back runs). Unlike
+    /// <see cref="Conv1dForms"/>'s single layer this keeps the GPU busy for milliseconds, so on Metal the timings do not depend on the clock
+    /// the GPU idles at between microsecond executions, and the forms' extra launches cost what they cost inside a pass. Compare the forms with
+    /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c> (0 = direct kernel, 16 = #939's bound).
+    /// </summary>
+    [Theory]
+    [InlineData(32, 32, 3, 1, "f32")]
+    [InlineData(32, 32, 3, 2, "f32")]
+    [InlineData(32, 32, 3, 4, "f32")]
+    [InlineData(32, 32, 3, 8, "f32")]
+    [InlineData(32, 32, 3, 12, "f32")]
+    [InlineData(32, 32, 3, 16, "f32")]
+    [InlineData(32, 64, 3, 1, "f32")]
+    [InlineData(32, 64, 3, 2, "f32")]
+    [InlineData(32, 64, 3, 4, "f32")]
+    [InlineData(32, 64, 3, 8, "f32")]
+    [InlineData(32, 64, 3, 12, "f32")]
+    [InlineData(32, 64, 3, 16, "f32")]
+    [InlineData(64, 64, 3, 1, "f32")]
+    [InlineData(64, 64, 3, 2, "f32")]
+    [InlineData(64, 64, 3, 4, "f32")]
+    [InlineData(64, 64, 3, 8, "f32")]
+    [InlineData(64, 64, 3, 12, "f32")]
+    [InlineData(64, 64, 3, 16, "f32")]
+    [InlineData(64, 128, 3, 1, "f32")]
+    [InlineData(64, 128, 3, 2, "f32")]
+    [InlineData(64, 128, 3, 4, "f32")]
+    [InlineData(64, 128, 3, 8, "f32")]
+    [InlineData(64, 128, 3, 12, "f32")]
+    [InlineData(64, 128, 3, 16, "f32")]
+    [InlineData(64, 64, 7, 1, "f32")]
+    [InlineData(64, 64, 7, 2, "f32")]
+    [InlineData(64, 64, 7, 4, "f32")]
+    [InlineData(64, 64, 7, 8, "f32")]
+    [InlineData(64, 64, 7, 12, "f32")]
+    [InlineData(64, 64, 7, 16, "f32")]
+    [InlineData(128, 128, 3, 1, "f32")]
+    [InlineData(128, 128, 3, 2, "f32")]
+    [InlineData(128, 128, 3, 4, "f32")]
+    [InlineData(128, 128, 3, 8, "f32")]
+    [InlineData(128, 128, 3, 12, "f32")]
+    [InlineData(128, 128, 3, 16, "f32")]
+    [InlineData(96, 96, 7, 1, "f32")]
+    [InlineData(96, 96, 7, 2, "f32")]
+    [InlineData(96, 96, 7, 4, "f32")]
+    [InlineData(96, 96, 7, 8, "f32")]
+    [InlineData(96, 96, 7, 12, "f32")]
+    [InlineData(96, 96, 7, 16, "f32")]
+    [InlineData(128, 128, 4, 1, "f32")]
+    [InlineData(128, 128, 4, 2, "f32")]
+    [InlineData(128, 128, 4, 4, "f32")]
+    [InlineData(128, 128, 4, 8, "f32")]
+    [InlineData(128, 128, 4, 12, "f32")]
+    [InlineData(128, 128, 4, 16, "f32")]
+    [InlineData(128, 256, 4, 1, "f32")]
+    [InlineData(128, 256, 4, 2, "f32")]
+    [InlineData(128, 256, 4, 4, "f32")]
+    [InlineData(128, 256, 4, 8, "f32")]
+    [InlineData(128, 256, 4, 12, "f32")]
+    [InlineData(128, 256, 4, 16, "f32")]
+    [InlineData(256, 256, 3, 1, "f32")]
+    [InlineData(256, 256, 3, 2, "f32")]
+    [InlineData(256, 256, 3, 4, "f32")]
+    [InlineData(256, 256, 3, 8, "f32")]
+    [InlineData(256, 256, 3, 12, "f32")]
+    [InlineData(256, 256, 3, 16, "f32")]
+    [InlineData(512, 512, 3, 1, "f32")]
+    [InlineData(512, 512, 3, 2, "f32")]
+    [InlineData(512, 512, 3, 4, "f32")]
+    [InlineData(512, 512, 3, 8, "f32")]
+    [InlineData(512, 512, 3, 12, "f32")]
+    [InlineData(512, 512, 3, 16, "f32")]
+    [InlineData(1280, 1280, 3, 1, "f32")]
+    [InlineData(1280, 1280, 3, 2, "f32")]
+    [InlineData(1280, 1280, 3, 4, "f32")]
+    [InlineData(1280, 1280, 3, 8, "f32")]
+    [InlineData(1280, 1280, 3, 12, "f32")]
+    [InlineData(1280, 1280, 3, 16, "f32")]
+    [InlineData(1280, 1280, 3, 1, "f16")]
+    [InlineData(1280, 1280, 3, 2, "f16")]
+    [InlineData(1280, 1280, 3, 4, "f16")]
+    [InlineData(1280, 1280, 3, 8, "f16")]
+    [InlineData(1280, 1280, 3, 12, "f16")]
+    [InlineData(1280, 1280, 3, 16, "f16")]
+    [InlineData(64, 64, 3, 3, "f32")]
+    [InlineData(64, 128, 3, 3, "f32")]
+    [InlineData(64, 64, 7, 3, "f32")]
+    [InlineData(128, 128, 3, 3, "f32")]
+    [InlineData(96, 96, 7, 3, "f32")]
+    [InlineData(128, 128, 4, 3, "f32")]
+    [InlineData(128, 256, 4, 3, "f32")]
+    [InlineData(128, 128, 2, 1, "f32")]
+    [InlineData(128, 128, 2, 2, "f32")]
+    [InlineData(128, 128, 2, 3, "f32")]
+    [InlineData(128, 128, 2, 4, "f32")]
+    [InlineData(128, 128, 2, 8, "f32")]
+    [InlineData(32, 32, 3, 24, "f32")]
+    [InlineData(32, 32, 3, 32, "f32")]
+    [InlineData(32, 32, 3, 48, "f32")]
+    [InlineData(32, 32, 3, 64, "f32")]
+    [InlineData(32, 32, 3, 128, "f32")]
+    [InlineData(32, 32, 3, 256, "f32")]
+    [InlineData(32, 64, 3, 24, "f32")]
+    [InlineData(32, 64, 3, 32, "f32")]
+    [InlineData(32, 64, 3, 48, "f32")]
+    [InlineData(32, 64, 3, 64, "f32")]
+    [InlineData(32, 64, 3, 128, "f32")]
+    [InlineData(32, 64, 3, 256, "f32")]
+    [InlineData(32, 32, 3, 96, "f32")]
+    [InlineData(32, 64, 3, 96, "f32")]
+    [InlineData(64, 64, 3, 24, "f32")]
+    [InlineData(64, 64, 3, 32, "f32")]
+    [InlineData(64, 64, 3, 48, "f32")]
+    [InlineData(64, 64, 3, 64, "f32")]
+    [InlineData(64, 64, 3, 96, "f32")]
+    [InlineData(64, 64, 3, 128, "f32")]
+    [InlineData(32, 32, 5, 8, "f32")]
+    [InlineData(32, 32, 5, 12, "f32")]
+    [InlineData(32, 32, 5, 16, "f32")]
+    [InlineData(32, 32, 5, 24, "f32")]
+    [InlineData(32, 32, 5, 32, "f32")]
+    [InlineData(32, 32, 5, 48, "f32")]
+    [InlineData(32, 32, 5, 64, "f32")]
+    [InlineData(32, 32, 5, 96, "f32")]
+    [InlineData(32, 32, 5, 128, "f32")]
+    [InlineData(32, 32, 5, 256, "f32")]
+    [InlineData(32, 32, 7, 8, "f32")]
+    [InlineData(32, 32, 7, 12, "f32")]
+    [InlineData(32, 32, 7, 16, "f32")]
+    [InlineData(32, 32, 7, 24, "f32")]
+    [InlineData(32, 32, 7, 32, "f32")]
+    [InlineData(32, 32, 7, 48, "f32")]
+    [InlineData(32, 32, 7, 64, "f32")]
+    [InlineData(32, 32, 7, 96, "f32")]
+    [InlineData(32, 32, 7, 128, "f32")]
+    [InlineData(32, 32, 7, 256, "f32")]
+    public void Conv1dLayerStack(int channels, int outputs, int taps, int rows, string wtype)
+    {
+        RequireBenchVulkanOrCuda();
+        // Enough layers that an execution keeps the GPU busy for milliseconds: with 64 layers of ~5-20 us an M6 runs every execution at a
+        // lower clock (1.4-3x the per-layer time at 256 layers, the same for every form). 256 layers, fewer for big weights (512 MB in all).
+        long weightBytes = (long)channels * outputs * taps * DataType.Get(wtype).ElementSize;
+        int layers = (int)Math.Clamp((512L << 20) / weightBytes, 16, 256);
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        var h = x;
+        long padLeft = (taps - 1) / 2, padRight = taps - 1 - padLeft;
+        for (int i = 0; i < layers; i++)
+        {
+            int cin = i % 2 == 0 ? channels : outputs, cout = i % 2 == 0 ? outputs : channels;
+            var w = tg.RandW($"w{i}", DataType.Get(wtype), 1f / MathF.Sqrt(cin * taps), cout, cin, taps);
+            var b = tg.RandW($"b{i}", DataType.F32, 0.1f, cout);
+            h = tg.B.Emit1("Conv1d", [h, w, b], Attributes.From(("stride", 1L), ("pad_left", padLeft), ("pad_right", padRight), ("dilation", 1L)));
+        }
+
+        tg.B.Output("y", h);
+        using var m = Compile(tg.B.Build(), rows);
+        Feed(m, x, (long)rows * channels);
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Scalars["n_past"] = 0;
+        var seg = (IProfiledSegment)m.Segments[0];
+        var warm = System.Diagnostics.Stopwatch.StartNew();
+        while (warm.ElapsedMilliseconds < 300)
+        {
+            m.Run(p);
+        }
+
+        double runMs = double.MaxValue;
+        for (int i = 0; i < 50; i++)
+        {
+            m.Run(p);
+            runMs = Math.Min(runMs, seg.LastGpuMs);
+        }
+
+        var (_, rep) = Profile(m, rows, 5);
+        string form = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") switch { "0" => "direct", null => "default", var v => "gemm>=" + v };
+        Console.WriteLine($"BENCH conv1dstack {TestSwitches.Provider} {form,-7} {channels}<->{outputs} k{taps} {rows,2} rows {wtype} product {(long)channels * outputs * taps}: "
+            + $"{runMs * 1000 / layers,8:F2} us/layer ({layers} layers)\n{rep}");
+        GpuNeighbours.WarnIfShared();
+    }
+
+    /// <summary>
+    /// #1861: times a few Conv1d layer stacks side by side in one process for <c>SHARPLIGHT_BENCH_SECONDS</c> (default 20 s) and prints
+    /// the fastest GPU time per layer of each stack in every 1 s window, plus the execution's wall time. Shows whether the M6's slow state
+    /// (2-3x per small kernel) flips within a process and whether it hits every stack at once.
+    /// </summary>
+    [Fact]
+    public void Conv1dStackStates()
+    {
+        RequireBenchVulkanOrCuda();
+        double seconds = FeatureToggles.ReadDouble("SHARPLIGHT_BENCH_SECONDS") ?? 20;
+        // SHARPLIGHT_BENCH_STACKS=channels:taps:rows,... (square f32 layers) replaces the default stacks.
+        var stacks = FeatureToggles.Read("SHARPLIGHT_BENCH_STACKS") ?? "64:7:1,64:3:4,128:3:2,512:3:8";
+        var cases = stacks.Split(',').Select(v => v.Split(':').Select(int.Parse).ToArray()).Select(v => (Name: $"{v[0]}k{v[1]}r{v[2]}", C: v[0], K: v[1], Rows: v[2])).ToArray();
+        var models = new List<(string Name, CompiledModel M, RunParameters P, IProfiledSegment Seg, int Layers)>();
+        foreach (var (name, c, k, rows) in cases)
+        {
+            const int layers = 256;
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, c);
+            var h = x;
+            long padLeft = (k - 1) / 2, padRight = k - 1 - padLeft;
+            for (int i = 0; i < layers; i++)
+            {
+                var w = tg.RandW($"w{i}", DataType.F32, 1f / MathF.Sqrt(c * k), c, c, k);
+                var b = tg.RandW($"b{i}", DataType.F32, 0.1f, c);
+                h = tg.B.Emit1("Conv1d", [h, w, b], Attributes.From(("stride", 1L), ("pad_left", padLeft), ("pad_right", padRight), ("dilation", 1L)));
+            }
+
+            tg.B.Output("y", h);
+            var m = Compile(tg.B.Build(), rows);
+            Feed(m, x, (long)rows * c);
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            p.Scalars["n_past"] = 0;
+            models.Add((name, m, p, (IProfiledSegment)m.Segments[0], layers));
+            if (FeatureToggles.ReadBool("SHARPLIGHT_BENCH_PROFILE") is true)
+            {
+                Console.WriteLine($"{name}:\n{Profile(m, rows, 3).Report}");
+                ((IProfiledSegment)m.Segments[0]).Profile = false;
+            }
+        }
+
+        try
+        {
+            var total = System.Diagnostics.Stopwatch.StartNew();
+            var mins = new double[models.Count];
+            var walls = new double[models.Count];
+            double next = 1;
+            Console.WriteLine("BENCH conv1dstates  t[s]  " + string.Join("  ", models.Select(m => $"{m.Name,10} (wall)")) + "  us/layer");
+            while (total.Elapsed.TotalSeconds < seconds)
+            {
+                Array.Fill(mins, double.MaxValue);
+                Array.Fill(walls, double.MaxValue);
+                while (total.Elapsed.TotalSeconds < next)
+                {
+                    for (int i = 0; i < models.Count; i++)
+                    {
+                        var (_, m, p, seg, layers) = models[i];
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        m.Run(p);
+                        double gpu = seg.LastGpuMs;
+                        double wall = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                        mins[i] = Math.Min(mins[i], gpu * 1000 / layers);
+                        walls[i] = Math.Min(walls[i], wall * 1000 / layers);
+                    }
+                }
+
+                Console.WriteLine($"BENCH conv1dstates {next,5:F0}  " + string.Join("  ", mins.Select((v, i) => $"{v,6:F2} ({walls[i],5:F2})")));
+                next += 1;
+            }
+
+            GpuNeighbours.WarnIfShared();
+        }
+        finally
+        {
+            foreach (var m in models)
+            {
+                m.M.Dispose();
+            }
+        }
     }
 
     [Fact]
@@ -964,7 +1324,7 @@ public sealed class BenchTests
     /// <summary>
     /// <see cref="ChunkedDeltaRule"/> on multi-sequence batches (#1108): prompts of 256 / 512 / 2048 rows, 8 / 4 / 1 of them per step
     /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state. 4 key / 16 value heads size the grids of a smaller
-    /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsWarps</c>).
+    /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsForm</c>).
     /// </summary>
     [Theory]
     [InlineData(false, 16, 48)]
@@ -1036,5 +1396,99 @@ public sealed class BenchTests
             Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} heads={hv} {runs} x {runRows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, "
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
+    }
+
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280, #1152) at OneFormer DiNAT-L's shapes for a 640 px input (head dim 32, kernel 11): stage 0 (160², 6 heads, dilation 1,
+    /// and dilation 20 on the grid padded to 220²), stage 1 (80², 12 heads; dilation 10 padded to 110²), stage 2 (40², 24 heads, dilation 3), stage 3 (20², 48 heads).
+    /// GPU time per launch (minimum over runs) and the bytes of q, k, v and the output it must move at least.
+    /// </summary>
+    [Theory]
+    [InlineData(160, 160, 6, 1)]
+    [InlineData(220, 220, 6, 20)]
+    [InlineData(80, 80, 12, 1)]
+    [InlineData(110, 110, 12, 10)]
+    [InlineData(40, 40, 24, 1)]
+    [InlineData(40, 40, 24, 3)]
+    [InlineData(20, 20, 48, 1)]
+    public void NeighborhoodAttention(int height, int width, int heads, int dilation)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Kernel = 11;
+        const int Dim = 32;
+        int n = height * width;
+        int c = heads * Dim;
+        int side = (2 * Kernel) - 1;
+        var tg = new TG();
+        var q = tg.InF("q", n, c);
+        var k = tg.InF("k", n, c);
+        var v = tg.InF("v", n, c);
+        var rpb = tg.RandW("rpb", DataType.F32, 0.1f, heads, side, side);
+        tg.B.Output("y", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", (long)height), ("width", (long)width),
+            ("kernel", (long)Kernel), ("dilation", (long)dilation), ("heads", (long)heads))));
+        using var m = Compile(tg.B.Build());
+        Feed(m, q, (long)n * c);
+        Feed(m, k, (long)n * c);
+        Feed(m, v, (long)n * c);
+        var seg = (IProfiledSegment)m.Segments[0];
+        var p = new RunParameters();
+        m.Run(p);
+        var best = MinPerRun(seg, () => m.Run(p), 30);
+        double ms = best.Where(e => e.Key.StartsWith("natten", StringComparison.Ordinal)).Sum(e => e.Value);
+        double gb = 4.0 * n * c * sizeof(float) * 1e-9;
+        double gflop = 4.0 * n * c * Kernel * Kernel * 1e-9;
+        Console.WriteLine($"BENCH natten {TestSwitches.Provider} {height}x{width} heads {heads}x{Dim} k{Kernel} d{dilation}: {ms * 1000,8:F1} us, "
+            + $"{gb / (ms * 1e-3),6:F0} GB/s q/k/v/out, {gflop / ms,6:F2} TFLOP/s\n{seg.ProfileReport(4)}");
+    }
+
+    /// <summary>
+    /// The packed Lstm recurrence (<c>lstm.slang</c>, one workgroup per sequence; #1894): minimum time per launch over
+    /// <paramref name="sequences"/> sequences of <paramref name="steps"/> steps at hidden size <paramref name="hidden"/>, f16 or f32 recurrent
+    /// weights. <c>SHARPLIGHT_LSTM_KS</c> overrides the lowering's K split (the bench prints the chosen one).
+    /// </summary>
+    [Theory]
+    [InlineData(256, 1, 17, "f16")]
+    [InlineData(256, 28, 17, "f16")]
+    [InlineData(256, 64, 17, "f16")]
+    [InlineData(256, 64, 17, "f32")]
+    [InlineData(256, 128, 17, "f16")]
+    [InlineData(256, 170, 17, "f16")]
+    [InlineData(256, 220, 17, "f16")]
+    [InlineData(256, 340, 17, "f16")]
+    [InlineData(256, 512, 17, "f16")]
+    [InlineData(512, 8, 40, "f16")]
+    [InlineData(512, 8, 40, "f32")]
+    [InlineData(512, 128, 40, "f16")]
+    [InlineData(512, 128, 40, "f32")]
+    [InlineData(512, 170, 40, "f16")]
+    [InlineData(512, 220, 40, "f16")]
+    [InlineData(512, 256, 40, "f16")]
+    public void Lstm(int hidden, int sequences, int steps, string weights)
+    {
+        RequireBenchVulkanOrCuda();
+        var tg = new TG();
+        var gates = tg.InF("g", TG.T, 4 * hidden);
+        var spans = tg.B.Input("spans", InputRole.Other, DataType.I32, new Shape(Dim.Sym(WellKnown.RunSymbol), 2));
+        var w = tg.RandW("w", weights == "f16" ? DataType.F16 : DataType.F32, 0.1f, 4 * hidden, hidden);
+        tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w, spans], null));
+        long rows = (long)sequences * steps;
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = rows, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = sequences } },
+            DeviceReserveBytes = 0,
+        });
+        Feed(m, gates, rows * 4 * hidden);
+        int[] spanData = [.. Enumerable.Range(0, sequences).SelectMany(s => new[] { s * steps, steps })];
+        m.SetInput(spans, MemoryMarshal.AsBytes(spanData.AsSpan()));
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Symbols[WellKnown.RunSymbol] = sequences;
+        p.Scalars["n_past"] = 0;
+        m.Run(p);
+        var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 30);
+        double us = data.Where(e => e.Key.StartsWith("lstm", StringComparison.Ordinal)).Sum(e => e.Value.MinMs) * 1e3;
+        Console.WriteLine($"BENCH lstm {TestSwitches.Provider} H={hidden} {sequences}x{steps} {weights} KS={Environment.GetEnvironmentVariable("SHARPLIGHT_LSTM_KS") ?? "default"}: {us,8:F1} us\n{report}");
     }
 }

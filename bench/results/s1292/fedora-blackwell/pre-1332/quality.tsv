@@ -1,0 +1,6 @@
+qwen27b-q4_k_m	sharplight	vulkan	6.2779
+qwen27b-w4a16	sharplight	vulkan	6.3048
+qwen27b-q8_0	sharplight	vulkan	6.2260
+qwen27b-fp8	sharplight	vulkan	6.2827
+qwen27b-nvfp4	sharplight	vulkan	6.3952
+qwen27b-nvfp4-gguf	sharplight	vulkan	6.2710

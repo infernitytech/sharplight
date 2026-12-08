@@ -10,11 +10,11 @@ using ServingFinishReason = Sharplight.Llm.Serving.FinishReason;
 namespace Sharplight.Extensions.AI;
 
 /// <summary>
-/// <see cref="IChatClient"/> over the batched serving engine (<see cref="ModelService"/>, e.g. a chat model of a <c>ModelHost</c>): calls
-/// are continuously batched with every other request of the model, queued fairly per <see cref="ServingChatClientOptions.Tenant"/> and
-/// isolated in the prefix cache per <see cref="ServingChatClientOptions.CachePartition"/>. The model's chat template, reasoning and
+/// <see cref="IChatClient"/> over a <see cref="ModelService"/> (e.g. a chat model of a <c>ModelHost</c>): calls share the engine behind the service with every
+/// other request of the model, queued fairly per <see cref="ServingChatClientOptions.Tenant"/> and isolated in the prompt cache per
+/// <see cref="ServingChatClientOptions.CachePartition"/> where the engine keeps one. The model's chat template, reasoning and
 /// tool-call parsing apply. Text, reasoning, tool calls and tool results are mapped, images (<see cref="DataContent"/> with an image
-/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are batched like text) and recordings
+/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are served like text) and recordings
 /// (<see cref="DataContent"/> with an <c>audio/*</c> media type, WAV unless <see cref="ModelServiceOptions.AudioDecoder"/> decodes others) where it
 /// takes audio input (<see cref="ModelService.SupportsAudio"/>, MiniCPM-o). Thread-safe; the
 /// caller keeps ownership of the service (and of any lease that keeps it loaded).
@@ -54,6 +54,17 @@ public sealed class ServingChatClient : IChatClient
     /// Also read by <see cref="SharplightChatClient"/>.
     /// </summary>
     public const string ResponseFormatHintProperty = "sharplight.response_format_hint";
+
+    /// <summary>
+    /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool, the name vLLM and HF transformers use) continuing the last message, an unfinished
+    /// assistant answer, instead of answering after it (#2281, <see cref="Sharplight.Llm.Serving.Chat.ChatRequest.ContinueFinalMessage"/>): the response
+    /// is the text that follows the message's text. <see cref="SharplightChatClient"/> takes it too.
+    /// </summary>
+    public const string ContinueFinalMessageProperty = "continue_final_message";
+
+    /// <summary>Whether <paramref name="options"/> ask to continue the final message (<see cref="ContinueFinalMessageProperty"/>).</summary>
+    internal static bool ContinuesFinalMessage(ChatOptions? options)
+        => options?.AdditionalProperties?.TryGetValue(ContinueFinalMessageProperty, out var flag) == true && flag is true;
 
     // Tool results go into the prompt: compact, unlike AIJsonUtilities.DefaultOptions (indented).
     private static readonly JsonSerializerOptions CompactJson = new(AIJsonUtilities.DefaultOptions) { WriteIndented = false };
@@ -283,6 +294,7 @@ public sealed class ServingChatClient : IChatClient
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
             Reasoning = Reasoning(options) ?? _options.DefaultReasoning,
+            ContinueFinalMessage = ContinuesFinalMessage(options),
         };
     }
 
@@ -333,8 +345,8 @@ public sealed class ServingChatClient : IChatClient
         var parts = message.Contents
             .Select(content => content switch
             {
-                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data.ToArray(), data.MediaType, null)),
-                DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data.ToArray(), data.MediaType)),
+                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data, data.MediaType, null)),
+                DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data, data.MediaType)),
                 TextContent t => ChatPart.FromText(t.Text),
                 _ => null,
             })

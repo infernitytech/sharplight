@@ -103,11 +103,11 @@ internal static class ChatterboxVocoderGraph
         }
 
         int bins = (nFft / 2) + 1;
-        var basis = b.Constant("hift.stft_basis", DataType.F32, new Shape(2 * bins, 1, nFft), KokoroBlocks.Bytes(StftBasis(nFft)));
+        var basis = b.Constant("hift.stft_basis", new Shape(2 * bins, 1, nFft), StftBasis(nFft));
         var spectrum = b.Emit1("Conv1d", [source, basis],
             Attributes.From(("pad_left", (long)(nFft / 2)), ("pad_right", (long)(nFft / 2)), ("stride", (long)hop), ("pad_mode", "reflect")));
 
-        var x = KokoroBlocks.Conv(b, mel, P + "conv_pre", 3);
+        var x = b.Conv1dModule(mel, P + "conv_pre", 3);
         long[] cumulative = [.. Enumerable.Range(0, rates.Length).Select(i => rates.Skip(i + 1).Aggregate(1L, (a, r) => a * r))];
         long[] sourceKernels = [7, 7, 11];
         for (int i = 0; i < rates.Length; i++)
@@ -123,8 +123,8 @@ internal static class ChatterboxVocoderGraph
 
             long stride = cumulative[i];
             var si = stride == 1
-                ? KokoroBlocks.Conv(b, spectrum, $"{P}source_downs.{i}", 0)
-                : KokoroBlocks.Conv(b, spectrum, $"{P}source_downs.{i}", stride / 2, stride: stride);
+                ? b.Conv1dModule(spectrum, $"{P}source_downs.{i}", 0)
+                : b.Conv1dModule(spectrum, $"{P}source_downs.{i}", stride / 2, stride: stride);
             si = SnakeResBlock(b, si, $"{P}source_resblocks.{i}", sourceKernels[i], [1, 3, 5]);
             x = b.Add(x, si);
             long[] resKernels = [3, 7, 11];
@@ -139,14 +139,14 @@ internal static class ChatterboxVocoderGraph
         }
 
         x = KokoroBlocks.LeakyRelu(b, x, 0.01f);
-        x = KokoroBlocks.Conv(b, x, P + "conv_post", 3);
+        x = b.Conv1dModule(x, P + "conv_post", 3);
         var magnitude = b.Emit1("Clip", [b.Unary("Exp", b.Slice(x, 1, 0, bins))], Attributes.From(("min", float.NegativeInfinity), ("max", 100f)));
         var angle = b.Unary("Sin", b.Slice(x, 1, bins, bins));
         var real = b.Mul(magnitude, b.Unary("Cos", angle));
         var imag = b.Mul(magnitude, b.Unary("Sin", angle));
         var stacked = b.Concat(2, b.Reshape(real, 0, bins, 1), b.Reshape(imag, 0, bins, 1));
         var inverse = b.Emit1("Dft", [stacked], Attributes.From(("length", (long)nFft), ("out_bins", (long)nFft), ("inverse", true), ("real_output", true)));
-        var window = b.Constant("hift.window", DataType.F32, new Shape(nFft), KokoroBlocks.Bytes(Window.Hann(nFft)));
+        var window = VocoderBlocks.HannWindow(b, "hift.window", nFft);
         b.Output(FramesOutput, b.Mul(b.Reshape(inverse, 0, nFft), window));
         return b.Build();
     }
@@ -169,7 +169,7 @@ internal static class ChatterboxVocoderGraph
         var x = mel;
         for (int i = 0; i < 5; i++)
         {
-            x = b.Unary("Elu", KokoroBlocks.Conv(b, x, $"{P}f0_predictor.condnet.{2 * i}", 1));
+            x = b.Unary("Elu", b.Conv1dModule(x, $"{P}f0_predictor.condnet.{2 * i}", 1));
         }
 
         return b.Unary("Abs", b.Linear(x, P + "f0_predictor.classifier.weight", P + "f0_predictor.classifier.bias"), "hift.f0");
@@ -183,11 +183,11 @@ internal static class ChatterboxVocoderGraph
         Value? numbers = null, one = null;
         if (!hostSines)
         {
-            numbers = b.Constant("hift.harmonic_numbers", DataType.F32, new Shape(harmonics), KokoroBlocks.Bytes([.. Enumerable.Range(1, harmonics).Select(i => (float)i)]));
-            one = b.Constant("hift.one", DataType.F32, new Shape(1), KokoroBlocks.Bytes([1f]));
+            numbers = b.Constant("hift.harmonic_numbers", new Shape(harmonics), [.. Enumerable.Range(1, harmonics).Select(i => (float)i)]);
+            one = b.Constant("hift.one", new Shape(1), [1f]);
         }
 
-        var threshold = b.Constant("hift.voiced_threshold", DataType.F32, new Shape(1), KokoroBlocks.Bytes([VoicedThreshold]));
+        var threshold = b.Constant("hift.voiced_threshold", new Shape(1), [VoicedThreshold]);
         if (!hostSines)
         {
             var increments = b.Scale(b.Mul(f0Samples, numbers!), 1f / SampleRate);                                                     // [samples, harmonics]
@@ -203,26 +203,16 @@ internal static class ChatterboxVocoderGraph
 
     // HiFT's residual block: three rounds of snake, dilated convolution, snake, convolution, each added to its input.
     private static Value SnakeResBlock(GraphBuilder b, Value x, string name, long kernel, long[] dilations)
-    {
-        for (int i = 0; i < dilations.Length; i++)
-        {
-            var xt = SnakeActivation.Apply(b, x, b.Weight($"{name}.activations1.{i}.alpha"));
-            xt = KokoroBlocks.Conv(b, xt, $"{name}.convs1.{i}", ((kernel * dilations[i]) - dilations[i]) / 2, dilations[i]);
-            xt = SnakeActivation.Apply(b, xt, b.Weight($"{name}.activations2.{i}.alpha"));
-            xt = KokoroBlocks.Conv(b, xt, $"{name}.convs2.{i}", (kernel - 1) / 2);
-            x = b.Add(xt, x);
-        }
-
-        return x;
-    }
+        => VocoderBlocks.SnakeResBlock(b, x, kernel, dilations, name + ".activations{0}.{1}.alpha", name + ".convs{0}.{1}");
 
     internal static Value ReflectPadLeft(GraphBuilder b, Value x, long channels)
     {
-        var ones = b.Constant($"hift.identity_{channels}", DataType.F32, new Shape(channels, 1, 1), KokoroBlocks.Bytes([.. Enumerable.Repeat(1f, (int)channels)]));
+        var ones = b.Constant($"hift.identity_{channels}", new Shape(channels, 1, 1), [.. Enumerable.Repeat(1f, (int)channels)]);
         return b.Emit1("Conv1d", [x, ones], Attributes.From(("pad_left", 1L), ("groups", channels), ("pad_mode", "reflect")));
     }
 
-    // torch.stft's windowed DFT as convolution weights: cosines then negated sines, [2 · bins, 1, n_fft].
+    /// <summary>The weights of a forward real DFT as a convolution (<c>torch.stft</c> with a periodic Hann window): <c>[2 · bins, 1, n_fft]</c>, cosines then negated sines.</summary>
+    /// <param name="nFft">The FFT size.</param>
     internal static float[] StftBasis(int nFft)
     {
         int bins = (nFft / 2) + 1;
@@ -234,6 +224,7 @@ internal static class ChatterboxVocoderGraph
             {
                 double angle = 2 * Math.PI * k * t / nFft;
                 basis[(k * nFft) + t] = (float)(window[t] * Math.Cos(angle));
+                // The imaginary parts of the DC and Nyquist bins are exactly zero (a real FFT's output): their phase is 0 or pi, never a rounding artifact.
                 basis[((bins + k) * nFft) + t] = k == 0 || 2 * k == nFft ? 0f : (float)(-window[t] * Math.Sin(angle));
             }
         }

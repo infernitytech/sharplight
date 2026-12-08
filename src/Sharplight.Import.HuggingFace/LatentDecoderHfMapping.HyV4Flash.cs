@@ -204,7 +204,7 @@ internal sealed partial class LatentDecoderHfMapping
 
             bool plain = canonical.EndsWith("q_up.weight", StringComparison.Ordinal) || canonical.EndsWith("indexer.k.weight", StringComparison.Ordinal)
                 || canonical.EndsWith("pool_value.weight", StringComparison.Ordinal) || canonical.EndsWith("pool_gate.weight", StringComparison.Ordinal);
-            collector.Add(plain ? HfTransforms.Plain(w, prefix + canonical) : HfTransforms.ToF32(w, prefix + canonical));
+            collector.Add(plain ? WeightTransforms.Plain(w, prefix + canonical) : WeightValues.ToF32(w, prefix + canonical));
             return true;
         }
 
@@ -229,7 +229,7 @@ internal sealed partial class LatentDecoderHfMapping
             int heads = HyV4FlashLayerTypes(c)[layer] == "sliding_attention" ? c.GetInt("swa_num_attention_heads") ?? c.Int("num_attention_heads")
                 : c.Int("num_attention_heads");
             var (keyUp, valueUp) = LatentAttentionWeights.SplitKeyValueUp(w, heads, NopeDims(c), c.Int("v_head_dim"),
-                prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => HfTransforms.DecodeF32(t));
+                prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => WeightValues.ReadFloats(t));
             collector.Add(keyUp);
             collector.Add(valueUp);
             return true;
@@ -237,7 +237,7 @@ internal sealed partial class LatentDecoderHfMapping
 
         if (s_hyV4FlashLayer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
@@ -283,7 +283,7 @@ internal sealed partial class LatentDecoderHfMapping
             collector.Add(WeightInfo.ConcatRows(p + "engram.kv.weight", [.. keyWeight, Part("value_proj.weight")]));
             var keyBias = Joined("key_proj.bias", "key_projs.{0}.bias", streams, p + "engram.k.bias");
             var valueBias = Part("value_proj.bias");
-            collector.Add(HfTransforms.ToF32(WeightInfo.ConcatRows(p + "engram.kv.bias", [keyBias, valueBias.As(valueBias.Name, new Shape(1, valueBias.Shape.Elements()))]),
+            collector.Add(WeightValues.ToF32(WeightInfo.ConcatRows(p + "engram.kv.bias", [keyBias, valueBias.As(valueBias.Name, new Shape(1, valueBias.Shape.Elements()))]),
                 p + "engram.kv.bias"));
             var keyNorms = Joined("norm_key.weight", "norm_key.{0}.weight", streams, p + "engram.key_norm");
             var queryNorms = Joined("norm_query.weight", "norm_query.{0}.weight", streams, p + "engram.query_norm");
@@ -291,21 +291,21 @@ internal sealed partial class LatentDecoderHfMapping
             collector.Add(WeightInfo.Derived(p + "engram.gate", DataType.F32, new Shape(streams, hidden), () =>
             {
                 // The gate folds the key and query norm weights of every stream.
-                var key = HfTransforms.DecodeF32(keyNorms);
-                var query = HfTransforms.DecodeF32(queryNorms);
+                var key = WeightValues.ReadFloats(keyNorms);
+                var query = WeightValues.ReadFloats(queryNorms);
                 var gate = new float[streams * hidden];
                 for (int i = 0; i < gate.Length; i++)
                 {
                     gate[i] = key[i] * query[i];
                 }
 
-                return HfTransforms.EncodeF32(gate);
+                return WeightValues.ToBytes(gate);
             }));
-            collector.Add(HfTransforms.ToF32(Joined("head_norm.weight", "lookup_per_head_norms.{0}.weight", heads, p + "engram.lookup_norm.weight"),
+            collector.Add(WeightValues.ToF32(Joined("head_norm.weight", "lookup_per_head_norms.{0}.weight", heads, p + "engram.lookup_norm.weight"),
                 p + "engram.lookup_norm.weight"));
-            collector.Add(HfTransforms.ToF32(Joined("branch_scales", "unified_per_hc_scales.{0}", streams, p + "engram.hc_scale"), p + "engram.hc_scale"));
-            collector.Add(HfTransforms.ToF32(Part("unified_pre_gamma"), p + "engram.pre_gamma"));
-            collector.Add(HfTransforms.Plain(Part("multi_head_embedding.embedding.weight"), p + "engram.table.weight"));
+            collector.Add(WeightValues.ToF32(Joined("branch_scales", "unified_per_hc_scales.{0}", streams, p + "engram.hc_scale"), p + "engram.hc_scale"));
+            collector.Add(WeightValues.ToF32(Part("unified_pre_gamma"), p + "engram.pre_gamma"));
+            collector.Add(WeightTransforms.Plain(Part("multi_head_embedding.embedding.weight"), p + "engram.table.weight"));
             lookup ??= parts.TryGetValue("lookup_table", out var table) ? table
                 : throw new InvalidDataException("hy_v4_flash: Engram needs the lookup_table tensors (checkpoints with engram_vocab_map.npz are not supported).");
         }
@@ -330,7 +330,8 @@ internal sealed partial class LatentDecoderHfMapping
     // vocabulary size (its largest id + 1).
     private static (int[] Map, long Compressed) EngramTokenMap(WeightInfo lookup, int vocab)
     {
-        var bytes = lookup.ReadAll();
+        using var pooled = lookup.ReadPooled();
+        var bytes = pooled.Span;
         long[] table = lookup.Type == DataType.I64 ? MemoryMarshal.Cast<byte, long>(bytes).ToArray()
             : lookup.Type == DataType.I32 ? [.. MemoryMarshal.Cast<byte, int>(bytes).ToArray().Select(v => (long)v)]
             : throw new InvalidDataException($"hy_v4_flash: engram lookup_table has type {lookup.Type} (i64 or i32).");

@@ -35,6 +35,12 @@ ENGINES = {"sharplight": "Sharplight", "llama": "llama.cpp", "vllm": "vLLM"}
 # Fixed engine colours on every chart (validated categorical slots 1-3, adjacent pairs, light surface; the contrast warning of
 # the lighter two is covered by the direct labels and the numbers table).
 COLOURS = {"sharplight": "#257de0", "llama": "#f47230", "vllm": "#00b894"}
+# Every engine's fixed colour across the reports (#1491 adds ONNX Runtime and TensorRT for the vision matrix: categorical slots 8 and 6,
+# validated all-pairs with Sharplight's blue; COLOURS keeps the LLM reports' three).
+ENGINE_COLOURS = dict(COLOURS, ort="#ec4647", tensorrt="#008a17")
+# Line charts (svg_line_chart): marker per engine, dash per backend.
+MARKERS = {"sharplight": "circle", "llama": "square", "vllm": "diamond", "ort": "square", "tensorrt": "diamond"}
+DASHES = {"cuda": "", "vulkan": "7 4", "metal": "2 3", "cpu": "", "trt-ep": "2 3"}
 HOST_HARDWARE = {
     "fedora-blackwell": "NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB)",
     "9031898e6dc8": "NVIDIA GeForce RTX 5090 (32 GB)",
@@ -51,6 +57,8 @@ NOT_MEASURED = {("qwen27b", "metal"): "not measured: 27B doesn't fit a 16 GB Mac
 # Merged changes that target specific Sharplight rows (model None = any; rows None = any; phases = the metric it changes).
 # A row whose commit does not contain the change is marked as predating it (not re-measured).
 TARGETED_CHANGES = [
+    {"issue": 1340, "commit": "9dc9eb21b", "model": "qwen27b", "engine": "sharplight-cuda", "rows": ("nvfp4", "nvfp4-gguf"),
+     "phases": ("pp",), "what": "CUDA FP4 prompt GEMM (producer warpgroup, 256 x 128 tiles)"},
     {"issue": 1332, "commit": "a958857fd", "model": "qwen27b", "engine": "sharplight-vulkan", "rows": None, "phases": ("pp",),
      "what": "Vulkan long-context prefill on Qwen3.8-27B"},
     {"issue": 1345, "commit": "45cfd44d2", "model": None, "engine": "sharplight-cuda", "rows": ("w4a16",), "phases": ("pp",),
@@ -301,6 +309,122 @@ def svg_chart(title, subtitle, groups, ctxs, phase="tg", unit="tokens/sec"):
             y += gap
     out.append("</svg>")
     return "\n".join(out) + "\n"
+
+
+def marker(kind, x, y, colour):
+    """A data marker (>= 8 px) with a 2 px surface ring so crossing lines stay readable."""
+    ring = 'stroke="#ffffff" stroke-width="2"'
+    if kind == "square":
+        return f'<rect x="{x - 4.5:.1f}" y="{y - 4.5:.1f}" width="9" height="9" rx="1.5" fill="{colour}" {ring}/>'
+    if kind == "diamond":
+        return (f'<path d="M{x:.1f} {y - 6:.1f}L{x + 6:.1f} {y:.1f}L{x:.1f} {y + 6:.1f}L{x - 6:.1f} {y:.1f}Z" fill="{colour}" '
+                f'{ring}/>')
+    return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{colour}" {ring}/>'
+
+
+def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note="", per_row=2):
+    """One self-contained SVG of line panels side by side (#1491), `per_row` panels per row (#1493: a second host's panels go below),
+    each with its own y scale from 0.
+    panels: [{title, series: [{label, engine, dash, values {x: v}, failed {x: short note}, tip}]}]; xs: the categorical x values
+    (equally spaced); legend: [(engine, label)] in display order (colour + marker), plus the dash styles the panels use (label per
+    dash key from `legend_dashes`). Lines end in a direct label (de-collided); a failed point is an x on the baseline with its note;
+    every point has a hover <title>."""
+    e = html.escape
+    pw, ph = 380, 250
+    left, right, top_pad, bottom = 58, 150, 42, 46
+    cw = left + pw + right
+    head = 98 if note else 84
+    rows = max(1, -(-len(panels) // per_row))
+    rh = top_pad + ph + bottom
+    width = max(16 + cw * min(len(panels), per_row), 16 + 2 * cw)  # one panel keeps the two-panel width, so the header lines fit
+    height = head + rh * rows + 8
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
+           'font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">',
+           f'<title>{e(title)}</title>',
+           f'<rect width="{width}" height="{height}" rx="8" fill="#ffffff" stroke="#d8d8d8"/>',
+           f'<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">{e(title)}</text>',
+           f'<text x="16" y="43" fill="#666666">{e(subtitle)}</text>']
+    lx = 16
+    for eng, label in legend:
+        col = ENGINE_COLOURS[eng]
+        out.append(f'<line x1="{lx}" y1="64" x2="{lx + 26}" y2="64" stroke="{col}" stroke-width="2"/>'
+                   + marker(MARKERS[eng], lx + 13, 64, col) + f'<text x="{lx + 32}" y="68" fill="#191919">{e(label)}</text>')
+        lx += 44 + 7 * len(label)
+    used = []
+    for p in panels:
+        for s_ in p["series"]:
+            if s_["dash"] not in used:
+                used.append(s_["dash"])
+    for key, label in legend_dashes(used):
+        dash = f' stroke-dasharray="{DASHES[key]}"' if DASHES[key] else ""
+        out.append(f'<line x1="{lx}" y1="64" x2="{lx + 30}" y2="64" stroke="#555555" stroke-width="2"{dash}/>'
+                   f'<text x="{lx + 36}" y="68" fill="#191919">{e(label)}</text>')
+        lx += 48 + 7 * len(label)
+    if note:
+        out.append(f'<text x="16" y="86" font-size="11" fill="#666666">{e(note)}</text>')
+    n = max(len(xs) - 1, 1)
+    for pi, p in enumerate(panels):
+        px, py = 16 + (pi % per_row) * cw + left, head + (pi // per_row) * rh + top_pad
+        vals = [v for s_ in p["series"] for v in s_["values"].values()]
+        ymax = 4 * nice_step(max(vals or [1.0]))
+
+        def X(i, px=px):
+            return px + 18 + (pw - 36) * i / n
+
+        def Y(v, py=py, ymax=ymax):
+            return py + ph - ph * v / ymax
+
+        out.append(f'<text x="{px}" y="{py - 22}" font-size="13" font-weight="700" fill="#191919">{e(p["title"])}</text>')
+        for t in range(5):
+            v = ymax * t / 4
+            out.append(f'<line x1="{px}" y1="{Y(v):.1f}" x2="{px + pw}" y2="{Y(v):.1f}" stroke="{"#c2c2c2" if t == 0 else "#e7e7e7"}"/>'
+                       f'<text x="{px - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" font-size="10.5" fill="#666666">{tick(v)}</text>')
+        out.append(f'<text x="{px - 6}" y="{py - 9}" text-anchor="end" font-size="10" fill="#666666">{e(unit)}</text>')
+        for i, x in enumerate(xs):
+            out.append(f'<text x="{X(i):.1f}" y="{py + ph + 16}" text-anchor="middle" font-size="10.5" fill="#666666">{x}</text>')
+        out.append(f'<text x="{px + pw / 2:.1f}" y="{py + ph + 32}" text-anchor="middle" font-size="10" fill="#666666">'
+                   f'{e(x_label)}</text>')
+        labels = []
+        fails = []
+        for s_ in reversed(p["series"]):  # Sharplight (first) drawn last, on top
+            col = ENGINE_COLOURS[s_["engine"]]
+            pts = [(X(i), Y(s_["values"][x]), x) for i, x in enumerate(xs) if x in s_["values"]]
+            dash = f' stroke-dasharray="{DASHES[s_["dash"]]}"' if DASHES[s_["dash"]] else ""
+            if len(pts) > 1:
+                out.append(f'<polyline points="{" ".join(f"{a:.1f},{b:.1f}" for a, b, _ in pts)}" fill="none" stroke="{col}" '
+                           f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"{dash}/>')
+            for a, b, x in pts:
+                out.append(f'<g>{marker(MARKERS[s_["engine"]], a, b, col)}<title>{e(s_["label"])}, {e(x_label)} {x}: '
+                           f'{fmt_full(s_["values"][x])} {e(unit)}{e(s_.get("tip", {}).get(x, ""))}</title></g>')
+            for i, x in enumerate(xs):
+                if x in s_.get("failed", {}):
+                    a, b = X(i), py + ph - 8
+                    out.append(f'<g><path d="M{a - 4:.1f} {b - 4:.1f}L{a + 4:.1f} {b + 4:.1f}M{a + 4:.1f} {b - 4:.1f}L{a - 4:.1f} '
+                               f'{b + 4:.1f}" stroke="{col}" stroke-width="2.5"/><title>{e(s_["label"])}, {e(x_label)} {x}: '
+                               f'{e(s_["failed"][x])}</title></g>')
+                    fails.append(f'x {s_["label"]} at {x}: {s_["failed"][x]}')
+            if pts:
+                last = pts[-1]
+                labels.append([last[0] + 9, last[1] + 4, f'{s_["label"]} {fmt(s_["values"][last[2]])}'])
+        labels.sort(key=lambda t: t[1])
+        for i in range(1, len(labels)):
+            if labels[i][1] - labels[i - 1][1] < 13:
+                labels[i][1] = labels[i - 1][1] + 13
+        for a, b, text in labels:
+            out.append(f'<text x="{a:.1f}" y="{b:.1f}" font-size="11" fill="#191919">{e(text)}</text>')
+        for i, text in enumerate(fails[:4]):
+            out.append(f'<text x="{px + 6}" y="{py + 12 + 13 * i}" font-size="10" fill="#666666">{e(text)}</text>')
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
+def legend_dashes(keys):
+    """Legend entries of the dash styles a line chart uses (only those that differ from a plain line, plus CUDA when they do)."""
+    names = {"cuda": "CUDA", "vulkan": "Vulkan", "metal": "Metal", "trt-ep": "TensorRT EP"}
+    styled = [k for k in keys if DASHES.get(k)]
+    if not styled:
+        return []
+    return [(k, names[k]) for k in ["cuda"] + styled if k in names]
 
 
 def numbers_rows(groups, ctxs):

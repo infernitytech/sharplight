@@ -270,4 +270,28 @@ internal sealed record DecoderHyperParameters(
 
     /// <summary>Whether attention of layer <paramref name="il"/> is limited to the sliding window.</summary>
     public bool Windowed(int il) => Window > 0 && (SlidingLayers.Length == 0 || SlidingLayers[il] != 0);
+
+    /// <summary>
+    /// The <c>attention.kv_source_layers</c> of a KV-sharing model: the last <paramref name="sharedKvLayers"/> layers reuse the KV cache of the last
+    /// earlier layer of the same kind (sliding or global attention, layer type); every other layer is its own source. When no earlier layer has the
+    /// kind (every layer shares, as in a Gemma 4 assistant, whose keys and values come from its target), the first layer of the kind is the source.
+    /// </summary>
+    /// <typeparam name="T">The per-layer kind (e.g. a sliding flag or a layer type name).</typeparam>
+    /// <param name="layerCount">The number of layers.</param>
+    /// <param name="sharedKvLayers">The number of trailing layers that share an earlier layer's KV cache.</param>
+    /// <param name="kinds">The attention kind of every layer.</param>
+    public static int[] KvSourceLayers<T>(int layerCount, int sharedKvLayers, T[] kinds)
+    {
+        var comparer = EqualityComparer<T>.Default;
+        int firstSharedLayer = layerCount - sharedKvLayers;
+        var source = new int[layerCount];
+        for (int il = 0; il < layerCount; il++)
+        {
+            source[il] = il < firstSharedLayer ? il
+                : Enumerable.Range(0, firstSharedLayer).LastOrDefault(j => comparer.Equals(kinds[j], kinds[il]), -1) is var earlier and >= 0 ? earlier
+                : Array.IndexOf(kinds, kinds[il]);
+        }
+
+        return source;
+    }
 }

@@ -59,6 +59,7 @@
               "music-generation",
               "audio-generation",
               "time-series",
+              "robot-action",
               "embeddings",
               "reranker",
               "text-classification",
@@ -66,7 +67,9 @@
               "token-classification",
               "entity-extraction",
               "3d-generation",
-              "multi-vector-embedding"
+              "multi-vector-embedding",
+              "bio-sequence",
+              "protein-structure"
             ]
           },
           "family": {
@@ -203,6 +206,18 @@
                     "null"
                   ]
                 },
+                "requires": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "isSupported": {
+                  "type": "boolean"
+                },
                 "repository": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$"
@@ -257,6 +272,35 @@
                     ]
                   }
                 },
+                "join": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "into": {
+                        "type": "string"
+                      },
+                      "parts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "into"
+                    ]
+                  }
+                },
+                "gated": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "totalBytes": {
                   "type": "integer"
                 }
@@ -295,7 +339,9 @@
                     "controlnet",
                     "text-recognizer",
                     "audio",
-                    "text-line-orientation"
+                    "text-line-orientation",
+                    "tokenizer",
+                    "files"
                   ]
                 },
                 "additionalRoles": {
@@ -350,6 +396,21 @@
                   "items": {
                     "$ref": "#/properties/entries/items/properties/variants/items/properties/files/items"
                   }
+                },
+                "join": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "#/properties/entries/items/properties/variants/items/properties/join/items"
+                  }
+                },
+                "gated": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 },
                 "totalBytes": {
                   "type": "integer"
@@ -494,6 +555,12 @@
                   "null"
                 ]
               },
+              "requires": {
+                "$ref": "#/properties/entries/items/properties/variants/items/properties/requires"
+              },
+              "isSupported": {
+                "type": "boolean"
+              },
               "repository": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$"
@@ -516,6 +583,15 @@
               },
               "files": {
                 "$ref": "#/properties/entries/items/properties/variants/items/properties/files"
+              },
+              "join": {
+                "$ref": "#/properties/entries/items/properties/variants/items/properties/join"
+              },
+              "gated": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "totalBytes": {
                 "type": "integer"

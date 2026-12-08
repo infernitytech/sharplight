@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Sharplight.Extensions.AI;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 
 namespace Sharplight.Serving.Tests;
@@ -10,12 +11,12 @@ public sealed class ServingChatClientTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static (InferenceEngine Engine, ModelService Service, List<string?> Tenants) Create()
+    private static (SequentialEngine Engine, ModelService Service, List<string?> Tenants) Create()
     {
         var tenants = new List<string?>();
         var decoder = new FakeBatchDecoder(2);
         decoder.Script("hello");
-        var engine = new InferenceEngine(decoder, new FakeTokenizer(), new EngineOptions
+        var engine = T.Sequential(decoder, new ChatModelOptions
         {
             RequestFinished = finished =>
             {
@@ -48,6 +49,21 @@ public sealed class ServingChatClientTests
             ResponseFormat = ChatResponseFormat.Json,
             AdditionalProperties = new() { [ServingChatClient.ResponseFormatHintProperty] = true },
         }).ResponseFormat!.AddsPromptHint);
+    }
+
+    [Fact]
+    public void ContinueFinalMessage_ContinuesTheAssistantPrefix()
+    {
+        // #2281: the continue_final_message property reaches ChatRequest.ContinueFinalMessage, and the prompt ends with the unfinished answer.
+        var (engine, service, _) = Create();
+        using var _e = engine;
+        using var client = new ServingChatClient(service);
+        List<ChatMessage> messages = [new(ChatRole.User, "hi"), new(ChatRole.Assistant, "The capital is")];
+        Assert.False(client.CreateRequest(messages, null).ContinueFinalMessage);
+        var request = client.CreateRequest(messages, new ChatOptions { AdditionalProperties = new() { [ServingChatClient.ContinueFinalMessageProperty] = true } });
+        Assert.True(request.ContinueFinalMessage);
+        Assert.EndsWith("<|im_start|>assistant\nThe capital is", service.BuildPrompt(request).Text);
+        Assert.EndsWith("<|im_start|>assistant\nThe capital is<|im_end|>\n<|im_start|>assistant\n\u0001", service.BuildPrompt(request with { ContinueFinalMessage = false }).Text);
     }
 
     [Fact]
@@ -84,8 +100,8 @@ public sealed class ServingChatClientTests
         using var b = new ServingChatClient(service, new ServingChatClientOptions { CachePartition = "b" });
         const string Prompt = "a fairly long question that repeats";
         await a.GetResponseAsync(Prompt, cancellationToken: Ct);
-        var other = await b.GetResponseAsync(Prompt, cancellationToken: Ct);
         var same = await a.GetResponseAsync(Prompt, cancellationToken: Ct);
+        var other = await b.GetResponseAsync(Prompt, cancellationToken: Ct);
         Assert.Equal(0, other.Usage!.CachedInputTokenCount);
         Assert.True(same.Usage!.CachedInputTokenCount > 0);
     }
@@ -99,8 +115,8 @@ public sealed class ServingChatClientTests
         using var b = new ServingChatClient(service, new ServingChatClientOptions { CachePartition = "p", CacheSalt = "user-2" });
         const string Prompt = "a fairly long question that repeats";
         await a.GetResponseAsync(Prompt, cancellationToken: Ct);
-        var other = await b.GetResponseAsync(Prompt, cancellationToken: Ct);
         var perCall = await b.GetResponseAsync(Prompt, new ChatOptions { AdditionalProperties = new() { [ServingChatClient.CacheSaltProperty] = "user-1" } }, Ct);
+        var other = await b.GetResponseAsync(Prompt, cancellationToken: Ct);
         Assert.Equal(0, other.Usage!.CachedInputTokenCount);
         Assert.True(perCall.Usage!.CachedInputTokenCount > 0);
     }

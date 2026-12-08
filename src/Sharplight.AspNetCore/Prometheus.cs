@@ -32,7 +32,7 @@ internal static class Prometheus
 
         Gauge("sharplight_queue_depth", "Requests waiting for a slot.", m => m.QueueDepth);
         Gauge("sharplight_active_sequences", "Sequences currently holding a slot.", m => m.ActiveSequences);
-        Gauge("sharplight_slots", "Sequence slots of the decoder.", m => m.SlotCount);
+        Gauge("sharplight_slots", "Requests that run at the same time (sessions or batching slots).", m => m.SlotCount);
         Gauge("sharplight_slot_utilization", "Fraction of slots in use.", m => m.SlotUtilization);
         Gauge("sharplight_tokens_per_second", "Completion tokens per second over the last 10 seconds.", m => m.RecentTokensPerSecond);
         Gauge("sharplight_prefix_cache_hit_ratio", "Fraction of admitted requests that reused cached context.", m => m.PrefixCacheHitRate);

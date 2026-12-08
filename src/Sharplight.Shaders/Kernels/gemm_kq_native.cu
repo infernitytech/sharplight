@@ -1,6 +1,7 @@
 // K-quant decode GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.NativeGemmKQuant, compute capability 8.0 and later):
 // y[t, n] = sum_k x[t, k] * W[n, k] for batches of at most KQ_BM token rows per token tile (decode steps of 9-64 sequences), with f16
-// activations (the generated GEMMs' f16 copy of x) and Q4_K / Q5_K / Q6_K weights in the GGUF block layout (KQ_FMT 4 / 5 / 6), f32
+// activations (the generated GEMMs' f16 copy of x) and Q4_K / Q5_K / Q6_K weights in the GGUF block layout (KQ_FMT 4 / 5 / 6; Q4Z_G32 /
+// Q4Z_G128: 61 / 62, below), f32
 // accumulation and output. Compiled by NVRTC from this file.
 //
 // A block covers KQ_BM (16, 32, 48 or 64) token rows and 64 weight rows; each of its eight warps takes 8 weight rows and every token row,
@@ -21,6 +22,15 @@
 //
 // H_BIAS: the store adds bias[n]. H_XRS: x is a row-ranged f16 copy whose scale words start at byte H_XRS of x (common.slang,
 // f16_range_scale); the store multiplies each row's sums by the inverse of its scale (before the bias).
+//
+// KQ_FMT 62 (#1448): Q4Z_G128 weights (GPTQ / AWQ int4, group 128) in their file layout: rows of 68-byte blocks { f16 d; f16 z;
+// u8 qs[64] } (four 32-value runs, run r's value i in the low nibble of qs[16 r + i % 16] for i < 16, the high one above), so a K step
+// is two blocks (136 bytes, 4-byte aligned: the 16-byte window around them). The decode is gemm_cm2's (matmul.slang):
+// (1024 + q) - (1024 + z) = q - z is exact in half (integer zero points), one rounding at * d.
+//
+// KQ_FMT 61 (#1652): Q4Z_G32 weights (AWQ / compressed-tensors int4, group 32): rows of 20-byte blocks { f16 d; f16 z; u8 qs[16] }
+// (value i in the low nibble of qs[i % 16] for i < 16, the high one above), so a K step is eight blocks (160 bytes; rows are multiples
+// of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
 //
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
@@ -58,8 +68,12 @@
 #define KQ_BB 176
 #elif KQ_FMT == 6
 #define KQ_BB 210
+#elif KQ_FMT == 61
+#define KQ_BB 160
+#elif KQ_FMT == 62
+#define KQ_BB 136
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5 or 6"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
 #endif
 #define KQ_BN 64
 #define KQ_THREADS 256
@@ -157,6 +171,34 @@ struct KqParams
     kq_u32* arrivals;   // KQ_SPLIT > 1: one counter per output tile
     kq_u32 T;
 };
+
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void kq_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((kq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void kq_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
+}
+
+#if KQ_SPLIT > 1
+// st2 / st1 through the L2 only (__stcg) for the split's partial sums.
+static __device__ __forceinline__ void kq_st2cg(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.cg.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((kq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void kq_st1cg(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.cg.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
+}
+#endif
 
 static __device__ __forceinline__ void kq_cp16(kq_u32 dst, const void* src, kq_u32 bytes)
 {
@@ -293,7 +335,7 @@ static __device__ __forceinline__ const unsigned char* kq_row(const KqParams& p,
 #endif
 }
 
-#if KQ_FMT != 6
+#if KQ_FMT == 4 || KQ_FMT == 5
 // The 6-bit scales and minimums of a Q4_K / Q5_K block's 12 scale bytes q (2-byte aligned), one byte each: out[0] = sc[0..3],
 // out[1] = sc[4..7], out[2] = m[0..3], out[3] = m[4..7].
 static __device__ __forceinline__ void kq_scales_mins(const unsigned char* q, kq_u32* out)
@@ -328,7 +370,12 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
         for (kq_u32 i = 0; i < KQ_BM * 32 / KQ_THREADS; i++)
         {
             kq_u32 idx = tid + i * KQ_THREADS, r = idx >> 5, c = idx & 31;
-            kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)min(t0 + r, p.T - 1) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
+            // Rows past the batch are not copied (#1655, as gemm_fp8_native.cu's #1638): their stage rows keep whatever the ring held, and
+            // since an MMA's output rows depend only on their own A rows, only outputs that are never stored (t >= p.T) see them.
+            if (t0 + r < p.T)
+            {
+                kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)(t0 + r) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
+            }
         }
 #if KQ_WST != KQ_STAGES
     };
@@ -520,6 +567,83 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                 }
             }
         }
+#elif KQ_FMT == 61
+#pragma unroll
+        for (int bi = 0; bi < 8; bi++)
+        {
+            // Block bi's d and 1024 + z as f16 pairs (exact for the integer zero points 0..15), and its code bytes 2 c4 + 8 o (values
+            // 2 c4 + 8 o + {0, 1} in the low nibbles, + 16 in the high ones).
+            kq_u32 d2[KQ_FN], z2[KQ_FN], qs[KQ_FN][2];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                const unsigned char* b = blk[j] + 20 * bi;
+                d2[j] = kq_splat(kq_half(b));
+                z2[j] = kq_splat(kq_half(b + 2) + 1024.0f);
+#pragma unroll
+                for (int o = 0; o < 2; o++)
+                {
+                    qs[j][o] = kq_spread(kq_ld16(b + 4 + 2 * c4 + 8 * o));
+                }
+            }
+#pragma unroll
+            for (int hi = 0; hi < 2; hi++)
+            {
+                kq_u32 b[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                    }
+                }
+                mma(2 * bi + hi, b);
+            }
+        }
+#elif KQ_FMT == 62
+#pragma unroll
+        for (int b2 = 0; b2 < 2; b2++)
+        {
+            // The block's d and 1024 + z as f16 pairs (exact for the integer zero points 0..15).
+            kq_u32 d2[KQ_FN], z2[KQ_FN];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                d2[j] = kq_splat(kq_half(blk[j] + 68 * b2));
+                z2[j] = kq_splat(kq_half(blk[j] + 68 * b2 + 2) + 1024.0f);
+            }
+#pragma unroll
+            for (int run = 0; run < 4; run++)
+            {
+                kq_u32 qs[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        qs[j][o] = kq_spread(kq_ld16(blk[j] + 68 * b2 + 4 + 16 * run + 2 * c4 + 8 * o));
+                    }
+                }
+#pragma unroll
+                for (int hi = 0; hi < 2; hi++)
+                {
+                    kq_u32 b[KQ_FN][2];
+#pragma unroll
+                    for (int j = 0; j < KQ_FN; j++)
+                    {
+#pragma unroll
+                        for (int o = 0; o < 2; o++)
+                        {
+                            b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                        }
+                    }
+                    mma(8 * b2 + 2 * run + hi, b);
+                }
+            }
+        }
 #else
 #if KQ_FMT == 5
         const kq_u32 qsOffset = 48;
@@ -615,29 +739,19 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #pragma unroll
         for (int hrow = 0; hrow < 2; hrow++)
         {
-            kq_u32 t = t0 + wm * KQ_TM + i * 16 + g + hrow * 8;
-            if (t >= p.T)
-            {
-                continue;
-            }
-
-            float* pr = p.part + ((kq_u64)blockIdx.z * p.T + t) * KQ_PN;
+            // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the accumulator reads
+            // (kq_st2, #1636).
+            const kq_u32 t = t0 + wm * KQ_TM + i * 16 + g + hrow * 8;
+            const bool live = t < p.T;
+            float* pr = p.part + ((kq_u64)blockIdx.z * p.T + (live ? t : p.T - 1)) * KQ_PN;
 #pragma unroll
             for (int j = 0; j < KQ_FN; j++)
             {
                 kq_u32 n = ng + wn * 8 * KQ_FN + j * 8 + c4 * 2;
-                if (n + 1 < KQ_PN && kq_aligned8(pr + n))
-                {
-                    __stcg((float2*)(pr + n), make_float2(acc[i][j][hrow * 2], acc[i][j][hrow * 2 + 1]));
-                }
-                else if (n < KQ_PN)
-                {
-                    __stcg(pr + n, acc[i][j][hrow * 2]);
-                    if (n + 1 < KQ_PN)
-                    {
-                        __stcg(pr + n + 1, acc[i][j][hrow * 2 + 1]);
-                    }
-                }
+                const bool pair = n + 1 < KQ_PN && kq_aligned8(pr + n);
+                kq_st2cg(pr + n, acc[i][j][hrow * 2], acc[i][j][hrow * 2 + 1], live && pair);
+                kq_st1cg(pr + n, acc[i][j][hrow * 2], live && !pair && n < KQ_PN);
+                kq_st1cg(pr + n + 1, acc[i][j][hrow * 2 + 1], live && !pair && n + 1 < KQ_PN);
             }
         }
     }
@@ -667,12 +781,11 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #pragma unroll
         for (int hrow = 0; hrow < 2; hrow++)
         {
+            // Rows past the batch compute with the last row and store nothing: predicated stores, no per-lane branch around the
+            // accumulator reads (kq_st2, #1636).
             kq_u32 t = t0 + wm * KQ_TM + i * 16 + g + hrow * 8;
-            if (t >= p.T)
-            {
-                continue;
-            }
-
+            const bool live = t < p.T;
+            t = live ? t : p.T - 1;
             float* yr = m.y + (kq_u64)t * m.stride;
 #ifdef H_XRS
             const kq_u32 scaleWord = *(const kq_u32*)(p.x + H_XRS + (kq_u64)t * 4);
@@ -704,23 +817,13 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #endif
 #if KQ_DUAL
                 // v0 is w's row n / 2, v1 w_1's: the pair's activation product.
-                if (n / 2 < (kq_u32)N)
-                {
-                    yr[n / 2] = KQ_EPI2(v0, v1);
-                }
+                kq_st1(yr + n / 2, KQ_EPI2(v0, v1), live && n / 2 < (kq_u32)N);
 #else
-                if (n + 1 < m.rows && kq_aligned8(yr + n))
-                {
-                    *(float2*)(yr + n) = make_float2(v0, v1);
-                }
-                else if (n < m.rows)
-                {
-                    yr[n] = v0;
-                    if (n + 1 < m.rows)
-                    {
-                        yr[n + 1] = v1;
-                    }
-                }
+                // The pair as one store, or (last odd column, a row that is not 8-byte aligned) as two.
+                const bool pair = n + 1 < m.rows && kq_aligned8(yr + n);
+                kq_st2(yr + n, v0, v1, live && pair);
+                kq_st1(yr + n, v0, live && !pair && n < m.rows);
+                kq_st1(yr + n + 1, v1, live && !pair && n + 1 < m.rows);
 #endif
             }
         }

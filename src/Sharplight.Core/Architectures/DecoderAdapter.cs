@@ -65,14 +65,19 @@ namespace Sharplight.Architectures;
 /// (+ <c>.bias</c>) project the pooled embedding (sentence-transformers Dense modules). A GLiNER head (<see cref="GlinerSpanHead"/>, ModernBERT / Ettin
 /// backbones) adds <see cref="WellKnown.ExtractEntitiesGraph"/> on the normed final hidden states, and for a bi-encoder
 /// <see cref="WellKnown.EncodeEntityTypesGraph"/> (its label encoder built by <see cref="EncoderAdapter"/>). A bidirectional model that declares
-/// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.</item>
+/// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.
+/// A biological sequence model (<see cref="CanonicalKeys.BioSequenceAlphabet"/> set, with <c>mlm_head.*</c>; ESM-2) also gets
+/// <see cref="WellKnown.PredictMaskedGraph"/> (<see cref="MaskedLmHead"/>), and with <c>contact_head.regression.weight</c> (ESM's contact head)
+/// <see cref="WellKnown.PredictContactsGraph"/> (<see cref="ContactPredictionHead"/>). <c>token_dropout.mask_id</c> / <c>token_dropout.ratio</c> apply
+/// ESM's token dropout to the packed graphs' token embeddings (<see cref="MaskedTokenDropout"/>).</item>
 /// <item>Attention temperature (Llama 4, Mistral 3): <c>attention.temperature_scale</c> (β, 0 = off), <c>attention.temperature_length</c> (L),
 /// <c>attention.temperature_offset</c> (o, default 0) and optional <c>attention.temperature_layers</c> (int[layer_count], default all): queries of
 /// those layers are multiplied by log(floor((pos + o) / L) + 1)·β + 1, or with <c>attention.temperature_power</c> (Beam) by (1 + (pos + o) / L)^β. <c>attention.qk_norm_layers</c> (int[layer_count]) limits the
 /// unweighted q/k norm to the flagged layers. Chunked attention <c>attention.chunk_size</c> with <c>attention.chunk_layers</c> (Llama 4)
 /// limits each query to the keys of its own chunk. <c>rope.local_freq_factors</c> (bool): sliding layers use <c>rope.freq_factors</c> too (gpt-oss).</item>
 /// <item><c>embedding_scale</c> (token embeddings are multiplied by it, default 1; Gemma sqrt(hidden_size)),
-/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings), <c>embedding_norm.media</c> (bool: <c>embedding_norm.weight</c> normalizes media rows too, ModernVBERT),
+/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings), <c>embedding_norm.after_positions</c> (bool:
+/// <c>embedding_norm.weight</c> normalizes the token embeddings after the token dropout and the added position embeddings, ESM-1b), <c>embedding_norm.media</c> (bool: <c>embedding_norm.weight</c> normalizes media rows too, ModernVBERT),
 /// <c>logit_scale</c> (logits are multiplied by it, default 1, before the soft cap),
 /// <c>final_logit_softcap</c> (logits = cap·tanh(logits/cap), 0 = off).</item>
 /// <item>Per-layer variations (all optional int[] with <c>layer_count</c> entries, defaults from the scalar keys):
@@ -86,7 +91,8 @@ namespace Sharplight.Architectures;
 /// <c>attention.qk_norm_unweighted</c> (bool: q/k get a weight-less RMS norm when the layer has no q/k norm weight),
 /// <c>attention.v_norm</c> (bool: v gets a weight-less RMS norm), <c>post_norm_eps</c> (epsilon of attention.out_norm / mlp.out_norm, default norm_eps).
 /// <c>attention.qk_norm_type</c> ("rms" (default) or "layer": the q/k norms are mean-centred layer norms that add <c>attention.{q,k}_norm.bias</c> when present)
-/// with <c>attention.qk_norm_eps</c> (default norm_eps); a q/k norm weight of shape [heads, head_dim] gives every head its own gain and bias (Chameleon).
+/// with <c>attention.qk_norm_eps</c> (default norm_eps); a q/k norm weight of shape [heads, head_dim] gives every head its own gain and bias (Chameleon), one of heads · head_dim entries normalizes the
+/// whole projection before the head split (OLMo 2; ESM C with "layer").
 /// <c>logits.suppressed_ranges</c> (int[] of [start, end) pairs: those token ids get the lowest float as logit, Chameleon's image tokens).
 /// <c>norm.groups</c> (RMS norms of the residual stream normalize G equal slices of the hidden size separately before the full-width weight,
 /// default 1; K2-Horizon); <c>attention.gate_softplus_beta</c> (β of the softplus output gate, softplus(β·x)/β, default 1).</item>
@@ -123,7 +129,8 @@ namespace Sharplight.Architectures;
 /// speech-recognition description (<see cref="AudioLanguageModelDescription"/>); a <see cref="AudioTowerParameters.PooledWhisper"/> tower (MiniCPM-o) is chat audio
 /// input instead, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Audio"/> source whose keys, attachments and weights are merged into the
 /// definition: it gets the tower's graph and the multimodal graph, no description (<c>LlmModel.CreateAudioPrompts</c>). Optional <c>decoder.embedding_input</c> (bool): the multimodal graph is
-/// built for models fed with host-computed embedding rows.
+/// built for models fed with host-computed embedding rows; with <c>decoder.embedding_lookahead</c> (bool) it takes the attention lookahead input, so a
+/// prompt's <c>MultimodalPrompt.Lookahead</c> makes blocks of rows attend to each other (pi0-FAST's prefix).
 /// Semantics: RMS norm weights multiply directly (any "1 + w" convention is folded in by the importer); q/k rows are in
 /// rotate-half (neox) order per head, whatever <c>rope.style</c> says about the pairing the rope op uses on them is the
 /// importer's concern (a llama.cpp "normal"-rope checkpoint is un-permuted on import so canonical weights are format independent).
@@ -343,7 +350,8 @@ internal sealed class DecoderAdapter : IModelAdapter
         // (A bidirectional model has no decode graph; its denoise graph takes the embedding rows itself.)
         if (!graphs.ContainsKey(WellKnown.DecodeMultimodalGraph) && graphs.ContainsKey(WellKnown.DecodeGraph) && src.Arch("embedding_input", false))
         {
-            graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0);
+            // decoder.embedding_lookahead: the prompt's MultimodalPrompt.Lookahead makes blocks of rows bidirectional (pi0-FAST's image + prompt prefix).
+            graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0, mediaLookahead: src.Arch("embedding_lookahead", false));
         }
 
         var states = graphBuilder.States;

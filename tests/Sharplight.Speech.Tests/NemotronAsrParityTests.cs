@@ -61,7 +61,8 @@ public sealed class NemotronAsrParityTests
         int frames = entry.GetProperty("features").GetProperty("rows").GetInt32();
         using var encoder = new SpeechEncoder(model, WellKnown.HiddenOutput);
         encoder.SelectLanguage(null);
-        encoder.Encode(features.Values.AsSpan(), features.Frames);
+        encoder.ChunkRows = ChunkRowsOf(entry);
+        encoder.Encode(features.Values, features.Frames);
         Assert.Equal(frames, features.Frames);
         var rows = entry.GetProperty("encoder").GetProperty("rows").GetInt32();
         Assert.Equal(rows, encoder.Rows);
@@ -87,6 +88,7 @@ public sealed class NemotronAsrParityTests
             });
         await using var provider = services.BuildServiceProvider();
         var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
+        ((FrameSpeechRecognizer)recognizer.GetService(typeof(FrameSpeechRecognizer))!).FileChunkRows = ChunkRowsOf(expected);
         var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Audio(clip)), null, TestContext.Current.CancellationToken);
         TestContext.Current.TestOutputHelper?.WriteLine($"{clip} {device}: {result.Text}");
         int[] ids = [.. expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).Where(id => id != Blank)];
@@ -95,6 +97,9 @@ public sealed class NemotronAsrParityTests
         string text = string.Join(" ", expected.GetProperty("text").GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(text, result.Text);
     }
+
+    // The chunk of the fixture's lookahead (transformers' default, 3); file transcription itself takes the longest lookahead (#2252).
+    private static int ChunkRowsOf(System.Text.Json.JsonElement entry) => (entry.TryGetProperty("lookahead", out var lookahead) ? lookahead.GetInt32() : 3) + 1;
 
     private static float[] TimeMajor(AudioFeatures features, int frames)
     {

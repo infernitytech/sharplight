@@ -128,7 +128,7 @@ public sealed class CompiledModel : IDisposable
     /// The state scope of this model's segments (<see cref="CompileOptions.StateScope"/>). A model compiled with it in its options holds no
     /// state buffers of its own for the states the two graphs share (the same <see cref="Models.StateDefinition"/> objects) on a device: it
     /// reads and writes this model's, and its runs are ordered with this model's on the device (e.g. a draft head's context pass,
-    /// <see cref="Llm.Serving.MultiSequenceDecoder"/>).
+    /// <see cref="Llm.Serving.MultiSequenceCompilation"/>).
     /// </summary>
     internal object? StateScope { get; private init; }
     /// <summary>The options the graph was compiled with.</summary>
@@ -1325,7 +1325,14 @@ public sealed class CompiledModel : IDisposable
             }
         }
 
-        foreach (var s in _streamed.Concat(_sparse))
+        // Plain loops, no Concat: SetInput runs several times per pass (#1525).
+        SetInput(_streamed, input, data);
+        SetInput(_sparse, input, data);
+    }
+
+    private static void SetInput(ICompiledSegment?[] segments, Value input, ReadOnlySpan<byte> data)
+    {
+        foreach (var s in segments)
         {
             if (s is not null && s.CanExecute && s.Segment.Inputs.Contains(input))
             {
@@ -1347,7 +1354,7 @@ public sealed class CompiledModel : IDisposable
     /// False when some segment that takes the input cannot copy from the output's producer (another device or provider, a streamed or sparse
     /// segment); the caller then reads the bytes back and sets them. A false return may leave the input partly written.
     /// </returns>
-    internal bool TrySetInputFrom(Value input, CompiledModel source, string output, long outputByteOffset, long bytes)
+    public bool TrySetInputFrom(Value input, CompiledModel source, string output, long outputByteOffset, long bytes)
     {
         if (!source.Graph.Outputs.TryGetValue(output, out var v) || v.Type != input.Type)
         {
@@ -1472,8 +1479,10 @@ public sealed class CompiledModel : IDisposable
             BeginStreamingAhead(i, parameters);
 
             // Forward activations produced by earlier segments.
-            foreach (var v in seg.Segment.Inputs)
+            var inputs = seg.Segment.Inputs;
+            for (int k = 0; k < inputs.Count; k++) // indexed: a foreach boxes the list's enumerator on every pass (#1525)
             {
+                var v = inputs[k];
                 if (v.Kind == ValueKind.Intermediate && !_forwardedInputs[i].Contains(v) && _hostValues.TryGetValue(v, out var bytes))
                 {
                     seg.SetInput(v, bytes.AsSpan(0, (int)ByteCount(v, parameters)));
@@ -1493,8 +1502,10 @@ public sealed class CompiledModel : IDisposable
             // Pull values needed by later segments.
             if (i < _segments.Length - 1)
             {
-                foreach (var o in seg.Segment.Outputs)
+                var outputs = seg.Segment.Outputs;
+                for (int k = 0; k < outputs.Count; k++)
                 {
+                    var o = outputs[k];
                     if (!IsConsumedAfter(i, o) || _deviceOnlyOutputs[i].Contains(o))
                     {
                         continue;
@@ -1572,7 +1583,18 @@ public sealed class CompiledModel : IDisposable
         }
     }
 
-    private bool IsConsumedAfter(int segment, Value v) => _segments.Skip(segment + 1).Any(s => s.Segment.Inputs.Contains(v));
+    private bool IsConsumedAfter(int segment, Value v)
+    {
+        for (int i = segment + 1; i < _segments.Length; i++)
+        {
+            if (_segments[i].Segment.Inputs.Contains(v))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Outputs of segment <paramref name="segment"/> that are not read back: graph outputs listed in <see cref="RunParameters.SkipOutputs"/>
@@ -1601,7 +1623,7 @@ public sealed class CompiledModel : IDisposable
     public void GetOutput(string name, Span<byte> destination)
     {
         var v = Graph.Outputs[name];
-        var seg = _segments.Last(s => s.Segment.Outputs.Contains(v));
+        var seg = LastProducer(v);
         seg.GetOutput(v, destination);
     }
 
@@ -1614,7 +1636,7 @@ public sealed class CompiledModel : IDisposable
     public void GetOutput(string name, long byteOffset, Span<byte> destination)
     {
         var v = Graph.Outputs[name];
-        var seg = _segments.Last(s => s.Segment.Outputs.Contains(v));
+        var seg = LastProducer(v);
         if (seg is IPartialOutputSegment partial)
         {
             partial.GetOutput(v, byteOffset, destination);
@@ -1625,6 +1647,20 @@ public sealed class CompiledModel : IDisposable
         var whole = new byte[ByteCount(v, run)];
         seg.GetOutput(v, whole);
         whole.AsSpan(checked((int)byteOffset), destination.Length).CopyTo(destination);
+    }
+
+    // The last segment producing v (a loop, no closure: read once per pass, #1525).
+    private ICompiledSegment LastProducer(Value v)
+    {
+        for (int i = _segments.Length - 1; i >= 0; i--)
+        {
+            if (_segments[i].Segment.Outputs.Contains(v))
+            {
+                return _segments[i];
+            }
+        }
+
+        throw new InvalidOperationException($"No segment produces '{v.Name}'.");
     }
 
     /// <summary>Typed overload of <see cref="GetOutput(string, Span{byte})"/>.</summary>

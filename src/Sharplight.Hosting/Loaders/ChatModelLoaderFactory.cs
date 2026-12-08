@@ -77,6 +77,8 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Fallback = placement.Fallback,
             Experts = settings.Experts.Clone(),
             MatrixPrecision = settings.MatrixPrecision,
+            BatchInvariant = settings.BatchInvariant,
+            Performance = settings.Performance,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             AudioFeatureExtraction = settings.AudioFeatureExtraction,
             ContextLength = settings.ContextLength,
@@ -91,38 +93,24 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         return load;
     }
 
-    /// <summary>The chat model's options for a hosted model: its engine settings, speculators and service defaults.</summary>
+    /// <summary>The chat model's options for a hosted model: its engine settings and service defaults.</summary>
     internal static ChatModelOptions CreateChatOptions(HostedModelLoadContext context)
     {
         var settings = context.Settings;
         var chat = new ChatModelOptions
         {
-            Slots = settings.Slots,
-            MicroBatches = settings.MicroBatches,
+            MaxConcurrentRequests = settings.ConcurrentRequests,
+            MaxQueue = settings.MaxQueue,
             KvCacheTokens = settings.KvCacheTokens,
-            KvStateSnapshots = settings.KvStateSnapshots,
-            KvWindowSlots = settings.KvWindowSlots,
-            Engine = new EngineOptions
-            {
-                MaxQueue = settings.MaxQueue,
-                PrefillChunk = settings.PrefillChunk,
-                PrefixCache = settings.PrefixCache,
-                MaxBatchTokens = settings.StepTokens ?? 0,
-                MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
-                MaxInterTokenLatency = settings.MaxInterTokenLatency,
-                KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
-                SpeculationMaxBatch = settings.SpeculationMaxBatch,
-                RequestFinished = LogFailures(context),
-            },
-            NgramDraftTokens = settings.NgramDraftTokens,
-            MtpDraftTokens = settings.MtpDraftTokens,
-            DraftMinConfidence = settings.DraftMinConfidence,
+            RequestFinished = LogFailures(context),
+            Engine = context.Services.GetService<IGenerationEngineFactory>(),
             OwnVoice = settings.OwnVoice,
             Service = new ModelServiceOptions
             {
                 ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),
                 VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
+                SpokenFirstAudioHold = settings.SpokenFirstAudioHold,
             },
             VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };

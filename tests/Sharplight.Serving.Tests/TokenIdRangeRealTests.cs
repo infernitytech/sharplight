@@ -1,5 +1,6 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 
@@ -7,9 +8,10 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A real small model (SmolLM2-135M, vocabulary 49152; skipped when the file or the provider is missing) rejects token ids outside its
-/// embedding table on every entry point (#611): <see cref="InferenceSession.Process(ReadOnlySpan{int})"/>, the multi-sequence decoder's
-/// <see cref="IBatchDecoder.Step"/> and the engine. The id equal to the vocabulary used to make the GPU embedding gather read past the
-/// table (intermittent CUDA error 700). Nothing runs for a rejected input, so the session / slot stays usable and its output unchanged.
+/// embedding table on every entry point (#611): <see cref="InferenceSession.Process(ReadOnlySpan{int})"/>, the open single-sequence decoder's
+/// <see cref="IBatchDecoder.Step"/> and the sequential engine. The id equal to the vocabulary used to make the GPU embedding gather read past
+/// the table (intermittent CUDA error 700). Nothing runs for a rejected input, so the session / slot stays usable and its output unchanged.
+/// The multi-sequence decoder (several slots in one step) is Sharplight Server's since #1947; its range checks are tested there.
 /// </summary>
 [Collection("RealModel")]
 public class TokenIdRangeRealTests
@@ -69,7 +71,8 @@ public class TokenIdRangeRealTests
     {
         using var device = Open(provider);
         using var model = Load(device);
-        using var decoder = model.CreateBatchDecoder(2, 256);
+        // The open engine decodes one sequence per decoder (#1947): multi-slot decoders are Sharplight Server's.
+        using var decoder = model.CreateBatchDecoder(1, 256);
         int vocabulary = decoder.EmbeddingRows;
         Assert.Equal(49152, vocabulary);
 
@@ -77,16 +80,15 @@ public class TokenIdRangeRealTests
         decoder.Reset(0);
         foreach (int bad in new[] { vocabulary, -1 })
         {
-            // A valid input of another slot in the same step does not run either.
-            Assert.Throws<ArgumentOutOfRangeException>(() => decoder.Step([new SequenceInput(1, s_prompt), new SequenceInput(0, new[] { 1, bad })]));
+            // The valid ids before the bad one do not run either.
+            Assert.Throws<ArgumentOutOfRangeException>(() => decoder.Step([new SequenceInput(0, (int[])[.. s_prompt[..2], bad, .. s_prompt[2..]])]));
             Assert.Equal(0, decoder.Length(0));
-            Assert.Equal(0, decoder.Length(1));
         }
 
         Assert.Equal(expected, decoder.Step([new SequenceInput(0, s_prompt)])[0].ToArray());
         decoder.Reset(0);
 
-        using var engine = new InferenceEngine(decoder, model.Tokenizer);
+        using var engine = new SequentialEngine([decoder], model.Tokenizer, new ChatModelOptions());
         var ex = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = (int[])[.. s_prompt, vocabulary], MaxTokens = 2 }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
         var ok = await engine.Submit(new GenerationRequest { PromptTokens = s_prompt, MaxTokens = 2, Sampling = SamplingOptions.Greedy }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);

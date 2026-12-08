@@ -107,7 +107,7 @@ public unsafe class QuantTests
                 continue;   // NaN codes; -0 encodes as +0
             }
 
-            Assert.Equal((byte)c, Quant.FloatToE4m3(Quant.E4m3ToFloat((byte)c)));
+            Assert.Equal((byte)c, Quant.FloatToE4m3(Fp8Codec.E4m3ToFloat((byte)c)));
         }
 
         Assert.Equal(0x38, Quant.FloatToE4m3(1.0625f));    // halfway between 1 (0x38) and 1.125 (0x39): the even code
@@ -152,7 +152,7 @@ public unsafe class QuantTests
         }
     }
 
-    private static (byte[] data, float[] deq) MakeWeight(string type, int n, int k, int seed)
+    internal static (byte[] data, float[] deq) MakeWeight(string type, int n, int k, int seed)
     {
         var w = Kit.Rand(n * k, seed, 0.5f);
         switch (type)

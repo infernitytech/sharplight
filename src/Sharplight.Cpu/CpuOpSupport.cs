@@ -72,6 +72,7 @@ internal static partial class CpuOpSupport
             "CausalConv1d" => CheckCausalConv1d(node),
             "WindowPool" => CheckWindowPool(node),
             "SelectiveScan" => CheckSelectiveScan(node),
+            "ModalScan" => CheckModalScan(node),
             "GatedDeltaRule" => CheckGatedDeltaRule(node),
             "Wkv7" => CheckWkv(node, 7),
             "Wkv6" => CheckWkv(node, 6),
@@ -113,8 +114,9 @@ internal static partial class CpuOpSupport
 
     private static bool IsKvCacheType(DataType t) => t == DataType.F32 || t == DataType.F16;
 
-    /// <summary>Quantized KV-cache storage: q8_0 / q4_0 rows of whole 32-value blocks.</summary>
-    private static bool IsQuantizedKvCache(Value cache) => (cache.Type == DataType.Q8_0 || cache.Type == DataType.Q4_0 || cache.Type == DataType.F8E4M3_B32)
+    /// <summary>Quantized KV-cache storage: q8_0 / q4_0 / f8e4m3_b32 / f8e4m3 rows of whole 32-value blocks.</summary>
+    private static bool IsQuantizedKvCache(Value cache)
+        => (cache.Type == DataType.Q8_0 || cache.Type == DataType.Q4_0 || cache.Type == DataType.F8E4M3_B32 || cache.Type == DataType.F8E4M3)
         && cache.Shape[-1] is { IsSymbolic: false } rowDims && rowDims.Fixed % 32 == 0;
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

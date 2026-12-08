@@ -1,4 +1,3 @@
-using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -55,7 +54,7 @@ internal static class KokoroAcousticGraph
         var (real, imag) = (x.Real, x.Imag);
         var spectrum = b.Concat(2, b.Reshape(real, 0, p.NFft / 2 + 1, 1), b.Reshape(imag, 0, p.NFft / 2 + 1, 1));
         var inverse = b.Emit1("Dft", [spectrum], Attributes.From(("length", (long)p.NFft), ("out_bins", (long)p.NFft), ("inverse", true), ("real_output", true)));
-        var window = b.Constant("hann_window", DataType.F32, new Shape(p.NFft), KokoroBlocks.Bytes(Window.Hann(p.NFft)));
+        var window = VocoderBlocks.HannWindow(b, "hann_window", p.NFft);
         b.Output(FramesOutput, b.Mul(b.Reshape(inverse, 0, p.NFft), window));
         b.Output(F0Output, f0);
         return b.Build();
@@ -71,7 +70,7 @@ internal static class KokoroAcousticGraph
             var x = KokoroBlocks.AdainResBlock(b, shared, style, $"predictor.{name}.0", h, h, upsample: false);
             x = KokoroBlocks.AdainResBlock(b, x, style, $"predictor.{name}.1", h, h / 2, upsample: true);
             x = KokoroBlocks.AdainResBlock(b, x, style, $"predictor.{name}.2", h / 2, h / 2, upsample: false);
-            return KokoroBlocks.Conv(b, x, $"predictor.{name}_proj", 0);
+            return b.Conv1dModule(x, $"predictor.{name}_proj", 0);
         }
 
         return (Chain("F0"), Chain("N"));
@@ -80,10 +79,10 @@ internal static class KokoroAcousticGraph
     /// <summary>The decoder blocks and the generator; returns the real and imaginary parts of the output spectrum (<c>[frames, bins]</c> each).</summary>
     private static (Value Real, Value Imag) Decoder(GraphBuilder b, KokoroParameters p, Value asr, Value f0, Value n, Value style, Value noise)
     {
-        var f0Frames = KokoroBlocks.Conv(b, f0, "decoder.F0_conv", 1, stride: 2);
-        var nFrames = KokoroBlocks.Conv(b, n, "decoder.N_conv", 1, stride: 2);
+        var f0Frames = b.Conv1dModule(f0, "decoder.F0_conv", 1, stride: 2);
+        var nFrames = b.Conv1dModule(n, "decoder.N_conv", 1, stride: 2);
         var x = KokoroBlocks.AdainResBlock(b, b.Concat(1, asr, f0Frames, nFrames), style, "decoder.encode", p.Hidden + 2, 1024, upsample: false);
-        var residual = KokoroBlocks.Conv(b, asr, "decoder.asr_res.0", 0);
+        var residual = b.Conv1dModule(asr, "decoder.asr_res.0", 0);
         for (int i = 0; i < 4; i++)
         {
             x = b.Concat(1, x, residual, f0Frames, nFrames);
@@ -97,7 +96,7 @@ internal static class KokoroAcousticGraph
     {
         int bins = (p.NFft / 2) + 1;
         var harmonics = HarmonicSource(b, p, f0, noise);                                                                   // [samples, 1]
-        var stft = b.Constant("stft_basis", DataType.F32, new Shape(2 * bins, 1, p.NFft), KokoroBlocks.Bytes(StftBasis(p.NFft)));
+        var stft = b.Constant("stft_basis", new Shape(2 * bins, 1, p.NFft), ChatterboxVocoderGraph.StftBasis(p.NFft));
         var transformed = b.Emit1("Conv1d", [harmonics, stft],
             Attributes.From(("pad_left", (long)(p.NFft / 2)), ("pad_right", (long)(p.NFft / 2)), ("stride", (long)p.Hop), ("pad_mode", "reflect")));
         var re = b.Slice(transformed, 1, 0, bins);
@@ -117,12 +116,12 @@ internal static class KokoroAcousticGraph
             if (i + 1 < p.UpsampleRates.Length)
             {
                 long stride = p.UpsampleRates.Skip(i + 1).Aggregate(1L, (a, c) => a * c);
-                source = KokoroBlocks.Conv(b, har, $"decoder.generator.noise_convs.{i}", (stride + 1) / 2, stride: stride);
+                source = b.Conv1dModule(har, $"decoder.generator.noise_convs.{i}", (stride + 1) / 2, stride: stride);
                 source = KokoroBlocks.SnakeResBlock(b, source, style, $"decoder.generator.noise_res.{i}", outChannels, 7, [1, 3, 5]);
             }
             else
             {
-                source = KokoroBlocks.Conv(b, har, $"decoder.generator.noise_convs.{i}", 0);
+                source = b.Conv1dModule(har, $"decoder.generator.noise_convs.{i}", 0);
                 source = KokoroBlocks.SnakeResBlock(b, source, style, $"decoder.generator.noise_res.{i}", outChannels, 11, [1, 3, 5]);
             }
 
@@ -146,7 +145,7 @@ internal static class KokoroAcousticGraph
         }
 
         x = KokoroBlocks.LeakyRelu(b, x, 0.01f);
-        x = KokoroBlocks.Conv(b, x, "decoder.generator.conv_post", 3);
+        x = b.Conv1dModule(x, "decoder.generator.conv_post", 3);
         var magnitude = b.Unary("Exp", b.Slice(x, 1, 0, bins));
         var phase = b.Unary("Sin", b.Slice(x, 1, bins, bins));
         return (b.Mul(magnitude, b.Unary("Cos", phase)), b.Mul(magnitude, b.Unary("Sin", phase)));
@@ -158,8 +157,8 @@ internal static class KokoroAcousticGraph
     /// </summary>
     private static Value Angle(GraphBuilder b, Value im, Value re)
     {
-        var zero = b.Constant("angle_zero", DataType.F32, new Shape(1), KokoroBlocks.Bytes([0f]));
-        var pi = b.Constant("angle_pi", DataType.F32, new Shape(1), KokoroBlocks.Bytes([MathF.PI]));
+        var zero = b.Constant("angle_zero", new Shape(1), [0f]);
+        var pi = b.Constant("angle_pi", new Shape(1), [MathF.PI]);
         var flat = b.Binary("Equal", im, zero);
         var half = b.Emit1("Where", [b.Binary("Less", re, zero), pi, zero]);
         return b.Emit1("Where", [flat, half, b.Binary("Atan2", im, re)]);
@@ -168,7 +167,7 @@ internal static class KokoroAcousticGraph
     /// <summary>One reflected sample prepended along time (<c>ReflectionPad1d((1, 0))</c>), as a depthwise identity convolution with reflect padding.</summary>
     private static Value ReflectPadLeft(GraphBuilder b, Value x, long channels)
     {
-        var ones = b.Constant($"identity_{channels}", DataType.F32, new Shape(channels, 1, 1), KokoroBlocks.Bytes([.. Enumerable.Repeat(1f, (int)channels)]));
+        var ones = b.Constant($"identity_{channels}", new Shape(channels, 1, 1), [.. Enumerable.Repeat(1f, (int)channels)]);
         return b.Emit1("Conv1d", [x, ones], Attributes.From(("pad_left", 1L), ("groups", channels), ("pad_mode", "reflect")));
     }
 
@@ -179,9 +178,9 @@ internal static class KokoroAcousticGraph
     private static Value HarmonicSource(GraphBuilder b, KokoroParameters p, Value f0, Value noise)
     {
         long up = p.SamplesPerFrame / 2;                                                                                   // samples per F0 frame
-        var numbers = b.Constant("harmonic_numbers", DataType.F32, new Shape(p.Harmonics), KokoroBlocks.Bytes([.. Enumerable.Range(1, p.Harmonics).Select(i => (float)i)]));
-        var one = b.Constant("one", DataType.F32, new Shape(1), KokoroBlocks.Bytes([1f]));
-        var threshold = b.Constant("voiced_threshold", DataType.F32, new Shape(1), KokoroBlocks.Bytes([p.VoicedThreshold]));
+        var numbers = b.Constant("harmonic_numbers", new Shape(p.Harmonics), [.. Enumerable.Range(1, p.Harmonics).Select(i => (float)i)]);
+        var one = b.Constant("one", new Shape(1), [1f]);
+        var threshold = b.Constant("voiced_threshold", new Shape(1), [p.VoicedThreshold]);
         var radians = b.Binary("Mod", b.Scale(b.Mul(f0, numbers), 1f / p.SampleRate), one);                                // [2T, harmonics]
         var phase = b.Scale(b.Scale(b.Emit1("CumSum", [radians], Attributes.From(("axis", 0L))), 2f), MathF.PI);
         var sines = b.Scale(b.Unary("Sin", b.Emit1("Interpolate1d", [b.Scale(phase, up)], Attributes.From(("mode", "linear"), ("up", up), ("down", 1L)))), p.SineAmplitude);
@@ -189,25 +188,5 @@ internal static class KokoroAcousticGraph
         var noiseAmplitude = b.Scale(voiced, p.NoiseStd - (p.SineAmplitude / 3f), p.SineAmplitude / 3f);
         var waves = b.Add(b.Mul(sines, voiced), b.Mul(noiseAmplitude, noise));
         return b.Unary("Tanh", b.Linear(waves, "decoder.generator.m_source.l_linear.weight", "decoder.generator.m_source.l_linear.bias"));
-    }
-
-    /// <summary>The weights of a forward real DFT as a convolution (<c>torch.stft</c> with a periodic Hann window): <c>[2 · bins, 1, n_fft]</c>, cosines then negated sines.</summary>
-    private static float[] StftBasis(int nFft)
-    {
-        int bins = (nFft / 2) + 1;
-        var window = Window.Hann(nFft);
-        var basis = new float[2 * bins * nFft];
-        for (int k = 0; k < bins; k++)
-        {
-            for (int t = 0; t < nFft; t++)
-            {
-                double angle = 2 * Math.PI * k * t / nFft;
-                basis[(k * nFft) + t] = (float)(window[t] * Math.Cos(angle));
-                // The imaginary parts of the DC and Nyquist bins are exactly zero (a real FFT's output): their phase is 0 or pi, never a rounding artifact.
-                basis[((bins + k) * nFft) + t] = k == 0 || 2 * k == nFft ? 0f : (float)(-window[t] * Math.Sin(angle));
-            }
-        }
-
-        return basis;
     }
 }

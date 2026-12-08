@@ -2,7 +2,6 @@ using Sharplight.Cpu;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -11,39 +10,12 @@ using Sharplight.Vulkan;
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// Inkling (<see cref="InklingFamilyCases"/>) behind the continuous-batching engine: greedy output of prompts
-/// of different lengths decoded together, prefilled in small chunks, is token-identical to decoding each prompt alone (the prompts run past
-/// the sliding window, the relative-bias extent and the temperature floor, and the short-convolution states follow each sequence). Inkling 2
-/// (tiny-random-inkling2, HF and GGUF) adds per-token sinks, the per-token convolution windows and the loop's per-pass caches and windows;
-/// Inkling-2-Small (tiny-random-inkling2-small) the same blocks without the loop.
-/// Batched passes round differently from single-sequence ones (up to ~1e-3 in a log-probability here), so a sequence may part at a near tie of
-/// the single run (#984: tiny-random-inkling2-small's 5-token prompt, step 1: 470 vs 953 by 3.3e-5, flipped on NEON); the comparison stops there.
+/// Inkling (<see cref="InklingFamilyCases"/>) and Inkling 2 checkpoints: the header-only checks agree with the import, and a converted package
+/// gives the checkpoint's logits. Prompts decoded together by the continuous-batching engine are Sharplight Server's tests (#1947).
 /// </summary>
 public class InklingFamilyServingTests
 {
     private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
-
-    /// <summary>Model paths under ~/models, each on the CPU and on Vulkan.</summary>
-    public static TheoryData<string, bool> Cases()
-    {
-        var data = new TheoryData<string, bool>();
-        string[] models =
-        [
-            "hf/tiny-random-inkling",
-            "gguf/tiny-random-inkling-f32.gguf",
-            "hf/tiny-random-inkling2",
-            "gguf/tiny-random-inkling2-f32.gguf",
-            "hf/tiny-random-inkling2-small",
-            "gguf/tiny-random-inkling2-small-f32.gguf",
-        ];
-        foreach (string model in models)
-        {
-            data.Add(model, false);
-            data.Add(model, true);
-        }
-
-        return data;
-    }
 
     /// <summary>The header-only checks (config / GGUF header) accept the tiny checkpoints that the importers load, and report the full vocabulary as their shape.</summary>
     [Fact]
@@ -124,76 +96,6 @@ public class InklingFamilyServingTests
         {
             File.Delete(package);
         }
-    }
-
-    [Theory]
-    [MemberData(nameof(Cases))]
-    public async Task Batched_GreedyOutput_Matches_SingleSequence(string name, bool vulkan)
-    {
-        string path = Path.Combine(Models, name);
-        Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
-        using var device = OpenDevice(vulkan);
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
-        var rng = new Random(3);
-        int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
-        var ct = TestContext.Current.CancellationToken;
-
-        var expected = new TokenLogprob[prompts.Length][];
-        for (int i = 0; i < prompts.Length; i++)
-        {
-            expected[i] = (await Generate(model, model.CreateBatchDecoder(slots: 1), [prompts[i]], ct))[0];
-        }
-
-        var actual = await Generate(model, model.CreateBatchDecoder(slots: prompts.Length), prompts, ct);
-        for (int i = 0; i < prompts.Length; i++)
-        {
-            AssertSameUpToNearTie(expected[i], actual[i], $"prompt {i}");
-        }
-    }
-
-    /// <summary>Largest top-2 log-probability margin of the single run at which the batched run may take the runner-up (and the sequences part).</summary>
-    private const float NearTie = 5e-3f;
-
-    /// <summary>
-    /// The batched ids equal the single run's, except that at a step whose top-2 margin in the single run is below <see cref="NearTie"/> the
-    /// batched run may pick the runner-up; the sequences continue from different histories after that, so the comparison ends there.
-    /// </summary>
-    private static void AssertSameUpToNearTie(TokenLogprob[] single, TokenLogprob[] batched, string what)
-    {
-        Assert.Equal(single.Length, batched.Length);
-        for (int t = 0; t < single.Length; t++)
-        {
-            if (single[t].Id == batched[t].Id)
-            {
-                continue;
-            }
-
-            var top = single[t].TopAlternatives;
-            float margin = top.Count > 1 ? top[0].Logprob - top[1].Logprob : float.PositiveInfinity;
-            bool runnerUp = top.Count > 1 && top[1].Id == batched[t].Id;
-            Assert.True(runnerUp && margin < NearTie,
-                $"{what}, step {t}: batched {batched[t].Id} vs single {single[t].Id} (single run's runner-up "
-                + $"{(top.Count > 1 ? top[1].Id : -1)}, margin {margin:G3}); single [{string.Join(", ", single.Select(l => l.Id))}], "
-                + $"batched [{string.Join(", ", batched.Select(l => l.Id))}]");
-            TestContext.Current.SendDiagnosticMessage($"{what}: parted at step {t}, a near tie of the single run (margin {margin:G3})");
-            return;
-        }
-    }
-
-    private static async Task<TokenLogprob[][]> Generate(LlmModel model, IBatchDecoder decoder, int[][] prompts, CancellationToken ct)
-    {
-        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
-        var handles = prompts.Select(p => engine.Submit(new GenerationRequest
-        {
-            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy,
-        }, ct)).ToList();
-        var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
-        foreach (var r in results)
-        {
-            Assert.Null(r.Failure);
-        }
-
-        return [.. results.Select(r => r.Logprobs.ToArray())];
     }
 
     private static IComputeDevice OpenDevice(bool vulkan)

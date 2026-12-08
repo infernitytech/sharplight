@@ -1,0 +1,8 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 6870 MiB, 81.21 W, 2550 MHz, 10251 MHz, 61, P2
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 22930 MiB, 358.92 W, 2790 MHz, 10251 MHz, 64, P2
+515924, /usr/bin/kwin_wayland, 60 MiB
+517162, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+3951625, dotnet, 4476 MiB
+3953063, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/tests/Sharplight.Vulkan.Test
+515924, /usr/bin/kwin_wayland, 14 MiB
+3952515, VLLM::EngineCore, 22878 MiB

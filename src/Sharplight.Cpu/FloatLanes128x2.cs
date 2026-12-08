@@ -67,6 +67,11 @@ internal readonly unsafe struct FloatLanes128x2(Vector128<float> lower, Vector12
         new(Vector128.Min(a._lower, b._lower), Vector128.Min(a._upper, b._upper));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes128x2 Clip<TClip>(FloatLanes128x2 v, FloatLanes128x2 lo, FloatLanes128x2 hi)
+        where TClip : struct, IVectorClip =>
+        new(TClip.Clip(v._lower, lo._lower, hi._lower), TClip.Clip(v._upper, lo._upper, hi._upper));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes128x2 Exp(FloatLanes128x2 x) => new(VectorExp.Exp(x._lower), VectorExp.Exp(x._upper));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

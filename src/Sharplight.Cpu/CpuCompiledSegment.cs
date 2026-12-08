@@ -63,18 +63,28 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             IndexConsumers();
             PlanConcatsInPlace();
             PlanConvInputActivations();
+            PlanDynamicInt8Products();
+            PlanDeferredDequants();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
                 _lowering++;
-                if (!_absorbed.Contains(node))
+                if (!_absorbed.Contains(node) && !_deferredDequants.Contains(node))
                 {
+                    LowerDeferredInputs(node, device);
                     Lower(node, device);
                 }
 
                 progress.Add();
             }
+
+            if (_deferredDequants.Count > 0)
+            {
+                throw new InvalidOperationException($"CPU lowering left {_deferredDequants.Count} deferred dequantizing products uncomputed (#1923).");
+            }
+
+            _dynamicInt8.Clear();   // the plans hold the weights' int8 codes, which the ops have encoded
 
             foreach (var output in segment.Outputs)
             {
@@ -161,26 +171,13 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         }
 
         var p = _last ?? throw new InvalidOperationException("GetOutput called before Execute.");
-        var dims = new long[r.Rank];
-        for (int i = 0; i < dims.Length; i++)
-        {
-            dims[i] = r.Dim(i, p);
-        }
-
         long bytes = r.Elements(p) * r.ElemSize;
         if (byteOffset < 0 || byteOffset + destination.Length > bytes)
         {
             throw new ArgumentOutOfRangeException(nameof(byteOffset), $"Range [{byteOffset}, {byteOffset + destination.Length}) outside the {bytes}-byte output.");
         }
 
-        var dense = TRef.RowMajor(dims);
-        bool contiguous = true;
-        for (int i = 0; i < dims.Length; i++)
-        {
-            contiguous &= dims[i] <= 1 || r.Strides[i] == dense[i];
-        }
-
-        if (contiguous)
+        if (IsRowMajor(r, p))
         {
             new ReadOnlySpan<byte>(r.P + byteOffset, destination.Length).CopyTo(destination);
             return;
@@ -213,6 +210,12 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             return;
         }
 
+        if (IsRowMajor(r, p))
+        {
+            new ReadOnlySpan<byte>(r.P, checked((int)bytes)).CopyTo(destination);
+            return;
+        }
+
         var dims = new long[r.Rank];
         for (int i = 0; i < dims.Length; i++)
         {
@@ -223,6 +226,27 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         {
             Mem.CopyStrided(r.P, r.Strides, d, TRef.RowMajor(dims), r.Dims, r.Rank == 0 ? 1 : dims[0], r.ElemSize);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="r"/>'s elements under <paramref name="p"/> lie row-major without gaps (size-1 axes aside), so a read is one copy.
+    /// Computed without arrays: outputs are read after every pass (#1525).
+    /// </summary>
+    private static bool IsRowMajor(TRef r, RunParameters p)
+    {
+        long dense = 1;
+        for (int i = r.Rank - 1; i >= 0; i--)
+        {
+            long dim = r.Dim(i, p);
+            if (dim > 1 && r.Strides[i] != dense)
+            {
+                return false;
+            }
+
+            dense *= dim;
+        }
+
+        return true;
     }
 
     /// <summary>Overwrites a state tensor with host data (f32, f16 or bf16 states, rounded to nearest; used by tests and for state restore).</summary>
@@ -239,7 +263,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             var d = (ushort*)r.P;
             for (int i = 0; i < data.Length; i++)
             {
-                d[i] = r.Type == DataType.F16 ? Simd.FloatToHalf(data[i]) : Simd.FloatToBFloat(data[i]);
+                d[i] = r.Type == DataType.F16 ? Simd.FloatToHalf(data[i]) : BFloat16.FromFloat(data[i]);
             }
         }
         else
@@ -259,7 +283,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             var s = (ushort*)r.P;
             for (int i = 0; i < result.Length; i++)
             {
-                result[i] = r.Type == DataType.F16 ? Simd.HalfToFloat(s[i]) : Simd.BFloatToFloat(s[i]);
+                result[i] = r.Type == DataType.F16 ? Simd.HalfToFloat(s[i]) : BFloat16.ToFloat(s[i]);
             }
 
             return result;
@@ -311,6 +335,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             return;
         }
 
+        long released = DeviceMemoryBytes;
         foreach (var (op, _) in _steps)
         {
             op.Dispose();
@@ -333,5 +358,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         _leases.Clear();
         _bufs.Clear();
         _steps.Clear();
+        // glibc keeps the freed blocks in its arenas; hand them back once enough was released (#1632).
+        NativeHeapTrim.Released(released);
     }
 }

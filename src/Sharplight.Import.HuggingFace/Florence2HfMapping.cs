@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -114,17 +115,16 @@ internal sealed class Florence2HfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (rawName, tensor) in tensors)
         {
-            if (rawName.StartsWith(LanguagePrefix, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(rawName, LanguagePrefix, out string languageName))
             {
-                languageTensors[rawName[LanguagePrefix.Length..]] = tensor;
+                languageTensors[languageName] = tensor;
             }
-            else if (rawName.StartsWith("model.vision_tower.", StringComparison.Ordinal))
+            else if (HfNames.TryStripPrefix(rawName, "model.vision_tower.", out string towerName))
             {
-                collector.Add(Plain(tensor, "vision." + rawName["model.vision_tower.".Length..]));
+                collector.Add(Plain(tensor, "vision." + towerName));
             }
-            else if (rawName.StartsWith("model.multi_modal_projector.", StringComparison.Ordinal))
+            else if (HfNames.TryStripPrefix(rawName, "model.multi_modal_projector.", out string name))
             {
-                string name = rawName["model.multi_modal_projector.".Length..];
                 if (name.StartsWith("visual_temporal_embed.", StringComparison.Ordinal))
                 {
                     continue;   // the cosine table is a constant of the graph
@@ -154,7 +154,7 @@ internal sealed class Florence2HfMapping : IHfArchitectureMapping
     private static WeightInfo Plain(SafetensorsTensor tensor, string name)
     {
         var info = tensor.ToWeightInfo();
-        return info.Shape.Rank == 4 ? HfTransforms.ToF32(info, name) : info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name);
+        return info.Shape.Rank == 4 ? WeightValues.ToF32(info, name) : info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name);
     }
 
     // The nested configuration as a standalone configuration of its model type.

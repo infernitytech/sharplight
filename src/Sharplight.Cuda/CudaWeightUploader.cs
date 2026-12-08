@@ -73,7 +73,8 @@ internal sealed unsafe class CudaWeightUploader : IDisposable
 
     /// <summary>
     /// Copies bytes [<paramref name="offset"/>, <paramref name="end"/>) of a weight or constant buffer to the same offsets of
-    /// <paramref name="destination"/>, in chunks that fit a staging buffer; a repacked weight's range must hold whole repacked rows.
+    /// <paramref name="destination"/> (for a repacked weight, the offsets of those units in the device layout,
+    /// <see cref="WeightCopier.DeviceBytes"/>), in chunks that fit a staging buffer; a repacked weight's range must hold whole repacked rows.
     /// </summary>
     internal void Upload(BufferDecl buffer, CudaBuffer destination, long offset, long end)
     {
@@ -94,15 +95,18 @@ internal sealed unsafe class CudaWeightUploader : IDisposable
             // The slot is free once the copy queued from it last time has finished.
             CudaApi.Check(CudaApi.cuEventSynchronize(_done[_slot]), "cuEventSynchronize");
             WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, _staging[_slot], rowBytes);
+            // Repacked units may be smaller on the device than in the source (WeightRepacker.RepackedRowBytes).
+            ulong at = (ulong)WeightCopier.DeviceBytes(buffer, done);
+            nuint length = (nuint)WeightCopier.DeviceBytes(buffer, chunk);
             if (_pinned[_slot])
             {
-                CudaApi.Check(CudaApi.cuMemcpyHtoDAsync(destination.Pointer + (ulong)done, _staging[_slot], (nuint)chunk, _dev.Stream), "cuMemcpyHtoDAsync");
+                CudaApi.Check(CudaApi.cuMemcpyHtoDAsync(destination.Pointer + at, _staging[_slot], length, _dev.Stream), "cuMemcpyHtoDAsync");
             }
             else
             {
                 // Pageable memory: on the upload stream after the zero fill (never on the legacy stream, which waits for every blocking
                 // stream of the context and fails while another thread captures a graph), then waited for, so the slot is free again.
-                CudaApi.Check(CudaApi.cuMemcpyHtoDAsync(destination.Pointer + (ulong)done, _staging[_slot], (nuint)chunk, _dev.Stream), "cuMemcpyHtoDAsync");
+                CudaApi.Check(CudaApi.cuMemcpyHtoDAsync(destination.Pointer + at, _staging[_slot], length, _dev.Stream), "cuMemcpyHtoDAsync");
                 CudaApi.Check(CudaApi.cuStreamSynchronize(_dev.Stream), "cuStreamSynchronize");
             }
 

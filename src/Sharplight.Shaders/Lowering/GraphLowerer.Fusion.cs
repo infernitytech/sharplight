@@ -48,6 +48,11 @@ internal sealed partial class GraphLowerer
             FoldSoftmaxWeightedSums(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMinMaxReduce)
+        {
+            FoldMinMaxReduces(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGatherFold)
         {
             FoldRowGathers(units, consumers);
@@ -79,12 +84,24 @@ internal sealed partial class GraphLowerer
             FoldMatMulEpilogues(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMatMulEpilogue && DiagnosticSwitches.ResidualGemm)
+        {
+            FoldResidualMatMuls(units, consumers);
+        }
+
+        if (!DiagnosticSwitches.NoMatMulEpilogue && DiagnosticSwitches.NativeMmqSlicedEpilogue)
+        {
+            FindSlicedProductEpilogues(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGroupMerge)
         {
             MergeSiblingGroups(units, consumers);
         }
 
         FindFusedOutputs(units, consumers);
+        FindAttentionCodeGroups(units, consumers);
+        FindAttentionGateGroups(units, consumers);
         if (!DiagnosticSwitches.NoSlotSumFold)
         {
             FindSlotSumReaders(units, consumers);
@@ -255,7 +272,7 @@ internal sealed partial class GraphLowerer
     private void MergeSiblingGroups(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
         var halves = units.Where(u => u.Halves is not null).Select(u => u.Halves!.Value.Group).ToHashSet();
-        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u);
+        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u) && u.SliceHead is null;
         HashSet<Value> External(List<Node> group)
         {
             var produced = group.Select(n => n.Output).ToHashSet();
@@ -304,6 +321,18 @@ internal sealed partial class GraphLowerer
         }
     }
 
+    /// <summary>
+    /// True when LayerNorm <paramref name="norm"/> can head a fused elementwise group (<see cref="RowNormKernelSource.LayerNormMode"/>): rank-1
+    /// f32 weight and bias, a fixed row length, and an input that no view unit makes (the channel-strided rows of <c>layernorm_cs</c> stay
+    /// with it). <c>SHARPLIGHT_LAYERNORM_HEAD=0</c> disables it.
+    /// </summary>
+    private static bool LayerNormHead(Node norm, HashSet<Value> viewOutputs)
+    {
+        var x = norm.Inputs[0];
+        return DiagnosticSwitches.LayerNormHead && HasFusableNormWeight(norm) && (norm.Inputs.Length <= 2 || (norm.Inputs[2].Type == DataType.F32 && norm.Inputs[2].Shape.Rank == 1))
+               && x.Type == DataType.F32 && x.Shape.Rank >= 2 && !x.Shape[-1].IsSymbolic && !viewOutputs.Contains(x);
+    }
+
     /// <summary>True when a row norm's optional weight is a rank-1 f32 vector (the only form the fused kernel handles).</summary>
     private static bool HasFusableNormWeight(Node norm)
         => norm.Inputs.Length <= 1 || (norm.Inputs[1].Type == DataType.F32 && norm.Inputs[1].Shape.Rank == 1);
@@ -339,13 +368,23 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// A row norm whose output is consumed only by the next elementwise group (views of other values may sit in
-    /// between) is computed in that group's kernel.
+    /// between) is computed in that group's kernel. A LayerNorm too (#1702: the static int8 QDQ files' <c>Clip(Round(LayerNorm(x) / s))</c>
+    /// activation codes), into a group without a norm after it, over its own dense rows (<see cref="LayerNormHead"/>).
     /// </summary>
     private void FoldNormHeads(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
+        // The outputs of the view units (the loop removes only norm units, never a view): looked up per LayerNorm instead of a scan of the
+        // units each (#1952).
+        var viewOutputs = units.Where(u => u.IsView).Select(u => u.Node!.Output).ToHashSet();
         for (int i = 0; i < units.Count; i++)
         {
-            if (units[i].Node is not { Op.Name: "RmsNorm" or "L2Norm" } norm)
+            if (units[i].Node is not { Op.Name: "RmsNorm" or "L2Norm" or "LayerNorm" } norm)
+            {
+                continue;
+            }
+
+            bool layerNorm = norm.Op.Name == "LayerNorm";
+            if (layerNorm && !LayerNormHead(norm, viewOutputs))
             {
                 continue;
             }
@@ -356,7 +395,7 @@ internal sealed partial class GraphLowerer
                 next++;
             }
 
-            if (next >= units.Count || units[next].Fused is not { } group || (units[next].NormTail is not null && !DiagnosticSwitches.NormHeadAndTail))
+            if (next >= units.Count || units[next].Fused is not { } group || (units[next].NormTail is not null && (layerNorm || !DiagnosticSwitches.NormHeadAndTail)))
             {
                 continue;
             }
@@ -666,17 +705,21 @@ internal sealed partial class GraphLowerer
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             // The first conv whose output only the group reads, not just the first conv: a residual Add of two conv outputs whose
             // shortcut conv has other readers (mobilenetv2's first residual of a stage reads the previous block's project conv first, #573).
-            var conv = external.Select(v => v.Producer).OfType<Node>()
-                .FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains));
-            if (conv is null || external.Count > MaxConvEpilogueArgs + 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
-                || conv.Output.Shape.Rank != 4)
+            var candidates = external.Select(v => v.Producer).OfType<Node>()
+                .Where(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains)).ToList();
+            // Int8 convolutions (#1722): the last one scheduled, so that a residual block's shortcut conv still runs beside its first conv
+            // instead of waiting for the second (ResNet-18 QDQ batch 1 on an RTX 4090: 0.176 ms with the epilogue in the shortcut, 0.159 without).
+            var conv = candidates.Count > 1 && candidates.All(UseConvInt8) ? candidates.MaxBy(p => position[p]) : candidates.FirstOrDefault();
+            if (conv is null || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32 || conv.Output.Shape.Rank != 4)
             {
                 continue;
             }
 
             var shape = conv.Output.Shape;
             var kinds = external.Where(v => v != conv.Output).Select(v => ConvEpilogueArgKind(v, shape)).ToList();
-            if (kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs
+            // The int8 convolution's store epilogue (CUDA #1709, Vulkan #1723) takes any number of literals, per-channel vectors and residuals.
+            bool int8 = ConvInt8EpilogueFits(conv, group, external, shape);
+            if (!int8 && (external.Count > MaxConvEpilogueArgs + 2 || kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs)
                 || group.Any(n => !n.Output.Shape.Equals(shape)))
             {
                 continue;
@@ -684,6 +727,13 @@ internal sealed partial class GraphLowerer
 
             var withConv = new HashSet<Node>(inGroup) { conv };
             var escaping = group.Select(n => n.Output).Where(v => EscapesGroup(v, consumers, withConv)).ToList();
+            // An int8 convolution's store also writes the int8 channels-last form of codes that only int8 convolutions read (#1722).
+            var codes = int8 && escaping.Count == 2 ? escaping.FirstOrDefault(v => IsConvInt8StoredCodes(conv, v, inGroup, consumers)) : null;
+            if (codes is not null)
+            {
+                escaping.Remove(codes);
+            }
+
             int at = position[conv];
             if (escaping.Count != 1 || at > j || removed.Contains(units[at])
                 || units.Skip(at + 1).Take(j - at - 1).Any(u => u.Nodes.Any(n => !n.Writes.IsEmpty)))
@@ -692,6 +742,7 @@ internal sealed partial class GraphLowerer
             }
 
             unit.ConvHead = conv;
+            unit.ConvCodes = codes;
             removed.Add(units[at]);
         }
 
@@ -733,7 +784,8 @@ internal sealed partial class GraphLowerer
     /// A plain elementwise group whose inputs are one weight MatMul's output (read nowhere else) and at most
     /// <see cref="MaxMatMulEpilogueArgs"/> other f32 values, each a scalar, a row vector over the matmul's output columns (a bias,
     /// a per-channel scale) or a tensor of the output's shape (a residual), becomes the matmul's store epilogue
-    /// (<see cref="LoweringUnit.MatMulHead"/>): f32 weights in the split-f16 GEMM, weights of the int-dot matvec in its decode store
+    /// (<see cref="LoweringUnit.MatMulHead"/>): f32 weights in the split-f16 GEMM, f16 / bf16 weights in the split-K reduction or the
+    /// hand-written f16 GEMM's store (#1691), weights of the int-dot matvec in its decode store
     /// (e.g. the sigmoid of a linear-attention beta projection). The matmul then runs at the group's place, so no unit in between may write state.
     /// </summary>
     private void FoldMatMulEpilogues(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
@@ -760,7 +812,8 @@ internal sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var matmul = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || external.Count > MaxMatMulEpilogueArgs + 1 || _segmentOutputs.Contains(matmul.Output)
+            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > (NativeMmqEpilogueWeights(matmul) || MmqEpilogueWeights(matmul) ? MaxNativeMmqEpilogueArgs : MaxMatMulEpilogueArgs) + 1
+                || _segmentOutputs.Contains(matmul.Output)
                 || matmul.Output.Type != DataType.F32 || consumers[matmul.Output].Any(c => !inGroup.Contains(c)))
             {
                 continue;
@@ -770,7 +823,14 @@ internal sealed partial class GraphLowerer
             var shape = matmul.Output.Shape;
             bool intDotWeights = w.Type != DataType.F32 && w.Shape.Rank == 2 && w.Shape[1] is { IsSymbolic: false } k && !DiagnosticSwitches.NoIntDotEpilogue
                                  && UseIntDotMatvec(matmul, w.Type, k.Fixed);
-            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights) || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
+            // #1691: f16 / bf16 weights too (an f16 ONNX encoder's bias + GELU / bias + residual): the split-K reduction or the hand-written
+            // f16 GEMM's store applies the group, the group's own launch the other row counts (LowerMatMul).
+            // #1757: not where the product runs on gemm_sg without its store epilogue (Apple GPUs without tensor operations): there the
+            // folded group's own launch writes f32 rows and no f16 copy for the next GEMM, slower than the unfolded group.
+            bool halfWeights = (w.Type == DataType.F16 || w.Type == DataType.BF16) && DiagnosticSwitches.HalfWeightEpilogues
+                               && !SmallMatrixWithoutEpilogue(matmul);
+            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights && !NativeMmqEpilogueWeights(matmul) && !MmqEpilogueWeights(matmul))
+                || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
                 || group.Any(n => !n.Output.Shape.Equals(shape) || n.Output.Type != DataType.F32 || n.Inputs.Any(i => i.Type != DataType.F32))
                 || external.Any(v => v != matmul.Output && MatMulEpilogueArgKind(v, shape, w.Shape[0]) < 0))
             {
@@ -793,8 +853,76 @@ internal sealed partial class GraphLowerer
         units.RemoveAll(removed.Contains);
     }
 
-    /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads.</summary>
+    /// <summary>
+    /// True when weight matmul <paramref name="matmul"/> runs on <c>gemm_sg</c> (Apple GPUs) in a form whose store applies no epilogue: the
+    /// simdgroup-matrix form (M1-M4, or <c>SHARPLIGHT_GEMM_TM=0</c>), the tensor-operation form 1, or <c>SHARPLIGHT_SG_EPILOGUE=0</c> (#1757).
+    /// </summary>
+    private bool SmallMatrixWithoutEpilogue(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (w.Shape.Rank != 2 || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        return !CoopUsable(matmul, w.Type, k) && SmallMatrixGemmUsable(matmul, w.Type, k)
+               && !(DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2);
+    }
+
+    /// <summary>
+    /// True when the prompt-sized batches of <paramref name="matmul"/> run on the hand-written int8 MMA GEMM, whose store applies an epilogue
+    /// (<see cref="NativeMmqEpilogueSource"/>, #1692): Q8_0 weights where the int8 GEMMs serve them on CUDA C++ compiles. The other launches
+    /// of such a matmul leave the group to its own launch.
+    /// </summary>
+    private bool NativeMmqEpilogueWeights(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (!DiagnosticSwitches.NativeMmqEpilogue || w.Type != DataType.Q8_0 || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long n = w.Shape[0].Fixed;
+        long k = w.Shape[1].Fixed;
+        return QuantizedActivationsAllowed(matmul) && UseNativeMmq(ShaderTypes.Q8_0R, k) && UseMmq(ShaderTypes.Q8_0R, n, k);
+    }
+
+    /// <summary>
+    /// True when the prompt-sized batches of <paramref name="matmul"/> run on the Slang int8 GEMM in its integer form, whose store applies an
+    /// epilogue (<see cref="MmqEpilogueSource"/>, #1704): Q8_0 weights with unit block scales times integer codes on SPIR-V compiles. The other
+    /// launches of such a matmul leave the group to its own launch.
+    /// </summary>
+    private bool MmqEpilogueWeights(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (!DiagnosticSwitches.MmqEpilogue || !DiagnosticSwitches.MmqInteger || _compiler.CompilesCuda(_opt.Target) || w.Type != DataType.Q8_0
+            || w.Weight is not { UnitBlockScales: true } || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        return k < (1L << 17) && QuantizedActivationsAllowed(matmul) && IntegerProductMmq(matmul, ShaderTypes.Q8_0R, k);
+    }
+
+    /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads (one-element constants are literals).</summary>
     private const int MaxMatMulEpilogueArgs = 3;
+
+    /// <summary>
+    /// Most extra tensors the int8 MMA GEMM's store epilogue reads (<see cref="NativeMmqEpilogueSource"/>, #1710; the Slang int8 GEMM's
+    /// <see cref="MmqEpilogueSource"/> and its split-K reduction since #1746, Params e0 .. e5): a group with more than
+    /// <see cref="MaxMatMulEpilogueArgs"/> (DINOv2's o / down projection: scales, bias, layer-scale gamma, residual) folds only for
+    /// the matmuls it serves, and only that GEMM applies it (the other launches run the group on its own).
+    /// </summary>
+    private const int MaxNativeMmqEpilogueArgs = 6;
+
+    /// <summary>The tensors (not one-element constants) <paramref name="epilogue"/> reads besides <paramref name="matmul"/>'s product.</summary>
+    private static int MatMulEpilogueTensorCount(Node matmul, MatMulEpilogue epilogue)
+    {
+        var produced = epilogue.Group.Select(n => n.Output).ToHashSet();
+        return epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !produced.Contains(v) && EpilogueLiteral(v) is null).Distinct().Count();
+    }
 
     /// <summary>
     /// How a matmul epilogue reads <paramref name="v"/>: 0 one scalar, 1 a row vector indexed by the output column (its last
@@ -935,7 +1063,7 @@ internal sealed partial class GraphLowerer
     /// <see cref="LowerCacheWrite"/> runs the rope and cache_write_q as before).
     /// </summary>
     private bool RopeWritesCache(DataType cache)
-        => !IsQuantizedKv(cache) || (cache == DataType.F8E4M3_B32 && !DiagnosticSwitches.NoRopeQkv && _compiler.CompilesCuda(_opt.Target) && RopeQkvWarp);
+        => !IsQuantizedKv(cache) || ((cache == DataType.F8E4M3_B32 || cache == DataType.F8E4M3) && !DiagnosticSwitches.NoRopeQkv && _compiler.CompilesCuda(_opt.Target) && RopeQkvWarp);
 
     /// <summary>
     /// The query rope, the key cache write (with its rope) and the value cache write of each cached attention: one unit of the key
@@ -1333,6 +1461,7 @@ internal sealed partial class GraphLowerer
     private void ComputeLiveness(List<LoweringUnit> units)
     {
         // Root of each value: views map to the root of their input; everything else is its own root.
+        _rootVersion++;
         foreach (var u in units)
         {
             foreach (var n in u.Nodes)

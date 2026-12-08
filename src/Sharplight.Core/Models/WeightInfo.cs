@@ -46,6 +46,20 @@ public sealed class WeightInfo
     /// the zero point's bytes (Metal, #1314). Kept by renames, row slices and joins of parts that all have it; not stored in packages.
     /// </summary>
     internal bool SymmetricZero { get; init; }
+    /// <summary>
+    /// For the integer block types with a zero point (<see cref="DataType.Q4Z_G32"/>, <see cref="DataType.Q4Z_G128"/>, ...): every block's zero
+    /// point is an integer code (0 to 2^bits, as GPTQ / AWQ / compressed-tensors store them; not HQQ's float zero points). The int8 GEMM may then
+    /// fold the zero point into its signed codes q - z (CUDA <c>gemm_mmq_native</c> <c>MQN_ZINT</c>, #1387). Kept by renames, row slices and
+    /// joins of parts that all have it; not stored in packages.
+    /// </summary>
+    internal bool IntegerZero { get; init; }
+    /// <summary>
+    /// For a block-scaled weight (<see cref="DataType.Q8_0"/>): every block scale is exactly 1, so the blocks are plain int8 codes (the
+    /// integer products of static int8 QDQ files, <see cref="Graph.Optimization.QuantizedProducts"/>, #1692). An int8 GEMM over integer
+    /// activations may then sum the int32 block products over all of K and scale once at the end (#1704). Kept by renames, row slices and
+    /// joins of parts that all have it; not stored in packages (a stored weight reads as an ordinary Q8_0 weight).
+    /// </summary>
+    internal bool UnitBlockScales { get; init; }
     /// <summary>Size of the tensor in bytes, from <see cref="Type"/> and <see cref="Shape"/>.</summary>
     public long ByteSize => Type.ByteSize(Shape.Elements());
     /// <inheritdoc/>
@@ -62,6 +76,14 @@ public sealed class WeightInfo
     /// <param name="produce">Computes the bytes on first read; the result is cached until <see cref="IWeightSource.Release"/> (a package writer releases it after writing the weight).</param>
     public static WeightInfo Derived(string name, DataType type, Shape shape, Func<byte[]> produce)
         => new() { Name = name, Type = type, Shape = shape, Source = new DerivedWeightSource(type.ByteSize(shape.Elements()), produce) };
+
+    /// <summary>A derived weight (<see cref="Derived"/>) of <see cref="DataType.Q8_0"/> blocks whose every scale is 1 (<see cref="UnitBlockScales"/>).</summary>
+    internal static WeightInfo DerivedUnitScaleCodes(string name, Shape shape, Func<byte[]> produce)
+        => new()
+        {
+            Name = name, Type = DataType.Q8_0, Shape = shape, Source = new DerivedWeightSource(DataType.Q8_0.ByteSize(shape.Elements()), produce),
+            UnitBlockScales = true,
+        };
 
     /// <summary>Same bytes under a different name and/or shape (element count must match).</summary>
     /// <param name="name">The new name.</param>
@@ -83,7 +105,7 @@ public sealed class WeightInfo
         return new()
         {
             Name = name, Type = Type, Shape = s, Source = Source, InputOrder = InputOrder, ScaleRowBlock = ViewScaleRowBlock(s), Activations = Activations,
-            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero,
+            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -92,7 +114,7 @@ public sealed class WeightInfo
         => new()
         {
             Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations, Codebook = Codebook,
-            SymmetricZero = SymmetricZero,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
 
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
@@ -145,7 +167,7 @@ public sealed class WeightInfo
             // Slices of a stack keep whole matrices; slices of a matrix keep the groups where they start on one.
             ScaleRowBlock = Shape.Rank > 2 || (ScaleRowBlock > 0 && firstRow % ScaleRowBlock == 0) ? ScaleRowBlock : 0,
             Activations = Activations,
-            SymmetricZero = SymmetricZero,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -180,6 +202,8 @@ public sealed class WeightInfo
             ScaleRowBlock = first.Shape.Rank >= 2 ? CommonScaleRowBlock(parts, _ => true) : 0,
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            IntegerZero = parts.All(w => w.IntegerZero),
+            UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
     }
 
@@ -213,13 +237,30 @@ public sealed class WeightInfo
 
         return new()
         {
-            Name = name, Type = first.Type, Shape = new Shape(dims), Source = new ConcatenatedWeightSource([.. parts.Select(w => w.Source)]),
+            Name = name, Type = first.Type, Shape = new Shape(dims), Source = ConcatenatedSource(parts),
             InputOrder = CommonInputOrder(name, parts),
             // Matrices joined by rows keep the groups where every part holds whole groups; stacks joined by matrices keep them.
             ScaleRowBlock = CommonScaleRowBlock(parts, w => w.Shape.Rank > 2 || w.Shape[0].Fixed % w.ScaleRowBlock == 0),
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            IntegerZero = parts.All(w => w.IntegerZero),
+            UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
+    }
+
+    /// <summary>
+    /// The source of <paramref name="parts"/> joined by rows: the codes of all parts when every part is int8 codes times row scales (#1743, so
+    /// that a merged projection still offers its codes), else their bytes back to back.
+    /// </summary>
+    private static IWeightSource ConcatenatedSource(IReadOnlyList<WeightInfo> parts)
+    {
+        var codes = parts.Select(w => w.Source is ScaledCodesWeightSource s && w.Shape[0].Fixed == s.Rows ? s : null).ToList();
+        if (codes.All(c => c is not null) && ScaledCodesWeightSource.ConcatRows(codes!) is { } joined)
+        {
+            return joined;
+        }
+
+        return new ConcatenatedWeightSource([.. parts.Select(w => w.Source)]);
     }
 
     /// <summary>
@@ -279,8 +320,9 @@ public sealed class WeightInfo
         int eb = Type.ElementSize;
         return Derived(name, Type, new Shape(rows, a * b), () =>
         {
-            var src = source.ReadAll();
-            var dst = new byte[src.Length];
+            using var pooled = source.ReadPooled();
+            var src = pooled.Span;
+            var dst = GC.AllocateUninitializedArray<byte>(src.Length);
             for (long r = 0; r < rows; r++)
             {
                 long row = r * a * b;
@@ -288,7 +330,7 @@ public sealed class WeightInfo
                 {
                     for (long j = 0; j < b; j++)
                     {
-                        Buffer.BlockCopy(src, (int)((row + i * b + j) * eb), dst, (int)((row + j * a + i) * eb), eb);
+                        src.Slice((int)((row + i * b + j) * eb), eb).CopyTo(dst.AsSpan((int)((row + j * a + i) * eb), eb));
                     }
                 }
             }
@@ -297,11 +339,58 @@ public sealed class WeightInfo
         });
     }
 
-    /// <summary>Reads the whole tensor.</summary>
-    public byte[] ReadAll()
+    /// <summary>
+    /// Copies the whole tensor into <paramref name="destination"/> (caller-buffer, docs/api/buffers.md), which must hold exactly
+    /// <see cref="IWeightSource.ByteLength"/> of <see cref="Source"/> bytes (<see cref="ByteSize"/> for a well-formed source).
+    /// </summary>
+    /// <param name="destination">Receives the tensor's bytes.</param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> has another length than the tensor.</exception>
+    public void Read(Span<byte> destination)
     {
-        var b = new byte[Source.ByteLength];
-        Source.Read(0, b);
-        return b;
+        if (destination.Length != Source.ByteLength)
+        {
+            throw new ArgumentException($"{Name}: the destination holds {destination.Length} bytes, the tensor {Source.ByteLength}.", nameof(destination));
+        }
+
+        Source.Read(0, destination);
+    }
+
+    /// <summary>
+    /// Reads the whole tensor into a buffer rented from <paramref name="pool"/> (owner, docs/api/buffers.md): for an importer's temporary
+    /// copy of a weight it re-lays out or decodes. Dispose the result to return the buffer.
+    /// </summary>
+    /// <param name="pool">The pool to rent from; <see langword="null"/> uses <see cref="BufferPool.Shared"/>.</param>
+    /// <returns>The owner of the tensor's bytes (<see cref="IWeightSource.ByteLength"/> of <see cref="Source"/>).</returns>
+    /// <exception cref="ArgumentException">The tensor is larger than one buffer can hold (2 GiB).</exception>
+    public PooledBuffer<byte> ReadPooled(BufferPool? pool = null)
+    {
+        long length = Source.ByteLength;
+        if (length > Array.MaxLength)
+        {
+            throw new ArgumentException($"{Name}: {length} bytes do not fit one buffer.");
+        }
+
+        var buffer = (pool ?? BufferPool.Shared).Rent<byte>((int)length);
+        try
+        {
+            Source.Read(0, buffer.Span);
+            return buffer;
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Reads the whole tensor into a new array, for a derived weight's producer that returns it (<see cref="Derived"/> keeps the array as
+    /// the weight's bytes); temporary copies use <see cref="ReadPooled"/>.
+    /// </summary>
+    internal byte[] ReadArray()
+    {
+        var bytes = GC.AllocateUninitializedArray<byte>(checked((int)Source.ByteLength));
+        Source.Read(0, bytes);
+        return bytes;
     }
 }

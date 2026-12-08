@@ -24,6 +24,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxGraphAdapter.Build(Sharplight.Models.ModelSource,System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Import.Onnx.OnnxGraphAdapter.Build(Sharplight.Models.ModelSourceSet,Sharplight.Models.AdapterOptions)</Target>
     <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
     <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
@@ -59,6 +66,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_FuseAttention</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_FuseProjections</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_InputShapes</Target>
     <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
     <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
@@ -74,6 +95,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_SequenceInputLengths</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.set_FuseAttention(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.set_FuseProjections(System.Boolean)</Target>
     <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
     <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

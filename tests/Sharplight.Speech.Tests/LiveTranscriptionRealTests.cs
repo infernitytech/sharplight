@@ -25,8 +25,18 @@ public sealed class LiveTranscriptionRealTests
     // How long the paced source waits for one pass before the test fails (a hang guard; a loaded machine decodes a tiny / base pass in well under a second).
     private static readonly TimeSpan PaceTimeout = TimeSpan.FromMinutes(2);
 
-    /// <summary>The models and how many copies of the clip are streamed.</summary>
-    public static TheoryData<string, int> Cases() => new() { { "ggml-tiny.en", 1 }, { "ggml-base.en", 1 }, { "ggml-base.en", 3 } };
+    /// <summary>
+    /// The models, how many copies of the clip are streamed and the device (<c>vulkan</c> = the GPU under test, <c>SHARPLIGHT_TEST_PROVIDER</c>; #962: the same words
+    /// on a GPU, where the passes run faster but the paced source makes the pass boundaries the CPU's).
+    /// </summary>
+    public static TheoryData<string, int, string> Cases() => new()
+    {
+        { "ggml-tiny.en", 1, "cpu" },
+        { "ggml-base.en", 1, "cpu" },
+        { "ggml-base.en", 3, "cpu" },
+        { "ggml-base.en", 1, "vulkan" },
+        { "ggml-base.en", 3, "vulkan" },
+    };
 
     /// <summary>
     /// The confirmed words are the whole recording's, and most are confirmed before the audio ends. Up to one word per copy may differ: when two passes over a
@@ -34,15 +44,15 @@ public sealed class LiveTranscriptionRealTests
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task Whisper_live_gives_the_recordings_words(string name, int copies)
+    public async Task Whisper_live_gives_the_recordings_words(string name, int copies, string device)
     {
         string path = SpeechEnvironment.WhisperCpp(name);
-        if (!SpeechEnvironment.Available(path, "cpu"))
+        if (!SpeechEnvironment.Available(path, device))
         {
-            Assert.Skip($"{path} or jfk.wav is missing.");
+            Assert.Skip($"{path}, jfk.wav or the {device} device is missing.");
         }
 
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device("cpu")! }] },
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] },
             TestContext.Current.CancellationToken);
         using var inner = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         var recognizer = new PassCountingRecognizer(inner);
@@ -69,7 +79,7 @@ public sealed class LiveTranscriptionRealTests
         string transcript = string.Concat(finals.Select(f => f.Text));
         string expected = string.Join(" ", Enumerable.Repeat(Words(whole.Text), copies));
         int early = finals.Count(f => f.Received < duration);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} x{copies}: {finals.Count} final ({early} before the end) / {updates.Count - finals.Count} partial updates, {recognizer.Passes} passes in "
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} x{copies} {device}: {finals.Count} final ({early} before the end) / {updates.Count - finals.Count} partial updates, {recognizer.Passes} passes in "
             + $"{watch.Elapsed.TotalSeconds:F1} s for {duration.TotalSeconds:F1} s of audio; latencies "
             + string.Join(", ", finals.Select(f => $"{(f.Received - f.End).TotalSeconds:F1}")) + $"\n{transcript}");
         int errors = Distance(expected.Split(' '), Words(transcript).Split(' '));

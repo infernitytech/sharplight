@@ -3,11 +3,14 @@
 Agent notes moved from CLAUDE.md (#1065). Architecture bring-up (tiny remote-code checkpoints, llama.cpp references), importer rules, vision towers (mmproj) of multimodal LLMs, header-only sizing. Coverage: docs/model-support.md, docs/bringup-brief.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
+
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
   `llama-completion`) takes a few minutes and is the reference for architectures the pin lacks; fedora-blackwell has one in
-  `~/scratch/llama.cpp-up` (#22). `llama-completion` refuses GGUFs whose tokenizer adds EOS (ZAYA1: `GGML_ASSERT(!add_eos)`, and a prompt
+  `~/scratch/llama.cpp-up` (#22). CPU references from a GPU build (CUDA / Vulkan release archives) need `-dev none` (or `--no-op-offload`):
+  `-ngl 0` alone still runs the host weights' matrix products of batches of >= 32 tokens on the GPU (op offload), ~2e-3 off f32 (#1649). `llama-completion` refuses GGUFs whose tokenizer adds EOS (ZAYA1: `GGML_ASSERT(!add_eos)`, and a prompt
   ending in an EOG token stops at once); `llama-simple -m X -n N "prompt"` tokenizes like transformers (BOS and EOS added) and is the reference
   there, `--override-kv tokenizer.ggml.add_eos_token=bool:false` makes `llama-completion` usable for chat prompts. ZAYA1 tiny models come from
   `tools/mk_tiny_zaya1.py` (#82; transformers resets the skip expert's class bias to -1 on load). The pre-mainline fork's `zaya` GGUFs (80 blocks, #120) load through `ZayaGgufMapping`; tiny ones come from
@@ -182,6 +185,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `references/gemma-4-E4B-it-audio-issue-1337.tar.gz`; the text GGUF may be Q4_K_M or Q8_0).
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
+  Gemma 4 towers from safetensors (#2136): `Gemma4VisionHfMapping` maps `model.vision_tower.*` (gemma4v form) / `model.vision_embedder.*` (12B,
+  `gemma4_unified`: gemma4uv form) + `model.embed_vision.embedding_projection` onto exactly the mmproj's canonical keys and weights (HF patch pixels are
+  (row, column, channel), the mmproj's (channel, row, column): `TransposeRowBlocks`; `image_attention` from `use_bidirectional_attention` "vision");
+  the audio towers are still dropped. `Gemma4HfVisionTests` compares E4B / 12B with transformers (`tools/gemma4_hf_vision_reference.py`, needs
+  torchvision for the 12B processor) and with the mmproj on the same weights; the feed keeps `vision.*` / `audio.*` at source type when it re-quantizes.
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
   `DecoderAdapter` takes a chat audio tower from the `mmproj` source too; `AudioPromptLayout` (keys `audio.chat.*`) gives its `<|audio>` rows `<audio|>` layout,
   template-rendered `<|audio|>` markers and causal audio rows (explicit `PromptLookahead`); `Gemma4UnifiedAudioTests`, refs artifact `refs/gemma4ua-audio-reference-issue-882.tar.gz`.
@@ -225,10 +233,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   gives the sparse regime (`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`).
   On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
-  `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
+  `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. `resize.arithmetic` `torchvision` (#1846) for towers whose reference is a fast (torchvision) processor; video frames default to `video.resize.arithmetic` `torchvision` (HF video processors), bit for bit with the Qwen2-VL / 2.5-VL / 2.5-Omni video references. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
   `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).
+  Checkpoints without any chat template get `ModelService`'s `User: … Assistant:` transcript, which prompt-format-sensitive models do not read:
+  DeepSeek-OCR degenerated on whole pages (`1. 2. 3. …`) until its importers added the remote code's plain prompt (`Templating/PlainPromptTemplate`,
+  #2137; GOT-OCR 2.0 / PaliGemma carry their own `PromptTemplate`). When bringing up a model without a template, add its reference prompt in the
+  mapping's `AddMetadata` (`TryAdd`, so a checkpoint template wins) and check a real request through `ModelService`, not only `Generator` prompts.
   InternVL safetensors (`internvl` HF import, #137) give the same canonical tower; the -hf references (`internvl_reference.py` without
   `--gguf`) use the checkpoint's own weights, and images are always tiled (InternVLProcessor's defaults override `crop_to_patches` false).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the

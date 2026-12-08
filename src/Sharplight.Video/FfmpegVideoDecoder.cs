@@ -13,13 +13,20 @@ namespace Sharplight.Video;
 internal sealed class FfmpegVideoDecoder : IVideoDecoder
 {
     private const int FrameQueueLength = 4;
+    private const int AudioQueueLength = 4;
+
+    // Frames per chunk of ReadAudioChunksAsync: about 4 s at 16 kHz, 1.4 s at 48 kHz.
+    private const int AudioChunkFrames = 1 << 16;
+    private readonly BufferPool _pool;
 
     /// <summary>Creates the decoder.</summary>
     /// <param name="options">Where FFmpeg is (<see cref="SharplightVideoOptions.FfmpegDirectory"/>); <see langword="null"/> uses the defaults.</param>
+    /// <param name="pool">The pool of the decoded frames' pixels (a registered <see cref="BufferPool"/>; <see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
     /// <exception cref="InvalidOperationException">FFmpeg was already loaded from another directory than <see cref="SharplightVideoOptions.FfmpegDirectory"/>.</exception>
-    public FfmpegVideoDecoder(Microsoft.Extensions.Options.IOptions<SharplightVideoOptions>? options = null)
+    public FfmpegVideoDecoder(Microsoft.Extensions.Options.IOptions<SharplightVideoOptions>? options = null, BufferPool? pool = null)
     {
         FfmpegLoader.Configure(options?.Value.FfmpegDirectory);
+        _pool = pool ?? BufferPool.Shared;
     }
 
     /// <inheritdoc />
@@ -87,11 +94,58 @@ internal sealed class FfmpegVideoDecoder : IVideoDecoder
             cancellationToken);
     }
 
-    private static void Produce(string path, VideoDecodeOptions options, ChannelWriter<VideoFrame> writer, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public async IAsyncEnumerable<AudioBuffer> ReadAudioChunksAsync(string path, int? sampleRate = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (sampleRate is int rate)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rate, nameof(sampleRate));
+        }
+
+        BundledFfmpeg.ThrowIfUnavailable();
+        var channel = Channel.CreateBounded<AudioBuffer>(new BoundedChannelOptions(AudioQueueLength) { SingleReader = true, SingleWriter = true });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task producer = Task.Run(() => ProduceAudio(path, sampleRate, channel.Writer, stop.Token), CancellationToken.None);
+        try
+        {
+            await foreach (AudioBuffer chunk in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            await producer.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+            // Chunks the consumer never took go back to the pool.
+            while (channel.Reader.TryRead(out AudioBuffer? left))
+            {
+                left.Dispose();
+            }
+        }
+    }
+
+    private void ProduceAudio(string path, int? sampleRate, ChannelWriter<AudioBuffer> writer, CancellationToken cancellationToken)
     {
         try
         {
-            using var reader = new FfmpegVideoReader(path);
+            using var reader = new FfmpegVideoReader(path, _pool);
+            reader.ReadAudioChunks(sampleRate, AudioChunkFrames, chunk => Write(writer, chunk, cancellationToken), cancellationToken);
+            writer.Complete();
+        }
+        catch (Exception exception)
+        {
+            writer.Complete(exception);
+        }
+    }
+
+    private void Produce(string path, VideoDecodeOptions options, ChannelWriter<VideoFrame> writer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var reader = new FfmpegVideoReader(path, _pool);
             reader.ReadFrames(options, frame => Write(writer, frame, cancellationToken), cancellationToken);
             writer.Complete();
         }
@@ -101,14 +155,23 @@ internal sealed class FfmpegVideoDecoder : IVideoDecoder
         }
     }
 
-    private static void Write(ChannelWriter<VideoFrame> writer, VideoFrame frame, CancellationToken cancellationToken)
+    private static void Write<T>(ChannelWriter<T> writer, T item, CancellationToken cancellationToken)
+        where T : IDisposable
     {
-        while (!writer.TryWrite(frame))
+        try
         {
-            if (!writer.WaitToWriteAsync(cancellationToken).AsTask().GetAwaiter().GetResult())
+            while (!writer.TryWrite(item))
             {
-                throw new OperationCanceledException(cancellationToken);
+                if (!writer.WaitToWriteAsync(cancellationToken).AsTask().GetAwaiter().GetResult())
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
             }
+        }
+        catch
+        {
+            item.Dispose();
+            throw;
         }
     }
 }

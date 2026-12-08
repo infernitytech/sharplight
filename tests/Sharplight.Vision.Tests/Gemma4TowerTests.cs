@@ -39,7 +39,7 @@ public class Gemma4TowerTests
         using var encoder = model.CreateVisionEncoder();
         var pre = encoder.Preprocessor.Patchify(image, width, height);
         Assert.Equal(tokens, pre.TokenCount);
-        var ours = encoder.Encode(pre);
+        var ours = encoder.EncodeToArray(pre);
         Assert.Equal(tokens * dim, ours.Length);
 
         double worstCosine = 1;

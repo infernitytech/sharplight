@@ -61,6 +61,9 @@ public sealed class NavigationTests
         { ModelKinds.AudioSeparation, "audio", "Music & tools" },
         { ModelKinds.TimeSeriesForecasting, "data", "Time series" },
         { ModelKinds.ThreeDGeneration, "images", "3D" },
+        { ModelKinds.BioSequence, "data", "Protein / DNA" },
+        { ModelKinds.ProteinStructure, "data", "Protein / DNA" },
+        { ModelKinds.RobotAction, "images", "Robotics" },
     };
 
     [Theory]
@@ -98,8 +101,8 @@ public sealed class NavigationTests
             Assert.NotNull(main.Navigation.ForKind(kind.Id));
         }
 
-        Assert.Null(main.Navigation.ForKind("bio"));
-        Assert.False(main.OpenKind("bio", null));
+        Assert.Null(main.Navigation.ForKind("audio"));
+        Assert.False(main.OpenKind("audio", null));
     }
 
     [Fact]
@@ -111,15 +114,15 @@ public sealed class NavigationTests
 
         Assert.Equal(["text", "images", "video", "audio", "data", "models"], navigation.Groups.Select(group => group.Id));
         Assert.Equal(["Chat", "Search", "Classify"], navigation.Group("text")!.Items.Select(item => item.Title));
-        Assert.Equal(["Generate", "Vision", "3D"], navigation.Group("images")!.Items.Select(item => item.Title));
+        Assert.Equal(["Generate", "Vision", "3D", "Robotics"], navigation.Group("images")!.Items.Select(item => item.Title));
         Assert.Equal(["Generate", "Enhance"], navigation.Group("video")!.Items.Select(item => item.Title));
         Assert.Equal(["Transcribe", "Speak", "Converse", "Music & tools"], navigation.Group("audio")!.Items.Select(item => item.Title));
-        Assert.Equal(["Time series"], navigation.Group("data")!.Items.Select(item => item.Title));
+        Assert.Equal(["Time series", "Protein / DNA"], navigation.Group("data")!.Items.Select(item => item.Title));
         Assert.Equal(["Library", "Discover", "Downloads", "Loaded", "Storage", "Tasks"], navigation.Group("models")!.Items.Select(item => item.Title));
         Assert.Equal(["Server", "Statistics", "Settings"], navigation.Footer.Select(item => item.Title));
         Assert.All(navigation.Footer, item => Assert.Null(item.Group));
 
-        PageViewModel[] pages = [main.Chat, main.Search, main.Classify, main.Image, main.Vision, main.ThreeD, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Converse, main.Audio, main.TimeSeries,
+        PageViewModel[] pages = [main.Chat, main.Search, main.Classify, main.Image, main.Vision, main.ThreeD, main.Robotics, main.Video, main.Enhance, main.Transcribe, main.Speak, main.Converse, main.Audio, main.TimeSeries, main.Bio,
             main.Models, main.Tasks, main.Server, main.Stats, main.Settings];
         Assert.Equal(pages.ToHashSet(), navigation.Items.Select(item => item.Page).ToHashSet());
         Assert.Equal(pages.Where(page => page != main.Settings), main.Pages);

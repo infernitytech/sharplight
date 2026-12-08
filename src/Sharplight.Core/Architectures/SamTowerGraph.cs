@@ -185,12 +185,12 @@ internal static class SamTowerGraph
         int len = side * side;
         int batch = windows * heads;
 
-        var h = LayerNorm(b, x, w + "input_norm", sam.NormEps);
+        var h = b.LayerNormModule(x, w + "input_norm", sam.NormEps);
         int[]? back = null;
         if (windowed)
         {
             // Partition: window-major rows of the padded grid; rows outside the grid gather the appended zero row.
-            var (into, outOf) = WindowIndices(g, side);
+            var (into, outOf) = WindowLayout.WindowIndices(g, side);
             back = outOf;
             var zero = b.Scale(b.Slice(h, 0, 0, 1), 0f);
             h = b.Gather(b.Concat(0, h, zero), k.I32($"sam_win_{side}_{g}", () => into));
@@ -213,7 +213,7 @@ internal static class SamTowerGraph
         }
 
         x = b.Add(x, o, $"{w}attn_residual");
-        h = LayerNorm(b, x, w + "post_attention_norm", sam.NormEps);
+        h = b.LayerNormModule(x, w + "post_attention_norm", sam.NormEps);
         var up = b.Unary("Gelu", b.Linear(h, w + "mlp.up.weight", w + "mlp.up.bias"));
         return b.Add(x, b.Linear(up, w + "mlp.down.weight", w + "mlp.down.bias"), $"{w}l_out");
     }
@@ -266,40 +266,6 @@ internal static class SamTowerGraph
         return b.Reshape(b.Emit1("BatchMatMul", [a, table]), side, side, d);
     }
 
-    /// <summary>
-    /// For a g × g grid in windows of side s (padded): the source row of each window-major slot (g² = the zero row past the grid) and, per grid
-    /// row, its slot.
-    /// </summary>
-    private static (int[] Into, int[] Back) WindowIndices(int g, int s)
-    {
-        int perAxis = (g + s - 1) / s;
-        var into = new int[perAxis * perAxis * s * s];
-        var back = new int[g * g];
-        int slot = 0;
-        for (int wy = 0; wy < perAxis; wy++)
-        {
-            for (int wx = 0; wx < perAxis; wx++)
-            {
-                for (int y = 0; y < s; y++)
-                {
-                    for (int x = 0; x < s; x++, slot++)
-                    {
-                        int row = wy * s + y;
-                        int col = wx * s + x;
-                        bool inside = row < g && col < g;
-                        into[slot] = inside ? row * g + col : g * g;
-                        if (inside)
-                        {
-                            back[row * g + col] = slot;
-                        }
-                    }
-                }
-            }
-        }
-
-        return (into, back);
-    }
-
     /// <summary>A learned grid [from², width] resampled (antialiased bicubic, separable) to [to², width]; the grid itself when the sides match.</summary>
     private static Value ResampleGrid(GraphBuilder b, ConstantCache k, Value grid, int from, int to, int width)
     {
@@ -326,8 +292,5 @@ internal static class SamTowerGraph
 
     /// <summary>LayerNorm over the channels of a [1, C, H, W] map.</summary>
     private static Value ChannelNorm(GraphBuilder b, Value map, string name, float eps)
-        => b.Permute(LayerNorm(b, b.Permute(map, 0, 2, 3, 1), name, eps), 0, 3, 1, 2);
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
+        => b.Permute(b.LayerNormModule(b.Permute(map, 0, 2, 3, 1), name, eps), 0, 3, 1, 2);
 }

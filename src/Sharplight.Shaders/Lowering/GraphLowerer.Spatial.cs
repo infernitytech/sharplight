@@ -376,10 +376,27 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Lowers a 2-D convolution: depthwise, cooperative-matrix implicit GEMM, or the SIMT implicit GEMM (split-K through a
-    /// workspace and a reduce). With <paramref name="fused"/>, the final store applies that elementwise group and writes its output.
+    /// workspace and a reduce). With <paramref name="fused"/>, the final store applies that elementwise group and writes its output;
+    /// with <paramref name="pool"/> (an int8 convolution, PlanConvPools) the store also runs that max pool and its group.
     /// </summary>
-    private void LowerConv2d(Node n, ConvEpilogue? fused = null)
+    private void LowerConv2d(Node n, ConvEpilogue? fused = null, ConvInt8Pool? pool = null)
     {
+        // Static int8 QDQ convolutions (#1709): the CUDA int8 implicit-GEMM convolution; with a folded max pool (#1904) only that.
+        if (pool is not null)
+        {
+            if (!LowerConvInt8Launch(n, fused, pool))
+            {
+                throw new InvalidOperationException($"conv {n.Output.Name}: the planned max pool in its store has no CUDA form.");
+            }
+
+            return;
+        }
+
+        if (UseConvInt8(n) && LowerConvInt8(n, fused))
+        {
+            return;
+        }
+
         var epilogue = fused is null ? null : EpilogueCode(n, fused);
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
@@ -556,6 +573,19 @@ internal sealed partial class GraphLowerer
     // ---- Pool --------------------------------------------------------------------------------
     private void LowerPool(Node n)
     {
+        if (_int8CodePools.ContainsKey(n))
+        {
+            // Pooled codes only int8 convolutions read (#1931): only their int8 channels-last form.
+            LowerPoolCodes(n);
+            return;
+        }
+
+        LowerPoolLaunch(n);
+    }
+
+    /// <summary>Lowers max / average pool <paramref name="n"/> as spatial.slang's pool kernel (f32 output).</summary>
+    private void LowerPoolLaunch(Node n)
+    {
         var x = AsF32(Ref(n.Inputs[0]), "pool");
         var a = n.Attributes;
         var kernel = a.Get<long[]>("kernel");
@@ -604,11 +634,51 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        if (_minMaxPairs.TryGetValue(n, out var sibling))
+        {
+            LowerMinMaxPair(n, sibling);
+            return;
+        }
+
+        LowerReduceOne(n);
+    }
+
+    /// <summary>One reduction in its own launch(es).</summary>
+    private void LowerReduceOne(Node n)
+    {
         var x = AsF32(Ref(n.Inputs[0]), "reduce");
-        var a = n.Attributes;
-        var axes = a.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
-        string mode = a.Get("mode", "sum");
+        string mode = n.Attributes.Get("mode", "sum");
         var y = Produce(n.Output);
+        var (kept, red, rTotal, symReduced, symKept) = ReduceDims(x, n);
+        int tpo = rTotal >= 2048 ? 256 : _opt.SubgroupSize;
+        if (ReduceSplit(mode, rTotal, symKept, y.MaxElements) is { } split)
+        {
+            LowerSplitReduce(n, x, y, kept, red, rTotal, symReduced, mode, split);
+            return;
+        }
+
+        var k = Lib("spatial.slang", "reduce", Macros(
+        [
+            .. ReduceDimMacros(kept, red, symReduced ? "p.nRed" : rTotal),
+            ("MODE", mode switch { "sum" => 0, "mean" => 1, "max" => 2, "min" => 3, "prod" => 4, "l1" => 5, "l2" => 6, "sumsquare" => 7, _ => 8 }), ("TPO", tpo),
+        ]));
+        long inner = y.Shape.Skip(1).Aggregate(1L, (acc, v) => acc * v);
+        var tx = x;
+        long perWg = tpo == 256 ? 1 : 256 / tpo;
+        KernelArg count = symKept ? new SymbolArg(x.Symbol!, inner) : new UIntArg((uint)y.MaxElements);
+        KernelArg reduced = symReduced ? new SymbolArg(x.Symbol!, rTotal / Math.Max(1, x.Shape[0])) : new UIntArg((uint)rTotal);
+        Emit($"reduce-{mode} {n.Output.Name}", [n],
+            [Always(k, b => new Grid(Grid.Div(symKept ? b[tx.Symbol!] * inner : y.MaxElements, perWg)))],
+            [Pointer(x), Pointer(y), count, reduced], [x], [y]);
+    }
+
+    /// <summary>
+    /// The kept and reduced dims of reduction <paramref name="n"/> over <paramref name="x"/> (adjacent dims of one class with contiguous
+    /// addresses merged, dims of extent 1 dropped), the reduced element count and whether a symbolic outermost dim is reduced / kept.
+    /// </summary>
+    private static (List<(long Shape, long Stride)> Kept, List<(long Shape, long Stride)> Red, long RTotal, bool SymReduced, bool SymKept) ReduceDims(TensorRef x, Node n)
+    {
+        var axes = n.Attributes.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
         // Split dims into kept / reduced groups, merging adjacent dims of the same class with compatible strides.
         var kept = new List<(long Shape, long Stride)>();
         var red = new List<(long Shape, long Stride)>();
@@ -635,19 +705,63 @@ internal sealed partial class GraphLowerer
         bool sym = x.Symbol is not null;
         bool symReduced = sym && axes.Contains(0);
         bool symKept = sym && !symReduced;
-        int tpo = rTotal >= 2048 ? 256 : _opt.SubgroupSize;
-        var k = Lib("spatial.slang", "reduce", Macros(
+        return (kept, red, rTotal, symReduced, symKept);
+    }
+
+    /// <summary>The dim macros of spatial.slang <c>reduce</c> / <c>reduce_minmax</c> (KN KSH KST RN RSH RST R_TOTAL).</summary>
+    private static (string, object)[] ReduceDimMacros(List<(long Shape, long Stride)> kept, List<(long Shape, long Stride)> red, object total)
+        =>
+        [
             ("KN", Math.Max(1, kept.Count)), ("KSH", kept.Count == 0 ? "1" : IntList(kept.Select(t => t.Shape))), ("KST", kept.Count == 0 ? "0" : IntList(kept.Select(t => t.Stride))),
             ("RN", Math.Max(1, red.Count)), ("RSH", red.Count == 0 ? "1" : IntList(red.Select(t => t.Shape))), ("RST", red.Count == 0 ? "0" : IntList(red.Select(t => t.Stride))),
-            ("R_TOTAL", symReduced ? "p.nRed" : rTotal), ("MODE", mode switch { "sum" => 0, "mean" => 1, "max" => 2, "min" => 3, "prod" => 4, "l1" => 5, "l2" => 6, "sumsquare" => 7, _ => 8 }), ("TPO", tpo)));
-        long inner = y.Shape.Skip(1).Aggregate(1L, (acc, v) => acc * v);
-        var tx = x;
-        long perWg = tpo == 256 ? 1 : 256 / tpo;
-        KernelArg count = symKept ? new SymbolArg(x.Symbol!, inner) : new UIntArg((uint)y.MaxElements);
+            ("R_TOTAL", total),
+        ];
+
+    /// <summary>Fewest reduced elements per output (bound) for <see cref="ReduceSplit"/>.</summary>
+    private const long SplitReduceMinElements = 1 << 16;
+
+    /// <summary>Most outputs of a reduction that <see cref="ReduceSplit"/> spreads over several workgroups each.</summary>
+    private const long SplitReduceMaxOutputs = 16;
+
+    /// <summary>
+    /// The number of workgroups per output for a max / min reduction of few outputs over many elements (#1716: the whole-tensor
+    /// Reduce max / min in front of every DynamicQuantizeLinear, 1.2 M values each at ViT-B/16 batch 8, took ~270 µs on one workgroup),
+    /// or null to keep one workgroup per output. Max and min are exact in any order, so the split gives the same values.
+    /// </summary>
+    private static int? ReduceSplit(string mode, long reduced, bool symbolicOutputs, long outputs)
+    {
+        if (mode is not ("max" or "min") || symbolicOutputs || outputs > SplitReduceMaxOutputs || reduced < SplitReduceMinElements
+            || DiagnosticSwitches.NoSplitReduce)
+        {
+            return null;
+        }
+
+        // ~16 elements per thread at the bound, between 4 and 256 workgroups per output (a power of two).
+        long target = Math.Clamp(reduced / (256 * 16), 4, 256);
+        return (int)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)target);
+    }
+
+    /// <summary>
+    /// A reduction as <paramref name="split"/> partial reductions per output into a scratch row (spatial.slang <c>reduce</c> with SPLIT)
+    /// and one reduction over each output's partials (<see cref="ReduceSplit"/>).
+    /// </summary>
+    private void LowerSplitReduce(Node n, TensorRef x, TensorRef y, List<(long Shape, long Stride)> kept, List<(long Shape, long Stride)> red,
+        long rTotal, bool symReduced, string mode, int split)
+    {
+        int modeCode = mode == "max" ? 2 : 3;
+        long outputs = Math.Max(1, y.MaxElements);
+        var partials = Temp(DataType.F32, [outputs * split], null);
+        var k1 = Lib("spatial.slang", "reduce", Macros(
+            [.. ReduceDimMacros(kept, red, symReduced ? "p.nRed" : rTotal), ("MODE", modeCode), ("TPO", 256), ("SPLIT", split)]));
         KernelArg reduced = symReduced ? new SymbolArg(x.Symbol!, rTotal / Math.Max(1, x.Shape[0])) : new UIntArg((uint)rTotal);
-        Emit($"reduce-{mode} {n.Output.Name}", [n],
-            [Always(k, b => new Grid(Grid.Div(symKept ? b[tx.Symbol!] * inner : y.MaxElements, perWg)))],
-            [Pointer(x), Pointer(y), count, reduced], [x], [y]);
+        Emit($"reduce-{mode}-split{split} {n.Output.Name}", [n], [Always(k1, _ => new Grid((uint)(outputs * split)))],
+            [Pointer(x), Pointer(partials), new UIntArg((uint)outputs), reduced], [x], [partials]);
+        var k2 = Lib("spatial.slang", "reduce", Macros(
+            ("KN", 1), ("KSH", outputs), ("KST", split), ("RN", 1), ("RSH", split), ("RST", 1),
+            ("R_TOTAL", split), ("MODE", modeCode), ("TPO", _opt.SubgroupSize)));
+        long perWg = 256 / _opt.SubgroupSize;
+        Emit($"reduce-{mode} {n.Output.Name}", [n], [Always(k2, _ => new Grid(Grid.Div(outputs, perWg)))],
+            [Pointer(partials), Pointer(y), new UIntArg((uint)outputs), new UIntArg((uint)split)], [partials], [y]);
     }
 
     // ---- BatchMatMul -------------------------------------------------------------------------
@@ -906,19 +1020,34 @@ internal sealed partial class GraphLowerer
         // The workgroup form also writes the split-f16 GEMMs' activation rows (#69) for the steps their GEMM runs.
         Func<Bindings, bool> splitRows = b => Rows(b, tx) * r1 > MatvecMaxRows && Rows(b, tx) * r1 <= ushort.MaxValue;
         var split = workgroups ? ProducerSplitCopy(n.Output, y, rows => rows > MatvecMaxRows && rows <= ushort.MaxValue) : null;
-        if (workgroups)
+        // Or the f16 copy of the f16 tensor-core GEMMs reading it (#1708), complete with its range scales.
+        var half = workgroups && split is null ? LayerNormHalfCopy(n.Output, y, ushort.MaxValue) : null;
+        if (half is { } h)
+        {
+            var halfMacros = new Dictionary<string, string>(macros) { ["LN_F16"] = "1" };
+            if (_rangeScales.TryGetValue(h.Copy, out long scales))
+            {
+                halfMacros["LN_F16_RS"] = scales.ToString(System.Globalization.CultureInfo.InvariantCulture) + "ull";
+            }
+
+            variants.AddRange(LayerNormCopyVariants(n.Output, halfMacros, m => Lib("rows.slang", "layernorm_wg", m),
+                b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), b => h.Written(Rows(b, tx) * r1),
+                b => Rows(b, tx) * r1, NormCopyPrefillMinRows, h.MaxRows));
+        }
+        else if (workgroups)
         {
             variants.AddRange(LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_wg", m),
                 b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), splitRows, b => Rows(b, tx) * r1,
                 MatvecMaxRows + 1, ushort.MaxValue));
         }
 
-        var plainMacros = split is null ? macros : new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
+        TensorRef? copy = split?.Copy ?? half?.Copy;
+        var plainMacros = copy is null ? macros : new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
         variants.Add(Always(Lib("rows.slang", "layernorm", plainMacros), b => new Grid(Grid.Div(Rows(b, tx) * r1, 4))));
-        KernelArg[] splitArg = split is { } sc ? [Pointer(sc.Copy)] : [];
+        KernelArg[] copyArg = copy is not null ? [Pointer(copy)] : [];
         Emit($"layernorm {n.Output.Name}", [n], variants,
-            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), .. splitArg, TokenArg(x)],
-            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. split is { } sw ? new[] { sw.Copy } : []]);
+            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), .. copyArg, TokenArg(x)],
+            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. copy is not null ? new[] { copy } : []]);
     }
 
     /// <summary>

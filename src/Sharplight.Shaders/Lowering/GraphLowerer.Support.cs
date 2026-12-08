@@ -10,7 +10,7 @@ internal sealed partial class GraphLowerer
 
     private static readonly HashSet<string> s_supported =
         [.. s_elementwise, "Reshape", "Slice", "Permute", "After", "Contiguous", "Concat", "Gather", "MatMul", "RmsNorm", "L2Norm",
-         "Rope", "CacheWrite", "CachedAttention", "IndexerTopK", "Attention", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "Wkv7", "Wkv6", "MatMulId", "CodebookMatMul", "SequencePool", "Sample", "NGramHash", "WindowPool", .. SpatialOpNames, .. GeneralOpNames, .. DetectionOpNames, .. ExtendedOpNames];
+         "Rope", "CacheWrite", "CachedAttention", "IndexerTopK", "Attention", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "ModalScan", "Wkv7", "Wkv6", "MatMulId", "CodebookMatMul", "SequencePool", "Sample", "NGramHash", "WindowPool", .. SpatialOpNames, .. GeneralOpNames, .. DetectionOpNames, .. ExtendedOpNames];
 
     /// <summary>Kernel weight-format ids (the <c>WFMT</c> macro of the kernel library) per tensor type.</summary>
     private static readonly Dictionary<DataType, int> s_weightFormats = new()
@@ -112,6 +112,11 @@ internal sealed partial class GraphLowerer
         if (op == "SelectiveScan")
         {
             return SupportsSelectiveScan(node);
+        }
+
+        if (op == "ModalScan")
+        {
+            return SupportsModalScan(node);
         }
 
         if (op == "MatMulId")
@@ -304,27 +309,33 @@ internal sealed partial class GraphLowerer
 
         var inputs = node.Inputs;
         int leading = DisentangledAttention.LeadingInputs(node);
-        bool spans = leading == 4 && inputs[3].Type == DataType.I32 && inputs[3].Rank == 2 && inputs[3].Shape[1] == 2;
-        bool mask = leading == 4 && inputs[3].Type == DataType.F32 && inputs[3].Rank is 1 or 2;
+        bool spans = leading == 4 && inputs[3].Type == DataType.I32 && inputs[3].Rank == 2 && (inputs[3].Shape[1] == 2 || PrefixSpans.Has(node));
+        if (PrefixSpans.Invalid(node) is { } invalid)
+        {
+            return OpSupport.No(invalid);
+        }
+
+        bool mask = leading == 4 && inputs[3].Type == DataType.F32 && (inputs[3].Rank is 1 or 2 || BatchedAttention.HasHeadMask(node));
         bool causal = node.Attributes.Get("causal", false);
         if (DisentangledAttention.Index(node) is not null)
         {
             var dis = inputs[^1];
-            if (mask || dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
-                || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0] || BatchedAttention.SequenceRows(node) > 0)
+            // An f32 mask adds up with it in every kernel that takes DIS_BIAS (main, fa, fe), as in the ONNX exports AttentionFusion fuses (#1550).
+            if (dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
+                || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0])
             {
-                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without a mask or the batched form");
+                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention");
             }
         }
 
         if (leading != 3 && !spans && !mask)
         {
-            return OpSupport.No("Attention: the fourth input must be i32 spans [T, 2] or an f32 mask [T, S] or [S]");
+            return OpSupport.No("Attention: the fourth input must be i32 spans [T, 2] / [T, 4] or an f32 mask [T, S] or [S] (batched: also [T, L] or [Hq, R, L])");
         }
 
         if (BatchedAttention.SequenceRows(node) > 0 && !BatchedAttention.IsValid(node))
         {
-            return OpSupport.No("Attention: the batched form needs sequence_keys > 0 and no spans, causal mask, window or position bias");
+            return OpSupport.No("Attention: the batched form needs sequence_keys > 0 and no spans, causal mask, window or ALiBi (a disentangled bias: as many key as query rows per sequence)");
         }
 
         // Distance biases (ALiBi, T5's position bias) and an f32 mask add up in the kernels that serve biased attention (main, fa; the encoder
@@ -356,7 +367,8 @@ internal sealed partial class GraphLowerer
         }
 
         bool scoreBias = node.Attributes.Has("alibi_slopes") || node.Attributes.Has("position_bias") || node.Attributes.Get("window", 0) > 0;
-        if (!spans && !selfAttention && scoreBias)
+        // The batched form measures position_bias distances within each sequence (main, fa), also with as many keys as queries per sequence.
+        if (!spans && !selfAttention && scoreBias && BatchedAttention.SequenceRows(node) == 0)
         {
             return OpSupport.No("Attention: cross-attention takes no position bias or window");
         }

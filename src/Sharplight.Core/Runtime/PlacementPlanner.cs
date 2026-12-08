@@ -51,14 +51,14 @@ public static class PlacementPlanner
 
         bool splitExperts = fallbackSlot >= 0 && (ProcessOverrides.SplitExperts ?? options.SplitExperts);
         var groupOf = GroupKeys(graph, fallbackSlot >= 0, splitExperts);
-        var (groupOrder, groupBytes, mappedBytes) = MeasureGroups(graph, options.Compile, groupOf);
+        var (groupOrder, groupBytes, mappedBytes, deviceBytes) = MeasureGroups(graph, options.Compile, groupOf, ResidentWeightBytes(graph, options.Devices.Select(d => d.Device), options.Compile));
         var transfers = splitExperts ? MeasureExpertTransfers(graph, options.Compile, groupOf) : [];
         bool stream = splitExperts && options.StreamExpertsMinRows > 0 && slots[fallbackSlot].Device.Info.Kind == DeviceKind.Cpu
             && options.Devices.Any(d => d.Device.StreamsWeights);
         var sparseBytes = stream && CompiledModel.SparseExpertRows > 0 && options.Devices.Any(d => d.Device.StreamsSelectedExperts)
             ? SparseExpertBytes(graph, groupOf, CompiledModel.SparseExpertRows) : [];
         var estimator = new SegmentMemoryEstimator(graph, options, groupOf);
-        var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used, out long overhead);
+        var groupDevice = AssignGroups(groupOrder, groupBytes, deviceBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used, out long overhead);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, mappedBytes, transfers, options, fallbackSlot, splitExperts, used);
         // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
         bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
@@ -69,7 +69,7 @@ public static class PlacementPlanner
             // GPU memory the streaming and the sparse banks keep free, so more expert layers stay on the devices.
             stream = false;
             sparseBytes = [];
-            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, out overhead);
+            groupDevice = AssignGroups(groupOrder, groupBytes, deviceBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, out overhead);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
         }
 
@@ -448,13 +448,53 @@ public static class PlacementPlanner
         => n.Op.Name == "MatMulId" && n.Inputs.Length == 3 && n.Inputs[1].Weight is { } w && w.Shape.Rank == 3 && !w.Shape[0].IsSymbolic
            && n.Inputs[2].Shape is { Rank: 2 } ids && !ids[1].IsSymbolic && w.Shape[0].Fixed > ids[1].Fixed;
 
-    /// <summary>Bytes of weights and state per placement group (each weight and state counted once, in its first group), groups in graph order.</summary>
-    private static (List<string> Order, Dictionary<string, long> Bytes, Dictionary<string, long> Mapped) MeasureGroups(ComputeGraph graph, CompileOptions compile,
-        Func<Node, string> groupOf)
+    /// <summary>
+    /// Bytes a pipeline device holds for each weight (<see cref="IComputeDevice.ResidentWeightBytes"/>, #1576): the largest answer of the
+    /// pipeline devices (a group may land on any of them), at most the stored bytes; the stored bytes without pipeline devices.
+    /// </summary>
+    private static Func<WeightInfo, long> ResidentWeightBytes(ComputeGraph graph, IEnumerable<IComputeDevice> pipeline, CompileOptions compile)
+    {
+        var devices = pipeline.Distinct().ToList();
+        if (devices.Count == 0)
+        {
+            return w => w.ByteSize;
+        }
+
+        var readers = new Dictionary<WeightInfo, List<Node>>();
+        foreach (var n in graph.Nodes)
+        {
+            foreach (var v in n.Inputs)
+            {
+                if (v.Weight is { } w)
+                {
+                    if (!readers.TryGetValue(w, out var list))
+                    {
+                        readers[w] = list = [];
+                    }
+
+                    if (list.Count == 0 || list[^1] != n)
+                    {
+                        list.Add(n);
+                    }
+                }
+            }
+        }
+
+        return w => Math.Min(w.ByteSize, devices.Max(d => d.ResidentWeightBytes(w, readers.TryGetValue(w, out var r) ? r : [], compile)));
+    }
+
+    /// <summary>
+    /// Bytes of weights and state per placement group (each weight and state counted once, in its first group), groups in graph order: as
+    /// stored (<c>Bytes</c>; what the fallback and streamed compilations hold), as mapped from files (<c>Mapped</c>), and as a pipeline device
+    /// holds them (<c>Device</c>: weights by <paramref name="residentBytes"/>).
+    /// </summary>
+    private static (List<string> Order, Dictionary<string, long> Bytes, Dictionary<string, long> Mapped, Dictionary<string, long> Device) MeasureGroups(
+        ComputeGraph graph, CompileOptions compile, Func<Node, string> groupOf, Func<WeightInfo, long> residentBytes)
     {
         var order = new List<string>();
         var bytes = new Dictionary<string, long>();
         var mapped = new Dictionary<string, long>();
+        var device = new Dictionary<string, long>();
         var seenWeights = new HashSet<WeightInfo>();
         var seenStates = new HashSet<StateDefinition>();
         foreach (var n in graph.Nodes)
@@ -464,6 +504,7 @@ public static class PlacementPlanner
             {
                 bytes[group] = 0;
                 mapped[group] = 0;
+                device[group] = 0;
                 order.Add(group);
             }
 
@@ -473,6 +514,7 @@ public static class PlacementPlanner
                 if (v.Weight is { } w && seenWeights.Add(w) && compile.SharedWeights?.IsResident(w) != true)
                 {
                     bytes[group] += w.ByteSize;
+                    device[group] += residentBytes(w);
                     if (w.Source.TryGetPointer() != 0)
                     {
                         mapped[group] += w.ByteSize;
@@ -481,12 +523,14 @@ public static class PlacementPlanner
 
                 if (v.State is { } s && seenStates.Add(s))
                 {
-                    bytes[group] += StateBytes(s, compile);
+                    long state = StateBytes(s, compile);
+                    bytes[group] += state;
+                    device[group] += state;
                 }
             }
         }
 
-        return (order, bytes, mapped);
+        return (order, bytes, mapped, device);
     }
 
     /// <summary>
@@ -560,7 +604,8 @@ public static class PlacementPlanner
     /// </summary>
     private const long ArenaPerLiveBytesTenths = 25;
 
-    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
+    private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> deviceBytes,
+        Dictionary<string, long> mappedBytes,
         Dictionary<string, long> transfers, SegmentMemoryEstimator estimator, bool stream,
         Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used, out long overhead)
     {
@@ -594,11 +639,11 @@ public static class PlacementPlanner
         Dictionary<string, int> groupDevice;
         while (true)
         {
-            groupDevice = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned.ToDictionary(g => g, _ => fallbackSlot)), out used);
+            groupDevice = FillGroups(groupOrder, groupBytes, deviceBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(pinned.ToDictionary(g => g, _ => fallbackSlot)), out used);
             for (int repeat = 0; repeat < 3; repeat++)
             {
                 var moved = Moved(groupDevice);
-                var refill = FillGroups(groupOrder, groupBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(groupDevice), out var refillUsed);
+                var refill = FillGroups(groupOrder, groupBytes, deviceBytes, mappedBytes, options, slotCount, fallbackSlot, pinned, Overhead(groupDevice), out var refillUsed);
                 bool stable = Moved(refill).ToHashSet().SetEquals(moved);
                 groupDevice = refill;
                 used = refillUsed;
@@ -704,8 +749,11 @@ public static class PlacementPlanner
     /// (<paramref name="mappedBytes"/>) are file-backed page cache the kernel can reclaim and read again: they count against the physical
     /// memory (<see cref="DeviceInfo.TotalMemory"/>), and only the other bytes (copies, states) against the available memory. A slot's
     /// <see cref="DeviceSlot.MemoryLimit"/> stays a cap on all bytes.
+    /// Pipeline devices are filled with the bytes they hold (<paramref name="deviceBytes"/>, #1576), the fallback slot with the stored ones
+    /// (<paramref name="groupBytes"/>).
     /// </summary>
-    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes, PlacementOptions options,
+    private static Dictionary<string, int> FillGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> deviceBytes,
+        Dictionary<string, long> mappedBytes, PlacementOptions options,
         int slotCount, int fallbackSlot, HashSet<string> pinned, long overhead, out long[] used)
     {
         int nPipe = options.Devices.Count;
@@ -726,12 +774,12 @@ public static class PlacementPlanner
         var resident = new long[nPipe];
         var placed = new long[slotCount];
         used = placed;
-        long Resident(int i, string g) => inPlace[i] ? groupBytes[g] - mappedBytes.GetValueOrDefault(g) : groupBytes[g];
-        bool Fits(int i, string g) => resident[i] + Resident(i, g) <= capacity[i] && placed[i] + groupBytes[g] <= physical[i];
+        long Resident(int i, string g) => inPlace[i] ? Math.Max(0, deviceBytes[g] - mappedBytes.GetValueOrDefault(g)) : deviceBytes[g];
+        bool Fits(int i, string g) => resident[i] + Resident(i, g) <= capacity[i] && placed[i] + deviceBytes[g] <= physical[i];
 
         long largest = nPipe > 0 ? physical.Max() : 0;
-        bool Offloaded(string g) => fallbackSlot >= 0 && IsTableGroup(g) && groupBytes[g] > largest;
-        long total = groupBytes.Where(kv => !Offloaded(kv.Key) && !pinned.Contains(kv.Key)).Sum(kv => kv.Value);
+        bool Offloaded(string g) => fallbackSlot >= 0 && IsTableGroup(g) && deviceBytes[g] > largest;
+        long total = deviceBytes.Where(kv => !Offloaded(kv.Key) && !pinned.Contains(kv.Key)).Sum(kv => kv.Value);
 
         double shareSum = share.Sum();
         var target = new long[nPipe];
@@ -744,11 +792,11 @@ public static class PlacementPlanner
         int cur = 0;
         foreach (var g in groupOrder)
         {
-            long b = groupBytes[g];
+            long b = deviceBytes[g];
             if (pinned.Contains(g) || (fallbackSlot >= 0 && IsTableGroup(g) && (cur >= nPipe || !Fits(cur, g))))
             {
                 groupDevice[g] = fallbackSlot;
-                used[fallbackSlot] += b;
+                used[fallbackSlot] += groupBytes[g];
                 continue;
             }
 
@@ -773,7 +821,7 @@ public static class PlacementPlanner
             }
 
             groupDevice[g] = slot;
-            used[slot] += b;
+            used[slot] += slot < nPipe ? b : groupBytes[g];
             if (slot < nPipe)
             {
                 resident[slot] += Resident(slot, g);
@@ -920,10 +968,28 @@ public static class PlacementPlanner
     /// <paramref name="kvCacheRows"/> &gt; 0 sizes the KV caches of a paged multi-sequence compilation instead (rows shared by all slots; with
     /// one slot, a session's one-slot paged form);
     /// <paramref name="windowCacheRows"/> &gt; 0 sizes the caches only sliding-window attention reads (<see cref="MultiSequence.WindowedCaches"/>)
-    /// at that many rows.
+    /// at that many rows. Weights count their stored bytes (<see cref="WeightInfo.ByteSize"/>).
     /// </summary>
     public static ModelFootprint Estimate(ComputeGraph graph, CompileOptions options, int slots = 1, long kvCacheRows = 0, long windowCacheRows = 0)
+        => Estimate(graph, options, [], slots, kvCacheRows, windowCacheRows);
+
+    /// <summary>
+    /// <see cref="Estimate(ComputeGraph, CompileOptions, int, long, long)"/> for a placement on <paramref name="devices"/>: weights count the bytes
+    /// the devices hold for them (<see cref="IComputeDevice.ResidentWeightBytes"/>, the largest answer of the devices, at most the stored bytes,
+    /// as <see cref="Plan"/> fills them; #1836), so that NVFP4_GS weights a CUDA device repacks to the planar layout count ~9 % less. The device
+    /// answers depend on the compile settings that select the kernels (<see cref="CompileOptions.DisabledFeatures"/>,
+    /// <see cref="CompileOptions.MatrixPrecision"/>), which <paramref name="options"/> should carry as the compilation will. No devices: the stored bytes.
+    /// </summary>
+    /// <param name="graph">The graph.</param>
+    /// <param name="options">The compile options.</param>
+    /// <param name="devices">The pipeline devices the graph will be placed on (<see cref="PlacementOptions.Devices"/>).</param>
+    /// <param name="slots">Sequences of a multi-sequence compilation.</param>
+    /// <param name="kvCacheRows">Rows of a paged KV cache shared by all slots, or 0.</param>
+    /// <param name="windowCacheRows">Rows of the window-sized caches, or 0.</param>
+    public static ModelFootprint Estimate(ComputeGraph graph, CompileOptions options, IEnumerable<DeviceSlot> devices, int slots = 1, long kvCacheRows = 0,
+        long windowCacheRows = 0)
     {
+        var resident = ResidentWeightBytes(graph, devices.Select(d => d.Device), options);
         var windowed = windowCacheRows > 0 && kvCacheRows > 0 ? MultiSequence.WindowedCaches(graph).Caches : [];
         long weights = 0;
         long states = 0;
@@ -936,7 +1002,7 @@ public static class PlacementPlanner
             {
                 if (v.Weight is { } w && seenW.Add(w))
                 {
-                    weights += w.ByteSize;
+                    weights += resident(w);
                 }
 
                 if (v.State is { } st && seenS.Add(st))

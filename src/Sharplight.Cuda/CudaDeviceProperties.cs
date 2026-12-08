@@ -251,9 +251,12 @@ internal sealed class CudaDeviceProperties
         TotalMemory = TotalMemory,
         Vendor = "NVIDIA",
         Driver = DriverText,
-        Uuid = Uuid.ToString(),
+        // The canonical DeviceInfo.Uuid format (#1754): the 16 bytes as 32 uppercase hex digits, as Vulkan's deviceUUID.
+        Uuid = Uuid.ToString("N").ToUpperInvariant(),
         Features = Features(),
         SubmissionBudgetMs = Integrated ? 250 : 0,
+        // #817 (benchmarks §301.4): graph front ends are 1.3-9x faster than the host within the parity bounds.
+        PrefersGraphFrontEnds = true,
         ConcurrentWorkgroups = DeviceInfo.ConcurrentWorkgroupsOf(Multiprocessors, MaxThreadsPerMultiprocessor),
         Capabilities = new Dictionary<string, string>
         {

@@ -19,9 +19,33 @@
 // MULTI_O2) w_1's into y_1, the rest w_2's into y_2. A block's weight tile lies in one matrix (MULTI_O1, MULTI_O2 multiples of the
 // tile's weight rows), and each output sums its K steps in the order of the matrix's own launch.
 //
-// H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_XRS: x is a row-ranged f16 copy whose scale words
+// H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_RES (single matrix, #1149): the store adds res[t, n]
+// (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before; y may be res (in place). RES16_IN / RES16_OUT (with H_RES, #1483: a bf16
+// residual stream): at steps of that many rows or more (1: every step, no runtime test; 0: never) res is read / y is written as bf16 words
+// (element (t, n) as 16-bit word t Y_STRIDE + n of the buffer, rounded to nearest even after the add), the planes the row norm and the
+// next residual store read so (RowNormKernelSource.Bf16Inputs). y and res never overlap with different widths. H_XRS: x is a row-ranged f16 copy whose scale words
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
+//
+// H_EPI1 (single matrix, #1691): the store applies the generated elementwise group H_EPI1(v, t, n) (the lowering's source, after H_XRS;
+// bias + GELU of an encoder's up projection, bias + residual of its down projection) reading H_EPI_ARGS (0-3) f32 tensors e0 .. e2
+// (each a scalar, a row over the outputs or rows of the output's shape; the source indexes them with t and n).
+//
+// H_EPI_F16 (with H_EPI1, #1708): the store also writes the group's output as the f16 copy y16 (rows of Y_STRIDE halves, rounded to nearest
+// even) that the next f16 tensor-core GEMM reads (an encoder's down projection after its up projection's bias + GELU), instead of that
+// GEMM's to_f16_ranged launch reading the f32 rows back. With H_EPI_F16_RANGE the copy is row-ranged (common.slang, f16_range_scale)
+// and written unscaled: rows with a value of 2^15 or more raise rflags[t] to the bits of their largest magnitude (atomic max), and
+// f16_range_fixup (FIXUP_FROM_HALF) completes them after this launch. H_EPI_F16 2 (every reader takes the copy): y keeps only the
+// values whose f16 reaches 2^15 (those the fixup reads), the other f32 stores are left out.
+//
+// Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
+// even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
+// member's width), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs; gemm_fp8_native.cu's Y16_MIN). 0: never,
+// 1: at every step (no runtime test; the lowering sets it when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's
+// (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's (y_2). The quad of lanes holding a row's two 8-column fragments trades column
+// pairs, so each lane stores 4 adjacent values as one 8-byte word (a row's 32 bytes one full sector). Requires even fragment counts
+// (every configuration) and widths that are multiples of 4.
 //
 // H_KADD (prompt tiles, #1358): every MMA multiplies into zeroed registers and its 16-value sums are added to the accumulators by f32
 // adds (round to nearest), so the error no longer grows with K: against exact sums 4-7e-9 rms instead of 0.8-3.2e-7 over K = 2,048
@@ -33,6 +57,14 @@
 // (64 values each) before its values are added to f32 totals (round to nearest). The MMA's accumulation does not round to nearest,
 // so one accumulator over a long K drifts (a [2048 -> 128] router: 7x the rms error of gemm_cm2's split-K against exact sums); with
 // chunks of 4 the error is split-K's, and where split-K's K ranges are whole chunks the results are its results bit for bit.
+//
+// H_DKS (decode form, #1960): a K split of the decode form for products whose weight tiles fill few SMs (Gemma 4's per-layer-input
+// gate [2560 -> 256]: 8 tiles of 32 rows). Block z of the grid (gridDim.z == H_DKS) multiplies the K steps [z nk / H_DKS,
+// (z + 1) nk / H_DKS) of its tile (H_KCHUNK chunks still count from K step 0) and leaves its accumulators in its slot of part (one
+// slot of H_BM x H_BN floats per block of the tile, in the threads' register order), then counts itself in flags[tile] (zero before
+// the launch); the last block of the tile resets the count, adds the tile's slots in slice order, ((0 + s0) + s1) + ... (as
+// splitk_reduce adds the generated GEMM's partials), and runs the store (H_XRS, H_BIAS, H_EPI1, H_EPI_F16) on the totals: one launch
+// where the generated GEMMs launch the split GEMM, its reduction and, without a store epilogue, the row-scale undo.
 //
 // A token tile past the last row (the last tile of a batch that is not a multiple of H_BM rows) runs a partial main loop: a warp
 // multiplies only its 16-row fragments that hold rows of the batch, and no block copies x rows past the last such fragment. The
@@ -59,9 +91,17 @@
 // mw_1, mw_2) over each weight matrix with boxes of H_BOUT rows (DUAL: the B tile holds H_BN / 2 rows of w, then those of w2); rows
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
+// H_CB (prompt tiles without H_TMA, #1321): the weights are additive codebook (AQLM 1x16) products decoded while the weight tile is
+// staged: w (w2, w_1, w_2) point to each matrix's 2-byte codes ([rows, K / 8], one per 8 weights), cb_books (cb_books2, ...) to its
+// codebook ([CB_S, 8] f16, or bf16 with CB_BF16) and cb_scales to its per-row scales (CB_SCALE 0 f32, 1 f16, 2 bf16). Each thread
+// owns one weight row of the tile (H_BN == H_THREADS): during K step kb it loads the codes of step kb + H_STAGES and the codebook
+// rows of step kb + H_STAGES - 1 (whose codes arrived a step ago), and after the step's products it writes the decoded f16 values
+// into that step's stage. The values are codebook.slang's codebook_decode's (0 + entry, times the scale rounded to the codebook type,
+// bf16 products rounded to bf16, then to f16 to nearest even), so the products are those of the GEMM on the decoded panel bit for bit.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
-// x = token tiles, y = weight tiles.
+// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_DKS, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2), H_CB (CB_S, CB_BF16, CB_SCALE). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// x = token tiles, y = weight tiles (H_DKS: z = K slices).
 #ifndef DUAL
 #define DUAL 0
 #endif
@@ -70,6 +110,21 @@
 #endif
 #ifndef H_BIAS
 #define H_BIAS 0
+#endif
+#ifndef H_RES
+#define H_RES 0
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !H_RES
+#error "gemm_f16_native: RES16_IN / RES16_OUT without H_RES"
+#endif
+#ifndef H_EPI_ARGS
+#define H_EPI_ARGS 0
 #endif
 #ifndef H_PARTIAL
 #define H_PARTIAL 1
@@ -89,6 +144,22 @@
 #ifndef H_KADD
 #define H_KADD 0
 #endif
+#ifndef Y16_MIN
+#define Y16_MIN 0
+#endif
+#ifndef Y16_MIN_1
+#define Y16_MIN_1 0
+#endif
+#ifndef Y16_MIN_2
+#define Y16_MIN_2 0
+#endif
+#define H_Y16 (Y16_MIN || Y16_MIN_1 || Y16_MIN_2)
+#if H_Y16 && (DUAL || H_RES || H_CFG == 2)
+#error "gemm_f16_native: Y16_MIN with DUAL, H_RES or the decode form"
+#endif
+#if (Y16_MIN_1 && MULTI < 2) || (Y16_MIN_2 && MULTI < 3)
+#error "gemm_f16_native: Y16_MIN_1 / Y16_MIN_2 without that member"
+#endif
 #if H_KCHUNK && H_CFG != 2
 #error "gemm_f16_native: H_KCHUNK is for the decode form"
 #endif
@@ -101,11 +172,35 @@
 #if H_SK && H_CFG == 2
 #error "gemm_f16_native: H_SK with the decode form"
 #endif
+#ifndef H_DKS
+#define H_DKS 1
+#endif
+#if H_DKS > 1 && (H_CFG != 2 || DUAL || MULTI || H_RES)
+#error "gemm_f16_native: H_DKS is for the decode form of single matrices without a residual"
+#endif
+#ifndef H_CB
+#define H_CB 0
+#endif
+#if H_CB && (H_TMA || H_CFG == 2)
+#error "gemm_f16_native: H_CB with tensor copies or the decode form"
+#endif
 #if H_BIAS && DUAL
 #error "the bias epilogue is for single matrices"
 #endif
 #if MULTI && DUAL
 #error "gemm_f16_native: MULTI with DUAL"
+#endif
+#if H_RES && (DUAL || MULTI || H_BIAS)
+#error "gemm_f16_native: H_RES is for single matrices without a bias"
+#endif
+#if defined(H_EPI1) && (DUAL || MULTI || H_BIAS || H_RES || H_Y16)
+#error "gemm_f16_native: H_EPI1 is for single matrices without a bias, residual or bf16 store"
+#endif
+#ifndef H_EPI_F16
+#define H_EPI_F16 0
+#endif
+#if H_EPI_F16 && !defined(H_EPI1)
+#error "gemm_f16_native: H_EPI_F16 is for H_EPI1"
 #endif
 #if H_CFG == 0
 #define H_BM 128
@@ -174,6 +269,24 @@ struct HParams
 #if H_BIAS
     const float* bias;
 #endif
+#if H_RES
+    const float* res;
+#endif
+#if H_EPI_ARGS > 0
+    const float* e0;
+#endif
+#if H_EPI_ARGS > 1
+    const float* e1;
+#endif
+#if H_EPI_ARGS > 2
+    const float* e2;
+#endif
+#if H_EPI_F16
+    unsigned short* y16;
+#ifdef H_EPI_F16_RANGE
+    h_u32* rflags;
+#endif
+#endif
 #if MULTI
     const unsigned char* w_1;
 #if MULTI > 2
@@ -190,7 +303,23 @@ struct HParams
 #endif
 #endif
 #endif
-#if H_SK
+#if H_CB
+    const unsigned short* cb_books;
+    const unsigned char* cb_scales;
+#if DUAL
+    const unsigned short* cb_books2;
+    const unsigned char* cb_scales2;
+#endif
+#if MULTI
+    const unsigned short* cb_books_1;
+    const unsigned char* cb_scales_1;
+#if MULTI > 2
+    const unsigned short* cb_books_2;
+    const unsigned char* cb_scales_2;
+#endif
+#endif
+#endif
+#if H_SK || H_DKS > 1
     float* part;
     h_u32* flags;
 #endif
@@ -219,6 +348,15 @@ struct HMember
     const float* bias;
 #endif
     h_u32 rows;
+#if H_Y16
+    // The member's Y16_MIN (0: f32 store).
+    h_u32 y16;
+#endif
+#if H_CB
+    // The member's codebook and scales (H_CB; w holds its codes).
+    const unsigned short* books;
+    const unsigned char* scales;
+#endif
 };
 
 static __device__ __forceinline__ void h_cp16(h_u32 dst, const void* src)
@@ -259,6 +397,67 @@ static __device__ __forceinline__ void h_mma(float* c, const h_u32* a, h_u32 b0,
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each lane's
+// row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a per-lane
+// condition ..."). st2: two f32 (8-byte aligned), st1: one f32, stw2: two 32-bit words (8-byte aligned), sth: one 16-bit value.
+static __device__ __forceinline__ void h_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
+}
+
+#if RES16_OUT
+static __device__ __forceinline__ void h_stw1(void* a, h_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((h_u32)live) : "memory");
+}
+#endif
+
+#if H_Y16 || H_EPI_F16 || RES16_OUT
+static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_sth(unsigned short* a, h_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((h_u32)live) : "memory");
+}
+#endif
+
+#if H_Y16 || RES16_OUT
+// f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
+static __device__ __forceinline__ h_u32 h_f2bf(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.bf16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+#endif
+
+#if H_EPI_F16
+// f32 -> f16, rounded to nearest even (PTX, as h_f2bf).
+static __device__ __forceinline__ h_u32 h_f2h(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.f16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+
+// Predicated atomic max (no per-lane branch: h_st2).
+static __device__ __forceinline__ void h_redmax(h_u32* a, h_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q red.global.max.u32 [%0], %1;\n}\n" :: "l"(a), "r"(v), "r"((h_u32)live) : "memory");
+}
+#endif
+
 // Byte offset of 16-byte chunk c of row r in a stage tile of 128-byte rows (chunk c ^ (r % 8)).
 static __device__ __forceinline__ h_u32 h_swz(h_u32 r, h_u32 c)
 {
@@ -278,6 +477,78 @@ static __device__ __forceinline__ const unsigned char* h_wrow(const HParams& p, 
     return w + (h_u64)n * H_RS;
 }
 
+#if H_CB
+#if H_BN != H_THREADS
+#error "gemm_f16_native: H_CB needs one weight row per thread"
+#endif
+#ifndef CB_S
+#define CB_S 65536
+#endif
+#ifndef CB_BF16
+#define CB_BF16 0
+#endif
+#ifndef CB_SCALE
+#define CB_SCALE 0
+#endif
+
+// Codebook value h as f32 (codebook.slang's cb_book).
+static __device__ __forceinline__ float h_cb_book(h_u32 h)
+{
+#if CB_BF16
+    return __uint_as_float(h << 16);
+#else
+    float f;
+    asm("{ .reg .b16 t; cvt.u16.u32 t, %1; cvt.f32.f16 %0, t; }" : "=f"(f) : "r"(h));
+    return f;
+#endif
+}
+
+// v rounded to the codebook type, ties to even, by its bits (codebook.slang's cb_round).
+static __device__ __forceinline__ float h_cb_round(float v)
+{
+    const h_u32 bits = __float_as_uint(v);
+#if CB_BF16
+    return __uint_as_float((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
+#else
+    return fabsf(v) < 6.103515625e-5f ? rintf(v * 16777216.0f) / 16777216.0f : __uint_as_float((bits + 0x0FFFu + ((bits >> 13) & 1u)) & 0xFFFFE000u);
+#endif
+}
+
+// f32 -> f16 bits, rounded to nearest even.
+static __device__ __forceinline__ h_u32 h_cb_half(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.f16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+
+// One decoded weight as codebook_decode stores it: (0 + entry) times the rounded scale (bf16 codebooks: rounded to bf16), as f16.
+static __device__ __forceinline__ h_u32 h_cb_value(h_u32 h, float scale)
+{
+    float sum = 0.0f;
+    sum += h_cb_book(h);
+#if CB_BF16
+    return h_cb_half(h_cb_round(__fmul_rn(sum, scale)));
+#else
+    return h_cb_half(__fmul_rn(sum, scale));
+#endif
+}
+
+// The rounded scale of weight row n (codebook.slang's cb_scale).
+static __device__ __forceinline__ float h_cb_scale(const unsigned char* scales, h_u32 n)
+{
+#if CB_SCALE == 0
+    const float s = ((const float*)scales)[n];
+#elif CB_SCALE == 1
+    float s;
+    asm("{ .reg .b16 t; ld.global.nc.b16 t, [%1]; cvt.f32.f16 %0, t; }" : "=f"(s) : "l"(scales + 2ull * n));
+#else
+    const float s = __uint_as_float((h_u32)((const unsigned short*)scales)[n] << 16);
+#endif
+    return h_cb_round(s);
+}
+#endif
+
 // The member of weight row n0 (a tile's first), and n0 made relative to it.
 static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 {
@@ -285,6 +556,13 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
     HMember m = { p.w, p.y, p.bias, (h_u32)N };
 #else
     HMember m = { p.w, p.y, (h_u32)N };
+#endif
+#if H_Y16
+    m.y16 = Y16_MIN;
+#endif
+#if H_CB
+    m.books = p.cb_books;
+    m.scales = p.cb_scales;
 #endif
 #if MULTI
     m.rows = MULTI_O1;
@@ -299,6 +577,13 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = third ? N - MULTI_O2 : MULTI_O2 - MULTI_O1;
         n0 -= third ? MULTI_O2 : MULTI_O1;
+#if H_CB
+        m.books = third ? p.cb_books_2 : p.cb_books_1;
+        m.scales = third ? p.cb_scales_2 : p.cb_scales_1;
+#endif
+#if H_Y16
+        m.y16 = third ? Y16_MIN_2 : Y16_MIN_1;
+#endif
 #else
         m.w = p.w_1;
         m.y = p.y_1;
@@ -307,6 +592,13 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = N - MULTI_O1;
         n0 -= MULTI_O1;
+#if H_CB
+        m.books = p.cb_books_1;
+        m.scales = p.cb_scales_1;
+#endif
+#if H_Y16
+        m.y16 = Y16_MIN_1;
+#endif
 #endif
     }
 #endif
@@ -537,8 +829,15 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
     {
         const h_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = H_GROUP * gridDim.y;
         const h_u32 first = id / groupBlocks * H_GROUP, groupRows = min(gridDim.x - first, (h_u32)H_GROUP);
+#if H_DKS > 1
+        // K slice blockIdx.z of the tile.
+        const h_u32 kbBegin = blockIdx.z * nk / H_DKS, kbEnd = (blockIdx.z + 1) * nk / H_DKS;
+#define H_KB0 kbBegin
+#define H_KB1 kbEnd
+#else
 #define H_KB0 0
 #define H_KB1 nk
+#endif
 #endif
         const h_u32 t0 = (first + id % groupBlocks % groupRows) * H_BM;
         h_u32 n0 = id % groupBlocks / groupRows * H_BOUT;
@@ -569,11 +868,58 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     h_cp16(base + h_swz(r, c), p.x + (h_u64)min(t0 + r, p.T - 1) * H_RS + k0 + c * 16);
                 }
             }
+#if !H_CB
 #pragma unroll
             for (h_u32 i = 0; i < H_BN * 8 / H_THREADS; i++)
             {
                 h_u32 idx = tid + i * H_THREADS, r = idx >> 3, c = idx & 7;
                 h_cp16(base + H_BM * 128 + h_swz(r, c), h_wrow(p, m, n0, r) + k0 + c * 16);
+            }
+#endif
+        };
+#endif
+#if H_CB
+        // This thread's weight row of the tile (H_BN == H_THREADS): its codes (16 bytes per K step), codebook and rounded scale.
+#if DUAL
+        const unsigned short* cbBooks = ((tid >> 3) & 1) ? p.cb_books2 : p.cb_books;
+        const unsigned char* cbScales = ((tid >> 3) & 1) ? p.cb_scales2 : p.cb_scales;
+        const h_u32 cbRow = min(n0 + (tid >> 4) * 8 + (tid & 7), m.rows - 1);
+#else
+        const unsigned short* cbBooks = m.books;
+        const unsigned char* cbScales = m.scales;
+        const h_u32 cbRow = min(n0 + tid, m.rows - 1);
+#endif
+#if DUAL
+        const unsigned char* cbBase = ((tid >> 3) & 1) ? p.w2 : p.w;
+#else
+        const unsigned char* cbBase = m.w;
+#endif
+        const uint4* cbCodes = (const uint4*)(cbBase + (h_u64)cbRow * (K / 4));
+        const float cbScale = h_cb_scale(cbScales, cbRow);
+        // The codebook rows of K step kb's eight groups (code g of the step's 16 bytes).
+        auto cbFetch = [&](const uint4& codes, uint4* e) {
+            const h_u32 words[4] = { codes.x, codes.y, codes.z, codes.w };
+#pragma unroll
+            for (int g = 0; g < 8; g++)
+            {
+                const h_u32 code = (words[g >> 1] >> ((g & 1) * 16)) & (h_u32)(CB_S - 1);
+                e[g] = __ldg((const uint4*)(cbBooks + (h_u64)code * 8));
+            }
+        };
+        // The decoded values of e into the B tile of stage s.
+        auto cbStore = [&](h_u32 s, const uint4* e) {
+            const h_u32 base = (h_u32)__cvta_generic_to_shared(smem + s * H_STAGE_BYTES) + H_BM * 128;
+#pragma unroll
+            for (int g = 0; g < 8; g++)
+            {
+                const h_u32 v[4] = { e[g].x, e[g].y, e[g].z, e[g].w };
+                h_u32 o[4];
+#pragma unroll
+                for (int q = 0; q < 4; q++)
+                {
+                    o[q] = h_cb_value(v[q] & 0xFFFFu, cbScale) | (h_cb_value(v[q] >> 16, cbScale) << 16);
+                }
+                asm volatile("st.shared.v4.b32 [%0], {%1, %2, %3, %4};\n" :: "r"(base + h_swz(tid, g)), "r"(o[0]), "r"(o[1]), "r"(o[2]), "r"(o[3]) : "memory");
             }
         };
 #endif
@@ -662,8 +1008,14 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         auto mainLoop = [&](auto partial) {
             constexpr bool Partial = decltype(partial)::value;
 #if H_TMA
-            // Every warp has read the ring step's stage (its last fragments are in registers): thread 0 refills it.
+            // Every warp has read the ring step's stage (its last fragments are in registers): thread 0 refills it. The reads are the
+            // generic proxy's (ldmatrix) and the refill writes through the async proxy (tensor copy): the block barrier alone does not
+            // order them, so a copy could land before a late ldmatrix of another warp, which then multiplied the next K step's values
+            // (#1438: whole 16 x 32 output fragments wrong now and then where other kernels share the SMs, e.g. Gemma 4 26B-A4B's dense
+            // MLP beside its experts). The proxy fence (MEMBAR.ALL.CTA: waits for the thread's outstanding loads) orders them, as in
+            // gemm_fp8_tma.cu and gemm_fp4_native.cu (benchmarks.md sections 93 and 348).
             auto release = [&](h_u32 ringStep) {
+                asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
                 __syncthreads();
                 if (tid == 0 && ringStep + H_STAGES < total)
                 {
@@ -677,9 +1029,22 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 if (s < (int)(H_KB1 - H_KB0))
                 {
                     load(s, H_KB0 + s, partial);
+#if H_CB
+                    uint4 e[8];
+                    cbFetch(__ldg(cbCodes + H_KB0 + s), e);
+                    cbStore(s, e);
+#endif
                 }
                 asm volatile("cp.async.commit_group;\n" ::);
             }
+#if H_CB
+            // The codes of the first K step the loop decodes.
+            uint4 cbNext = make_uint4(0, 0, 0, 0);
+            if (H_KB0 + H_STAGES - 1 < H_KB1)
+            {
+                cbNext = __ldg(cbCodes + H_KB0 + H_STAGES - 1);
+            }
+#endif
 #endif
 
             for (h_u32 kb = H_KB0; kb < H_KB1; kb++)
@@ -706,10 +1071,29 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     load((next - H_KB0) % H_STAGES, next, partial);
                 }
                 asm volatile("cp.async.commit_group;\n" ::);
+#if H_CB
+                // K step next's codebook rows load under this step's products; its codes were loaded a step ago.
+                const bool cbDecode = next < H_KB1;
+                uint4 cbRows[8];
+                if (cbDecode)
+                {
+                    cbFetch(cbNext, cbRows);
+                    if (next + 1 < H_KB1)
+                    {
+                        cbNext = __ldg(cbCodes + next + 1);
+                    }
+                }
+#endif
                 if constexpr (Partial)
                 {
                     if (fragments == 0)
                     {
+#if H_CB
+                        if (cbDecode)
+                        {
+                            cbStore((next - H_KB0) % H_STAGES, cbRows);
+                        }
+#endif
                         continue;
                     }
                 }
@@ -769,6 +1153,12 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                         }
                     }
                 }
+#if H_CB
+                if (cbDecode)
+                {
+                    cbStore((next - H_KB0) % H_STAGES, cbRows);
+                }
+#endif
 #if H_KCHUNK
                 if ((kb + 1) % H_KCHUNK == 0)
                 {
@@ -875,19 +1265,163 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         }
 #endif
 
+#if H_DKS > 1
+        {
+            // The K split's fix-up: every block leaves its slice's sums; the last of the tile to arrive adds them in slice order.
+            const h_u32 tileSlot = blockIdx.y * gridDim.x + blockIdx.x;
+            float4* slots = (float4*)p.part + (h_u64)tileSlot * H_DKS * (H_FM * H_FN * H_THREADS);
+            float4* own = slots + (h_u64)blockIdx.z * (H_FM * H_FN * H_THREADS);
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    __stcg(own + (i * H_FN + j) * H_THREADS + tid, make_float4(acc[i][j][0], acc[i][j][1], acc[i][j][2], acc[i][j][3]));
+                }
+            }
+
+            __shared__ h_u32 hLast;
+            __threadfence();
+            __syncthreads();
+            if (tid == 0)
+            {
+                const bool last = atomicAdd(p.flags + tileSlot, 1u) + 1 == H_DKS;
+                if (last)
+                {
+                    p.flags[tileSlot] = 0;
+                }
+                hLast = last ? 1u : 0u;
+            }
+            __syncthreads();
+            if (hLast == 0)
+            {
+                return;
+            }
+
+            __threadfence();
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    float4 sum = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+                    for (int z = 0; z < H_DKS; z++)
+                    {
+                        const float4 v = __ldcg(slots + (h_u64)z * (H_FM * H_FN * H_THREADS) + (i * H_FN + j) * H_THREADS + tid);
+                        sum.x = __fadd_rn(sum.x, v.x);
+                        sum.y = __fadd_rn(sum.y, v.y);
+                        sum.z = __fadd_rn(sum.z, v.z);
+                        sum.w = __fadd_rn(sum.w, v.w);
+                    }
+                    acc[i][j][0] = sum.x;
+                    acc[i][j][1] = sum.y;
+                    acc[i][j][2] = sum.z;
+                    acc[i][j][3] = sum.w;
+                }
+            }
+        }
+#endif
+
         const h_u32 g = lane >> 2, c4 = lane & 3;
+#if RES16_IN
+        // Block-uniform (1: every step, no test).
+        const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
+#if RES16_OUT
+        const bool out16 = RES16_OUT == 1 || p.T >= RES16_OUT;
+#endif
+#if H_Y16
+        // Block-uniform: the member's threshold (1: every step, no test).
+        const bool y16 = m.y16 == 1u || (m.y16 != 0u && p.T >= m.y16);
+#endif
 #pragma unroll
         for (int i = 0; i < H_FM; i++)
         {
+#if H_RES
+            // The fragment's residual pairs, loaded before any of its stores: y may be res, so a load after a store would wait to be
+            // issued until the store is, one load latency per pair.
+            float2 rv[2][H_FN];
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const h_u64 rrow = (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+                const float* rr = p.res + rrow;
+#if RES16_IN
+                const unsigned short* rr16 = (const unsigned short*)p.res + rrow;
+#endif
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                    if (res16)
+                    {
+                        // Two bf16 words (4-byte aligned: n and Y_STRIDE are even).
+                        const h_u32 w = n + 1 < m.rows ? *(const h_u32*)(rr16 + n) : (h_u32)rr16[min(n, m.rows - 1)];
+                        rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                        continue;
+                    }
+#endif
+                    rv[h][j] = n + 1 < m.rows ? *(const float2*)(rr + n) : make_float2(rr[min(n, m.rows - 1)], 0.0f);
+                }
+            }
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
                 h_u32 t = t0 + wm * H_TM + i * 16 + g + h * 8;
-                if (t >= p.T)
+                // Rows past the batch compute with the last row's tables and store nothing: no per-lane branch around the accumulator
+                // reads (h_st2, #1636).
+                const bool live = t < p.T;
+#if H_Y16
+                if (y16)
                 {
+                    // Every lane takes part in the quad's shuffles (rows past the batch only skip their stores): lane c4 ends up with
+                    // columns 4 c4 .. 4 c4 + 3 of fragments j, j + 1 (as gemm_fp8_native.cu's Y16_MIN store).
+                    const h_u32 tc = min(t, p.T - 1);
+                    unsigned short* yr16 = (unsigned short*)m.y + (h_u64)tc * m.rows;
+#ifdef H_XRS
+                    const h_u32 scaleWord16 = *(const h_u32*)(p.x + H_XRS + (h_u64)tc * 4);
+                    const float rowInverse16 = scaleWord16 == 0 ? 1.0f : __uint_as_float(scaleWord16);
+#endif
+                    const h_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
+#pragma unroll
+                    for (int j = 0; j < H_FN; j += 2)
+                    {
+                        const h_u32 nj = n0 + wn * H_TN + j * 8 + c4 * 2;
+                        float u[4] = { acc[i][j][h * 2], acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2], acc[i][j + 1][h * 2 + 1] };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+#ifdef H_XRS
+                            u[e] *= rowInverse16;
+#endif
+#if H_BIAS
+                            u[e] += m.bias[min(nj + (e >> 1) * 8 + (e & 1), m.rows - 1)];
+#endif
+                        }
+
+                        const h_u32 a = h_f2bf(u[0]) | (h_f2bf(u[1]) << 16), b = h_f2bf(u[2]) | (h_f2bf(u[3]) << 16);
+                        const h_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                        const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                        const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                        const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
+                        // Rows past the batch store nothing (predicated, no branch on the lane's row: h_st2).
+                        h_stw2(yr16 + n, lo, hi, live && n + 3 < m.rows);
+                        const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            h_sth(yr16 + n + e, v[e], live && n + 3 >= m.rows && n + e < m.rows);
+                        }
+                    }
+
                     continue;
                 }
-
+#endif
+                t = live ? t : p.T - 1;
 #if MULTI
                 float* yr = m.y + (h_u64)t * m.rows;
 #else
@@ -896,6 +1430,59 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #ifdef H_XRS
                 const h_u32 scaleWord = *(const h_u32*)(p.x + H_XRS + (h_u64)t * 4);
                 const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
+#endif
+#if H_EPI_F16
+                {
+                    // The f16 copy as the Y16_MIN store writes bf16: the quad trades column pairs, so lane c4 stores columns
+                    // 4 c4 .. 4 c4 + 3 of fragments j, j + 1 as one 8-byte word (a row's 32 bytes one sector).
+                    unsigned short* yh = p.y16 + (h_u64)t * Y_STRIDE;
+                    const h_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
+                    float largest = 0.0f;
+#pragma unroll
+                    for (int j = 0; j < H_FN; j += 2)
+                    {
+                        const h_u32 nj = n0 + wn * H_TN + j * 8 + c4 * 2;
+                        float u[4] = { acc[i][j][h * 2], acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2], acc[i][j + 1][h * 2 + 1] };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+#ifdef H_XRS
+                            u[e] *= rowInverse;
+#endif
+                            u[e] = H_EPI1(u[e], t, nj + (e >> 1) * 8 + (e & 1));
+                            largest = fmaxf(largest, fabsf(u[e]));
+                        }
+
+                        const h_u32 a = h_f2h(u[0]) | (h_f2h(u[1]) << 16), b = h_f2h(u[2]) | (h_f2h(u[3]) << 16);
+#if H_EPI_F16 == 2
+                        // Only the values whose f16 reaches 2^15 (f16_range_fixup reads those from y).
+                        const bool keepA = (a & 0x7fffu) >= 0x7800u || ((a >> 16) & 0x7fffu) >= 0x7800u;
+                        const bool keepB = (b & 0x7fffu) >= 0x7800u || ((b >> 16) & 0x7fffu) >= 0x7800u;
+#else
+                        const bool keepA = true, keepB = true;
+#endif
+                        h_st2(yr + nj, u[0], u[1], live && keepA && nj + 1 < m.rows);
+                        h_st1(yr + nj, u[0], live && keepA && nj + 1 == m.rows);
+                        h_st2(yr + nj + 8, u[2], u[3], live && keepB && nj + 9 < m.rows);
+                        h_st1(yr + nj + 8, u[2], live && keepB && nj + 9 == m.rows);
+                        const h_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                        const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                        const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                        const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
+                        h_stw2(yh + n, lo, hi, live && n + 3 < m.rows);
+                        const h_u32 hv[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            h_sth(yh + n + e, hv[e], live && n + 3 >= m.rows && n + e < m.rows);
+                        }
+                    }
+#ifdef H_EPI_F16_RANGE
+                    h_redmax(p.rflags + t, __float_as_uint(largest), live && largest >= 32768.0f);
+#endif
+                }
+
+                continue;
 #endif
 #if DUAL
 #pragma unroll
@@ -918,15 +1505,27 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     v0 += m.bias[min(n, m.rows - 1)];
                     v1 += m.bias[min(n + 1, m.rows - 1)];
 #endif
+#if H_RES
+                    v0 = __fadd_rn(rv[h][j].x, v0);
+                    v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
-                    if (n + 1 < m.rows)
+#ifdef H_EPI1
+                    v0 = H_EPI1(v0, t, n);
+                    v1 = H_EPI1(v1, t, n + 1);
+#endif
+#endif
+#if RES16_OUT
+                    if (out16)
                     {
-                        *(float2*)(yr + n) = make_float2(v0, v1);
+                        // The sum as bf16 words (the row's element t Y_STRIDE + n as 16-bit word t Y_STRIDE + n).
+                        unsigned short* yr16 = (unsigned short*)m.y + (h_u64)t * Y_STRIDE;
+                        h_stw1(yr16 + n, h_f2bf(v0) | (h_f2bf(v1) << 16), live && n + 1 < m.rows);
+                        h_sth(yr16 + n, h_f2bf(v0), live && n + 1 == m.rows);
+                        continue;
                     }
-                    else if (n < m.rows)
-                    {
-                        yr[n] = v0;
-                    }
+#endif
+                    h_st2(yr + n, v0, v1, live && n + 1 < m.rows);
+                    h_st1(yr + n, v0, live && n + 1 == m.rows);
                 }
             }
         }

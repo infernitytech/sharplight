@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using Sharplight.Models;
 
 namespace Sharplight.Audio;
@@ -33,6 +35,9 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The feature-extractor type this class implements.</summary>
     public const string Type = "log-mel";
 
+    // Frames up to which Extract computes on the calling thread (~1.3 s at a 10 ms hop: live steps; longer stretches run in parallel).
+    private const int SerialFrames = 128;
+
     private readonly int _fftSize;
     private readonly int _bins;
     private readonly bool _center;
@@ -62,9 +67,11 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <param name="component">The component (configuration keys in the remarks).</param>
     /// <param name="filters">The <c>mel-filters</c> attachment bytes.</param>
     /// <param name="window">The <c>window</c> attachment bytes, or empty for the computed window.</param>
+    /// <param name="pool">The pool of the feature values (the model's <see cref="BufferPool"/>), or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <exception cref="InvalidDataException">The configuration, filter bank or window is inconsistent.</exception>
-    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default)
+    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default, BufferPool? pool = null)
     {
+        Pool = pool ?? BufferPool.Shared;
         SampleRate = component.ConfigValue("sampleRate", 0);
         _fftSize = component.ConfigValue("fftSize", 0);
         HopLength = component.ConfigValue("hopLength", 0);
@@ -161,24 +168,43 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <inheritdoc/>
     public int Channels { get; }
 
+    /// <summary>The pool the feature values are rented from.</summary>
+    internal BufferPool Pool { get; }
+
     /// <inheritdoc/>
+    /// <remarks>
+    /// The padded signal, the mel energies and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned
+    /// before it returns; the features are rented from <see cref="Pool"/> (the caller disposes them).
+    /// </remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
-        double[] signal = PaddedSignal(samples);
-        int frames = FrameCount(signal.Length);
-        var mel = new double[Channels * frames];
-        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        int length = PaddedLength(samples.Length);
+        double[] signal = ArrayPool<double>.Shared.Rent(length);
+        double[]? mel = null;
+        try
         {
-            ComputeFrame(signal, frame, frames, mel, scratch);
-            return scratch;
-        }, static _ => { });
-        var features = Normalize(mel);
-        if (_normalizeChannels)
-        {
-            NormalizeChannels(features, frames);
-        }
+            PadSignal(samples, signal.AsSpan(0, length));
+            int frames = FrameCount(length);
+            int count = Channels * frames;
+            double[] energies = mel = ArrayPool<double>.Shared.Rent(count);
+            ComputeFrames(signal, frames, energies);
+            var features = Pool.Rent<float>(count);
+            Normalize(mel.AsSpan(0, count), features.Span);
+            if (_normalizeChannels)
+            {
+                NormalizeChannels(features.Span, frames);
+            }
 
-        return new AudioFeatures(features, Channels, frames);
+            return new AudioFeatures(features, Channels, frames);
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(signal);
+            if (mel is not null)
+            {
+                ArrayPool<double>.Shared.Return(mel);
+            }
+        }
     }
 
     /// <summary>The FFT size (frame length in samples).</summary>
@@ -202,7 +228,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The logarithm: <c>10</c>, <c>e</c> or none (the mel energies themselves).</summary>
     internal (bool Linear, bool Log10, double Floor, double Guard) Logarithm => (_linear, _log10, _logFloor, _logGuard);
 
-    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PaddedSignal"/>).</summary>
+    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/>).</summary>
     /// <param name="length">The padded signal's length.</param>
     internal int FrameCount(int length)
     {
@@ -216,23 +242,17 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// </summary>
     /// <param name="values">Channel-major [<see cref="Channels"/>, frames] values after the logarithm.</param>
     /// <param name="frames">The frames.</param>
-    internal void Finish(float[] values, int frames)
+    internal void Finish(Span<float> values, int frames)
     {
-        double lowest = double.NegativeInfinity;
-        if (_dynamicRange > 0)
+        if (_dynamicRange > 0 || _logOffset != 0 || _logScale != 1)
         {
-            double peak = double.NegativeInfinity;
-            foreach (float v in values)
+            double lowest = double.NegativeInfinity;
+            if (_dynamicRange > 0)
             {
-                peak = Math.Max(peak, v);
+                lowest = (_logPeak ?? Peak(values)) - _dynamicRange;
             }
 
-            lowest = (_logPeak ?? peak) - _dynamicRange;
-        }
-
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = (float)((Math.Max(values[i], lowest) + _logOffset) * _logScale);
+            Rescale(values, lowest, _logOffset, _logScale);
         }
 
         if (_normalizeChannels)
@@ -241,13 +261,107 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    /// <summary>The recording with the trailing padding and, for centered frames, fftSize / 2 samples of padding on both sides.</summary>
+    // Values from which Finish's passes spread over the thread pool (a 10 min recording has 80-128 × 60,000).
+    private const int ParallelFinishValues = 1 << 18;
+
+    // Values per parallel chunk of Rescale.
+    private const int RescaleChunk = 1 << 16;
+
+    // values[i] = (max(values[i], lowest) + offset) · scale in double, in parallel chunks for a long recording.
+    private static unsafe void Rescale(Span<float> values, double lowest, double offset, double scale)
+    {
+        if (values.Length < ParallelFinishValues)
+        {
+            RescaleRange(values, lowest, offset, scale);
+            return;
+        }
+
+        int length = values.Length;
+        fixed (float* pointer = values)
+        {
+            nint start = (nint)pointer;
+            Parallel.For(0, (length + RescaleChunk - 1) / RescaleChunk, chunk =>
+            {
+                int first = chunk * RescaleChunk;
+                RescaleRange(new Span<float>((float*)start + first, Math.Min(RescaleChunk, length - first)), lowest, offset, scale);
+            });
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal double[] PaddedSignal(ReadOnlySpan<float> samples)
+    private static void RescaleRange(Span<float> values, double lowest, double offset, double scale)
+    {
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vl = Vector256.Create(lowest);
+            var vo = Vector256.Create(offset);
+            var vs = Vector256.Create(scale);
+            for (; i + Vector256<float>.Count <= values.Length; i += Vector256<float>.Count)
+            {
+                var target = values.Slice(i, Vector256<float>.Count);
+                var v = Vector256.Create(target);
+                var low = (Vector256.Max(Vector256.WidenLower(v), vl) + vo) * vs;
+                var high = (Vector256.Max(Vector256.WidenUpper(v), vl) + vo) * vs;
+                Vector256.Narrow(low, high).CopyTo(target);
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            values[i] = (float)((Math.Max(values[i], lowest) + offset) * scale);
+        }
+    }
+
+    // The largest value (NaN-free features: Math.Max's NaN rule never applies).
+    private static double Peak(ReadOnlySpan<float> values)
+    {
+        float peak = float.NegativeInfinity;
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated && values.Length >= Vector256<float>.Count)
+        {
+            var max = Vector256.Create(float.NegativeInfinity);
+            for (; i + Vector256<float>.Count <= values.Length; i += Vector256<float>.Count)
+            {
+                max = Vector256.Max(max, Vector256.Create(values.Slice(i, Vector256<float>.Count)));
+            }
+
+            for (int k = 0; k < Vector256<float>.Count; k++)
+            {
+                peak = Math.Max(peak, max[k]);
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            peak = Math.Max(peak, values[i]);
+        }
+
+        return peak;
+    }
+
+    /// <summary>The length of the padded signal of <paramref name="samples"/> samples (see <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/>).</summary>
+    /// <param name="samples">The recording's samples.</param>
+    internal int PaddedLength(int samples) => samples + _trailingPadding + (2 * (_center ? _fftSize / 2 : _edgePadding));
+
+    /// <summary>
+    /// Writes the recording with the trailing padding and, for centered frames, fftSize / 2 samples of padding on both sides into
+    /// <paramref name="signal"/> (exactly <see cref="PaddedLength"/> values, all written).
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="signal">Receives the padded signal.</param>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void PadSignal(ReadOnlySpan<float> samples, Span<double> signal)
     {
         int margin = _center ? _fftSize / 2 : _edgePadding;
         int content = samples.Length + _trailingPadding;
-        var signal = new double[content + (2 * margin)];
+        if (signal.Length != content + (2 * margin))
+        {
+            throw new ArgumentException($"The padded signal of {samples.Length} samples has {content + (2 * margin)} values, not {signal.Length}.", nameof(signal));
+        }
+
+        signal[..margin].Clear();
+        signal[(margin + samples.Length)..].Clear();
         for (int i = 0; i < samples.Length; i++)
         {
             signal[margin + i] = samples[i];
@@ -269,7 +383,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
 
         if (!_reflect || margin == 0)
         {
-            return signal;
+            return;
         }
 
         for (int i = 1; i <= margin; i++)
@@ -277,24 +391,152 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             signal[margin - i] = i < content ? signal[margin + i] : 0;
             signal[margin + content - 1 + i] = content - 1 - i >= 0 ? signal[margin + content - 1 - i] : 0;
         }
+    }
 
-        return signal;
+    /// <summary>
+    /// Writes values <paramref name="start"/> .. <paramref name="start"/> + destination length of the padded signal of
+    /// <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/> as f32 (zero past its end), without the double signal of the whole
+    /// recording: the same double arithmetic per value, so each value equals the cast of the whole signal's (#1651).
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="start">The first padded-signal index to write.</param>
+    /// <param name="destination">Receives the values.</param>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void PadSignal(ReadOnlySpan<float> samples, long start, Span<float> destination)
+    {
+        int margin = _center ? _fftSize / 2 : _edgePadding;
+        int n = samples.Length;
+        long content = (long)n + _trailingPadding;
+        long length = content + (2L * margin);
+        int count = destination.Length;
+
+        // Interior: the samples after the first, where y[q] = x[q] − a·x[q − 1] needs no edge rule.
+        int lo = (int)Math.Clamp(margin + 1 - start, 0, count);
+        int hi = (int)Math.Clamp(margin + n - start, lo, count);
+        int zeroEnd = (int)Math.Clamp(margin + content - start, hi, count);
+        int end = (int)Math.Clamp(length - start, zeroEnd, count);
+        for (int j = 0; j < lo; j++)
+        {
+            destination[j] = PaddedValue(samples, start + j, margin, content, length);
+        }
+
+        if (hi > lo)
+        {
+            int q = (int)(start + lo - margin);
+            var target = destination[lo..hi];
+            if (_preemphasis == 0)
+            {
+                samples.Slice(q, target.Length).CopyTo(target);
+            }
+            else
+            {
+                PreEmphasize(samples.Slice(q - 1, target.Length + 1), _preemphasis, target);
+            }
+        }
+
+        destination[hi..zeroEnd].Clear();
+        for (int j = zeroEnd; j < end; j++)
+        {
+            destination[j] = PaddedValue(samples, start + j, margin, content, length);
+        }
+
+        destination[end..].Clear();
+    }
+
+    // target[i] = (float)(x[i + 1] − a·x[i]) in double (the operation order of the whole-signal PadSignal: no fused multiply-add).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void PreEmphasize(ReadOnlySpan<float> x, double a, Span<float> target)
+    {
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var va = Vector256.Create(a);
+            for (; i + Vector256<float>.Count <= target.Length; i += Vector256<float>.Count)
+            {
+                var previous = Vector256.Create(x.Slice(i, Vector256<float>.Count));
+                var current = Vector256.Create(x.Slice(i + 1, Vector256<float>.Count));
+                var low = Vector256.Subtract(Vector256.WidenLower(current), Vector256.Multiply(va, Vector256.WidenLower(previous)));
+                var high = Vector256.Subtract(Vector256.WidenUpper(current), Vector256.Multiply(va, Vector256.WidenUpper(previous)));
+                Vector256.Narrow(low, high).CopyTo(target.Slice(i, Vector256<float>.Count));
+            }
+        }
+
+        for (; i < target.Length; i++)
+        {
+            target[i] = (float)(x[i + 1] - (a * x[i]));
+        }
+    }
+
+    // One value of the padded signal (index p), as the whole-signal PadSignal computes it.
+    private float PaddedValue(ReadOnlySpan<float> samples, long p, int margin, long content, long length)
+    {
+        if (p < 0 || p >= length)
+        {
+            return 0;
+        }
+
+        long q = p - margin;
+        if (q >= 0 && q < content)
+        {
+            return Emphasized(samples, q);
+        }
+
+        if (!_reflect)
+        {
+            return 0;
+        }
+
+        if (q < 0)
+        {
+            return -q < content ? Emphasized(samples, -q) : 0;
+        }
+
+        long mirrored = content - 1 - (q - content + 1);
+        return mirrored >= 0 ? Emphasized(samples, mirrored) : 0;
+    }
+
+    // Sample q of the pre-emphasized recording (zero in the trailing padding).
+    private float Emphasized(ReadOnlySpan<float> samples, long q)
+    {
+        if (q >= samples.Length)
+        {
+            return 0;
+        }
+
+        double value = samples[(int)q];
+        if (_preemphasis != 0)
+        {
+            if (q > 0)
+            {
+                value -= _preemphasis * samples[(int)q - 1];
+            }
+            else if (_preemphasisReflect && samples.Length > 1)
+            {
+                value -= _preemphasis * samples[1];
+            }
+        }
+
+        return (float)value;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ComputeFrame(double[] signal, int frame, int frames, double[] mel, FrameScratch scratch)
     {
         int offset = frame * HopLength;
+        Span<double> input = scratch.Frame;
+        Span<double> real = scratch.Real;
+        Span<double> imaginary = scratch.Imaginary;
+        Span<double> powers = scratch.Power;
         for (int i = 0; i < _fftSize; i++)
         {
-            scratch.Frame[i] = signal[offset + i] * _window[i];
+            input[i] = signal[offset + i] * _window[i];
         }
 
-        _transform.Forward(scratch.Frame, scratch.Real, scratch.Imaginary, scratch.Work);
+        _transform.Forward(input, real, imaginary, scratch.Work);
         for (int k = 0; k < _bins; k++)
         {
-            double power = (scratch.Real[k] * scratch.Real[k]) + (scratch.Imaginary[k] * scratch.Imaginary[k]);
-            scratch.Power[k] = _magnitude ? Math.Sqrt(power + _magnitudeGuard) : power;
+            double power = (real[k] * real[k]) + (imaginary[k] * imaginary[k]);
+            powers[k] = _magnitude ? Math.Sqrt(power + _magnitudeGuard) : power;
         }
 
         for (int m = 0; m < Channels; m++)
@@ -303,7 +545,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             var filter = _filters.AsSpan(m * _bins, _bins);
             for (int k = 0; k < _bins; k++)
             {
-                sum += filter[k] * scratch.Power[k];
+                sum += filter[k] * powers[k];
             }
 
             mel[(m * frames) + frame] = sum;
@@ -311,7 +553,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private float[] Normalize(double[] mel)
+    private void Normalize(Span<double> mel, Span<float> features)
     {
         double peak = double.NegativeInfinity;
         for (int i = 0; i < mel.Length; i++)
@@ -326,50 +568,155 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
 
         double lowest = _dynamicRange > 0 ? (_logPeak ?? peak) - _dynamicRange : double.NegativeInfinity;
-        var features = new float[mel.Length];
         for (int i = 0; i < mel.Length; i++)
         {
             features[i] = (float)((Math.Max(mel[i], lowest) + _logOffset) * _logScale);
         }
-
-        return features;
     }
 
-    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation).
-    private void NormalizeChannels(float[] features, int frames)
+    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation); the
+    // channels of a long recording in parallel (#1651: 48 -> ~5 ms for 10 min of NeMo features on a 16-core host).
+    private unsafe void NormalizeChannels(Span<float> features, int frames)
     {
-        for (int channel = 0; channel < Channels; channel++)
+        int channels = Channels;
+        if ((long)channels * frames < ParallelFinishValues)
         {
-            var row = features.AsSpan(channel * frames, frames);
-            double mean = 0;
-            foreach (float v in row)
+            for (int channel = 0; channel < channels; channel++)
             {
-                mean += v;
+                NormalizeChannel(features.Slice(channel * frames, frames), _normalizeEpsilon);
             }
 
-            mean /= Math.Max(frames, 1);
-            double sum = 0;
-            foreach (float v in row)
-            {
-                sum += (v - mean) * (v - mean);
-            }
+            return;
+        }
 
-            double deviation = Math.Sqrt(sum / Math.Max(frames - 1, 1));
-            double scale = 1 / (deviation + _normalizeEpsilon);
-            for (int i = 0; i < row.Length; i++)
-            {
-                row[i] = (float)((row[i] - mean) * scale);
-            }
+        double epsilon = _normalizeEpsilon;
+        fixed (float* values = features)
+        {
+            nint start = (nint)values;
+            Parallel.For(0, channels, channel => NormalizeChannel(new Span<float>((float*)start + ((long)channel * frames), frames), epsilon));
         }
     }
 
-    /// <summary>Per-thread work buffers of one frame.</summary>
-    private sealed class FrameScratch(int size)
+    // One channel: the mean and the sum of squared deviations in double, then (v − mean) / (deviation + epsilon).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void NormalizeChannel(Span<float> row, double epsilon)
     {
-        public double[] Frame { get; } = new double[size];
-        public double[] Real { get; } = new double[size];
-        public double[] Imaginary { get; } = new double[size];
-        public double[] Work { get; } = new double[2 * size];
-        public double[] Power { get; } = new double[(size / 2) + 1];
+        int frames = row.Length;
+        int i = 0;
+        double mean = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var sum = Vector256<double>.Zero;
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
+            {
+                var v = Vector256.Create(row.Slice(i, Vector256<float>.Count));
+                sum += Vector256.WidenLower(v) + Vector256.WidenUpper(v);
+            }
+
+            mean = Vector256.Sum(sum);
+        }
+
+        for (; i < frames; i++)
+        {
+            mean += row[i];
+        }
+
+        mean /= Math.Max(frames, 1);
+        double squares = 0;
+        i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vm = Vector256.Create(mean);
+            var sum = Vector256<double>.Zero;
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
+            {
+                var v = Vector256.Create(row.Slice(i, Vector256<float>.Count));
+                var low = Vector256.WidenLower(v) - vm;
+                var high = Vector256.WidenUpper(v) - vm;
+                sum += (low * low) + (high * high);
+            }
+
+            squares = Vector256.Sum(sum);
+        }
+
+        for (; i < frames; i++)
+        {
+            squares += (row[i] - mean) * (row[i] - mean);
+        }
+
+        double deviation = Math.Sqrt(squares / Math.Max(frames - 1, 1));
+        double scale = 1 / (deviation + epsilon);
+        i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vm = Vector256.Create(mean);
+            var vs = Vector256.Create(scale);
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
+            {
+                var target = row.Slice(i, Vector256<float>.Count);
+                var v = Vector256.Create(target);
+                Vector256.Narrow((Vector256.WidenLower(v) - vm) * vs, (Vector256.WidenUpper(v) - vm) * vs).CopyTo(target);
+            }
+        }
+
+        for (; i < frames; i++)
+        {
+            row[i] = (float)((row[i] - mean) * scale);
+        }
+    }
+
+    // The mel energies of every frame: on this thread for a short stretch (a live step's frames; Parallel.For's per-call delegates, state and
+    // per-worker scratch would cost more than the frames themselves, #1563), else in parallel with one scratch per worker.
+    private void ComputeFrames(double[] signal, int frames, double[] energies)
+    {
+        if (frames <= SerialFrames)
+        {
+            var scratch = new FrameScratch(_fftSize);
+            try
+            {
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    ComputeFrame(signal, frame, frames, energies, scratch);
+                }
+            }
+            finally
+            {
+                scratch.Return();
+            }
+
+            return;
+        }
+
+        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        {
+            ComputeFrame(signal, frame, frames, energies, scratch);
+            return scratch;
+        }, static scratch => scratch.Return());
+    }
+
+    /// <summary>Per-thread work buffers of one frame, rented from <see cref="ArrayPool{T}.Shared"/> (one array, sliced) until <see cref="Return"/>.</summary>
+    private sealed class FrameScratch
+    {
+        private readonly double[] _array;
+
+        public FrameScratch(int size)
+        {
+            Size = size;
+            _array = ArrayPool<double>.Shared.Rent((5 * size) + (size / 2) + 1);
+        }
+
+        public int Size { get; }
+
+        public Span<double> Frame => _array.AsSpan(0, Size);
+
+        public Span<double> Real => _array.AsSpan(Size, Size);
+
+        public Span<double> Imaginary => _array.AsSpan(2 * Size, Size);
+
+        public Span<double> Work => _array.AsSpan(3 * Size, 2 * Size);
+
+        public Span<double> Power => _array.AsSpan(5 * Size, (Size / 2) + 1);
+
+        public void Return() => ArrayPool<double>.Shared.Return(_array);
     }
 }

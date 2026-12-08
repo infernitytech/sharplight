@@ -6,7 +6,7 @@ namespace OnnxBench;
 internal sealed class BenchArguments
 {
     public const string Usage =
-        "usage: OnnxBench <manifest.json> <cpu|vulkan|cuda> [--runs N] [--budget-s S] [--batch B] [--device D] [--profile] [--reduced-precision] [--fast-precision] [--no-split-f16] [--no-fuse-projections] [--vary-input]\n" +
+        "usage: OnnxBench <manifest.json> <cpu|vulkan|cuda|metal> [--runs N] [--budget-s S] [--min-runs N] [--warmup-s S] [--batch B] [--device D] [--profile] [--reduced-precision] [--fast-precision] [--no-split-f16] [--no-fuse-projections] [--vary-input]\n" +
         "  the \"model\" entry of the manifest resolves against $SHARPLIGHT_ONNX_MODELS.";
 
     public required string ManifestPath { get; init; }
@@ -15,6 +15,10 @@ internal sealed class BenchArguments
     public int Runs { get; init; } = 30;
     /// <summary>Wall-clock budget for the timed runs; at least 5 runs are always made.</summary>
     public double BudgetSeconds { get; init; } = 6;
+    /// <summary>Timed runs made whatever the budget (default 5).</summary>
+    public int MinRuns { get; init; } = 5;
+    /// <summary>Untimed warm-up after the parity run, in seconds (default 0: only the first run).</summary>
+    public double WarmupSeconds { get; init; }
     /// <summary>Batch size; when the manifest has no reference data for it, the batch-1 data is tiled.</summary>
     public int? Batch { get; init; }
     /// <summary>Position in the provider's device list; null = the first discrete GPU, else the first device.</summary>
@@ -27,7 +31,7 @@ internal sealed class BenchArguments
     /// <summary>f32 matmuls may run on the split-f16 tensor-core GEMM (CompileOptions.SplitHalfMatMul, default; --no-split-f16 keeps the SIMT GEMM).</summary>
     public bool SplitHalf { get; init; }
 
-    /// <summary>Keeps sibling projections separate (OnnxImportOptions.FuseProjections = false).</summary>
+    /// <summary>Keeps sibling projections separate (the graph optimizer without GraphPasses.ProjectionMerge).</summary>
     public bool NoProjectionFusion { get; init; }
 
     /// <summary>
@@ -38,7 +42,7 @@ internal sealed class BenchArguments
 
     public static BenchArguments? Parse(string[] args)
     {
-        if (args.Length < 2 || args[1] is not ("cpu" or "vulkan" or "cuda"))
+        if (args.Length < 2 || args[1] is not ("cpu" or "vulkan" or "cuda" or "metal"))
         {
             return null;
         }
@@ -56,6 +60,8 @@ internal sealed class BenchArguments
             Provider = args[1],
             Runs = Value("--runs") is { } runs ? int.Parse(runs, CultureInfo.InvariantCulture) : 30,
             BudgetSeconds = Value("--budget-s") is { } budget ? double.Parse(budget, CultureInfo.InvariantCulture) : 6,
+            MinRuns = Value("--min-runs") is { } minRuns ? int.Parse(minRuns, CultureInfo.InvariantCulture) : 5,
+            WarmupSeconds = Value("--warmup-s") is { } warmup ? double.Parse(warmup, CultureInfo.InvariantCulture) : 0,
             Batch = Value("--batch") is { } batch ? int.Parse(batch, CultureInfo.InvariantCulture) : null,
             Device = Value("--device") is { } device ? int.Parse(device, CultureInfo.InvariantCulture) : null,
             Profile = options.Contains("--profile"),

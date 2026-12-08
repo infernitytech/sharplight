@@ -143,25 +143,25 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         };
         var b = new GraphBuilder(ShapeDiffusionGraphs.Condition, src.Weight);
         var patches = b.Input(ShapeDiffusionGraphs.PatchesInput, InputRole.Media, DataType.F32, new Shape(grid * grid, 3 * patch * patch));
-        var x = b.Concat(0, b.Weight("image.cls_token"), Linear(b, patches, "image.patch_embed"));
+        var x = b.Concat(0, b.Weight("image.cls_token"), b.LinearModule(patches, "image.patch_embed"));
         x = b.Add(x, b.Weight("image.position_embedding"));
         for (int i = 0; i < layers; i++)
         {
             string p = $"image.layers.{i}.";
             using var _ = b.Group(p.TrimEnd('.'));
-            var h = LayerNorm(b, x, p + "ln1", eps);
-            var q = b.Reshape(Linear(b, h, p + "attn.q"), rows, heads, headDim);
-            var k = b.Reshape(Linear(b, h, p + "attn.k"), rows, heads, headDim);
-            var v = b.Reshape(Linear(b, h, p + "attn.v"), rows, heads, headDim);
-            var a = Linear(b, b.Reshape(Attend(b, q, k, v, headDim, f16Products: false), rows, hidden), p + "attn.o");
+            var h = b.LayerNormModule(x, p + "ln1", eps);
+            var q = b.Reshape(b.LinearModule(h, p + "attn.q"), rows, heads, headDim);
+            var k = b.Reshape(b.LinearModule(h, p + "attn.k"), rows, heads, headDim);
+            var v = b.Reshape(b.LinearModule(h, p + "attn.v"), rows, heads, headDim);
+            var a = b.LinearModule(b.Reshape(Attend(b, q, k, v, headDim, f16Products: false), rows, hidden), p + "attn.o");
             x = b.Add(x, b.Mul(a, b.Weight(p + "ls1")));
-            var projected = Linear(b, LayerNorm(b, x, p + "ln2", eps), p + "mlp.in");
+            var projected = b.LinearModule(b.LayerNormModule(x, p + "ln2", eps), p + "mlp.in");
             long half = projected.Shape[1].Fixed / 2;
-            var m = Linear(b, swiglu ? b.Mul(b.Silu(b.Slice(projected, 1, 0, half)), b.Slice(projected, 1, half, half)) : b.Unary("Gelu", projected), p + "mlp.out");
+            var m = b.LinearModule(swiglu ? b.Mul(b.Silu(b.Slice(projected, 1, 0, half)), b.Slice(projected, 1, half, half)) : b.Unary("Gelu", projected), p + "mlp.out");
             x = b.Add(x, b.Mul(m, b.Weight(p + "ls2")));
         }
 
-        b.Output(ShapeDiffusionGraphs.Context, LayerNorm(b, x, "image.norm", eps));
+        b.Output(ShapeDiffusionGraphs.Context, b.LayerNormModule(x, "image.norm", eps));
         return b.Build();
     }
 
@@ -194,16 +194,16 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
             vector = b.Silu(vector);
         }
 
-        var image = Linear(b, latent, "dit.latent_in");
-        var text = Linear(b, context, "dit.cond_in");
+        var image = b.LinearModule(latent, "dit.latent_in");
+        var text = b.LinearModule(context, "dit.cond_in");
         for (int i = 0; i < doubleLayers; i++)
         {
             string p = $"dit.double_blocks.{i}.";
             using var _ = b.Group(p.TrimEnd('.'));
-            var imageMod = Linear(b, vector, p + "img_mod.lin");
-            var textMod = Linear(b, vector, p + "txt_mod.lin");
-            var (iq, ik, iv) = Heads(b, Linear(b, Modulate(b, image, imageMod, 0, d), p + "img_attn.qkv"), latents, heads, headDim, p + "img_attn.norm.");
-            var (tq, tk, tv) = Heads(b, Linear(b, Modulate(b, text, textMod, 0, d), p + "txt_attn.qkv"), contextRows, heads, headDim, p + "txt_attn.norm.");
+            var imageMod = b.LinearModule(vector, p + "img_mod.lin");
+            var textMod = b.LinearModule(vector, p + "txt_mod.lin");
+            var (iq, ik, iv) = Heads(b, b.LinearModule(Modulate(b, image, imageMod, 0, d), p + "img_attn.qkv"), latents, heads, headDim, p + "img_attn.norm.");
+            var (tq, tk, tv) = Heads(b, b.LinearModule(Modulate(b, text, textMod, 0, d), p + "txt_attn.qkv"), contextRows, heads, headDim, p + "txt_attn.norm.");
             var attended = b.Reshape(Attend(b, b.Concat(0, tq, iq), b.Concat(0, tk, ik), b.Concat(0, tv, iv), headDim,
                 F16Safe(src, p + "img_attn.norm.query_norm.scale", p + "img_attn.norm.key_norm.scale")
                 && F16Safe(src, p + "txt_attn.norm.query_norm.scale", p + "txt_attn.norm.key_norm.scale")), rows, d);
@@ -216,19 +216,19 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         {
             string p = $"dit.single_blocks.{i}.";
             using var _ = b.Group(p.TrimEnd('.'));
-            var mod = Linear(b, vector, p + "modulation.lin");
-            var projected = Linear(b, Modulate(b, x, mod, 0, d), p + "linear1");
+            var mod = b.LinearModule(vector, p + "modulation.lin");
+            var projected = b.LinearModule(Modulate(b, x, mod, 0, d), p + "linear1");
             long mlp = projected.Shape[1].Fixed - (3 * d);
             var (q, k, v) = Heads(b, projected, rows, heads, headDim, p + "norm.");
             var attended = b.Reshape(Attend(b, q, k, v, headDim, F16Safe(src, p + "norm.query_norm.scale", p + "norm.key_norm.scale")), rows, d);
             var joined = b.Concat(1, attended, b.Unary("GeluTanh", b.Slice(projected, 1, 3L * d, mlp)));
-            x = b.Add(x, b.Mul(Chunk(b, mod, 2, d), Linear(b, joined, p + "linear2")));
+            x = b.Add(x, b.Mul(Chunk(b, mod, 2, d), b.LinearModule(joined, p + "linear2")));
         }
 
         using (b.Group("output"))
         {
-            var final = Linear(b, vector, "dit.final_layer.adaLN_modulation.1");
-            b.Output(ShapeDiffusionGraphs.Velocity, Linear(b, Modulate(b, b.Slice(x, 0, contextRows, latents), final, 0, d), "dit.final_layer.linear"));
+            var final = b.LinearModule(vector, "dit.final_layer.adaLN_modulation.1");
+            b.Output(ShapeDiffusionGraphs.Velocity, b.LinearModule(Modulate(b, b.Slice(x, 0, contextRows, latents), final, 0, d), "dit.final_layer.linear"));
         }
 
         return b.Build();
@@ -267,10 +267,10 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
             var t = b.Reshape(b.Scale(timestep, 1f / 1000f), 1, 1);
             var arguments = b.Mul(t, b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray()));
             var embedded = b.Concat(1, b.Unary("Sin", arguments), b.Unary("Cos", arguments));
-            time = Linear(b, b.Unary("Gelu", Linear(b, embedded, "dit.t_embedder.mlp.0")), "dit.t_embedder.mlp.2");
+            time = b.LinearModule(b.Unary("Gelu", b.LinearModule(embedded, "dit.t_embedder.mlp.0")), "dit.t_embedder.mlp.2");
         }
 
-        var x = b.Concat(0, time, Linear(b, latent, "dit.x_embedder"));
+        var x = b.Concat(0, time, b.LinearModule(latent, "dit.x_embedder"));
         var skips = new Stack<Value>();
         for (int i = 0; i < layers; i++)
         {
@@ -279,26 +279,26 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
             if (b.HasWeight(p + "skip_linear.weight"))
             {
                 var skip = skips.Count > 0 ? skips.Pop() : throw new InvalidDataException($"Hunyuan3D: block {i} has a skip connection but no earlier block feeds it.");
-                x = LayerNorm(b, Linear(b, b.Concat(1, skip, x), p + "skip_linear"), p + "skip_norm", Eps);
+                x = b.LayerNormModule(b.LinearModule(b.Concat(1, skip, x), p + "skip_linear"), p + "skip_norm", Eps);
             }
 
             // Self-attention: q, k and v are concatenated and split per head (head h's query, key and value are the h-th third of every 3·head-dim columns).
-            var qkv = b.Reshape(Linear(b, LayerNorm(b, x, p + "norm1", Eps), p + "attn1.qkv"), rows, heads, 3 * headDim);
+            var qkv = b.Reshape(b.LinearModule(b.LayerNormModule(x, p + "norm1", Eps), p + "attn1.qkv"), rows, heads, 3 * headDim);
             var q = b.RmsNorm(b.Contiguous(b.Slice(qkv, 2, 0, headDim)), b.Weight(p + "attn1.q_norm.weight"), Eps);
             var k = b.RmsNorm(b.Contiguous(b.Slice(qkv, 2, headDim, headDim)), b.Weight(p + "attn1.k_norm.weight"), Eps);
             var v = b.Contiguous(b.Slice(qkv, 2, 2L * headDim, headDim));
             bool f16 = F16Safe(src, p + "attn1.q_norm.weight", p + "attn1.k_norm.weight");
-            x = b.Add(x, Linear(b, b.Reshape(Attend(b, q, k, v, headDim, f16), rows, d), p + "attn1.out_proj"));
+            x = b.Add(x, b.LinearModule(b.Reshape(Attend(b, q, k, v, headDim, f16), rows, d), p + "attn1.out_proj"));
 
             // Cross-attention to the image tokens; keys and values likewise split per head from their concatenation.
-            var cq = b.RmsNorm(b.Reshape(Linear(b, LayerNorm(b, x, p + "norm2", Eps), p + "attn2.to_q"), rows, heads, headDim), b.Weight(p + "attn2.q_norm.weight"), Eps);
-            var kv = b.Reshape(Linear(b, context, p + "attn2.kv"), contextRows, heads, 2 * headDim);
+            var cq = b.RmsNorm(b.Reshape(b.LinearModule(b.LayerNormModule(x, p + "norm2", Eps), p + "attn2.to_q"), rows, heads, headDim), b.Weight(p + "attn2.q_norm.weight"), Eps);
+            var kv = b.Reshape(b.LinearModule(context, p + "attn2.kv"), contextRows, heads, 2 * headDim);
             var ck = b.RmsNorm(b.Contiguous(b.Slice(kv, 2, 0, headDim)), b.Weight(p + "attn2.k_norm.weight"), Eps);
             var cv = b.Contiguous(b.Slice(kv, 2, headDim, headDim));
             f16 = F16Safe(src, p + "attn2.q_norm.weight", p + "attn2.k_norm.weight");
-            x = b.Add(x, Linear(b, b.Reshape(Attend(b, cq, ck, cv, headDim, f16), rows, d), p + "attn2.out_proj"));
+            x = b.Add(x, b.LinearModule(b.Reshape(Attend(b, cq, ck, cv, headDim, f16), rows, d), p + "attn2.out_proj"));
 
-            var h = LayerNorm(b, x, p + "norm3", Eps);
+            var h = b.LayerNormModule(x, p + "norm3", Eps);
             Value m;
             if (b.HasWeight(p + "moe.router.weight"))
             {
@@ -320,20 +320,20 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
 
         using (b.Group("output"))
         {
-            var normed = LayerNorm(b, x, "dit.final_layer.norm_final", Eps);
-            b.Output(ShapeDiffusionGraphs.Velocity, Linear(b, b.Slice(normed, 0, 1, latents), "dit.final_layer.linear"));
+            var normed = b.LayerNormModule(x, "dit.final_layer.norm_final", Eps);
+            b.Output(ShapeDiffusionGraphs.Velocity, b.LinearModule(b.Slice(normed, 0, 1, latents), "dit.final_layer.linear"));
         }
 
         return b.Build();
     }
 
-    private static Value Mlp2(GraphBuilder b, Value x, string p) => Linear(b, b.Unary("Gelu", Linear(b, x, p + ".fc1")), p + ".fc2");
+    private static Value Mlp2(GraphBuilder b, Value x, string p) => b.LinearModule(b.Unary("Gelu", b.LinearModule(x, p + ".fc1")), p + ".fc2");
 
     // A dual-stream block's attention and MLP residuals of one stream (modulation chunks: shift, scale, gate of the attention, then of the MLP).
     private static Value Residual(GraphBuilder b, Value x, Value attended, Value mod, string p, int d)
     {
-        x = b.Add(x, b.Mul(Chunk(b, mod, 2, d), Linear(b, attended, p + "attn.proj")));
-        var h = Linear(b, b.Unary("GeluTanh", Linear(b, Modulate(b, x, mod, 3, d), p + "mlp.0")), p + "mlp.2");
+        x = b.Add(x, b.Mul(Chunk(b, mod, 2, d), b.LinearModule(attended, p + "attn.proj")));
+        var h = b.LinearModule(b.Unary("GeluTanh", b.LinearModule(Modulate(b, x, mod, 3, d), p + "mlp.0")), p + "mlp.2");
         return b.Add(x, b.Mul(Chunk(b, mod, 5, d), h));
     }
 
@@ -347,18 +347,18 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         int width = (int)postKl.Shape[0].Fixed;
         int headDim = width / heads;
         var latent = b.Input(ShapeDiffusionGraphs.Latent, InputRole.Other, DataType.F32, new Shape(latents, postKl.Shape[1].Fixed));
-        var x = Linear(b, b.Scale(latent, 1f / src.Arch<float>("vae.scale_factor")), "vae.post_kl");
+        var x = b.LinearModule(b.Scale(latent, 1f / src.Arch<float>("vae.scale_factor")), "vae.post_kl");
         for (int i = 0; i < layers; i++)
         {
             string p = $"vae.transformer.resblocks.{i}.";
             using var _ = b.Group(p.TrimEnd('.'));
             // c_qkv's outputs are ordered per head: q, k, v of head 0, then of head 1, ...
-            var qkv = b.Reshape(Linear(b, LayerNorm(b, x, p + "ln_1", Eps), p + "attn.c_qkv"), latents, heads, 3 * headDim);
+            var qkv = b.Reshape(b.LinearModule(b.LayerNormModule(x, p + "ln_1", Eps), p + "attn.c_qkv"), latents, heads, 3 * headDim);
             var q = QkNorm(b, b.Contiguous(b.Slice(qkv, 2, 0, headDim)), p + "attn.attention.q_norm");
             var k = QkNorm(b, b.Contiguous(b.Slice(qkv, 2, headDim, headDim)), p + "attn.attention.k_norm");
             var v = b.Contiguous(b.Slice(qkv, 2, 2L * headDim, headDim));
-            x = b.Add(x, Linear(b, b.Reshape(Attend(b, q, k, v, headDim, f16Products: false), latents, width), p + "attn.c_proj"));
-            x = b.Add(x, Mlp(b, LayerNorm(b, x, p + "ln_2", Eps), p + "mlp"));
+            x = b.Add(x, b.LinearModule(b.Reshape(Attend(b, q, k, v, headDim, f16Products: false), latents, width), p + "attn.c_proj"));
+            x = b.Add(x, Mlp(b, b.LayerNormModule(x, p + "ln_2", Eps), p + "mlp"));
         }
 
         using (b.Group("geometry"))
@@ -366,13 +366,13 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
             const string P = "vae.geo_decoder.cross_attn_decoder.";
             if (b.HasWeight("vae.geo_decoder.latents_proj.weight"))
             {
-                x = Linear(b, x, "vae.geo_decoder.latents_proj");
+                x = b.LinearModule(x, "vae.geo_decoder.latents_proj");
             }
 
             int geoWidth = (int)x.Shape[1].Fixed;
             int geoHeads = heads * geoWidth / width;
             int geoHeadDim = geoWidth / geoHeads;
-            var kv = b.Reshape(Linear(b, LayerNorm(b, x, P + "ln_2", Eps), P + "attn.c_kv"), latents, geoHeads, 2 * geoHeadDim);
+            var kv = b.Reshape(b.LinearModule(b.LayerNormModule(x, P + "ln_2", Eps), P + "attn.c_kv"), latents, geoHeads, 2 * geoHeadDim);
             b.Output(ShapeDiffusionGraphs.Keys, QkNorm(b, b.Contiguous(b.Slice(kv, 2, 0, geoHeadDim)), P + "attn.attention.k_norm"));
             b.Output(ShapeDiffusionGraphs.Values, b.Contiguous(b.Slice(kv, 2, geoHeadDim, geoHeadDim)));
         }
@@ -405,16 +405,16 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
             b.Constant("frequencies", DataType.F32, new Shape(1, 1, frequencies), MemoryMarshal.AsBytes(table.AsSpan()).ToArray()));
         arguments = b.Reshape(arguments, PointRows, 3L * frequencies);
         var embedded = b.Concat(1, points, b.Unary("Sin", arguments), b.Unary("Cos", arguments));
-        var x = Linear(b, embedded, "vae.geo_decoder.query_proj");
-        var q = QkNorm(b, b.Reshape(Linear(b, LayerNorm(b, x, P + "ln_1", Eps), P + "attn.c_q"), PointRows, heads, headDim), P + "attn.attention.q_norm");
-        x = b.Add(x, Linear(b, b.Reshape(Attend(b, q, keys, values, headDim, f16Products: false), PointRows, width), P + "attn.c_proj"));
-        x = b.Add(x, Mlp(b, LayerNorm(b, x, P + "ln_3", Eps), P + "mlp"));
+        var x = b.LinearModule(embedded, "vae.geo_decoder.query_proj");
+        var q = QkNorm(b, b.Reshape(b.LinearModule(b.LayerNormModule(x, P + "ln_1", Eps), P + "attn.c_q"), PointRows, heads, headDim), P + "attn.attention.q_norm");
+        x = b.Add(x, b.LinearModule(b.Reshape(Attend(b, q, keys, values, headDim, f16Products: false), PointRows, width), P + "attn.c_proj"));
+        x = b.Add(x, Mlp(b, b.LayerNormModule(x, P + "ln_3", Eps), P + "mlp"));
         if (b.HasWeight("vae.geo_decoder.ln_post.weight"))
         {
-            x = LayerNorm(b, x, "vae.geo_decoder.ln_post", 1e-5f);
+            x = b.LayerNormModule(x, "vae.geo_decoder.ln_post", 1e-5f);
         }
 
-        b.Output(ShapeDiffusionGraphs.Field, Linear(b, x, "vae.geo_decoder.output_proj"));
+        b.Output(ShapeDiffusionGraphs.Field, b.LinearModule(x, "vae.geo_decoder.output_proj"));
         return b.Build();
     }
 
@@ -431,12 +431,12 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
     {
         var q = src.Weight(queryNorm);
         var k = src.Weight(keyNorm);
-        if (q is null || k is null || !WeightConversions.IsFloat(q.Type) || !WeightConversions.IsFloat(k.Type))
+        if (q is null || k is null || !WeightValues.IsFloat(q.Type) || !WeightValues.IsFloat(k.Type))
         {
             return false;
         }
 
-        return WeightConversions.ReadFloats(q).Max(MathF.Abs) * WeightConversions.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
+        return WeightValues.ReadFloats(q).Max(MathF.Abs) * WeightValues.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
     }
 
     private static Value Attend(GraphBuilder b, Value q, Value k, Value v, int headDim, bool f16Products)
@@ -451,9 +451,9 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
 
     private static Value Chunk(GraphBuilder b, Value mod, int index, int d) => b.Slice(mod, 1, (long)index * d, d);
 
-    private static Value Mlp(GraphBuilder b, Value x, string p) => Linear(b, b.Unary("Gelu", Linear(b, x, p + ".c_fc")), p + ".c_proj");
+    private static Value Mlp(GraphBuilder b, Value x, string p) => b.LinearModule(b.Unary("Gelu", b.LinearModule(x, p + ".c_fc")), p + ".c_proj");
 
-    private static Value QkNorm(GraphBuilder b, Value x, string name) => b.HasWeight(name + ".weight") ? LayerNorm(b, x, name, Eps) : x;
+    private static Value QkNorm(GraphBuilder b, Value x, string name) => b.HasWeight(name + ".weight") ? b.LayerNormModule(x, name, Eps) : x;
 
     private static Value Embedder(GraphBuilder b, Value value, string name, string p)
     {
@@ -467,11 +467,6 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         var table = b.Constant(name + "_frequencies", DataType.F32, new Shape(1, Half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
         var arguments = b.Mul(b.Reshape(value, 1, 1), table);
         var embedded = b.Concat(1, b.Unary("Cos", arguments), b.Unary("Sin", arguments));
-        return Linear(b, b.Silu(Linear(b, embedded, p + ".in_layer")), p + ".out_layer");
+        return b.LinearModule(b.Silu(b.LinearModule(embedded, p + ".in_layer")), p + ".out_layer");
     }
-
-    private static Value Linear(GraphBuilder b, Value x, string module) => b.Linear(x, module + ".weight", module + ".bias");
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 }

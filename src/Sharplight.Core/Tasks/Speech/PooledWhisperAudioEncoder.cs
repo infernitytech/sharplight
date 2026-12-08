@@ -147,7 +147,7 @@ internal sealed class PooledWhisperAudioEncoder : IChatAudioEncoder
             var piece = samples.Slice(w * _windowSamples, Math.Min(_windowSamples, samples.Length - (w * _windowSamples)));
             piece.CopyTo(padded);
             padded.AsSpan(piece.Length).Clear();
-            var features = _features.Extract(padded);
+            using var features = _features.Extract(padded);
             int frames = Math.Min((piece.Length + _features.HopLength - 1) / _features.HopLength, features.Frames);
             var window = EncodeWindow(features, frames, batched);
             rows.Add(window);
@@ -176,7 +176,7 @@ internal sealed class PooledWhisperAudioEncoder : IChatAudioEncoder
             var piece = samples.Slice(start, Math.Min(_windowSamples, samples.Length - start));
             piece.CopyTo(padded);
             padded.AsSpan(piece.Length).Clear();
-            var features = _features.Extract(padded);
+            using var features = _features.Extract(padded);
             int frames = Math.Min((piece.Length + _features.HopLength - 1) / _features.HopLength, features.Frames);
             result.AddRange(_layout.FeatureMap(features.Values, features.Frames, frames, frames));
         }

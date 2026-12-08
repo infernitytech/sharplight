@@ -24,8 +24,9 @@ namespace Sharplight.AspNetCore;
 /// form with <c>image</c> (or <c>image[]</c>) and <c>mask</c>. Both routes take JSON (images as base64 or data URLs) and multipart forms (images
 /// as files) and the image inputs <c>image</c> + <c>mask</c> + <c>strength</c> (image-to-image, inpainting; with an inpainting ControlNet
 /// they are its condition), <c>reference_images</c> (editing models) and the control conditions <c>controls</c>
-/// (<c>[{"image", "scale", "mode", "start", "end"}]</c>) or the shorthand <c>control_image</c> + <c>control_scale</c> / <c>control_mode</c> /
-/// <c>control_start</c> / <c>control_end</c>. A mask with transparency is read as OpenAI's (transparent: regenerate), otherwise bright pixels
+/// (<c>[{"image", "scale", "mode", "start", "end", "encoding"}]</c>) or the shorthand <c>control_image</c> + <c>control_scale</c> /
+/// <c>control_mode</c> / <c>control_start</c> / <c>control_end</c> / <c>control_encoding</c> (<c>"signed"</c> or <c>"half-byte-range"</c>,
+/// <see cref="ControlImageEncoding"/>). A mask with transparency is read as OpenAI's (transparent: regenerate), otherwise bright pixels
 /// are regenerated; on <c>/edits</c> an image with transparency and no mask is its own mask, and without a mask the images of an editing
 /// model (FLUX.1 Kontext, FLUX.2) are its reference images. Generators are registered with
 /// <c>services.AddSharplightImageGenerator(...)</c>; <c>MapSharplightServer</c> maps the endpoints when one is registered. Requests to one generator
@@ -64,8 +65,8 @@ internal static class ImageApi
 
             if (models.Generators.Count > 0 || host)
             {
-                routes.MapPost("/v1/images/generations", http => Handle(http, () => Generate(http, models, edit: false)));
-                routes.MapPost("/v1/images/edits", http => Handle(http, () => Generate(http, models, edit: true)));
+                routes.MapPost("/v1/images/generations", http => ApiRequestGuard.HandleInvalidRequest(http, () => Generate(http, models, edit: false)));
+                routes.MapPost("/v1/images/edits", http => ApiRequestGuard.HandleInvalidRequest(http, () => Generate(http, models, edit: true)));
             }
 
             return routes;
@@ -87,6 +88,7 @@ internal static class ImageApi
             ["steps"] = d.Steps,
             ["guidance_scale"] = d.GuidanceScale,
             ["sampler"] = d.Sampler,
+            ["size_multiple"] = c.SizeMultiple,
             ["classifier_free_guidance"] = c.SupportsClassifierFreeGuidance,
             ["image_guidance_scale"] = c.SupportsImageGuidance ? d.ImageGuidanceScale : null,
             ["aesthetic_score"] = c.SupportsAestheticScore ? d.AestheticScore : null,
@@ -95,6 +97,7 @@ internal static class ImageApi
             ["controlnets"] = c.ControlNets,
             ["control_modes"] = new JsonArray([.. c.ControlModes.Select(m => (JsonNode)m)]),
             ["inpainting_controlnet"] = c.SupportsInpaintingControl,
+            ["control_encoding"] = c.SupportsControlImageEncoding,
             ["tiny_autoencoder"] = c.SupportsTinyAutoencoder,
         };
     }
@@ -119,22 +122,6 @@ internal static class ImageApi
         }
 
         return null;
-    }
-
-    private static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
-        {
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message);
-        }
     }
 
     private static async Task Generate(HttpContext http, ImageApiOptions models, bool edit)
@@ -217,10 +204,13 @@ internal static class ImageApi
             gate.Release();
         }
 
+        // The images own pooled pixels and the PNG goes into a pooled buffer: both go back once the base64 text exists (#1514).
+        using var owned = result;
         var data = new JsonArray();
         foreach (var image in result.Images)
         {
-            data.Add((JsonNode)new JsonObject { ["b64_json"] = Convert.ToBase64String(PngCodec.Encode(image)) });
+            using var png = PngCodec.Encode(image);
+            data.Add((JsonNode)new JsonObject { ["b64_json"] = Convert.ToBase64String(png.Span) });
         }
 
         await HttpJson.WriteAsync(http, new JsonObject
@@ -234,7 +224,7 @@ internal static class ImageApi
     /// <summary>
     /// The request's prompt and image inputs: <c>image</c> + <c>mask</c> (+ <c>strength</c>), <c>reference_images</c>, and the control
     /// conditions (<c>controls</c>, or the shorthand <c>control_image</c> with <c>control_scale</c> / <c>control_mode</c> / <c>control_start</c> /
-    /// <c>control_end</c>). On <c>/v1/images/edits</c> (<paramref name="edit"/>) an image is required, and the images of <c>image</c> (or
+    /// <c>control_end</c> / <c>control_encoding</c>). On <c>/v1/images/edits</c> (<paramref name="edit"/>) an image is required, and the images of <c>image</c> (or
     /// <c>image[]</c>) are the reference images of an editing model when no mask is given.
     /// </summary>
     private static async Task<ImageGenerationRequest> ParseInputs(HttpContext http, ImageApiOptions models, ImageRequestFields body,
@@ -342,7 +332,8 @@ internal static class ImageApi
                     throw ApiException.BadRequest($"'{param}.image' is required.", "controls");
                 }
 
-                controls.Add(Condition(controlImage, item.Float("scale"), item.Int("mode", "controls"), item.Float("start"), item.Float("end")));
+                controls.Add(Condition(controlImage, item.Float("scale"), item.Int("mode", "controls"), item.Float("start"), item.Float("end"),
+                    Encoding(item.Get("encoding") is { ValueKind: not (JsonValueKind.String or JsonValueKind.Null) } ? "" : item.Str("encoding"), $"{param}.encoding")));
                 index++;
             }
         }
@@ -352,11 +343,12 @@ internal static class ImageApi
         int? mode = body.Int("control_mode");
         float? start = body.Float("control_start");
         float? end = body.Float("control_end");
-        if (shorthand.Count > 0 || scale is not null || mode is not null || start is not null || end is not null)
+        var encoding = Encoding(body.Str("control_encoding"), "control_encoding");
+        if (shorthand.Count > 0 || scale is not null || mode is not null || start is not null || end is not null || encoding is not null)
         {
             if (controls.Count > 0)
             {
-                throw ApiException.BadRequest("Send either 'controls' or 'control_image' (with control_scale / _mode / _start / _end), not both.", "controls");
+                throw ApiException.BadRequest("Send either 'controls' or 'control_image' (with control_scale / _mode / _start / _end / _encoding), not both.", "controls");
             }
 
             if (shorthand.Count > 1)
@@ -366,15 +358,15 @@ internal static class ImageApi
 
             if (shorthand.Count == 1)
             {
-                controls.Add(Condition(Decode(http, models, shorthand[0], "control_image", out _), scale, mode, start, end));
+                controls.Add(Condition(Decode(http, models, shorthand[0], "control_image", out _), scale, mode, start, end, encoding));
             }
             else if (capabilities.SupportsInpaintingControl && image is not null)
             {
-                controls.Add(Condition(image, scale, mode, start, end));
+                controls.Add(Condition(image, scale, mode, start, end, encoding));
             }
             else
             {
-                throw ApiException.BadRequest("'control_image' is required with control_scale / control_mode / control_start / control_end.", "control_image");
+                throw ApiException.BadRequest("'control_image' is required with control_scale / control_mode / control_start / control_end / control_encoding.", "control_image");
             }
         }
 
@@ -396,8 +388,17 @@ internal static class ImageApi
         return controls;
     }
 
-    private static ControlCondition Condition(RgbImage image, float? scale, int? mode, float? start, float? end)
-        => new(image) { Scale = scale, Mode = mode, Start = start, End = end };
+    private static ControlCondition Condition(RgbImage image, float? scale, int? mode, float? start, float? end, ControlImageEncoding? encoding)
+        => new(image) { Scale = scale, Mode = mode, Start = start, End = end, Encoding = encoding };
+
+    /// <summary>A control condition's <c>encoding</c>: <c>"signed"</c> (2x − 1) or <c>"half-byte-range"</c> (x · 255 · 0.5 + 0.5).</summary>
+    private static ControlImageEncoding? Encoding(string? value, string param) => value switch
+    {
+        null => null,
+        "signed" => ControlImageEncoding.Signed,
+        "half-byte-range" => ControlImageEncoding.HalfByteRange,
+        _ => throw ApiException.BadRequest($"'{param}' must be \"signed\" or \"half-byte-range\".", param),
+    };
 
     /// <summary>A mask from a PNG's transparency, as OpenAI's <c>/v1/images/edits</c> reads it: transparent pixels (alpha below half) are regenerated.</summary>
     private static RgbImage MaskOf(int width, int height, byte[] alpha)

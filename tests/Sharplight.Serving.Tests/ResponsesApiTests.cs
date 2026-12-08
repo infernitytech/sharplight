@@ -61,7 +61,7 @@ public class ResponsesApiTests
     [Fact]
     public async Task ItemHistory_IsRendered_FunctionCallAndOutputRoundTrip()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("Sunny.");
         var (st, _) = await h.PostJson("/v1/responses", $$"""
             {"model":"m","instructions":"Be terse.","store":false,{{Tools}},

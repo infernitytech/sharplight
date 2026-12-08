@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -164,27 +163,10 @@ public sealed class MatMulEpilogueTests
     /// gpt-oss-20b, whose q / k / v biases read the products before the multi-output GEMM wrote them.
     /// </summary>
     [Fact]
-    public async Task ProjectionBiasesSeparateEpilogue()
+    public void ProjectionBiasesSeparateEpilogue()
     {
         Gpu.Require();
-        string method = $"{typeof(MatMulEpilogueTests).FullName}.{nameof(ProjectionBiases)}";
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(MatMulEpilogueTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add(method);
-        info.Environment["SHARPLIGHT_SPLITK_EPILOGUE"] = "0";
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
-        Assert.Contains("Total: 7,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(MatMulEpilogueTests), nameof(ProjectionBiases), new Dictionary<string, string> { ["SHARPLIGHT_SPLITK_EPILOGUE"] = "0" }, 7);
     }
 
     /// <summary>y = (x·Wᵀ + b)·γ + r (a ConvNeXt block's last projection with its layer scale and the residual).</summary>

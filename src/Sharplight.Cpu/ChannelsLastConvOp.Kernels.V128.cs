@@ -14,7 +14,8 @@ internal sealed unsafe partial class ChannelsLastConvOp
     /// sum of ptrs[s][i][k] * b[s * len + k][j] + residual[i][j], lo, hi).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static void Kernel6x8V128(float** ptrs, int s0, int s1, int k0, int k1, int len, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+    internal static void Kernel6x8V128<TClip>(float** ptrs, int s0, int s1, int k0, int k1, int len, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+        where TClip : struct, IVectorClip
     {
         Vector128<float> c00;
         Vector128<float> c01;
@@ -115,18 +116,18 @@ internal sealed unsafe partial class ChannelsLastConvOp
 
         var vlo = Vector128.Create(lo);
         var vhi = Vector128.Create(hi);
-        Vector128.Min(Vector128.Max(c00, vlo), vhi).Store(c + 0 * ldc + 0);
-        Vector128.Min(Vector128.Max(c01, vlo), vhi).Store(c + 0 * ldc + 4);
-        Vector128.Min(Vector128.Max(c10, vlo), vhi).Store(c + 1 * ldc + 0);
-        Vector128.Min(Vector128.Max(c11, vlo), vhi).Store(c + 1 * ldc + 4);
-        Vector128.Min(Vector128.Max(c20, vlo), vhi).Store(c + 2 * ldc + 0);
-        Vector128.Min(Vector128.Max(c21, vlo), vhi).Store(c + 2 * ldc + 4);
-        Vector128.Min(Vector128.Max(c30, vlo), vhi).Store(c + 3 * ldc + 0);
-        Vector128.Min(Vector128.Max(c31, vlo), vhi).Store(c + 3 * ldc + 4);
-        Vector128.Min(Vector128.Max(c40, vlo), vhi).Store(c + 4 * ldc + 0);
-        Vector128.Min(Vector128.Max(c41, vlo), vhi).Store(c + 4 * ldc + 4);
-        Vector128.Min(Vector128.Max(c50, vlo), vhi).Store(c + 5 * ldc + 0);
-        Vector128.Min(Vector128.Max(c51, vlo), vhi).Store(c + 5 * ldc + 4);
+        TClip.Clip(c00, vlo, vhi).Store(c + 0 * ldc + 0);
+        TClip.Clip(c01, vlo, vhi).Store(c + 0 * ldc + 4);
+        TClip.Clip(c10, vlo, vhi).Store(c + 1 * ldc + 0);
+        TClip.Clip(c11, vlo, vhi).Store(c + 1 * ldc + 4);
+        TClip.Clip(c20, vlo, vhi).Store(c + 2 * ldc + 0);
+        TClip.Clip(c21, vlo, vhi).Store(c + 2 * ldc + 4);
+        TClip.Clip(c30, vlo, vhi).Store(c + 3 * ldc + 0);
+        TClip.Clip(c31, vlo, vhi).Store(c + 3 * ldc + 4);
+        TClip.Clip(c40, vlo, vhi).Store(c + 4 * ldc + 0);
+        TClip.Clip(c41, vlo, vhi).Store(c + 4 * ldc + 4);
+        TClip.Clip(c50, vlo, vhi).Store(c + 5 * ldc + 0);
+        TClip.Clip(c51, vlo, vhi).Store(c + 5 * ldc + 4);
     }
 
     /// <summary>
@@ -134,7 +135,8 @@ internal sealed unsafe partial class ChannelsLastConvOp
     /// sum of ptrs[s][i][k] * b[s * len + k][j] + residual[i][j], lo, hi).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static void Kernel6x16Neon(float** ptrs, int s0, int s1, int k0, int k1, int len, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+    internal static void Kernel6x16Neon<TClip>(float** ptrs, int s0, int s1, int k0, int k1, int len, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+        where TClip : struct, IVectorClip
     {
         Vector128<float> c00;
         Vector128<float> c01;
@@ -299,29 +301,29 @@ internal sealed unsafe partial class ChannelsLastConvOp
 
         var vlo = Vector128.Create(lo);
         var vhi = Vector128.Create(hi);
-        Vector128.Min(Vector128.Max(c00, vlo), vhi).Store(c + 0 * ldc + 0);
-        Vector128.Min(Vector128.Max(c01, vlo), vhi).Store(c + 0 * ldc + 4);
-        Vector128.Min(Vector128.Max(c02, vlo), vhi).Store(c + 0 * ldc + 8);
-        Vector128.Min(Vector128.Max(c03, vlo), vhi).Store(c + 0 * ldc + 12);
-        Vector128.Min(Vector128.Max(c10, vlo), vhi).Store(c + 1 * ldc + 0);
-        Vector128.Min(Vector128.Max(c11, vlo), vhi).Store(c + 1 * ldc + 4);
-        Vector128.Min(Vector128.Max(c12, vlo), vhi).Store(c + 1 * ldc + 8);
-        Vector128.Min(Vector128.Max(c13, vlo), vhi).Store(c + 1 * ldc + 12);
-        Vector128.Min(Vector128.Max(c20, vlo), vhi).Store(c + 2 * ldc + 0);
-        Vector128.Min(Vector128.Max(c21, vlo), vhi).Store(c + 2 * ldc + 4);
-        Vector128.Min(Vector128.Max(c22, vlo), vhi).Store(c + 2 * ldc + 8);
-        Vector128.Min(Vector128.Max(c23, vlo), vhi).Store(c + 2 * ldc + 12);
-        Vector128.Min(Vector128.Max(c30, vlo), vhi).Store(c + 3 * ldc + 0);
-        Vector128.Min(Vector128.Max(c31, vlo), vhi).Store(c + 3 * ldc + 4);
-        Vector128.Min(Vector128.Max(c32, vlo), vhi).Store(c + 3 * ldc + 8);
-        Vector128.Min(Vector128.Max(c33, vlo), vhi).Store(c + 3 * ldc + 12);
-        Vector128.Min(Vector128.Max(c40, vlo), vhi).Store(c + 4 * ldc + 0);
-        Vector128.Min(Vector128.Max(c41, vlo), vhi).Store(c + 4 * ldc + 4);
-        Vector128.Min(Vector128.Max(c42, vlo), vhi).Store(c + 4 * ldc + 8);
-        Vector128.Min(Vector128.Max(c43, vlo), vhi).Store(c + 4 * ldc + 12);
-        Vector128.Min(Vector128.Max(c50, vlo), vhi).Store(c + 5 * ldc + 0);
-        Vector128.Min(Vector128.Max(c51, vlo), vhi).Store(c + 5 * ldc + 4);
-        Vector128.Min(Vector128.Max(c52, vlo), vhi).Store(c + 5 * ldc + 8);
-        Vector128.Min(Vector128.Max(c53, vlo), vhi).Store(c + 5 * ldc + 12);
+        TClip.Clip(c00, vlo, vhi).Store(c + 0 * ldc + 0);
+        TClip.Clip(c01, vlo, vhi).Store(c + 0 * ldc + 4);
+        TClip.Clip(c02, vlo, vhi).Store(c + 0 * ldc + 8);
+        TClip.Clip(c03, vlo, vhi).Store(c + 0 * ldc + 12);
+        TClip.Clip(c10, vlo, vhi).Store(c + 1 * ldc + 0);
+        TClip.Clip(c11, vlo, vhi).Store(c + 1 * ldc + 4);
+        TClip.Clip(c12, vlo, vhi).Store(c + 1 * ldc + 8);
+        TClip.Clip(c13, vlo, vhi).Store(c + 1 * ldc + 12);
+        TClip.Clip(c20, vlo, vhi).Store(c + 2 * ldc + 0);
+        TClip.Clip(c21, vlo, vhi).Store(c + 2 * ldc + 4);
+        TClip.Clip(c22, vlo, vhi).Store(c + 2 * ldc + 8);
+        TClip.Clip(c23, vlo, vhi).Store(c + 2 * ldc + 12);
+        TClip.Clip(c30, vlo, vhi).Store(c + 3 * ldc + 0);
+        TClip.Clip(c31, vlo, vhi).Store(c + 3 * ldc + 4);
+        TClip.Clip(c32, vlo, vhi).Store(c + 3 * ldc + 8);
+        TClip.Clip(c33, vlo, vhi).Store(c + 3 * ldc + 12);
+        TClip.Clip(c40, vlo, vhi).Store(c + 4 * ldc + 0);
+        TClip.Clip(c41, vlo, vhi).Store(c + 4 * ldc + 4);
+        TClip.Clip(c42, vlo, vhi).Store(c + 4 * ldc + 8);
+        TClip.Clip(c43, vlo, vhi).Store(c + 4 * ldc + 12);
+        TClip.Clip(c50, vlo, vhi).Store(c + 5 * ldc + 0);
+        TClip.Clip(c51, vlo, vhi).Store(c + 5 * ldc + 4);
+        TClip.Clip(c52, vlo, vhi).Store(c + 5 * ldc + 8);
+        TClip.Clip(c53, vlo, vhi).Store(c + 5 * ldc + 12);
     }
 }

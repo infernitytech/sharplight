@@ -111,7 +111,7 @@ public sealed class MatMulTests
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
                 ("q4_k", 72, 8192, true), ("iq4_xs", 2056, 2048, false), ("iq4_xs", 200, 1024, true), ("iq4_nl", 136, 1024, true),
-                ("q8_0", 2056, 2048, false), ("q8_0", 136, 576, false),
+                ("q8_0", 2056, 2048, false), ("q8_0", 136, 576, false), ("q8_0", 136, 544, false),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
@@ -122,7 +122,10 @@ public sealed class MatMulTests
     /// there (and Metal's from 17) read weights rounded to f16. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
     /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group, and K = 8192 (8-16 chunks per SIMD-group: matvec_mma
     /// must not carry its MMA accumulator across chunks, #907). Q8_0 with K % 128 == 0 (K = 1024, 2048) runs on its repacked layout Q8_0R
-    /// (<c>WeightRepack.Q8_0Split</c>), K = 576 on the stored blocks (#1256: both have a per-block <c>matvec_mma</c> form, <c>MM_BLK</c>).
+    /// (<c>WeightRepack.Q8_0Split</c>), K = 576 too since #1449 (K % 64 == 0: 4-byte aligned codes; its per-block <c>matvec_mma</c> form
+    /// <c>MM_BLK</c>, #1256). The stored-block Q8_0 form of <c>MM_BLK</c> runs only with <c>SHARPLIGHT_NO_REPACK=1</c> (K = 576 / 1024 / 2048
+    /// here; #1793 checked it that way). K = 544 stays in the stored blocks, but <c>matvec_mma</c> needs K % 64 == 0, so on Metal its 9-16
+    /// rows take the GEMM, which reads f16-rounded weights (<see cref="KQuantF16Weights"/>, #1793), and its 3-8 rows the f32 matvecs.
     /// </summary>
     [Theory]
     [MemberData(nameof(FewRowCases))]
@@ -159,6 +162,28 @@ public sealed class MatMulTests
         double rms = Math.Sqrt(reference.Sum(v => (double)v * v) / reference.Length);
         Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", g, step, atol: Math.Max(2e-3, 2e-5 * rms), rtol: 1e-3,
             what: $"N={n} K={k} T={t}");
+    }
+
+    /// <summary>
+    /// A vocabulary-sized projection (160,000 outputs of K = 1,024, as Qwen3-0.6B's 151,936-token logits) at one decode row: its matvec
+    /// runs 2 outputs per workgroup, 80,000 workgroups along X, which is above WebGPU's 65,535 per dimension, so the WebGPU provider folds
+    /// the grid into Y (#2132; the q8_0 case, 174 MB). The f16 weight (327 MB) is above what one WebGPU binding addresses (2^28 bytes with
+    /// more than 8 slots), so there it checks the split into row ranges (<c>LargestWeightBuffer</c>). The other providers dispatch it as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 1)]
+    [InlineData("f16", 1)]
+    public void OutputsBeyondTheWorkgroupLimit(string fmt, int t)
+    {
+        Gpu.Require();
+        const int N = 160_000;
+        const int K = 1024;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, K)));
+        var g = tg.B.Build();
+        var step = new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 17)));
+        Diff.Check($"MatMul.wide.{fmt}", g, step, atol: 2e-3, rtol: 1e-3, what: $"N={N} K={K} T={t}");
     }
 
     public static IEnumerable<object[]> FewRowSiblingCases()
@@ -200,7 +225,9 @@ public sealed class MatMulTests
     /// benchmarks §276.2), from 1,024 outputs (below that the int-dot matvec keeps 8 rows, <c>KQuantSkinnyFromFiveRows</c>) and whole
     /// 256-value blocks; and the skinny GEMM (<c>gemm_sk</c>, on NVIDIA its direct form) for Q8_0 at 5-8 rows from 1,024 outputs, where the
     /// Q8_0 int-dot matvec stops at 4 rows (<c>Q8DirectSkinnyIntDotMaxRows</c>) on CUDA and Vulkan: it decodes each weight to f16 (code × f16 block
-    /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight.
+    /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight; its 9-16 rows run the two-tile
+    /// <c>matvec_mma</c> only for K % 64 == 0 (<c>UseFewRowMma</c>) and the GEMM (f16 weights, as from 17 rows) otherwise (#1793: q8_0
+    /// [544 -> 136] at 9-16 rows, |d| 6.4e-3 against an f32-exact bound of 2.8e-3).
     /// #1036: Q6_K [2048 -> 2056] at 5 and 8 rows on CUDA (RTX 4090, RTX 5090) failed the f32-exact bound before this split (5 rows up to
     /// |d| 0.34 of outputs of RMS ~1.1e3); its relative RMS error is 2.9e-4 at both row counts, the f16 rounding of the decoded weights
     /// (2^-11 / sqrt(3) = 2.8e-4 for uniformly distributed rounding), not activation rounding.
@@ -208,7 +235,8 @@ public sealed class MatMulTests
     private static bool KQuantF16Weights(string fmt, int n, int k, int t)
         => t is >= 5 and <= 8 && n >= 1024
            && (fmt is "q4_k" or "q5_k" or "q6_k" && TestSwitches.Provider == "cuda" && k % 256 == 0
-               || fmt == "q8_0" && TestSwitches.Provider is "cuda" or "vulkan" && k % 64 == 0);
+               || fmt == "q8_0" && TestSwitches.Provider is "cuda" or "vulkan" && k % 64 == 0)
+           || t is > 8 and <= 16 && k % 64 != 0 && TestSwitches.Provider == "metal";
 
     /// <summary>
     /// Bounds the relative RMS error against the CPU oracle of outputs computed with the weights rounded to f16 (<see cref="KQuantF16Weights"/>):

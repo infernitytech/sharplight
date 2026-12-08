@@ -57,7 +57,7 @@
             </ItemsControl>
             <TextBlock Classes="caption" Text="{Binding Breakdown}" TextWrapping="Wrap" FontSize="11" />
             <StackPanel x:Name="FitSizing" Spacing="4" IsVisible="{Binding HasSizing}">
-              <TextBlock Classes="section" Text="CONTEXT AND KV CACHE" />
+              <TextBlock Classes="section" Text="Context and KV cache" />
               <ItemsControl ItemsSource="{Binding Sizing}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="mvm:FitSuggestionViewModel">
@@ -77,7 +77,7 @@
             <TextBlock x:Name="FitContextSummary" Classes="caption" Text="{Binding ContextSummary}" TextWrapping="Wrap" FontSize="11"
                        IsVisible="{Binding HasContextSummary}" />
             <StackPanel Spacing="4" IsVisible="{Binding HasSuggestions}">
-              <TextBlock Classes="section" Text="TO MAKE IT FIT" />
+              <TextBlock Classes="section" Text="To make it fit" />
               <ItemsControl ItemsSource="{Binding Suggestions}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="mvm:FitSuggestionViewModel">
@@ -138,7 +138,7 @@
           </StackPanel>
           <Grid ColumnDefinitions="*,10,*">
             <StackPanel>
-              <TextBlock Classes="label" Text="Parallel slots" />
+              <TextBlock Classes="label" Text="Concurrent requests" />
               <NumericUpDown Value="{Binding Slots}" Minimum="1" Maximum="64" Increment="1" FormatString="0" />
             </StackPanel>
             <StackPanel Grid.Column="2">
@@ -156,16 +156,6 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
           </StackPanel>
-          <Grid ColumnDefinitions="*,10,*">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Lookup draft tokens" />
-              <NumericUpDown Value="{Binding NgramDraftTokens}" Minimum="0" Maximum="16" Increment="1" FormatString="0" ToolTip.Tip="Drafts tokens by finding them in the conversation, faster for edits and quotes; 0 = off" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Classes="label" Text="Draft head tokens" />
-              <NumericUpDown Value="{Binding MtpDraftTokens}" Minimum="0" Maximum="8" Increment="1" FormatString="0" ToolTip.Tip="Drafts several tokens at once with the model's own prediction head (models that have one); 0 = off" />
-            </StackPanel>
-          </Grid>
           <ToggleSwitch Content="Offload to the CPU when it does not fit" IsChecked="{Binding CpuOffload}" IsEnabled="{Binding CanOffload}" />
           <ToggleSwitch Content="Read experts from disk when they do not fit memory (slow)" IsChecked="{Binding ExpertsOnDisk}" IsEnabled="{Binding CpuOffload}"
                         ToolTip.ShowOnDisabled="True"
@@ -215,24 +205,13 @@
                         ToolTip.Tip="On (default): the routed experts of the first layers go to the CPU while attention stays on the GPU. Off: whole layers move." />
           <ToggleSwitch x:Name="ReproducibleDecodeToggle" Content="Reproducible decode with experts on the CPU" IsChecked="{Binding ReproducibleDecode}"
                         ToolTip.Tip="On: decode steps give the GPU a fixed half of the experts they split between the CPU and the GPU, so the same prompt gives the same greedy text every run. Off (default): the share follows the measured step times (fastest; the logits move slightly with the timing)." />
+          <ToggleSwitch x:Name="BatchInvariantToggle" Content="Batch-invariant serving" IsChecked="{Binding BatchInvariant}"
+                        ToolTip.Tip="On: serving steps choose their attention kernel per request instead of per step (CUDA), so an answer depends less on what runs beside it; single-row decoding at long contexts is a few percent slower. Off (default): the step's kernels follow the whole batch." />
           <StackPanel x:Name="LowPrecision" Spacing="2">
             <ToggleSwitch x:Name="BlockScaledFp8Toggle" Content="FP8 block-scaled tensor cores" IsChecked="{Binding BlockScaledFp8}" IsEnabled="{Binding CanUseBlockScaledFp8}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding BlockScaledFp8Hint}" />
             <ToggleSwitch x:Name="Fp4ActivationsToggle" Content="FP4 activations for NVFP4 weights (W4A4)" IsChecked="{Binding Fp4Activations}" IsEnabled="{Binding CanUseFp4Activations}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding Fp4ActivationsHint}" />
-          </StackPanel>
-          <StackPanel x:Name="StepBudget" Spacing="4">
-            <StackPanel>
-              <TextBlock Classes="label" Text="When the KV cache is full" />
-              <ComboBox x:Name="KvAdmissionPicker" ItemsSource="{Binding KvAdmissionChoices}" SelectedItem="{Binding KvAdmission}" HorizontalAlignment="Stretch"
-                        IsEnabled="{Binding CanTuneSteps}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding KvAdmissionHint}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="mvm:KvAdmissionChoice">
-                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-            </StackPanel>
           </StackPanel>
         </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding NeedsCompanions}">
@@ -272,6 +251,67 @@
           </DockPanel>
           <TextBlock Classes="caption" TextWrapping="Wrap" Text="This speech model is a language model that writes audio codes; the vocoder turns them into sound. A .slm package made with the vocoder needs none." />
         </StackPanel>
+        <Expander x:Name="PerformanceOverrides" Header="Performance overrides" IsExpanded="False">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="Advanced: Default leaves each choice to the engine; On or Off forces it for the graphs of this load (any model that compiles GPU graphs)." />
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="bf16 residual stream" VerticalAlignment="Center" ToolTip.Tip="Keep the residual stream between sublayers in bf16 instead of f32." />
+              <ComboBox x:Name="Bf16ResidualStreamPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding Bf16ResidualStream}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Keep the residual stream between sublayers in bf16 instead of f32.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="bf16 gated activations" VerticalAlignment="Center" ToolTip.Tip="Compute the SiLU and multiply product of the NVFP4 gate/up GEMM in bf16." />
+              <ComboBox x:Name="Bf16GatedActivationsPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding Bf16GatedActivations}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Compute the SiLU and multiply product of the NVFP4 gate/up GEMM in bf16.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="bf16 projection outputs" VerticalAlignment="Center" ToolTip.Tip="Write the query, key and value projection outputs in bf16." />
+              <ComboBox x:Name="Bf16ProjectionOutputsPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding Bf16ProjectionOutputs}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Write the query, key and value projection outputs in bf16.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="Fused attention gate" VerticalAlignment="Center" ToolTip.Tip="Apply a gated attention output in the prompt attention epilogue instead of a separate kernel." />
+              <ComboBox x:Name="FusedAttentionGatePicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding FusedAttentionGate}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Apply a gated attention output in the prompt attention epilogue instead of a separate kernel.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="F16 reranker attention" VerticalAlignment="Center" ToolTip.Tip="Compute a reranker's attention in single f16 products (default: on except under Full precision)." />
+              <ComboBox x:Name="F16RerankerAttentionPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding F16RerankerAttention}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Compute a reranker's attention in single f16 products (default: on except under Full precision).">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </StackPanel>
+        </Expander>
         <StackPanel Spacing="2">
           <TextBlock Classes="label" Text="Precision" />
           <ComboBox x:Name="MatrixPrecisionPicker" ItemsSource="{Binding MatrixPrecisionChoices}" SelectedItem="{Binding MatrixPrecision}" HorizontalAlignment="Stretch"

@@ -1,9 +1,8 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the PyTorch checkpoint importers (super-resolution <c>.pth</c> files and TripoSR).</summary>
+/// <summary>Registers the PyTorch checkpoint importers (super-resolution <c>.pth</c> files, TripoSR and Evo 2).</summary>
 public static class PyTorchServiceCollectionExtensions
 {
     extension(IServiceCollection services)
@@ -14,12 +13,7 @@ public static class PyTorchServiceCollectionExtensions
         /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSuperResolutionImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new SuperResolutionImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+        public IServiceCollection AddSuperResolutionImporter() => services.AddTorchModelImporter(torch => new SuperResolutionImporter(torch));
 
         /// <summary>
         /// Adds the TripoSR importer (<see cref="TripoSrImporter"/>). Idempotent. The pickle limits are the
@@ -27,11 +21,14 @@ public static class PyTorchServiceCollectionExtensions
         /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTripoSrImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new TripoSrImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+        public IServiceCollection AddTripoSrImporter() => services.AddTorchModelImporter(torch => new TripoSrImporter(torch));
+
+        /// <summary>
+        /// Adds the Evo 2 importer (<see cref="Evo2Importer"/>: StripedHyena 2 DNA models, <c>evo2_*.pt</c>). Idempotent. The pickle limits are the
+        /// <see cref="TorchCheckpointOptions"/> from Microsoft.Extensions.Options; configure them with
+        /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
+        /// </summary>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddEvo2Importer() => services.AddTorchModelImporter(torch => new Evo2Importer(torch));
     }
 }

@@ -83,7 +83,7 @@ internal sealed partial class MiniMaxM3HfMapping : HfMoeFamilyMapping
     protected override int? ContextLength(HfConfig c) => c.GetInt("max_position_embeddings") ?? 524288;
 
     /// <inheritdoc/>
-    protected override WeightInfo NormWeight(WeightInfo w, string name) => HfTransforms.NormPlusOne(w, name);
+    protected override WeightInfo NormWeight(WeightInfo w, string name) => WeightTransforms.NormPlusOne(w, name);
 
     /// <inheritdoc/>
     protected override bool IsIgnored(string name)
@@ -125,8 +125,8 @@ internal sealed partial class MiniMaxM3HfMapping : HfMoeFamilyMapping
         }
 
         int rows = checked((int)w.Shape[0].Fixed) / 2;
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, rows), layerPrefix + target + "gate.weight"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", rows, rows), layerPrefix + target + "up.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, rows), layerPrefix + target + "gate.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", rows, rows), layerPrefix + target + "up.weight"));
         return true;
     }
 

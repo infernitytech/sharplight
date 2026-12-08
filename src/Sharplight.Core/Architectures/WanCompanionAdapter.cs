@@ -54,15 +54,15 @@ internal sealed class WanCompanionAdapter : ICompositeModelAdapter
 
             if (role == AuxiliaryRoles.TextEncoder)
             {
-                Take(source, weights, metadata, "text_encoder.", [Prefix + "text_encoder.", TokenizerKeys]);
+                CompanionMerge.Take(source, weights, metadata, "text_encoder.", [Prefix + "text_encoder.", TokenizerKeys]);
             }
             else if (role == AuxiliaryRoles.ImageEncoder)
             {
-                Take(source, weights, metadata, "image_encoder.", [Prefix + "image_encoder."]);
+                CompanionMerge.Take(source, weights, metadata, "image_encoder.", [Prefix + "image_encoder."]);
             }
             else
             {
-                Take(source, weights, metadata, "vae.", [Prefix + "vae."]);
+                CompanionMerge.Take(source, weights, metadata, "vae.", [Prefix + "vae."]);
             }
 
             // A transformer-only file records neither its head count (configured as 128-wide heads) nor whether it takes per-token
@@ -123,39 +123,5 @@ internal sealed class WanCompanionAdapter : ICompositeModelAdapter
         metadata[Prefix + "default_guidance"] = metadata.ContainsKey(Prefix + "default_guidance_2") ? metadata[Prefix + "default_guidance"] : imageToVideo ? 3.5 : 4.0;
         metadata.TryAdd(Prefix + "default_guidance_2", imageToVideo ? 3.5 : 3.0);
         metadata[Prefix + "default_steps"] = 40;
-    }
-
-    /// <summary>Replaces the weights under <paramref name="weightPrefix"/> and the metadata under <paramref name="metadataPrefixes"/> with the companion's.</summary>
-    private static void Take(ModelSource source, Dictionary<string, WeightInfo> weights, Dictionary<string, object> metadata, string weightPrefix,
-        IReadOnlyList<string> metadataPrefixes)
-    {
-        foreach (string name in weights.Keys.Where(n => n.StartsWith(weightPrefix, StringComparison.Ordinal)).ToList())
-        {
-            weights.Remove(name);
-        }
-
-        foreach (var (name, weight) in source.Weights)
-        {
-            if (name.StartsWith(weightPrefix, StringComparison.Ordinal))
-            {
-                weights[name] = weight;
-            }
-        }
-
-        foreach (string prefix in metadataPrefixes)
-        {
-            foreach (string key in metadata.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            {
-                metadata.Remove(key);
-            }
-
-            foreach (var (key, value) in source.Metadata)
-            {
-                if (key.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    metadata[key] = value;
-                }
-            }
-        }
     }
 }

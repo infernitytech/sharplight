@@ -16,3 +16,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Third-party credits (#1243, `Models/ThirdPartyCredits.cs`, *Settings > Data and about*): a new NuGet package Studio ships (directly or through an engine
   project) needs an entry with its package id, or `StudioCreditsTests.EveryPackageStudioShips_IsCredited` fails; native libraries (third_party/, FFmpeg,
   Slang, NVIDIA redistributables) are listed by hand, keep them in step with the THIRD-PARTY-NOTICES.md files.
+
+- Protein / DNA page (#1827, `ViewModels/Bio`): `BioPageTests` / `BioPageViewTests` run over `Fakes/FakeBioSequenceModel` (ESM-2 vocabulary, checkable
+  outputs); `BioPageRealTests` loads `~/models/hf/esm2_t6_8M_UR50D` (facebook/esm2_t6_8M_UR50D, 30 MB: config.json, model.safetensors, vocab.txt,
+  tokenizer / special-token maps) on the CPU in about a second, skipped without it. The kind tests use `audio` (the generic Hub audio task) as the
+  example of a kind Studio cannot run (it was `bio`, then `robotics` before their pages).
+  Structure mode (#1871): `Fakes/FakeProteinStructurePredictor` (a real `ProteinStructure` over an α-helix, pLDDT cycling through the four bands,
+  PAE |i − j|); the view's geometry is `Controls/StructureProjection` (pure, `StructureProjectionTests`). `BioPageRealTests.Esmfold_*` loads
+  `~/models/hf/esmfold_v1` (facebook/esmfold_v1, 8.4 GB `pytorch_model.bin`; ~14 s on the CPU with one pass of 20 residues), skipped without its weights.
+
+- Robotics page (#1806, `ViewModels/Robotics`): `RoboticsPageTests` / `RoboticsPageViewTests` run over `Fakes/FakeRobotActionPredictor` (OpenVLA-shaped:
+  7-dimensional actions, OpenVLA dataset names, checkable cells); `RoboticsPageRealTests` loads `~/models/vla/tiny-openvla` (artifact
+  `models/tiny-openvla-issue-29.tar.gz`, extract into `~/models/vla`) on the CPU and compares tokens and actions with its `sharplight-reference/bridge_orig.json`;
+  skipped without it. `RoboticsPageViewTests` with `SHARPLIGHT_STUDIO_SCREENSHOTS` writes `studio-robotics-action.png`, the source of
+  docs/images/studio/studio-robotics.png.
+
+- Control image encoding (#1901, `ViewModels/Image/ControlEncodingDefaults.cs`, `ControlEncodingTests`): the SD3.5 Large canny default is
+  recognised by name in Studio (ControlNet path, or the model's / ControlNet's library manifest: `Repository` or a `SourceFiles` path), never
+  in the engine — its diffusers config equals the depth / blur ones. The parameter `controlEncoding` is reset to the default whenever the
+  model + ControlNet pair changes, so a persisted or earlier choice does not leak onto another ControlNet.

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -322,11 +323,11 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
             }
             else if (name == "head.conv_down.convolution.weight")
             {
-                weights.FoldConv("head.conv_down.convolution", "head.conv_down.norm", "det.head.down");
+                weights.ConvNorm("head.conv_down.convolution", "head.conv_down.norm", "det.head.down");
             }
             else if (name == "head.conv_up.convolution.weight")
             {
-                weights.FoldTransposed("head.conv_up.convolution", "head.conv_up.norm", "det.head.up");
+                weights.TransposedNorm("head.conv_up.convolution", "head.conv_up.norm", "det.head.up");
             }
             else if (Regex.Match(name, @"^head\.conv_final\.(weight|bias)$") is { Success: true } final)
             {
@@ -351,11 +352,11 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
 
             if (name == "head.binarize_head.conv_down.convolution.weight")
             {
-                weights.FoldConv("head.binarize_head.conv_down.convolution", "head.binarize_head.conv_down.norm", "det.head.down");
+                weights.ConvNorm("head.binarize_head.conv_down.convolution", "head.binarize_head.conv_down.norm", "det.head.down");
             }
             else if (name == "head.binarize_head.conv_up.convolution.weight")
             {
-                weights.FoldTransposed("head.binarize_head.conv_up.convolution", "head.binarize_head.conv_up.norm", "det.head.up");
+                weights.TransposedNorm("head.binarize_head.conv_up.convolution", "head.binarize_head.conv_up.norm", "det.head.up");
             }
             else if (Regex.Match(name, @"^head\.binarize_head\.conv_final\.(weight|bias)$") is { Success: true } final)
             {
@@ -363,7 +364,7 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
             }
             else if (name == "head.local_refinement_module.convolution_backbone.convolution.weight")
             {
-                weights.FoldConv("head.local_refinement_module.convolution_backbone.convolution", "head.local_refinement_module.convolution_backbone.norm", "det.head.refine");
+                weights.ConvNorm("head.local_refinement_module.convolution_backbone.convolution", "head.local_refinement_module.convolution_backbone.norm", "det.head.refine");
             }
             else if (Regex.Match(name, @"^head\.local_refinement_module\.convolution_final\.(weight|bias)$") is { Success: true } refine)
             {
@@ -405,7 +406,7 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
                     weights.SumConvs([.. s_intraclassDirections.Select(d => $"{block}{d}_{s_intraclassRatios[r]}")], target + "conv." + r);
                 }
 
-                weights.FoldConv(block + "conv_final.convolution", block + "conv_final.norm", target + "final");
+                weights.ConvNorm(block + "conv_final.convolution", block + "conv_final.norm", target + "final");
             }
         }
     }

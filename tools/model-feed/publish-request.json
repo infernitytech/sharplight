@@ -7,11 +7,22 @@
     "gemma4-e4b:q6-k",
     "gemma4-e4b:q8-0",
     "gemma4-e4b:bf16",
+    "gemma4-e4b:qat-q4-0",
     "gemma4-12b",
     "gemma4-26b-a4b",
     "gemma4-31b",
     "qwen3.8-27b",
-    "qwen3.6-35b-a3b"
+    "qwen3.6-35b-a3b",
+    "qwen4-35b-a3b",
+    "bge-small-en-v1.5",
+    "multilingual-e5-small",
+    "granite-embedding-311m-multilingual-r2",
+    "qwen3-embedding-4b",
+    "ms-marco-minilm-l6-v2",
+    "multilingual-reranker-small",
+    "bge-reranker-v2-m3",
+    "qwen3-reranker-4b",
+    "glm-ocr"
   ],
   "channel": "stable",
   "unlist": [],
@@ -23,8 +34,18 @@
     "gemma4-e2b.q4-k-m",
     "gemma4-e2b.q6-k",
     "gemma4-e2b.q8-0",
-    "gemma4-e4b.q4-k-m"
+    "gemma4-e4b.q4-k-m",
+    "gemma4-e4b.qat-q4-0",
+    "bge-small-en-v1.5.f32",
+    "multilingual-e5-small.f32",
+    "granite-embedding-311m-multilingual-r2.bf16",
+    "qwen3-embedding-4b.bf16",
+    "ms-marco-minilm-l6-v2.f32",
+    "multilingual-reranker-small.f32",
+    "bge-reranker-v2-m3.f32",
+    "qwen3-reranker-4b.bf16",
+    "glm-ocr.bf16"
   ],
   "validityDays": 30,
-  "reason": "#1459: a small chat model for CPU-only and small-GPU machines. The feed of #1363 lists no chat model below Ministral 3 3B Q4_K_M (~4.3 GB with a 4,096-token context), above Studio's 3 GiB CPU starter cap, so a fresh Studio without a usable GPU recommended no chat model. Qwen3 0.6B and 1.7B (Q8_0, Q4_K_M), quantized by Sharplight from Qwen's BF16 checkpoints, quality-checked against BF16 and llama.cpp b12948 (docs/benchmarks/1459.md). Their sources are 1.5 / 4.1 GB, so they publish in the small (GitHub-hosted) pass and do not wait for the self-hosted runner (#1406). Keeps #1375's entries and stable promotions (Gemma 4 E2B / E4B / 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B; large pass), whose pending run this one replaces in the workflow's concurrency group."
+  "reason": "#2136: Gemma 4 packages built from safetensors (gemma4-e2b, gemma4-e4b q4-k-m / q6-k / q8-0 / bf16, gemma4-12b, gemma4-26b-a4b, gemma4-31b) are rebuilt with the image tower (the Hugging Face importer now reads it) and list the vision capability; re-quantized packages keep the vision / audio tower weights at the source precision (BF16), which also rebuilds the Qwen3.8-27B, Qwen3.6-35B-A3B and Qwen4-35B-A3B packages with BF16 towers. Entries and promotions unchanged. #2080: Gemma 4 QAT Q4_0 packages with Google's mmproj (vision tower) — gemma4-e4b.qat-q4-0 and gemma4-12b.qat-q4-0 are rebuilt with the companion and list the vision capability; packages built from safetensors (gemma4-31b) no longer list vision (no tower). rag-gpu-large captions with Gemma 4 E4B QAT again, so gemma4-e4b.qat-q4-0 is promoted to stable. Other entries and promotions unchanged (identical packages are not rebuilt). #2069: re-index both channels for the RAG sets, whose captioner in rag-gpu-large / rag-gpu-medium is now Ministral 3 3B (already in stable) instead of Gemma 4 E4B QAT Q4_0, whose package has no vision tower. Entries and promotions unchanged from #2041 (identical packages are not rebuilt). #2041: RAG model sets — embedding models (BGE small en, multilingual E5 small, Granite Embedding 311M multilingual r2, Qwen3 Embedding 4B), rerankers (MiniLM ms-marco, multilingual mmBERT small, BGE reranker v2 M3, Qwen3 Reranker 4B) and GLM-OCR as the publishers' own weights (no re-quantization), promoted to stable, plus the first catalog/sets.json (tools/model-feed/feed-sets.json) in both channels. Qwen3 Embedding / Reranker 4B (8 GB each) go to the large pass. Keeps #1393's entries and promotions (identical packages are not rebuilt), whose pending run this one replaces in the workflow's concurrency group."
 }

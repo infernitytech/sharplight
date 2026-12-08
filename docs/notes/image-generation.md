@@ -7,6 +7,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)
   and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
+  Tiny references must be well-conditioned (#1537): check that diffusers' float32 and float64 images agree far above the test's threshold
+  (the old SDXL tiny LoRA: ~47 dB, which made its 40 dB test pass or fail per machine). Tiny SDXL + its LoRA: artifact `models/tiny-sdxl-lora-issue-1537.tar.gz`.
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
   latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels. Union / XLabs / multi-ControlNet (#721):
   `tools/make-flux-controlnet-kinds-references.py` (writes `controlnet-{union,xlabs,multi}/` and a 3-dual-block `dev3/` next to `controlnet/`;
@@ -19,11 +21,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   scales the control latents without the VAE shift and zeroes the ControlNet's pooled text when `force_zeros_for_pooled_projection` (default true).
   Inpainting ControlNets (#842, `extra_conditioning_channels` 1, `sd3/controlnet-inpaint/`, artifact `models/tiny-sd3-controlnet-inpaint-issue-842.tar.gz` into `~/models`): `control_latent` carries 16 latent + 1 mask channels; the
   request's Image + Mask are the condition (`DiffusionRun.ControlMask`); the inpainting pipeline always shifts and always zeroes pooled text.
+  Real SD3 ControlNets (#840, `Sd3ControlNetRealTests`, docs/model-support/840.md): `tools/make-sd3-controlnet-real-references.py` (f32 on CUDA,
+  `--mask` for the inpainting pipeline); 9031898e6dc8 has `~/models/sd3/stable-diffusion-3-medium-diffusers` (ungated mirror),
+  `stable-diffusion-3.5-large-companions` + `-gguf` (Q8_0), the ControlNets and `*-reference` folders in `~/models/sd3/controlnet`, and the venv
+  `~/venvs/diffusers-cuda` (torch cu130, diffusers 0.43); references: artifact `models/sd3-controlnet-real-refs-issue-840.tar.gz` (into
+  `~/models/sd3/controlnet`). Graph checks need realistic inputs (prompt embeddings, noised control latents): on random ones SD3 ControlNets
+  move the prediction by ~1e-4 only. `--control-encoding half-byte-range` (#1744) writes the SD3.5 Large Canny card's encoding
+  (`ControlImageEncoding.HalfByteRange`, case `large-canny-card`, folder `sd35-large-canny-card-reference`, artifact
+  `models/sd3-controlnet-real-refs-issue-1744.tar.gz`).
   Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
   transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
   writes the references on the GPU: f32 on the CPU is too slow (diffusers dequantizes GGUFs on every call) and the runner's cgroup caps RAM at 125 GB.
   The references (no weights) are artifact `models/imagegen-real-refs-issue-719.tar.gz` (into `~/models`).
+  fedora-blackwell has the same layout (#769, Vulkan and CUDA run there): the ungated SD3.5 mirror names its VAE folder `vae copy` (rename it
+  `vae`); `hf download --include` with several patterns left out the root `model_index.json` of all three folders (fetch it by name); ae.safetensors from FLUX.1-schnell, clip_l from comfyanonymous/flux_text_encoders,
+  the Z-Image GGUF from unsloth/Z-Image-Turbo-GGUF. Vulkan runs need `SHARPLIGHT_VK_DEVICES=0` (the NVIDIA GPU; RADV / llvmpipe are listed too).
 
 - CogVideoX (#19, docs/model-support.md 18): tiny pipelines from `tools/make-tiny-cogvideox.py --variant 2b|5b` (~/venvs/diffusers; the T5
   tokenizer folder is copied from `~/models/video/CogVideoX-2b/tokenizer`, spiece.model only, as released), real-model references from
@@ -35,17 +48,28 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
   `-p:SharplightBundleMoltenVK=true`; `TinyCogVideoXTests` also has `metal` cases. Their flaky VAE decode (#827) was rows_split's GroupNorm reading
   its workgroup sum after a barrier on both Apple paths (fixed by #967 and the Metal keep-locals option).
+  Real I2V / 1.5 checkpoints (#826): fedora-blackwell has CogVideoX-5b-I2V, CogVideoX1.5-5B, CogVideoX1.5-5B-I2V and
+  `cogvideox-{5b-i2v,1.5-5b,1.5-5b-i2v}-reference` in `~/models/video` (artifact `references/cogvideox-i2v-15-references-issue-826.tar.gz`).
+  The 1.5 references are at 720×480 × 49 frames: diffusers' f32 VAE decode at 1360×768 does not fit 95 GB. Each reference takes ~45-50 GB
+  host RAM and ~4-7 min. To run one variant of `CogVideoXTests` alone, point `SHARPLIGHT_VIDEO_ROOT` at a folder of symlinks to just its
+  model and reference folders (the 2b / 5b cases otherwise run too).
   #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
   `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
   Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
   unclamped frames: diffusers blends tiles before clamping). Preview factors: `tools/fit-cogvideox-latent-rgb.py` (fits any VAE the same way).
-  Wan / HunyuanVideo / LTX / Mochi previews use ComfyUI's factors unchanged (`VideoLatentRgbFactors`, #837: its `process_in` space is our
-  model space); `VideoPreviewTests` checks one preview per latent frame on the tiny pipelines (tiny HunyuanVideo / LTX: `tools/make-tiny-hunyuan-video.py`
+  HunyuanVideo / LTX 0.9.0 / Mochi previews use ComfyUI's factors unchanged (`VideoLatentRgbFactors`, #837: its `process_in` space is our
+  model space); Wan (one table for the first latent frame, one for the later ones: `VideoConfigKeys.LaterFrameRgbFactors`) and the LTX 0.9.5+
+  VAE are refitted (#1010) with `tools/fit-video-latent-rgb.py FAMILY VAE_FOLDER IMAGE_DIR --factors <C# array body>` (static clips of photos, e.g.
+  Imagenette 320 px; prints the given table's error on the first / later latent frames, training and held-out, and the fitted tables).
+  `VideoPreviewColourTests` compares the last step's previews with the decoded frames on the real models (CUDA / Vulkan; no references needed).
+  `VideoPreviewTests` checks one preview per latent frame on the tiny pipelines (tiny HunyuanVideo / LTX: `tools/make-tiny-hunyuan-video.py`
   with the tokenizers of hunyuanvideo-community/HunyuanVideo, `make-tiny-ltx.py --tokenizer <any T5 spiece folder>`, seconds each).
 
 - Mochi 1 (#764, docs/model-support.md 18): tiny pipeline from `tools/make-tiny-mochi.py` (~/venvs/diffusers; `--tokenizer` = genmo/mochi-1-preview's
-  `tokenizer/` folder, in `~/models/video/mochi-1-preview/tokenizer` on the Mac mini), real-model references `tools/make-mochi-references.py` (f32 on CUDA,
-  ~45 GB VRAM / ~70 GB host). Mochi's scheduler is inverted: the `denoise` graph takes σ · 1000 and returns ε − x₀ (negated), so the generic flow
+  `tokenizer/` folder, in `~/models/video/mochi-1-preview/tokenizer` on the Mac mini and fedora-blackwell), real-model references `tools/make-mochi-references.py` (f32 on CUDA,
+  ~45 GB VRAM / ~70 GB host; `--resident`: everything on the GPU, 70.4 GiB peak, 19.5 GB host, #824). genmo/mochi-1-preview is gone from the
+  Hub (404, #824): download the identical community copy `Hallex1/mochi-1-preview` with `--exclude '*.bf16*' --exclude '*-of-00002.safetensors'`
+  (references: artifact `models/mochi-1-preview-refs-issue-824.tar.gz`). Mochi's scheduler is inverted: the `denoise` graph takes σ · 1000 and returns ε − x₀ (negated), so the generic flow
   Euler runs it. `DiffusersFolder.AddComponent` skips `.fp16` / `.bf16` variant shards when plain ones sit beside them.
 
 - Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
@@ -62,3 +86,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   always 4 entries (FFmpeg reads 4 planes), and a frame's planes are read through its address, not FFmpeg.AutoGen's by-value `byte_ptrArray8` →
   `byte*[]` conversion; indexing in place (`frame->data[0] = ...`) is fine. To check a runtime-specific failure, run the built test dll on another
   runtime: unpack the runtime tarball and `DOTNET_ROOT=<dir> <dir>/dotnet exec --fx-version <version> Sharplight.Video.Tests.dll`.
+
+- Prepared at load (#1474, docs/benchmarks/1474.md): `IImageGenerator` / `IVideoGenerator` `PrepareAsync` is compile-only — it compiles the graphs
+  of a plain text-to-image (text-to-video) request at the native / default size through the same `Compiled` cache the request uses (so the key
+  must match: native size = `null` dimensions) and runs nothing. A new graph a plain request needs at the native size belongs in `Prepare`
+  too, or `WarmUpTests.FirstImageCompilesNothing` fails. Requests at other sizes, with input / control / reference images or the tiny
+  autoencoder compile their graphs on first use. Models that alternate stages (`_releaseTextEncoders`, `_holdOneStage`) compile only the
+  text encoders, since the first request releases everything else before encoding.

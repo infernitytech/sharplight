@@ -1,0 +1,7 @@
+Model 'Qwen3' needs 96585 MiB on NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition with its default caches; 90468 MiB are free, so its caches shrink to fit.
+[load] lower segment 0: 675 ms (1150 launches, 353 buffers)
+[load] upload segment 0: 414 ms, 0.92 GB; Runtime 0.0 MiB, Activations 462.7 MiB, Input 24.2 MiB, Output 20.0 MiB
+[load] kernels segment 0: waited 0 ms for 165 kernels; slang CompileStatistics { Compiled = 21, CompileTime = 00:00:07.2630062 }; nvrtc 30 kernels 12657 ms; 521 linked, 0 cubins cached, 18654 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'vision_encode': 5457 MiB available, 85528 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Model 'Qwen3' loaded in 29230 ms (estimated 96585 MiB, resident 85527 MiB, fitted to the free memory).
+Serving ~/models/s1292/Qwen3.8-27B-FP8 with the batching engine on http://127.0.0.1:18452

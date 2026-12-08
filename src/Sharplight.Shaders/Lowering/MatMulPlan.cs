@@ -50,6 +50,13 @@ internal sealed class MatMulPlan
     public bool Frag8 => SplitHalf && Macros.ContainsKey("GEMM_FRAG8");
 
     /// <summary>
+    /// True when the split-f16 GEMM keeps 128-token tiles above <c>GraphLowerer.SplitHalfTile64MaxRows</c> rows (#1747): its three-product
+    /// form reads x as the block-split rows its producer wrote (<c>X_BLOCKS</c>), which ran slower on 64-token tiles (ViT-B/16 [3072 → 768]
+    /// at 1,576 rows 223 → 247 µs, RTX 4090 Vulkan). See <c>GraphLowerer.Gemm2TileRowsFor</c>.
+    /// </summary>
+    public bool WideSplitTiles { get; init; }
+
+    /// <summary>
     /// True when the split-f16 GEMM runs on Metal 4 tensor operations (<c>gemm_sg</c> with <c>GEMM_TM</c> 2 and <c>GEMM_SPLIT</c>: f32
     /// weights under strict precision on Apple GPU family 10, #1318; f16 / bf16 weights with <see cref="SplitActivationsOnly"/>, #999)
     /// instead of <c>gemm_cm2</c>.
@@ -79,6 +86,37 @@ internal sealed class MatMulPlan
 
     /// <summary>True when the launches only serve rows beyond the matvecs': no matvec kernels are built (a decoded codebook panel, #519).</summary>
     public bool GemmOnly { get; init; }
+
+    /// <summary>
+    /// True when gemm_cm2 serves every row count from one row with one K split for all row counts (batch-invariant serving, #1471,
+    /// <c>GraphLowerer.BatchInvariantMatMul</c>); implies <see cref="GemmOnly"/>.
+    /// </summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>
+    /// With <see cref="BatchInvariant"/>: the first row count whose batches sum the fixed split's K slices inside one gemm_cm2 workgroup
+    /// (<c>GEMM_SLICES</c>, #1484; same arithmetic as the split-K launch and its reduction, without the partials' scratch); 0 when every
+    /// row count takes the split-K launch.
+    /// </summary>
+    public long SliceMinRows { get; init; }
+
+    /// <summary>
+    /// First row count whose in-workgroup K slices (<see cref="SliceMinRows"/>) run on 48-row token tiles; the batches below take 32-row
+    /// tiles (more workgroups). A forced tile (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>) is <see cref="SliceTileRowsFor"/>'s only one.
+    /// </summary>
+    public long SliceWideMinRows { get; init; }
+
+    /// <summary>Forced token tile of the in-workgroup K slices, else 0 (<see cref="SliceWideMinRows"/>).</summary>
+    public int SliceForcedTileRows { get; init; }
+
+    /// <summary>Token tile of the in-workgroup K slices of a batch of <paramref name="rows"/>.</summary>
+    public int SliceTileRowsFor(long rows) => SliceForcedTileRows > 0 ? SliceForcedTileRows : rows >= SliceWideMinRows ? 48 : 32;
+
+    /// <summary>True when a batch of <paramref name="rows"/> sums its K slices in one workgroup (<see cref="SliceMinRows"/>).</summary>
+    public bool InWorkgroupSlices(long rows) => SliceMinRows > 0 && rows >= SliceMinRows;
+
+    /// <summary>Fewest rows the GEMM launches serve: 1 with <see cref="BatchInvariant"/>, else above the matvecs' 8.</summary>
+    public long GemmMinRows => BatchInvariant ? 1 : 9;
 
     /// <summary>Split-K factor for a given number of activation rows.</summary>
     public required Func<long, int> SplitRows { get; init; }

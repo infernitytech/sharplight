@@ -17,8 +17,9 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The row-ranged f16 activation copies (<c>f16_range_scale</c> in common.slang) handed to the GEMMs, with the byte offset of
     /// their per-row scale words (the GEMMs' <c>X_RS</c> macro). A norm's output is bounded (at most √K times its largest
-    /// weight), so the norm-written copies are plain f16 rows; every other value can exceed f16's range (a gated FFN's product,
-    /// e.g. 1.5e5 in Qwen3-TTS's code predictor), and its copy scales the rows that reach 2^15 by a power of two.
+    /// weight), so the norm-written copies of it are plain f16 rows; every other value can exceed f16's range (a gated FFN's product,
+    /// e.g. 1.5e5 in Qwen3-TTS's code predictor; a gated norm's norm · silu(z), #1147), and its copy scales the rows that reach 2^15
+    /// by a power of two.
     /// </summary>
     private readonly Dictionary<TensorRef, long> _rangeScales = new(ReferenceEqualityComparer.Instance);
 
@@ -49,14 +50,20 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static long NormCopyPrefillMinRows => DiagnosticSwitches.NormCopyMinRows ?? NormHalfCopyMaxRows + 1;
 
-    /// <summary>E4M3 activation rows written by a row norm for steps of MinRows rows or more (see <see cref="AddFp8CopyOutput"/>).</summary>
-    private readonly Dictionary<Value, (TensorRef Copy, long MinRows)> _fp8Copies = [];
+    /// <summary>
+    /// E4M3 activation rows written by their producer (a row norm, <see cref="AddFp8CopyOutput"/>; the attention gate; the dual FP8 pair's store,
+    /// <see cref="Fp8StoreServes"/>) for the step row counts <c>Written</c> selects; the readers quantize the other steps into the same rows.
+    /// </summary>
+    private readonly Dictionary<Value, (TensorRef Copy, Func<long, bool> Written)> _fp8Copies = [];
 
     /// <summary>
     /// GEMM launches that read a norm-written copy of a root value (by root): the nodes and the step row counts the copy serves
     /// them, with the largest row count of their x (see <see cref="ReadersUseCopy"/>).
     /// </summary>
     private readonly Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> _copyReaders = [];
+
+    /// <summary>The readers of the norm-written q8_1 rows (<see cref="_q8Copies"/>) by value, as <see cref="_copyReaders"/> (#1778).</summary>
+    private readonly Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> _normQ8Readers = [];
 
     /// <summary>Decisions taken once every launch is lowered (whether row norms may skip their f32 rows).</summary>
     private readonly List<Action> _deferredCopyChecks = [];
@@ -107,78 +114,84 @@ internal sealed partial class GraphLowerer
         bool any = false;
         bool fp8Readers = false;
         bool f16Readers = false;
-        // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always).
+        // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always). The inputs
+        // reading the value or one of its views, in segment order (a view's readers follow its reshape).
         var views = throughReshapes ? new HashSet<Value> { value } : [];
-        foreach (var node in _seg.Nodes)
+        var pending = new SortedSet<NodeInput>(ReadersOfRoot(value), s_segmentOrder);
+        if (throughReshapes)
         {
-            for (int i = 0; i < node.Inputs.Length; i++)
+            AddReadersOf(pending, value, null);
+        }
+
+        while (pending.Count > 0)
+        {
+            var (node, i, _) = pending.Min;
+            pending.Remove(pending.Min);
+            if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
             {
-                if (RootOf(node.Inputs[i]) != value && !views.Contains(node.Inputs[i]))
+                if (views.Add(node.Output))
                 {
-                    continue;
+                    AddReadersOf(pending, node.Output, new NodeInput(node, i, NodePosition(node)));
                 }
 
-                if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
-                {
-                    views.Add(node.Output);
-                    continue;
-                }
-
-                // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
-                if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
-                {
-                    if (!mixed && code is { } other && other != ActivationCode.F16)
-                    {
-                        return null;
-                    }
-
-                    f16Readers = true;
-                    code ??= ActivationCode.F16;
-                    any = true;
-                    continue;
-                }
-
-                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
-                    || FullPrecisionWeights(node.Inputs[1].Type))
-                {
-                    return null;
-                }
-
-                if (throughReshapes)
-                {
-                    // Every reader takes rows of the same length, whole norm rows each.
-                    var xShape = node.Inputs[0].Shape;
-                    if (xShape.Rank != 2 || xShape[1].IsSymbolic || xShape[1].Fixed % k != 0 || (any && xShape[1].Fixed != readerK))
-                    {
-                        return null;
-                    }
-
-                    readerK = xShape[1].Fixed;
-                }
-
-                // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
-                var w = node.Inputs[1];
-                var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
-                long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
-                ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
-                    : UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
-                    : UseMmq(type, n, readerK) ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
-                {
-                    reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
-                }
-
-                if (reader == ActivationCode.Q8_1 || (!mixed && code is { } c && c != reader))
-                {
-                    return null;
-                }
-
-                fp8Readers |= reader == ActivationCode.Fp8;
-                f16Readers |= reader == ActivationCode.F16;
-                code = reader;
-                any = true;
+                continue;
             }
+
+            // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
+            if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
+            {
+                if (!mixed && code is { } other && other != ActivationCode.F16)
+                {
+                    return null;
+                }
+
+                f16Readers = true;
+                code ??= ActivationCode.F16;
+                any = true;
+                continue;
+            }
+
+            if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
+                || FullPrecisionWeights(node.Inputs[1].Type))
+            {
+                return null;
+            }
+
+            if (throughReshapes)
+            {
+                // Every reader takes rows of the same length, whole norm rows each (rank 3: rows of a batch-leading x, #1797).
+                var xShape = node.Inputs[0].Shape;
+                if (xShape.Rank is < 2 or > 3 || xShape[-1].IsSymbolic || xShape[-1].Fixed % k != 0 || (any && xShape[-1].Fixed != readerK))
+                {
+                    return null;
+                }
+
+                readerK = xShape[-1].Fixed;
+            }
+
+            // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
+            var w = node.Inputs[1];
+            var type = ReaderWeightType(w);
+            long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
+            bool int8Gemm = TakesInt8Gemm(node, type, n, readerK);
+            ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
+                : UseFp8Gemm(w.Weight, type, readerK) && !int8Gemm ? ActivationCode.Fp8
+                : int8Gemm ? ActivationCode.Q8_1 : ActivationCode.F16;
+            if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
+            {
+                reader = ActivationCode.F16;
+                maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
+            }
+
+            if (reader == ActivationCode.Q8_1 || (!mixed && code is { } c && c != reader))
+            {
+                return null;
+            }
+
+            fp8Readers |= reader == ActivationCode.Fp8;
+            f16Readers |= reader == ActivationCode.F16;
+            code = reader;
+            any = true;
         }
 
         if (mixed)
@@ -202,9 +215,18 @@ internal sealed partial class GraphLowerer
     /// <see cref="NormCopyPrefillMinRows"/> rows where every reader is an f16 tensor-core GEMM, or one of them and the rest fp8 GEMMs
     /// (<see cref="MixedPrefillReaders"/>; <paramref name="prefill"/> gets
     /// those values). Needs f16 tensor-core matrices; <c>SHARPLIGHT_NORM_HALF_COPY=0</c> disables it.
+    /// <para>
+    /// #1147: the readers may take <c>group</c> consecutive norm rows as one row of theirs through reshapes (the per-head gated norm before
+    /// a gated DeltaNet layer's output projection, <c>SHARPLIGHT_NORM_GROUPED_COPY</c>): the copy is then laid out in the readers' rows
+    /// (the same bytes) and written from the prefill rows on only. A value the norm does not bound (an output of elementwise work after
+    /// the norm, e.g. the gated product norm · silu(z)) gets a row-ranged copy (<c>SHARPLIGHT_F16_RANGE</c>), also from the prefill rows on
+    /// only: the norm writes it unscaled and flags the reader rows reaching 2^15 (<see cref="RowNormKernelSource.RangedHalfOutputs"/>),
+    /// and the fixup after the norm (<paramref name="ranged"/>, see <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, Func{Bindings, long}, KernelArg, Func{Bindings, bool}, bool)"/>)
+    /// completes those rows. Its flags are an output of the norm (<c>Flags</c>, an index of <paramref name="pass2Outputs"/>).
+    /// </para>
     /// </summary>
     private void AddHalfCopyOutputs(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
-        Dictionary<int, string> guards, List<Value> prefill)
+        Dictionary<int, string> guards, List<Value> prefill, List<RangedNormCopy> ranged)
     {
         if (values is null || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice)
         {
@@ -226,19 +248,35 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            bool small = minRows <= maxRows;
+            long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
             var prefillCode = PrefillCopyCode(value, k);
             bool large = prefillCode?.Code == ActivationCode.F16 || MixedPrefillReaders(value, k);
             long prefillMax = prefillCode is { Code: ActivationCode.F16 } single ? single.MaxRows : long.MaxValue;
-            if (!small && !large)
+            long readerK = k;
+            if (!large && DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { Code: ActivationCode.F16 } grouped
+                && grouped.ReaderK != k && y.Shape.Length > 0 && (elements / y.Shape[0]) % grouped.ReaderK == 0)
+            {
+                // Whole reader rows per leading index, so that the fixup's row count follows the step's.
+                large = true;
+                readerK = grouped.ReaderK;
+                prefillMax = grouped.MaxRows;
+            }
+
+            long group = readerK / k;
+            // Only the norm's own value is bounded (at most √K times its largest weight); outputs of elementwise work after it are not.
+            bool unbounded = DiagnosticSwitches.F16RangeGuard && pass2Outputs[i].Expr.Trim() != "nrm";
+            bool small = minRows <= maxRows && group == 1 && !unbounded;
+            // The ranged copies share one flags buffer (RangeFlags), which each fixup clears: at most one per norm launch.
+            if ((!small && !large) || (unbounded && ranged.Count > 0))
             {
                 continue;
             }
 
+            long readerRows = elements / readerK;
+            long[] shape = unbounded ? [readerRows + RangeScaleRows(readerRows, readerK), readerK] : [readerRows, readerK];
             var allocation = new object();
-            long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
-            long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(elements));
-            var half = new TensorRef(_arena, offset, DataType.F16, y.Shape, TensorRef.DenseStrides(y.Shape), y.Symbol);
+            long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(shape[0] * shape[1]));
+            var half = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol);
             if (!_rootScratch.TryGetValue(value, out var list))
             {
                 _rootScratch[value] = list = [];
@@ -246,16 +284,36 @@ internal sealed partial class GraphLowerer
 
             list.Add(allocation);
             bool Written(long rows) => (small && rows >= minRows && rows <= maxRows) || (large && rows >= prefillRows && rows <= prefillMax);
-            _halfCopies[value] = (half, minRows, maxRows, large ? Written : null, null);
+            long? scales = unbounded ? readerRows * readerK * 2 : null;
+            _halfCopies[value] = (half, minRows, maxRows, large ? Written : null, scales);
+            if (scales is { } scaleOffset)
+            {
+                _rangeScales[half] = scaleOffset;
+            }
+
+            if (group > 1)
+            {
+                _copyRowGroups[value] = group;
+            }
+
+            // The guards count norm rows (group of them per reader row).
             string smallGuard = $"(p.rows >= {minRows}u && p.rows <= {maxRows}u)";
-            string largeGuard = prefillMax == long.MaxValue ? $"p.rows >= {prefillRows}u" : $"(p.rows >= {prefillRows}u && p.rows <= {prefillMax}u)";
+            string largeGuard = prefillMax == long.MaxValue ? $"p.rows >= {prefillRows * group}u" : $"(p.rows >= {prefillRows * group}u && p.rows <= {prefillMax * group}u)";
             guards[pass2Outputs.Count] = !large ? smallGuard : small ? $"{smallGuard} || {largeGuard}" : largeGuard;
             if (large && prefillMax != long.MaxValue)
             {
                 _prefillCopyMaxRows[value] = prefillMax;
             }
 
-            pass2Outputs.Add((half, pass2Outputs[i].Expr));
+            // The norm stores the copy in its own shape (the same dense bytes as the readers' rows).
+            pass2Outputs.Add((new TensorRef(_arena, offset, DataType.F16, y.Shape, TensorRef.DenseStrides(y.Shape), y.Symbol), pass2Outputs[i].Expr));
+            if (unbounded)
+            {
+                var flags = RangeFlags(readerRows);
+                ranged.Add(new RangedNormCopy(pass2Outputs.Count - 1, i, pass2Outputs.Count, group, readerK, half, flags, Written));
+                pass2Outputs.Add((flags, "0"));
+            }
+
             if (large)
             {
                 prefill.Add(value);
@@ -270,7 +328,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
     {
-        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32)
+        // Batch-invariant serving (#1697): the norm codes the same f32 values it would store (its pass-2 expression) with quantize_fp8's
+        // arithmetic (e4m3_group_scale / e4m3_pack4), so its E4M3 rows from NormCopyPrefillMinRows rows are those quantize_fp8 writes for
+        // smaller steps, bit for bit.
+        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+            || (BatchInvariantGemmForms && !DiagnosticSwitches.BatchInvariantFp8NormCopy))
         {
             return null;
         }
@@ -311,7 +373,7 @@ internal sealed partial class GraphLowerer
             long[] shape = [allocatedRows, readerK + readerK / 32];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
             NoteDenseScales(copy, rows);
-            _fp8Copies[value] = (copy, NormCopyPrefillMinRows);
+            _fp8Copies[value] = (copy, r => r >= NormCopyPrefillMinRows);
             if (group > 1)
             {
                 _copyRowGroups[value] = group;
@@ -335,10 +397,10 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, long> _copyRowGroups = [];
 
     /// <summary>
-    /// q8_1 activation rows written by a row norm (see <see cref="AddQ8CopyOutput"/>): the copy as the int-dot matvecs read it ([rows,
-    /// K + K / 4] bytes), the reader row length K and the largest step it is written for.
+    /// q8_1 activation rows written by a row norm (see <see cref="AddQ8CopyOutput"/>): the copy as the int-dot matvecs and int8 GEMMs read
+    /// it ([rows, K + K / 4] bytes), the reader row length K and the step row counts it is written for.
     /// </summary>
-    private readonly Dictionary<Value, (TensorRef Copy, long K, long MaxRows)> _q8Copies = [];
+    private readonly Dictionary<Value, (TensorRef Copy, long K, Func<long, bool> Written)> _q8Copies = [];
 
     /// <summary>
     /// Largest step for which a row norm writes the q8_1 rows of the integer-dot matvecs reading its output: the int-dot range of the
@@ -363,7 +425,7 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            var type = ReaderWeightType(w);
             long k = node.Inputs[0].Shape[-1].IsSymbolic ? 0 : node.Inputs[0].Shape[-1].Fixed;
             bool intDot = k > 0 && type != DataType.F32 && (node.Op.Name == "MatMul" ? UseIntDotMatvec(node, type, k) : UseIntDotExpertMatvec(node, type, k));
             if (!intDot)
@@ -383,11 +445,25 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Adds an output of q8_1 activation rows (the int-dot matvecs' x, see <see cref="RowNormKernelSource.Q8Output"/>) for the first
-    /// pass-2 value that int-dot matvecs read as x, written for steps of up to <see cref="NormQ8CopyMaxRows"/> rows (decode): those
-    /// matvecs then launch no quantization of their own. Returns the output's index and the guard, or null.
+    /// The first step row count from which a row norm writes the q8_1 rows of the int8 GEMMs reading <paramref name="value"/> as x (rows of
+    /// <paramref name="k"/> values; the smallest <see cref="Int8GemmMinRows"/> of those readers, #1778, and at least <paramref name="minRows"/>
+    /// or <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS</c>), or null where none does or <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>. Smaller steps of those
+    /// readers quantize into the same rows.
     /// </summary>
-    private (int Index, long ReaderRow, string Guard)? AddQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count)
+    private long? NormQ8PrefillFrom(Value value, long k, long minRows)
+        => DiagnosticSwitches.NormQ8Prefill && Int8GemmMinRows(value, k) is { } from
+            ? Math.Max(from, Math.Max(DiagnosticSwitches.NormQ8PrefillMinRows ?? minRows, NormQ8CopyMaxRows + 1))
+            : null;
+
+    /// <summary>
+    /// Adds an output of q8_1 activation rows (the int-dot matvecs' and int8 GEMMs' x, see <see cref="RowNormKernelSource.Q8Output"/>) for
+    /// the first pass-2 value that int-dot matvecs or int8 GEMMs read as x: written for steps of up to <see cref="NormQ8CopyMaxRows"/> rows
+    /// (decode) where int-dot matvecs read it, and from the int8 GEMMs' first row count on (<see cref="NormQ8PrefillFrom"/>, prompt steps,
+    /// #1778; from <paramref name="prefillMinRows"/> rows on at least); those readers then launch no quantization of their own for these steps.
+    /// Returns the output's index and the guard, or null.
+    /// </summary>
+    private (int Index, long ReaderRow, string Guard, Value Value, long? From)? AddQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
+        int count, long prefillMinRows)
     {
         if (values is null || DiagnosticSwitches.NoNormQ8Copy || !_opt.Has(DeviceFeatures.SubgroupOps) || !_opt.Has(DeviceFeatures.IntDot)
             || _opt.SubgroupSize < 8)
@@ -402,13 +478,16 @@ internal sealed partial class GraphLowerer
             long rowLength = y.Shape.Length == 0 ? 0 : y.Shape[^1];
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || rowLength % 32 != 0 || rowLength == 0
                 || rowLength * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _q8Copies.ContainsKey(value)
-                || Q8ReaderRow(value, rowLength) is not { } k)
+                || Graph.Optimization.QuantizedProducts.IsInt8(value))
             {
                 continue;
             }
 
+            long? decodeRow = Q8ReaderRow(value, rowLength);
+            long k = decodeRow ?? rowLength;
+            long? from = NormQ8PrefillFrom(value, k, prefillMinRows);
             long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
-            if (elements % k != 0)
+            if ((decodeRow is null && from is null) || elements % k != 0)
             {
                 continue;
             }
@@ -425,11 +504,79 @@ internal sealed partial class GraphLowerer
             list.Add(allocation);
             long[] shape = [rows, rowBytes];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
-            _q8Copies[value] = (copy, k, NormQ8CopyMaxRows);
+            long upTo = decodeRow is null ? 0 : NormQ8CopyMaxRows;
+            long fromRows = from ?? long.MaxValue;
+            _q8Copies[value] = (copy, k, r => r <= upTo || r >= fromRows);
             long[] words = [rows, rowBytes / 4];
             pass2Outputs.Add((new TensorRef(_arena, offset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
             long normRowsPerReaderRow = k / rowLength;
-            return (pass2Outputs.Count - 1, k, $"p.rows <= {NormQ8CopyMaxRows * normRowsPerReaderRow}u");
+            var guards = new List<string>();
+            if (upTo > 0)
+            {
+                guards.Add($"p.rows <= {upTo * normRowsPerReaderRow}u");
+            }
+
+            if (from is { } f)
+            {
+                guards.Add($"p.rows >= {f * normRowsPerReaderRow}u");
+            }
+
+            return (pass2Outputs.Count - 1, k, guards.Count == 1 ? guards[0] : $"({string.Join(" || ", guards)})", value, from);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Root values whose producer-written q8_1 rows (<see cref="_producerQ8Copies"/>) hold integer codes with unit block scales
+    /// (<see cref="AddIntegerQ8CopyOutput"/>): the readers of such int8 codes take them like their own <c>Q8_INTEGER</c> quantization.
+    /// </summary>
+    private readonly HashSet<Value> _integerQ8Copies = [];
+
+    /// <summary>
+    /// The first step row count from which the row kernel producing <paramref name="value"/> (as <paramref name="y"/>) writes its q8_1
+    /// rows in the integer form (<see cref="AddIntegerQ8CopyOutput"/>), or null where it does not: int8 codes of a static quantization
+    /// (<see cref="Graph.Optimization.QuantizedProducts.IsInt8"/>) read as x by int8 GEMMs (<see cref="Int8GemmMinRows"/>, from that row count),
+    /// on devices with subgroup operations, rows of a multiple of 32 values that fit the kernel's shared row. <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>
+    /// disables it.
+    /// </summary>
+    private long? IntegerQ8CopyFrom(Value value, TensorRef y)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (!DiagnosticSwitches.IntegerQ8Copy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize < 8 || value.Type != DataType.F32
+            || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0 || k * 4 + 1024 > _opt.MaxSharedMemory
+            || RootOf(value) != value || _q8Copies.ContainsKey(value) || _producerQ8Copies.ContainsKey(value)
+            || !Graph.Optimization.QuantizedProducts.IsInt8(value))
+        {
+            return null;
+        }
+
+        return Int8GemmMinRows(value, k);
+    }
+
+    /// <summary>
+    /// Adds an output of q8_1 rows in the integer form (codes as they are, block scale 1; <see cref="RowNormKernelSource.Q8Integer"/>) for
+    /// the first pass-2 value whose int8 GEMM readers take them (<see cref="IntegerQ8CopyFrom"/>), written from their first row count on
+    /// (#1702): the static QDQ files' activation codes <c>Clip(Round(x / s))</c>, so that their GEMMs launch no <c>quantize_q8_1</c> and
+    /// (where every reader takes the rows, <see cref="ReadersUseCopy"/>) the kernel skips the codes' f32 rows. Smaller steps quantize into the
+    /// same rows. Returns the output's index, the value and the first row count, or null.
+    /// </summary>
+    private (int Index, long ReaderRow, Value Value, long From)? AddIntegerQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
+        int count)
+    {
+        for (int i = 0; values is not null && i < count && i < values.Count; i++)
+        {
+            var value = values[i];
+            var y = pass2Outputs[i].Ref;
+            if (IntegerQ8CopyFrom(value, y) is not { } from || ProducerQ8Copy(value, y, rows => rows >= from) is not { } copy)
+            {
+                continue;
+            }
+
+            _integerQ8Copies.Add(value);
+            long[] words = [copy.Shape[0], copy.Shape[1] / 4];
+            pass2Outputs.Add((new TensorRef(_arena, copy.ByteOffset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
+            return (pass2Outputs.Count - 1, y.Shape[^1], value, from);
         }
 
         return null;
@@ -443,16 +590,30 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The q8_1 rows of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
-    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null unless a matmul
-    /// on the int8 GEMMs reads the value as x.
+    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them). The callers check that a
+    /// reader takes q8_1 rows (an int8 GEMM, <see cref="Int8GemmMinRows"/>, or the single-row int-dot matvec, <see cref="IntDotSingleRowReader"/>).
+    /// Several launches of the value (the dual int-dot matvec at one row, the dual int8 GEMM for larger batches) write the same rows,
+    /// each for its own row counts.
     /// </summary>
     private TensorRef? ProducerQ8Copy(Value value, TensorRef y, Func<long, bool> written)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
-            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || Int8GemmMinRows(value, k) is null)
+            || RootOf(value) != value || _q8Copies.ContainsKey(value))
         {
             return null;
+        }
+
+        if (_producerQ8Copies.TryGetValue(value, out var existing))
+        {
+            if (existing.K != k || existing.Copy.Shape[0] * k != y.Shape.Aggregate(1L, (a, d) => a * d))
+            {
+                return null;
+            }
+
+            var before = existing.Written;
+            _producerQ8Copies[value] = (existing.Copy, k, rows => before(rows) || written(rows));
+            return existing.Copy;
         }
 
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
@@ -487,8 +648,8 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
-            if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
+            var type = ReaderWeightType(w);
+            if (type != DataType.F32 && TakesInt8Gemm(node, type, w.Shape.Dims[0].Fixed, k))
             {
                 long from = MmqMinRowsFor(type, w.Shape.Dims[0].Fixed, k);
                 first = first is { } f ? Math.Min(f, from) : from;
@@ -500,25 +661,27 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The producer-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the
-    /// root's own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
+    /// root's own dense rows of <paramref name="k"/> values: one activation row per row of x, or <paramref name="rowsPerLead"/> per row as
+    /// the per-item rows of an expert product's x, which the expert-grouped int8 MMA GEMM writes, #1455); else null.
     /// </summary>
     private (TensorRef Copy, Func<long, bool> Written)? ProducerQ8CopyOf(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
-        => _producerQ8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
+        => _producerQ8Copies.TryGetValue(root, out var copy) && (rowsPerLead == 1 || copy.Copy.Shape[0] == x.Shape[0] * rowsPerLead) && xStride == k && copy.K == k
+           && x.ByteOffset == Ref(root).ByteOffset
             ? (copy.Copy, copy.Written) : null;
 
     /// <summary>
-    /// The norm-written q8_1 rows of <paramref name="root"/> and the largest step they are written for, when they serve x (the root's
+    /// The norm-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the root's
     /// own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
     /// </summary>
-    private (TensorRef Copy, long MaxRows)? NormQ8Copy(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
+    private (TensorRef Copy, Func<long, bool> Written)? NormQ8Copy(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
         => _q8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
-            ? (copy.Copy, copy.MaxRows) : null;
+            ? (copy.Copy, copy.Written) : null;
 
     /// <summary>
-    /// The norm-written E4M3 rows of <paramref name="root"/> and the smallest step the norm writes them for, when they serve x
+    /// The producer-written E4M3 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x
     /// (the root's own dense rows of <paramref name="k"/> values); else null.
     /// </summary>
-    private (TensorRef Copy, long MinRows)? NormFp8Copy(Value root, TensorRef x, long xStride, long k)
+    private (TensorRef Copy, Func<long, bool> Written)? NormFp8Copy(Value root, TensorRef x, long xStride, long k)
         => _fp8Copies.TryGetValue(root, out var copy) && xStride == k && copy.Copy.Shape[1] == k + k / 32 && x.ByteOffset == Ref(root).ByteOffset
             ? copy : null;
 
@@ -528,6 +691,18 @@ internal sealed partial class GraphLowerer
         bool half = _halfCopies.TryGetValue(root, out var h) && h.Half.ByteOffset == result.ByteOffset;
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
         bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer == _arena && _q8Copies.TryGetValue(root, out var nq) && nq.Copy.ByteOffset == result.ByteOffset)
+        {
+            // Kept apart: a reader of these rows converts the steps the norm does not write from the f32 rows (#1778).
+            if (!_normQ8Readers.TryGetValue(root, out var q8Readers))
+            {
+                _normQ8Readers[root] = q8Readers = [];
+            }
+
+            q8Readers.Add((nodes, minRows, maxRows, rowsMax));
+            return;
+        }
+
         bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
         bool fp4 = _fp4Copies.TryGetValue(root, out var f4) && f4.Copy.ByteOffset == result.ByteOffset;
         if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split && !fp4))
@@ -548,15 +723,26 @@ internal sealed partial class GraphLowerer
     /// norm-written copy for all steps of <paramref name="fromRows"/> to <paramref name="toRows"/> rows, and the value is not a
     /// segment output: the norm then need not write the f32 rows for those steps.
     /// </summary>
-    private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
+    private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue) => ReadersTakeCopy(_copyReaders, value, fromRows, toRows);
+
+    /// <summary>
+    /// True when every node of the segment reading <paramref name="value"/> (or a view of it) is a GEMM that takes the norm-written q8_1
+    /// rows (<see cref="AddQ8CopyOutput"/>) for all steps from <paramref name="fromRows"/> rows on (where the norm writes them), and the value
+    /// is not a segment output: the norm then need not write the f32 rows for those steps (#1778). Readers of the value's other copies do
+    /// not count here: they may convert the steps their copy is not written for from the f32 rows.
+    /// </summary>
+    private bool ReadersUseNormQ8Copy(Value value, long fromRows) => ReadersTakeCopy(_normQ8Readers, value, fromRows, long.MaxValue);
+
+    private bool ReadersTakeCopy(Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> copyReaders, Value value, long fromRows, long toRows)
     {
         // Collected input statistics read the f32 rows of every product input (launches without a node of their own).
-        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
+        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !copyReaders.TryGetValue(value, out var readers))
         {
             return false;
         }
 
-        foreach (var node in _seg.Nodes)
+        // The segment's nodes reading the value (a node per input reading it: the check is the same each time).
+        foreach (var (node, _, _) in ReadersOfRoot(value))
         {
             // A reshape viewing the value (its output shares the root) reads nothing itself.
             if (node.Op.Name == "Reshape" && RootOf(node.Output) == value)
@@ -564,8 +750,7 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            if (node.Inputs.Any(v => RootOf(v) == value)
-                && !readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
+            if (!readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
             {
                 return false;
             }
@@ -620,9 +805,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// An f16 copy of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
     /// write for the step row counts where <paramref name="written"/> holds (other steps convert into it); null unless a
-    /// tensor-core matmul over non-f32 weights reads the value as x (see <see cref="AddHalfCopyOutputs"/>).
+    /// tensor-core matmul over non-f32 weights reads the value as x (see <see cref="AddHalfCopyOutputs"/>). With <paramref name="bounded"/>
+    /// (the producer's values are known to lie in f16's range, e.g. attention's convex combinations of f16 V rows, #1748) the copy is plain
+    /// f16 rows like a norm's, without range scales, flags or a fixup.
     /// </summary>
-    private TensorRef? ProducerHalfCopy(Value value, TensorRef y, Func<long, bool> written)
+    private TensorRef? ProducerHalfCopy(Value value, TensorRef y, Func<long, bool> written, bool bounded = false)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (!DiagnosticSwitches.NormHalfCopy || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
@@ -632,10 +819,11 @@ internal sealed partial class GraphLowerer
         }
 
         // A row-ranged copy: the producer flags the rows that reach 2^15 and f16_range_fixup completes them (see EmitRangeFixup).
+        bool ranged = DiagnosticSwitches.F16RangeGuard && !bounded;
         var allocation = new object();
         long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
         long rows = elements / k;
-        long[] shape = [rows + RangeScaleRows(rows, k), k];
+        long[] shape = ranged ? [rows + RangeScaleRows(rows, k), k] : [rows, k];
         long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(shape[0] * k));
         var half = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol);
         if (!_rootScratch.TryGetValue(value, out var list))
@@ -644,7 +832,7 @@ internal sealed partial class GraphLowerer
         }
 
         list.Add(allocation);
-        if (!DiagnosticSwitches.F16RangeGuard)
+        if (!ranged)
         {
             _halfCopies[value] = (half, 0, long.MaxValue, written, null);
             return half;
@@ -653,6 +841,33 @@ internal sealed partial class GraphLowerer
         _halfCopies[value] = (half, 0, long.MaxValue, written, rows * k * 2);
         _rangeScales[half] = rows * k * 2;
         return half;
+    }
+
+    /// <summary>
+    /// The f16 copy of LayerNorm output <paramref name="value"/> (dense f32 rows <paramref name="y"/>) that the workgroup LayerNorm writes for
+    /// its readers (#1708: an encoder's q / k / v and up projections; before, each converted the norm's f32 rows with <c>to_f16_ranged</c>),
+    /// and the step row counts it writes it for: where every reader is an f16 tensor-core GEMM (<see cref="PrefillCopyCode(Value, long)"/>),
+    /// from <see cref="NormCopyPrefillMinRows"/> rows up to <paramref name="maxRows"/>. The norm has the whole row, so it writes the row-ranged
+    /// copy complete (scaled rows and scale words, bit-identical to <c>to_f16_ranged</c>), without flags or a fixup launch. Null when it does not apply.
+    /// </summary>
+    private (TensorRef Copy, Func<long, bool> Written, long MaxRows)? LayerNormHalfCopy(Value value, TensorRef y, long maxRows)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (!DiagnosticSwitches.LayerNormHalfCopy || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice
+            || PrefillCopyCode(value, k) is not { Code: ActivationCode.F16 } code)
+        {
+            return null;
+        }
+
+        long from = NormCopyPrefillMinRows;
+        long to = Math.Min(code.MaxRows, maxRows);
+        if (to < from)
+        {
+            return null;
+        }
+
+        Func<long, bool> written = rows => rows >= from && rows <= to;
+        return ProducerHalfCopy(value, y, written) is { } half ? (half, written, to) : null;
     }
 
     /// <summary>Rows of <paramref name="k"/> halves after <paramref name="rows"/> f16 rows that hold their range scale words (4 bytes each).</summary>
@@ -672,7 +887,7 @@ internal sealed partial class GraphLowerer
         return macros;
     }
 
-    /// <summary>Zero-initialized per-row flags of the producers of row-ranged copies (see <see cref="EmitRangeFixup"/>); every fixup leaves them zero.</summary>
+    /// <summary>Zero-initialized per-row flags of the producers of row-ranged copies (see <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, TensorRef, long, Func{Bindings, bool})"/>); every fixup leaves them zero.</summary>
     private BufferDecl? _rangeFlags;
 
     /// <summary>
@@ -698,13 +913,47 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void EmitRangeFixup(string label, Node[] nodes, TensorRef y, TensorRef half, TensorRef flags, long k, TensorRef x, long rowsPerLead,
         Func<Bindings, bool> when)
+        => EmitRangeFixup(label, nodes, y, half, flags, k, b => Rows(b, x) * rowsPerLead, TokenArg(x, rowsPerLead), when, fromHalf: false);
+
+    /// <summary>
+    /// <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, TensorRef, long, Func{Bindings, bool})"/> for
+    /// <paramref name="rows"/> rows (kernel argument <paramref name="rowArg"/>); with <paramref name="fromHalf"/> the flagged rows are
+    /// scaled from their f16 values except those reaching 2^15, which come from y (a row norm's ranged copy, whose f32 rows may be left
+    /// out, see <see cref="RowNormKernelSource.RangedHalfOutputs"/>).
+    /// </summary>
+    private void EmitRangeFixup(string label, Node[] nodes, TensorRef y, TensorRef half, TensorRef flags, long k, Func<Bindings, long> rows, KernelArg rowArg,
+        Func<Bindings, bool> when, bool fromHalf)
     {
-        Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        var kernel = Lib("data.slang", "f16_range_fixup", Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull")));
+        var macros = AlignConversion(Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull")), y, k, half, k);
+        if (fromHalf)
+        {
+            macros["FIXUP_FROM_HALF"] = "1";
+        }
+
+        var kernel = Lib("data.slang", "f16_range_fixup", macros);
         Emit($"{label} f16 range", nodes,
             [new KernelVariant(when, kernel, b => new Grid((uint)rows(b)))],
-            [Pointer(y), Pointer(half), Pointer(flags), TokenArg(x, rowsPerLead)],
+            [Pointer(y), Pointer(half), Pointer(flags), rowArg],
             [y, half, flags], [half, flags]);
+    }
+
+    /// <summary>
+    /// The type a matmul reads weight <paramref name="w"/> as: its lowered reference's (repacked formats such as Q8_0R decide the GEMM), or
+    /// before the weight is bound (the readers of a producer lowered earlier) the type <see cref="ChooseRepack"/> will give it: Q8_0 rows
+    /// of a multiple of <see cref="Q8_0SplitMinK"/> values become Q8_0R (#1702: predicted as Q8_0, every Q8_0 reader looked like an f16
+    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read); else the graph's type.
+    /// </summary>
+    private DataType ReaderWeightType(Value w)
+    {
+        if (_refs.TryGetValue(w, out var stored))
+        {
+            return stored.Type;
+        }
+
+        var weight = w.Kind == ValueKind.Weight && w.Weight is { } info ? SymmetricBlockWeight(info) : null;
+        bool q8Split = weight is not null && weight.Type == DataType.Q8_0 && !DiagnosticSwitches.NoWeightRepack
+                       && !_opt.Compile.StreamWeights && weight.Shape.Rank >= 1 && !weight.Shape[-1].IsSymbolic && weight.Shape[-1].Fixed % Q8_0SplitMinK == 0;
+        return q8Split ? ShaderTypes.Q8_0R : w.Type;
     }
 
     private HashSet<Value> HalfMatMulRoots()

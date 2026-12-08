@@ -2,30 +2,33 @@
 # e4b sharplight-* rows: re-measured after #1317 (main e628d6cb6), two passes post1317-a / post1317-b (geomean pass a, pass b); the pre-#1317 files are in pre-1317/
 # e4b-nvfp4 sharplight-vulkan: re-measured after #1325 (#1343, main fc0b3a231), two passes s1343-pass1 / s1343-pass2; the #1317-era files are in pre-1325/
 # qwen27b-w4a16 / e4b-w4a16 sharplight-cuda: re-measured after #1330 / #1345 (#1351, main 3ae1f5eab), two passes s1351-pass1 / s1351-pass2; the files they replace (#1293 Qwen, #1317-era E4B) are in pre-1330/
-qwen27b-fp8	sharplight-cuda	pass1b	549.06	550.59	549.75
-qwen27b-fp8	sharplight-vulkan	pass1	435.21	0.00	434.41
-qwen27b-fp8	vllm	pass2	512.07	540.03	540.58
-qwen27b-nvfp4	sharplight-cuda	pass2	705.86	0.00	707.88
-qwen27b-nvfp4	sharplight-vulkan	pass1	417.37	0.00	415.22
-qwen27b-nvfp4	vllm	pass2	724.70	0.00	729.46
+# qwen27b-nvfp4 / qwen27b-nvfp4-gguf sharplight-cuda and every qwen27b sharplight-vulkan row: re-measured after #1340 / #1332 (#1451, main 4c0ed42b2), two passes s1451-pass1 / s1451-pass2 (CUDA rows and the Vulkan GGUF rows: a third, s1451-pass3, the Sharplight arm of the same-hour A/B against vLLM / llama.cpp Vulkan); the files they replace (#1293, 26244d75d) are in pre-1340/ (CUDA) and pre-1332/ (Vulkan)
+qwen27b-fp8	sharplight-cuda	s1945-a	578.46	577.51
+qwen27b-fp8	sharplight-vulkan	s1451-pass2	424.48	442.34	0.00
+qwen27b-fp8	vllm	s1945-b	550.76	552.41
+qwen27b-nvfp4	sharplight-cuda	s1945-a	762.22	761.52
+qwen27b-nvfp4	sharplight-vulkan	s1451-pass1	433.59	431.54	0.00
+qwen27b-nvfp4	vllm	s1945-a	748.82	738.67
 qwen27b-nvfp4-gguf	llama-cuda	pass2	564.38	0.00	565.17
 qwen27b-nvfp4-gguf	llama-vulkan	pass1	332.21	0.00	330.79
-qwen27b-nvfp4-gguf	sharplight-cuda	pass1	678.89	0.00	663.97
-qwen27b-nvfp4-gguf	sharplight-vulkan	pass2	419.34	0.00	419.48
+qwen27b-nvfp4-gguf	sharplight-cuda	s1451-pass3	654.01	593.07	678.21
+qwen27b-nvfp4-gguf	sharplight-vulkan	s1451-pass2	408.33	419.90	419.78
 qwen27b-q4_k_m	llama-cuda	pass2	433.72	0.00	456.51
 qwen27b-q4_k_m	llama-vulkan	pass2	396.00	0.00	425.25
 qwen27b-q4_k_m	sharplight-cuda	pass2	526.44	0.00	527.19
-qwen27b-q4_k_m	sharplight-vulkan	pass2	404.63	0.00	458.00
+qwen27b-q4_k_m	sharplight-vulkan	s1451-pass3	449.28	437.55	458.26
 qwen27b-q8_0	llama-cuda	pass2	370.81	399.39	399.59
 qwen27b-q8_0	llama-vulkan	pass2	328.56	0.00	353.52
 qwen27b-q8_0	sharplight-cuda	pass1b	373.54	441.51	434.03
-qwen27b-q8_0	sharplight-vulkan	pass2	352.22	0.00	379.68
-qwen27b-w4a16	sharplight-cuda	s1351-pass2	503.14	524.77
-qwen27b-w4a16	sharplight-vulkan	pass2	436.89	0.00	470.02
-qwen27b-w4a16	vllm	pass2	528.47	0.00	531.14
-e4b-fp8	sharplight-cuda	post1317-a	3058.18	3027.68
+qwen27b-q8_0	sharplight-vulkan	s1451-pass3	367.29	379.99	380.00
+# qwen27b-w4a16 sharplight-cuda: re-measured with #1387 (MQN_ZINT), two passes s1387-pass1 / s1387-pass2; the same-hour vLLM pass and a SHARPLIGHT_NATIVE_MMQ_ZINT=0 pass are in bench/results/s1387/e2e/matrix/
+# every safetensors row (qwen27b / e4b fp8, nvfp4, w4a16) sharplight-cuda and vllm: re-measured for #1945 (main 74f7df26a, vLLM 0.33.0), Sharplight then vLLM per checkpoint in the same 3-12 min, two passes s1945-a / s1945-b, each checkpoint started at load <= 16 and foreign SM <= 6 %; the files they replace are in pre-1945/
+qwen27b-w4a16	sharplight-cuda	s1945-b	576.53	576.77
+qwen27b-w4a16	sharplight-vulkan	s1451-pass1	470.60	465.21	0.00
+qwen27b-w4a16	vllm	s1945-b	538.02	538.32
+e4b-fp8	sharplight-cuda	s1945-b	3221.04	3228.12
 e4b-fp8	sharplight-vulkan	post1317-a	2397.96	2380.55
-e4b-nvfp4	sharplight-cuda	post1317-a	3322.47	3320.97
+e4b-nvfp4	sharplight-cuda	s1945-b	3656.15	3687.48
 e4b-nvfp4	sharplight-vulkan	s1343-pass1	2591.78	2583.16
 e4b-nvfp4-gguf	sharplight-cuda	post1317-a	2963.57	2958.89
 e4b-nvfp4-gguf	sharplight-vulkan	post1317-b	2314.47	2316.23
@@ -33,5 +36,8 @@ e4b-q4_k_m	sharplight-cuda	post1317-a	2922.49	2857.08
 e4b-q4_k_m	sharplight-vulkan	post1317-a	2513.92	2482.08
 e4b-q8_0	sharplight-cuda	post1317-a	2349.13	2336.60
 e4b-q8_0	sharplight-vulkan	post1317-a	2126.44	2122.26
-e4b-w4a16	sharplight-cuda	s1351-pass2	2534.03	2726.45
+e4b-w4a16	sharplight-cuda	s1945-b	3067.59	3086.80
 e4b-w4a16	sharplight-vulkan	post1317-a	2430.74	2428.38
+e4b-fp8	vllm	s1945-b	2055.12	2101.51
+e4b-nvfp4	vllm	s1945-b	2583.06	2669.54
+e4b-w4a16	vllm	s1945-b	1828.34	1853.07

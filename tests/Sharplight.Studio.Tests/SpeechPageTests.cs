@@ -109,6 +109,67 @@ public sealed class SpeechPageTests
     }
 
     [Fact]
+    public async Task Transcribe_ModelThatCannotDetectTheLanguage_PreselectsOne_UnlessItTranslates()
+    {
+        using var services = new TestServices();
+        Recognizer(services, out var client);
+        // Canary-like: several languages (region tags and duplicates as an HF import lists them), no detection.
+        client.SupportedLanguages = ["en", "de-DE", "de", "fr", "es"];
+        var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        var language = page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.ChoiceParameterViewModel>().Single(parameter => parameter.Key == "language");
+        var task = page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.ChoiceParameterViewModel>().Single(parameter => parameter.Key == "task");
+        await WaitFor(() => page.RequiresLanguage);
+
+        // The list is the model's languages (normalized, distinct, by name) without "Detect the language", and one is preselected.
+        Assert.Equal(["English", "French", "German", "Spanish"], language.Choices.Select(choice => choice.Label));
+        Assert.DoesNotContain(language.Choices, choice => choice.Value.Length == 0);
+        Assert.Equal(TranscribePageViewModel.PreferredLanguage(["de", "en", "es", "fr"]), language.Value);
+        Assert.Contains("cannot detect the language", language.Hint, StringComparison.Ordinal);
+
+        // A request names the language, so the recognizer does not fail.
+        Assert.True(await page.SetAudioAsync(WriteWav(services, "talk.wav")));
+        language.Deserialize("de");
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("de", Assert.Single(client.Requests)!.Language);
+
+        // Translating to English works without a language: detection is offered again; the user's choice stays.
+        task.Deserialize("translate");
+        Assert.Equal("", language.Choices[0].Value);
+        Assert.Equal("de", language.Value);
+        Assert.Contains("Detected from the audio", language.Hint, StringComparison.Ordinal);
+        language.Deserialize("");
+        task.Deserialize("transcribe");
+        Assert.NotEqual("", language.Value);
+
+        // A model that detects the language keeps "Detect the language" as the default.
+        client.CanDetectLanguage = true;
+        await page.RefreshLanguagesAsync(page.SelectedModel);
+        Assert.False(page.RequiresLanguage);
+        Assert.Equal("", language.Choices[0].Value);
+        Assert.Equal("", language.Value);
+        Assert.Equal(5, language.Choices.Count);
+    }
+
+    [Fact]
+    public void PreferredLanguage_IsTheUiLanguage_ElseEnglish_ElseTheFirst()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("de-AT");
+            Assert.Equal("de", TranscribePageViewModel.PreferredLanguage(["en", "de", "fr"]));
+            Assert.Equal("en", TranscribePageViewModel.PreferredLanguage(["fr", "en"]));
+            Assert.Equal("fr", TranscribePageViewModel.PreferredLanguage(["fr", "es"]));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = culture;
+        }
+    }
+
+    [Fact]
     public async Task Transcribe_ExportsTextSrtAndVtt_AndCopies()
     {
         using var services = new TestServices();
@@ -588,7 +649,7 @@ public sealed class SpeechPageTests
 
         Assert.True(main.OpenKind(ModelKinds.SpeechSynthesis, null));
         await WaitFor(() => ReferenceEquals(main.CurrentPage, main.Speak));
-        Assert.False(main.OpenKind("bio", null));
+        Assert.False(main.OpenKind("audio", null));
         Assert.Contains(main.Pages, page => page is TranscribePageViewModel);
         Assert.Contains(main.Pages, page => page is SpeakPageViewModel);
 
@@ -602,7 +663,7 @@ public sealed class SpeechPageTests
     {
         Assert.True(ModelKindCatalog.For(ModelKinds.SpeechRecognition).Runnable);
         Assert.True(ModelKindCatalog.For(ModelKinds.SpeechSynthesis).Runnable);
-        Assert.False(ModelKindCatalog.For("bio").Runnable);
+        Assert.False(ModelKindCatalog.For("audio").Runnable);
 
         using var services = new TestServices();
         var navigator = new FakeNavigator();

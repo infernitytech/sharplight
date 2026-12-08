@@ -2,6 +2,9 @@
 // reference kernel (NOREF=1: timing only), timed as the minimum of REPS launches with L2 flushed before each.
 // nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
+// -DLAYERS=n: also the sustained time of n weight copies launched back to back (no flush; a decode step's weight stream).
+// -DMQN_SK=1 [-DSKG=g]: the stream-K form on g blocks (default: the SM count; #1959).
+// -DMQN_FMT=61|62 -DMQN_ZINT=1: Q4Z_G32 / Q4Z_G128 (AWQ / GPTQ int4, integer zero points; #1959).
 // -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
 // -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's / Q5_K's
 // staged form (-DMQN_RXN=2|3: activation stages of the raw ring). WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
@@ -14,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include <algorithm>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
@@ -25,6 +29,9 @@
 #endif
 #ifndef WARMUP
 #define WARMUP 200
+#endif
+#ifndef LAYERS
+#define LAYERS 0
 #endif
 #define Y_STRIDE N
 #ifndef WROWS
@@ -40,7 +47,13 @@
 #elif MQN_FMT == 6
 #define BLOCK_BYTES 210
 #endif
-#if MQN_FMT == 8
+#if MQN_FMT == 61
+// Q4Z_G32 (#1959): rows of 20-byte blocks { f16 d; f16 z; u8 qs[16] } per 32 values.
+#define ROW_BYTES ((unsigned long long)(K / 32) * 20)
+#elif MQN_FMT == 62
+// Q4Z_G128 (#1959): rows of 68-byte blocks { f16 d; f16 z; u8 qs[64] } per 128 values.
+#define ROW_BYTES ((unsigned long long)(K / 128) * 68)
+#elif MQN_FMT == 8
 // Q8_0R: [K/32 f16 scales][K int8 codes] per row.
 #define ROW_BYTES ((unsigned long long)K / 16 + K)
 #else
@@ -83,6 +96,17 @@ __device__ double wval(const unsigned char* row, int k)
     const int v = ((j & 1) ? (c >> 4) : (c & 0xF)) | (((b[16 + l] >> j) & 1) << 4);
 #endif
     return d * sc * v - dmin * m;
+#elif MQN_FMT == 61
+    const unsigned char* b = row + (k / 32) * 20;
+    const int i = k % 32;
+    const int q = i < 16 ? (b[4 + i] & 0xF) : (b[4 + i - 16] >> 4);
+    return (double)__half2float(*(const __half*)b) * (q - (double)__half2float(*(const __half*)(b + 2)));
+#elif MQN_FMT == 62
+    const unsigned char* b = row + (k / 128) * 68;
+    const int run = (k % 128) / 32, i = k % 32;
+    const unsigned char c = b[4 + 16 * run + i % 16];
+    const int q = i < 16 ? (c & 0xF) : (c >> 4);
+    return (double)__half2float(*(const __half*)b) * (q - (double)__half2float(*(const __half*)(b + 2)));
 #elif MQN_FMT == 8
     return (double)__half2float(*(const __half*)(row + (k / 32) * 2)) * (signed char)row[K / 16 + k];
 #else
@@ -145,6 +169,15 @@ static void make_weights(std::vector<unsigned char>& w)
             __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f);
             memcpy(w.data() + r * ROW_BYTES + b * 2, &d, 2);
         }
+#elif MQN_FMT == 61 || MQN_FMT == 62
+        // Integer zero points 0..15 (GPTQ / AWQ; MQN_ZINT).
+        const int group = MQN_FMT == 61 ? 32 : 128, bytes = MQN_FMT == 61 ? 20 : 68;
+        for (int b = 0; b < K / group; b++)
+        {
+            __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f), z = __float2half((float)(rnd() % 16));
+            memcpy(w.data() + r * ROW_BYTES + b * bytes, &d, 2);
+            memcpy(w.data() + r * ROW_BYTES + b * bytes + 2, &z, 2);
+        }
 #else
         for (int sb = 0; sb < K / 256; sb++)
         {
@@ -195,7 +228,8 @@ int main()
     CK(cudaMalloc(&w1, wbytes));
     CK(cudaMalloc(&y, yn * 4));
     CK(cudaMalloc(&yr, yn * 8));
-    CK(cudaMalloc(&part, (size_t)(MQN_SPLIT > 1 ? MQN_SPLIT : 1) * T * MQN_PN * 4));
+    // (MQN_SK: one slot of 256 threads x MQN_FM x MQN_FN float4 per block, at most 256 blocks.)
+    CK(cudaMalloc(&part, std::max((size_t)(MQN_SPLIT > 1 ? MQN_SPLIT : 1) * T * MQN_PN * 4, (size_t)256 * 256 * MQN_FM * MQN_FN * 16)));
     CK(cudaMalloc(&arrivals, 1 << 20));
     CK(cudaMemset(arrivals, 0, 1 << 20));
     CK(cudaMalloc(&flush, 256 << 20));
@@ -233,6 +267,14 @@ int main()
     CK(cudaFuncSetAttribute(gemm_mmq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM));
 #if MQN_MULTI
     dim3 grid((T + MQN_BM - 1) / MQN_BM, MQN_U0 + MQN_U1 + MQN_C2 * MQN_S2, 1);
+#elif MQN_SK
+    // Stream-K (#1959): SKG blocks (default: the SMs) share all tiles' K steps.
+    int skg = 0;
+    CK(cudaDeviceGetAttribute(&skg, cudaDevAttrMultiProcessorCount, 0));
+#ifdef SKG
+    skg = SKG;
+#endif
+    dim3 grid(1, skg, 1);
 #else
     dim3 grid((T + MQN_BM - 1) / MQN_BM, (MQN_PN + 127) / 128, MQN_SPLIT);
 #endif
@@ -268,6 +310,51 @@ int main()
         CK(cudaMemcpyFromSymbol(&cyc, mqCycles, 8));
         bestCycles = cyc < bestCycles ? cyc : bestCycles;
     }
+    // Sustained (#1959): LAYERS weight copies (w and w1 of the same contents) back to back, as in a decode step, µs per launch.
+    float sustained = 0.0f;
+#if LAYERS > 0
+    {
+        std::vector<unsigned char*> lw(LAYERS), lw1(LAYERS);
+        for (int l = 0; l < LAYERS; l++)
+        {
+            CK(cudaMalloc(&lw[l], wbytes));
+            CK(cudaMalloc(&lw1[l], wbytes));
+            CK(cudaMemcpy(lw[l], hw.data(), wbytes, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(lw1[l], hw1.data(), wbytes, cudaMemcpyHostToDevice));
+        }
+        MqnParams q = p;
+        sustained = 1e30f;
+        for (int pass = 0; pass < 5; pass++)
+        {
+            CK(cudaEventRecord(e0));
+            for (int i = 0; i < 4 * LAYERS; i++)
+            {
+                q.w = lw[i % LAYERS] + (size_t)WROW0 * ROW_BYTES;
+#if MQN_DUAL
+                q.w_1 = lw1[i % LAYERS];
+#endif
+#if MQN_MULTI
+                q.w_1 = lw[i % LAYERS] + (size_t)MULTI_O1 * ROW_BYTES;
+#if MQN_MULTI > 2
+                q.w_2 = lw[i % LAYERS] + (size_t)MULTI_O2 * ROW_BYTES;
+#endif
+#endif
+                gemm_mmq_native<<<grid, MQN_THREADS, SMEM>>>(q);
+            }
+            CK(cudaEventRecord(e1));
+            CK(cudaEventSynchronize(e1));
+            float ms;
+            CK(cudaEventElapsedTime(&ms, e0, e1));
+            sustained = fminf(sustained, ms * 1e3f / (4 * LAYERS));
+        }
+        for (int l = 0; l < LAYERS; l++)
+        {
+            CK(cudaFree(lw[l]));
+            CK(cudaFree(lw1[l]));
+        }
+    }
+#endif
+    printf("sustained %.1f us per launch (%d weight copies back to back)\n", sustained, LAYERS);
     const double ops = (MQN_DUAL ? 4.0 : 2.0) * T * (double)N * K;
     printf("FMT %d K %d N %d T %d dual %d split %d: %.1f us  %.1f TOPS\n", MQN_FMT, K, N, T, MQN_DUAL, MQN_SPLIT, best * 1e3, ops / (best * 1e-3) * 1e-12);
     printf("cycles per block %.0f (kcycles per K step %.3f)\n", (double)bestCycles / (grid.x * grid.y * grid.z),

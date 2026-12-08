@@ -131,16 +131,16 @@ public class PackageQuantizerTests
             Assert.Equal(d.To, w.Type);
             if (!d.Converted)
             {
-                Assert.Equal(source.Definition.Weights[d.Name].ReadAll(), w.ReadAll());
+                Assert.Equal(source.Definition.Weights[d.Name].ReadArray(), w.ReadArray());
                 continue;
             }
 
             // Every row is the f32 row encoded on its own.
-            var f32 = MemoryMarshal.Cast<byte, float>(source.Definition.Weights[d.Name].ReadAll()).ToArray();
+            var f32 = MemoryMarshal.Cast<byte, float>(source.Definition.Weights[d.Name].ReadArray()).ToArray();
             long k = w.Shape[-1].Fixed;
             var expected = new byte[w.ByteSize];
             CpuWeightRequantizer.Instance.Convert(DataType.F32, MemoryMarshal.AsBytes(f32.AsSpan()), w.Type, expected, f32.Length / k, k);
-            Assert.Equal(expected, w.ReadAll());
+            Assert.Equal(expected, w.ReadArray());
         }
 
         // The stored graph was rebuilt against the new weight types.

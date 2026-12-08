@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Mask2Former universal segmentation (canonical arch <c>mask2former</c>) as a semantic segmenter: a Swin (<see cref="SwinBackbone"/>), ResNet
-/// (<see cref="ResNetBackbone"/>, batch norms folded; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
+/// (<see cref="ResNetBackbone"/>; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
 /// (1x1 projections with group norm of the three coarsest stages, a multi-scale deformable-attention encoder with sine positions and level embeddings, one FPN
 /// level that adds the upsampled stride-8 map to the stride-4 stage, and the mask projection), and the masked-attention transformer decoder (learned queries;
 /// each layer cross-attends to one level in turn, restricted to the pixels where the previous layer's mask is above 0.5, then self-attends and runs its MLP;
@@ -25,7 +25,9 @@ namespace Sharplight.Architectures;
 /// <c>backbone.stride_in_first_conv</c> (transformers' <c>downsample_in_bottleneck</c>), for DiNAT <c>backbone.embed_dim</c>, <c>backbone.depths</c>,
 /// <c>backbone.head_counts</c>, <c>backbone.kernel_size</c>, <c>backbone.dilations</c> (as <c>dinat.dilations</c>), <c>backbone.norm_eps</c>, <c>hidden_size</c> (feature size of the pixel decoder and the decoder, equal), <c>mask_feature_size</c>, <c>head_count</c>,
 /// <c>pixel.layer_count</c>, <c>pixel.ffn_hidden_size</c>, <c>pixel.point_count</c>, <c>decoder.layer_count</c> (the masked-attention layers, transformers'
-/// <c>decoder_layers</c> - 1), <c>decoder.ffn_hidden_size</c>, <c>query_count</c>; canonical keys <see cref="CanonicalKeys.ClassifierLabels"/> (without the null class)
+/// <c>decoder_layers</c> - 1), <c>decoder.ffn_hidden_size</c>, <c>query_count</c>, optional <c>resize.shortest_edge</c> / <c>resize.longest_edge</c> (an aspect-preserving
+/// processor, #1863: with a Swin backbone they become the vision encoder config <c>aspectResize</c> of <c>Sharplight.Vision.AspectResize</c>; its adapter dimensions
+/// <c>height</c> / <c>width</c> rebuild the graphs for that input size, the built ones keep the square <c>image_size</c>); canonical keys <see cref="CanonicalKeys.ClassifierLabels"/> (without the null class)
 /// and <see cref="CanonicalKeys.ImageProcessor"/>. Weights: the backbone's under <c>backbone.</c>; <c>pixel.input_proj.{l}.{conv,norm}</c> (l = 0 is the coarsest
 /// level), <c>pixel.level_embed</c> [3, D], <c>pixel.layers.{i}.{attn.sampling_offsets, attn.attention_weights, attn.value_proj, attn.output_proj, attn_norm, fc1, fc2,
 /// ffn_norm}</c>, <c>pixel.lateral.0.{conv,norm}</c>, <c>pixel.output.0.{conv,norm}</c> (convolutions without bias), <c>pixel.mask_proj</c>; <c>decoder.query_embed</c>,
@@ -85,8 +87,16 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
             throw new NotSupportedException($"{src.Architecture}: the input size {size} is not a multiple of 32.");
         }
 
-        var semantic = new Builder(src, size, WellKnown.SemanticSegmentGraph).Build();
-        var queries = new Builder(src, size, WellKnown.SegmentQueriesGraph).Build();
+        int height = options.Dimensions.TryGetValue(Vision.AspectResize.HeightDimension, out long h) ? (int)h : size;
+        int width = options.Dimensions.TryGetValue(Vision.AspectResize.WidthDimension, out long w) ? (int)w : size;
+        bool swin = src.Arch("backbone.type", "swin") == "swin";
+        if (height < 32 || width < 32 || (!swin && (height % 32 != 0 || width % 32 != 0)))
+        {
+            throw new NotSupportedException($"{src.Architecture}: the input size {height} x {width} is not supported ({(swin ? "at least 32" : "multiples of 32")}).");
+        }
+
+        var semantic = new Builder(src, size, height, width, WellKnown.SemanticSegmentGraph).Build();
+        var queries = new Builder(src, size, height, width, WellKnown.SegmentQueriesGraph).Build();
         var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
         var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
         var encoderConfig = new Dictionary<string, JsonElement>(ComponentConfig.Of(("imageSize", size)), StringComparer.Ordinal);
@@ -94,6 +104,15 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         {
             encoderConfig[PostProcessingKey] = ComponentConfig.Element(OneFormerArchitecture);
             encoderConfig[TaskInputsKey] = ComponentConfig.Element(new JsonObject(Tasks.Select(t => KeyValuePair.Create(t, (JsonNode?)new JsonArray([.. TaskIds(src, t).Select(i => (JsonNode?)i)])))));
+        }
+
+        if (swin && src.Arch("resize.shortest_edge", 0) is > 0 and int shortest)
+        {
+            encoderConfig[Vision.AspectResize.Key] = ComponentConfig.Element(new JsonObject
+            {
+                ["shortestEdge"] = shortest,
+                ["longestEdge"] = src.Arch("resize.longest_edge", 0),
+            });
         }
 
         var description = new ModelDescription
@@ -129,6 +148,8 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
     {
         private readonly ModelSource _src;
         private readonly int _size;
+        private readonly int _height;
+        private readonly int _width;
         private readonly string _graph;
         private readonly GraphBuilder _b;
         private readonly ConstantCache _k;
@@ -138,10 +159,13 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         private readonly int _queries;
         private readonly bool _oneFormer;
 
-        public Builder(ModelSource src, int size, string graph)
+        // size: the square image_size (Mask2Former's semantic scores are resampled to it, as transformers' fixed 384 x 384); height x width: the input.
+        public Builder(ModelSource src, int size, int height, int width, string graph)
         {
             _src = src;
             _size = size;
+            _height = height;
+            _width = width;
             _graph = graph;
             _b = new GraphBuilder(graph, src.Weight);
             _k = new ConstantCache(_b);
@@ -157,7 +181,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         public ComputeGraph Build()
         {
             var b = _b;
-            var pixels = b.Input("pixels", InputRole.Media, DataType.F32, new Shape(1, 3, _size, _size));
+            var pixels = b.Input("pixels", InputRole.Media, DataType.F32, new Shape(1, 3, _height, _width));
             Value[] stages;
             string backboneType = _src.Arch("backbone.type", "swin");
             if (backboneType == "dinat")
@@ -175,17 +199,18 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
             {
                 var backbone = new SwinBackbone(b, _k, "backbone.", _src.Arch<int>("backbone.embed_dim"), Ints(_src, "backbone.depths"), Ints(_src, "backbone.head_counts"),
                     _src.Arch<int>("backbone.window"), _src.Arch("backbone.norm_eps", 1e-5f));
-                stages = backbone.Build(pixels, _size, _size);
+                stages = backbone.Build(pixels, _height, _width);
             }
 
             var (maskFeatures, levels, shapes) = PixelDecoder(stages);
             var (masks, classes) = Decoder(maskFeatures, levels, shapes, _oneFormer ? TaskToken() : null);
+            int maskHeight = (int)maskFeatures.Shape[2].Fixed;
+            int maskWidth = (int)maskFeatures.Shape[3].Fixed;
             if (_graph == WellKnown.SegmentQueriesGraph)
             {
                 // transformers' class_queries_logits and masks_queries_logits of the last layer: the host does the instance and panoptic post-processing.
-                int side = _size / 4;
                 b.Output(WellKnown.LogitsOutput, classes);
-                b.Output(WellKnown.MaskLogitsOutput, b.Reshape(masks, _queries, side, side));
+                b.Output(WellKnown.MaskLogitsOutput, b.Reshape(masks, _queries, maskHeight, maskWidth));
                 return b.Build();
             }
 
@@ -194,17 +219,15 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
                 if (_oneFormer)
                 {
                     // OneFormer's processor sums the sigmoid masks weighted by the class probabilities at the mask resolution; the client resizes the scores.
-                    int side = _size / 4;
-                    var maskProbs = b.Sigmoid(b.Reshape(masks, 1, _queries, (long)side * side));
+                    var maskProbs = b.Sigmoid(b.Reshape(masks, 1, _queries, (long)maskHeight * maskWidth));
                     int k = (int)classes.Shape[1].Fixed - 1;
                     var classWeights = b.Reshape(b.Contiguous(b.Permute(b.Slice(b.Emit1("Softmax", [classes]), 1, 0, k), 1, 0)), 1, k, _queries);
-                    b.Output(WellKnown.SemanticLogitsOutput, b.Reshape(b.Emit1("BatchMatMul", [classWeights, maskProbs]), 1, k, side, side));
+                    b.Output(WellKnown.SemanticLogitsOutput, b.Reshape(b.Emit1("BatchMatMul", [classWeights, maskProbs]), 1, k, maskHeight, maskWidth));
                     return b.Build();
                 }
 
                 // transformers resamples the mask logits to the 384 px processor size, takes their sigmoid and sums them weighted by the class probabilities.
-                int stride4 = _size / 4;
-                var full = Resize(b.Reshape(masks, 1, _queries, stride4, stride4), _size, _size);
+                var full = Resize(b.Reshape(masks, 1, _queries, maskHeight, maskWidth), _size, _size);
                 var probs = b.Sigmoid(b.Reshape(full, 1, _queries, (long)_size * _size));
                 int labels = (int)classes.Shape[1].Fixed - 1;
                 var classProbs = b.Slice(b.Emit1("Softmax", [classes]), 1, 0, labels);
@@ -312,8 +335,8 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         private (Value Masks, Value Classes) Decoder(Value maskFeatures, Value[] levels, (int H, int W)[] shapes, (Value Start, Value Token)? task)
         {
             var b = _b;
-            int stride4 = (int)maskFeatures.Shape[2].Fixed;
-            var pixelRows = b.Reshape(Rows(maskFeatures, stride4, (int)maskFeatures.Shape[3].Fixed), 1, -1, maskFeatures.Shape[1].Fixed);
+            (int H, int W) mask = ((int)maskFeatures.Shape[2].Fixed, (int)maskFeatures.Shape[3].Fixed);
+            var pixelRows = b.Reshape(Rows(maskFeatures, mask.H, mask.W), 1, -1, maskFeatures.Shape[1].Fixed);
             var keys = new Value[Levels];
             var values = new Value[Levels];
             for (int l = 0; l < Levels; l++)
@@ -324,7 +347,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
 
             var queryPos = b.Weight("decoder.query_embed");
             var h = task is { } t ? b.Concat(0, QueryTransformer(maskFeatures, t.Start), t.Token) : b.Weight("decoder.query_feat");
-            var (masks, bias) = PredictMasks(h, pixelRows, stride4, shapes[0]);
+            var (masks, bias) = PredictMasks(h, pixelRows, mask, shapes[0]);
             int layers = _src.Arch<int>("decoder.layer_count");
             for (int i = 0; i < layers; i++)
             {
@@ -338,7 +361,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
                 h = LayerNorm(b.Add(h, Attention(qk, qk, h, null, p + "self_attn.", _queries, _queries)), p + "self_norm");
                 var ffn = b.Linear(b.Unary("Relu", b.Linear(h, p + "fc1.weight", p + "fc1.bias")), p + "fc2.weight", p + "fc2.bias");
                 h = LayerNorm(b.Add(h, ffn), p + "ffn_norm");
-                (masks, bias) = PredictMasks(h, pixelRows, stride4, i + 1 < layers ? shapes[(i + 1) % Levels] : null);
+                (masks, bias) = PredictMasks(h, pixelRows, mask, i + 1 < layers ? shapes[(i + 1) % Levels] : null);
             }
 
             var classes = b.Linear(LayerNorm(h, "decoder.norm"), "class_head.weight", "class_head.bias");
@@ -347,7 +370,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
 
         // The mask head on the normalized queries: mask logits [Q, (H/4)·(W/4)] and, for the next layer's level, the additive attention bias [1, Q, h·w]
         // (a large negative value where the resampled mask's sigmoid is below 0.5, none in rows where it is below 0.5 everywhere).
-        private (Value Masks, Value? Bias) PredictMasks(Value h, Value pixelRows, int stride4, (int H, int W)? level)
+        private (Value Masks, Value? Bias) PredictMasks(Value h, Value pixelRows, (int H, int W) mask, (int H, int W)? level)
         {
             var b = _b;
             var x = LayerNorm(h, "decoder.norm");
@@ -360,13 +383,13 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
                 }
             }
 
-            var masks = b.Reshape(b.Emit1("BatchMatMul", [b.Reshape(x, 1, _queries, -1), pixelRows], Attributes.From(("trans_b", true))), _queries, (long)stride4 * stride4);
+            var masks = b.Reshape(b.Emit1("BatchMatMul", [b.Reshape(x, 1, _queries, -1), pixelRows], Attributes.From(("trans_b", true))), _queries, (long)mask.H * mask.W);
             if (level is not { } target)
             {
                 return (masks, null);
             }
 
-            var resized = b.Sigmoid(b.Reshape(Resize(b.Reshape(masks, 1, _queries, stride4, stride4), target.H, target.W), _queries, target.H * target.W));
+            var resized = b.Sigmoid(b.Reshape(Resize(b.Reshape(masks, 1, _queries, mask.H, mask.W), target.H, target.W), _queries, target.H * target.W));
             var half = _k.F32("half", new Shape(1), () => [0.5f]);
             var masked = b.Binary("Less", resized, half);
             var open = b.Binary("GreaterEqual", b.Emit1("ReduceMax", [resized]), half);
@@ -496,7 +519,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         private Value GroupNorm(Value x, string name)
             => _b.Emit1("GroupNorm", [x, _b.Weight(name + ".weight"), _b.Weight(name + ".bias")], Attributes.From(("groups", 32L), ("eps", NormEps)));
 
-        private Value LayerNorm(Value x, string name) => TowerBlocks.LayerNorm(_b, x, name, NormEps);
+        private Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, NormEps);
 
         private Value Resize(Value x, int height, int width)
             => _b.Emit1("Resize", [x], Attributes.From(("size", new long[] { height, width }), ("mode", "linear"), ("coord", "half_pixel")));

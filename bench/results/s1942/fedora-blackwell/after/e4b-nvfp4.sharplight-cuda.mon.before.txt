@@ -1,0 +1,146 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G 8 6 - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G 10 6 - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 3766 C+G 1 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G 6 4 - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G - - - - - - other
+0 3766 C+G 2 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 12143 C+G - - - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G 1 0 - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G 0 0 - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G 0 0 - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G 0 0 - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G - - - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G 0 0 - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G - - - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G 0 0 - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 12143 C+G - - - - - - other --cr
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59170 G - - - - - - other
+0 117351 G - - - - - - other
+0 1702329 G - - - - - - other
+0 1758581 C+G - - - - - - other
+0 2048355 G - - - - - - other
+0 2784234 G 0 1 - - - - other

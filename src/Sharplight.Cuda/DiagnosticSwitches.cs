@@ -9,7 +9,11 @@ namespace Sharplight.Cuda;
 /// before the application directory (e.g. an unpacked <c>Sharplight.Cuda.Runtime</c> package).</item>
 /// <item><c>SHARPLIGHT_CUDA_DUMP_SOURCE=dir</c>: writes the CUDA C++ and the PTX of every kernel compiled with NVRTC into <c>dir</c>.</item>
 /// <item><c>SHARPLIGHT_CUDA_TRACE=1</c>: prints module loads and recordings.</item>
-/// <item><c>SHARPLIGHT_CUDA_PROFILE=1</c>: times every launch with events and accumulates per-kernel GPU times.</item>
+/// <item><c>SHARPLIGHT_CUDA_PROFILE=1</c>: times every launch and accumulates per-kernel GPU times. The launches are queued behind a
+/// stream gate with a timer stamp kernel between every two and then released, so they run back to back as without the profile (#1721).</item>
+/// <item><c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c>: the profile (also bench tools' <c>--profile</c>) times each launch alone instead (event,
+/// launch, event, wait; the profile before #1721): every launch then reads ~1-3 µs high, the time the device's front end takes to prepare
+/// a launch it could not prepare while the previous one ran (docs/notes/cuda.md "Profiles").</item>
 /// <item><c>SHARPLIGHT_CUDA_MAX_SHARED=bytes</c>: shared memory per block the kernels are lowered for (default: the device's opt-in
 /// maximum; 49152 keeps CUDA's static limit, the size the Vulkan provider has).</item>
 /// <item><c>SHARPLIGHT_CUDA_SYNC=1</c>: waits for the stream after every launch, so a faulting kernel is reported by name.</item>
@@ -22,6 +26,11 @@ namespace Sharplight.Cuda;
 /// filled by host functions off the calling thread (<c>CudaStagedCopier</c>), instead of being dropped (the CPU then computes small
 /// expert passes alone). Off by default: the fills take the CPU memory bandwidth the CPU share needs, and split decode measured slower
 /// than the CPU alone on the RTX 4090 (docs/benchmarks/1427.md).</item>
+/// <item><c>SHARPLIGHT_CUDA_HMM_COPIES=1</c>: where the driver cannot page-lock the mapped expert banks but the device reads pageable memory
+/// (HMM, <c>CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS</c> = 1, as driver 610), sparse expert compilations copy the selected experts with a
+/// kernel reading the mapping directly (<c>CudaHostGather</c>, after mapping the banks for the device at load), without CPU work (#1432).
+/// Takes precedence over <c>SHARPLIGHT_CUDA_STAGED_COPIES</c>. Off by default: on the RTX 4090's PCIe 4.0 x8 link split decode measured on
+/// par with the CPU alone, and the mapping adds ~2 s to the load (docs/benchmarks/1432.md).</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
 /// </list>
@@ -35,6 +44,9 @@ internal static class DiagnosticSwitches
 
     public static bool Profile { get; } = IsSet("SHARPLIGHT_CUDA_PROFILE");
 
+    /// <summary><c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c>: profiles time each launch alone (#1721).</summary>
+    public static bool ProfileIsolated { get; } = IsSet("SHARPLIGHT_CUDA_PROFILE_ISOLATED");
+
     /// <summary><c>SHARPLIGHT_CUDA_MIN_BLOCKS=file:entry:blocks[;...]</c>: launch bounds for matching kernels (see NvrtcTranslator.WithMinBlocks).</summary>
     public static string? MinBlocks { get; } = Read("SHARPLIGHT_CUDA_MIN_BLOCKS");
 
@@ -43,6 +55,12 @@ internal static class DiagnosticSwitches
     /// kernel's share (see CudaSegment's dependent rule), or null for the default (twice the driver's reservation per block).
     /// </summary>
     public static long? DependentSharedFloor { get; } = ReadLong("SHARPLIGHT_CUDA_PDL_SHARED_FLOOR");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CUDA_PDL_WAVES=0</c>: a multi-wave kernel with an independent prologue is not launched as a programmatic dependent
+    /// either (#1973; see CudaSegment's dependent rule): only kernels that, like the previous one, fit in one wave are.
+    /// </summary>
+    public static bool MultiWaveDependents { get; } = ReadBool("SHARPLIGHT_CUDA_PDL_WAVES") is not false;
 
     public static long? MaxSharedMemory { get; } = ReadLong("SHARPLIGHT_CUDA_MAX_SHARED");
 
@@ -55,8 +73,14 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");
 
+    /// <summary><c>SHARPLIGHT_CUDA_SLEEP_WAIT</c> (default on): sleep through most of a long execution before spinning for its end (#1653).</summary>
+    public static bool SleepWait { get; } = ReadBool("SHARPLIGHT_CUDA_SLEEP_WAIT") is not false;
+
     /// <summary><c>SHARPLIGHT_CUDA_STAGED_COPIES</c> (default off).</summary>
     public static bool StagedCopies { get; } = IsSet("SHARPLIGHT_CUDA_STAGED_COPIES");
+
+    /// <summary><c>SHARPLIGHT_CUDA_HMM_COPIES</c> (default off).</summary>
+    public static bool HmmCopies { get; } = IsSet("SHARPLIGHT_CUDA_HMM_COPIES");
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 

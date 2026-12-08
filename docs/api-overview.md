@@ -13,7 +13,7 @@ call `services.AddSharplight()`.
 
 | Assembly | Role | Main entry points |
 |---|---|---|
-| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, continuous batching, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `InferenceEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
+| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, the generation engine seam, chat, structured output, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `IGenerationEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
 | `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.WhisperCpp`, `.Diffusers`, `.PyTorch`, `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad`, `.Ultralytics` | Format importers into the canonical model source | `GgufImporter`, `HuggingFaceImporter`, `OnnxImporter`, `WhisperCppImporter`, `DiffusersImporter`, `services.AddXxxImporter()` |
 | `Sharplight.Video` | Video encoding and decoding through Sharplight's own LGPL FFmpeg build (shared libraries shipped with the package, bound with FFmpeg.AutoGen): MP4, WebM, MOV, Matroska, GIF, APNG; H.264, AV1, VP9, VP8, ProRes, FFV1 and the machine's hardware encoders; the core adds managed animated PNG and GIF as the fallback | `VideoEncoderCatalog`, `VideoDecoderCatalog`, `IVideoEncoder`, `IVideoDecoder`, `VideoClip`, `services.AddSharplightVideo()` |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
@@ -21,10 +21,10 @@ call `services.AddSharplight()`.
 | `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioFileDecoder`, `IAudioFileEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
 | `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `SharplightHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
-| `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
+| `Sharplight.Bashkit` | Sandboxed in-process bash for agent tools: the binding of bashkit's C ABI with its native library, independent of the engine ([bashkit.md](bashkit.md)) | `BashkitShell`, `BashkitShellOptions`, `BashkitExecution`, `BashTool.AsAIFunction()` |
 
 ## Registration
 
@@ -49,7 +49,8 @@ they need no extra `using`):
 | `Sharplight.Import.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.VoxCpm`, `.Xtts` | `AddChatterboxImporter()`, `AddCosyVoiceImporter()`, `AddF5TtsImporter()`, `AddVoxCpmImporter()`, `AddXttsImporter()` | the text-to-speech checkpoint layouts (F5-TTS also its Vocos vocoder, VoxCPM its AudioVAE `audiovae.pth`) |
 | `Sharplight.Import.SileroVad` | `AddSileroVadImporter()` | Silero VAD checkpoints (voice activity detection) |
 | `Sharplight.Import.Ultralytics` | `AddUltralyticsImporter()` | Ultralytics YOLO checkpoints and their graph adapter (AGPL-3.0 weights: see the model's license) |
-| `Sharplight.Import.PyTorch` | `AddSuperResolutionImporter()`, `AddTripoSrImporter()` | the RRDBNet `.pth` and TripoSR formats. The restricted-unpickler limits (`TorchCheckpointOptions`) of every importer that reads pickle checkpoints (Hugging Face `pytorch_model*.bin` shards, Kokoro, XTTS, Chatterbox, ...) are configured once with `services.Configure<TorchCheckpointOptions>(o => ...)` |
+| `Sharplight.Import.PyTorch` | `AddSuperResolutionImporter()`, `AddTripoSrImporter()`, `AddEvo2Importer()` | the RRDBNet `.pth`, TripoSR and Evo 2 (`evo2_*.pt`, #1850) formats. The restricted-unpickler limits (`TorchCheckpointOptions`) of every importer that reads pickle checkpoints (Hugging Face `pytorch_model*.bin` shards, Kokoro, XTTS, Chatterbox, ...) are configured once with `services.Configure<TorchCheckpointOptions>(o => ...)` |
+| `Sharplight.Import.Safetensors` | (none; a reader, no importer) | the zero-copy safetensors reader (single files, sharded checkpoints with their index, Mistral's consolidated export) that the Hugging Face, diffusers and text-to-speech importers share; it also presents PyTorch checkpoints through the same tensor view |
 | `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is a package of its own (`Sharplight.Cuda`, not part of `Sharplight`), opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
 | `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioFileDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioFileEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudioCodecs()` services of the core, which stay the fallback when the native library cannot be loaded |
@@ -61,7 +62,6 @@ they need no extra `using`):
 | `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
 | `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
-| `Sharplight.Distributed` | `AddSharplightRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
 | `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightTextEmbedder`, `AddSharplightTextReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
 
@@ -218,12 +218,13 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, `PreviewInterval` as for images and videos; the built-in diffusion models make no previews); `Defaults` → `AudioGenerationDefaults`, `Capabilities` → `AudioGenerationCapabilities` | `AudioGenerationResult` (audio, seed) |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults`, `Capabilities` → `MusicGenerationCapabilities` | `AudioGenerationResult` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (query / document `InputType`, prompt, dimensions, truncation) | `TextEmbeddingResult` (`Embeddings`) |
-| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
+| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation, per-document token cap) | `TextRerankingResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedAsync(texts)` (queries with `InputType = EmbeddingInputType.Query`); visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (query / document `InputType`, truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (query / document `InputType`, truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `span-scoring` | `ISpanScorer` | `ScoreAsync(PromptSegment[])` (questions and their options in one prompt), `DecideAsync(DecisionRequest)` (typed questions) | - | `SpanScoringOptions` (special-token parsing) | `SpanScoringResult` (one score per option, `Best(question)`, `Probabilities()`) |
 | `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` → `MeshGenerationResult` (the `Mesh3D` and the seed used; the request holds `Views` of `MeshGenerationView` (image, cut-out, side) up to `Capabilities.MaxImages`, and/or a prompt; `Capabilities` says what the model takes, `Defaults` (`MeshGenerationDefaults`) its steps, guidance and grid); `ISceneReconstructor.ReconstructAsync` → `SceneReconstructionResult` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; `Diffusion` (`MeshDiffusionOptions`: steps, guidance, seed) for diffusion models; `Reconstruction` (`SceneReconstructionOptions`: confidence percentile, point source, view fit) for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF (`Write*` to a `Stream`) and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini / 2mv / 2.1 (`hunyuan3d`, image → uncoloured mesh by diffusion; 2mv takes up to 4 views of the object's sides, `MeshGenerationView.Side` (`ObjectSide`) and per-view cut-outs (`MeshGenerationView.ForegroundAlpha`); section 43); TRELLIS is planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(TimeSeriesForecastRequest)` (targets and covariates; NaN = missing), helpers `ForecastSeriesAsync(history)` and `ForecastSeriesBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecastResult` (per target a `TimeSeriesForecast`: per quantile level the forecast of every step, `Mean`) |
+| `robot-action` | `IRobotActionPredictor` | `PredictAsync(RobotObservation)` (camera `Images` (one per name in `Cameras`), `Instruction`, `State` of `StateDimension` values when the model takes one) | - | `RobotActionOptions` (`Dataset`: whose action statistics un-normalize the output, one of `Datasets`; `Seed` / `InitialNoise`: the flow-matching start noise of pi0) | `RobotActionResult` (`Horizon` x `Dimension` `Actions` in the robot's units, `NormalizedActions`, the action `Tokens`; `Action(step)`). OpenVLA (`openvla`, one image → one 7-D end-effector action; model-support/29.md); pi0 (`pi0`, LeRobot `PI0Policy`: several cameras + state → a 50-action chunk by flow matching; model-support/1805.md); pi0-FAST (`pi0_fast`, LeRobot `PI0FastPolicy`: cameras + state → a chunk decoded autoregressively as FAST tokens, which `Tokens` holds; model-support/1906.md); OpenVLA-OFT (`openvla` with an L1-regression head: cameras + state → an 8-action chunk in one parallel-decoding pass) and openvla-v01 (model-support/1807.md); MiniVLA (Prismatic training runs on Qwen2.5-0.5B: one image, or two with a frame history / wrist camera → one action, or an 8-action chunk from residual-VQ codes; model-support/1911.md) |
 
 Conventions shared by all task clients: each is registered with `services.Add<Client>(o => ...)` (or `AddTaskClient<TClient>`), every
 method is `...Async` and takes a `CancellationToken` last; per-request options are immutable records (derive variants with `with`) whose
@@ -315,10 +316,9 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
 - **Every `...Async` method returns to its caller before any compute.** Compiling graphs, running them, tokenizing, decoding audio
   or images and encoding results run on a background thread; built-in clients use dedicated (long-running) threads, since a graph
   run blocks on device fences and would starve the thread pool. `Task.FromResult` over synchronous work is not allowed.
-- **Loads and segment-worker connections stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
+- **Loads stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
   providers load kernels / create pipelines on threads of their own while Slang / NVRTC compile (`LoadThreads` in Sharplight.Shaders),
-  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`), and `SegmentWorker` serves each
-  connection on its own thread with handshakes read by `TimedReceive` (no `Task.Run(Receive).WaitAsync`). A cold load used to grow a
+  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`). A cold load used to grow a
   server's pool to 160 threads and delay its awaited work by 4-5 s; now the pool stays at ~15 threads with sub-10 ms waits.
 - **Streams are produced by a background loop** that queues its items for the consumer and never waits for it (a slow consumer, such
   as a UI that renders every preview, does not slow generation down), and the consumer's `MoveNextAsync` never runs a step itself.
@@ -352,7 +352,10 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` (#694; RTX 4090, Qwen3-0.6B Q8_0, `SHARPLIGHT_COMPILATION_CACHE=off`,
   driver caches off, 3 runs each): cancelled at the first kernel compile, the load ends 48-103 ms later on NVIDIA Vulkan and 45-55 ms on CUDA;
   cancelled half-way through the pipeline / module creation (52 of 104 Vulkan, 49 of 97 CUDA), 28-37 ms on Vulkan and 39-41 ms on CUDA.
-  Metal: `SHARPLIGHT_TEST_PROVIDER=metal` runs the same test on the Apple GPU (not yet measured, #1323).
+  Metal (#1323; Apple M6 Mac mini, macOS 27.2, no Metal toolchain so every kernel compiles from MSL, `SHARPLIGHT_TEST_PROVIDER=metal`,
+  `SHARPLIGHT_COMPILATION_CACHE=off`, 3 runs each with a per-process unique declaration in front of every MSL so Metal's system
+  library cache misses, as in docs/macos.md #669): cancelled at the first kernel compile (1 of 80), the load ends 59-85 ms later;
+  cancelled half-way through the library / pipeline compiles (40 of 80), 40-88 ms. With Metal's warm system cache: 88-141 ms and 10 ms.
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
@@ -599,7 +602,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   default is the sampler the model was published with. `IImageGenerator.Defaults` (`ImageGenerationDefaults`) reports the values the
   options' `null`s take (size, steps, guidance, sampler, image guidance, aesthetic score); `IImageGenerator.Capabilities`
   (`ImageGenerationCapabilities`) what the model accepts (`SupportsClassifierFreeGuidance`, `MaxReferenceImages`, `SupportsImageGuidance`,
-  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`).
+  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`) and `SizeMultiple`, what a requested
+  width and height must be a multiple of (64 pixels for SD 1.5 / 2.x, 32 for SDXL, 16 for the transformer models; #2284).
 - Classifier-free guidance runs on the host: the negative prompt (or the empty prompt) and the prompt are one batched denoiser run
   per step (two runs for denoisers built for one row). Guidance-distilled models take the scale as a denoiser input instead, and
   models without either (FLUX.1-schnell) ignore it.
@@ -677,16 +681,19 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
     is OpenAI's edit form: `image` (or `image[]`) is required; an image with transparency and no mask is its own mask; without a mask, the
     images of an editing model (`MaxReferenceImages` > 0: FLUX.1 Kontext, FLUX.2) become its reference images.
   - `reference_images` (array) → `ReferenceImages`, at most the model's `MaxReferenceImages`.
-  - `controls: [{"image", "scale", "mode", "start", "end"}]` → `Controls` (condition k runs ControlNet k), or the single-condition shorthand
-    `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end`. With an inpainting ControlNet
+  - `controls: [{"image", "scale", "mode", "start", "end", "encoding"}]` → `Controls` (condition k runs ControlNet k), or the single-condition
+    shorthand `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end` / `control_encoding`. `encoding` is
+    `ControlCondition.Encoding`: `"signed"` (default, 2x − 1 into the VAE encoder) or `"half-byte-range"` (x · 255 · 0.5 + 0.5, what
+    stabilityai/stable-diffusion-3.5-large-controlnet-canny was trained on). With an inpainting ControlNet
     (`SupportsInpaintingControl`) the ControlNet's input is `image` + `mask`: a control image is refused, and the control settings without an
     image set the scale and step range of that condition.
   PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
   (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
   `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
-  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `size_multiple` (`SizeMultiple`, #2284: what a requested width and
+  height must be a multiple of — 64 for SD 1.5 / 2.x, 32 for SDXL, 16 for FLUX, SD3 and the other transformer models; other sizes fail), `classifier_free_guidance`,
   `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
-  `control_modes`, `inpainting_controlnet`, `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
+  `control_modes`, `inpainting_controlnet`, `control_encoding` (`SupportsControlImageEncoding`: the ControlNet takes `encoding`), `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
 ### Video generation
 
@@ -797,6 +804,97 @@ var joint = await forecaster.ForecastAsync(new TimeSeriesForecastRequest
 TimeSeriesForecast sales = joint.Targets[0];
 ```
 
+### Biological sequences
+
+`bio-sequence` models are protein (and later nucleotide) language models (`Sharplight.Bio.IBioSequenceModel`, `services.AddBioSequenceModel(...)`): ESM-2
+(Hugging Face `esm` with rotary positions: `EsmForMaskedLM` / `EsmModel`) imports onto the canonical decoder as a bidirectional encoder (pre-norm layer
+norms, rotary over the whole head, plain GELU MLP, final layer norm), keeps its masked-LM head as `mlm_head.*` and marks itself with
+`bio.alphabet` (`CanonicalKeys.BioSequenceAlphabet`), which adds the packed-sequence graph `predict_masked` (`WellKnown.PredictMaskedGraph`: per token the
+masked-LM logits followed by the final hidden state). ESM's token dropout (mask-token embeddings zeroed, all embeddings scaled by 0.88 / (1 − the
+sequence's mask share)) is part of the graph (`decoder.token_dropout.*`, `MaskedTokenDropout`). Its `EsmTokenizer` (vocab.txt only) becomes the tokenizer
+model `greedy` (leftmost-longest match over the vocabulary, whitespace dropped). The client reads three things from one pass:
+
+- `EmbedAsync(sequences, options)`: the mean final hidden state over the residue tokens (special tokens left out), optionally one vector per residue
+  (`IncludeResidues`). The result owns pooled buffers (`using var`).
+- `PredictAsync(sequence)`: log-probabilities over `Vocabulary` at every residue position; write `MaskToken` (`<mask>`) where a residue is unknown.
+  `MostLikelySequence()` fills them in.
+- `ScoreVariantsAsync(sequence, ["K2R", "A4G:Y5F"], options)`: zero-shot variant effects, Σ log p(mutant) − log p(wild type) per substitution
+  (`BioVariantScoring.MaskedMarginal`, one pass per substituted position with it masked, the default; `WildTypeMarginal`, one pass).
+
+DNA language models (#1829) use the same client with `Alphabet` "dna": the Nucleotide Transformer v2 (ESM with a SwiGLU MLP, 6-mer `EsmTokenizer`
+vocabulary: whole 6-mers left to right, single nucleotides for the tail and around `N`, no end token), DNABERT-2 (MosaicBERT on the canonical encoder:
+ALiBi, GeGLU, BPE) and DNABERT (BERT over overlapping k-mers, `bio.kmer`: a plain sequence is written as its overlapping k-mers separated by spaces; text
+that already has spaces is tokenized as it is, e.g. with `[MASK]` in place of k-mers). Their positions are tokens (k-mers / BPE pieces), not nucleotides:
+residue vectors and prediction rows are per token, `MostLikelySequence()` joins the most likely pieces (overlapping k-mers: one letter each), and
+`ScoreVariantsAsync` throws `ArgumentException`. The alphabet comes from the vocabulary (`bio.alphabet`, set by the importer when every
+non-special entry is made of A / C / G / T (or U) / N).
+
+The text embedder (`ITextEmbedder`) also serves these models (mean over all rows, specials included). Hosts detect the kind from the graph
+(`TaskKindClients.DetectTaskKind`).
+
+HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists) for the host's `bio-sequence` models
+(`SharplightServerOptions.ServeHostModels`; `sharplight serve --model esm=PATH,task=bio-sequence` turns it on; aliases as for every host task model endpoint):
+
+- `POST /v1/bio/embeddings` `{ "model", "sequences": [...] (or one string), "residues": false }` →
+  `{ "object": "list", "model", "data": [{ "object": "bio.embedding", "index", "embedding": [...], "residues": [[...], ...] }], "usage": { "tokens" } }`
+  (`residues` only when asked for; tokens = residue tokens, special tokens left out).
+- `POST /v1/bio/predict` `{ "model", "sequence", "top_k": 5, "all_positions": false }` → `{ "object": "bio.prediction", "model", "sequence": the
+  filled sequence (`MostLikelySequence`), "positions": [{ "position" (1-based), "residue" (the input token, `<mask>` where masked), "masked",
+  "top": [{ "residue", "probability", "logprob" }] }], "usage": { "tokens" } }`. Only the masked positions are listed unless the sequence has no mask
+  token or `all_positions` is true; the candidates are the residue letters (single-letter vocabulary entries).
+- `POST /v1/bio/variants` `{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }` →
+  `{ "object": "bio.variants", "model", "method", "scores": [{ "index", "variant", "score" }], "usage": { "tokens", "variants" } }`.
+- `POST /v1/bio/contacts` (#1847) `{ "model", "sequence", "map": true, "top": 0, "min_separation": 6 }` → `{ "object": "bio.contacts", "model",
+  "length": L, "contacts": [[L floats], ... L rows] (row i = residue i, symmetric), "top": [{ "i", "j" (1-based, i < j), "probability" }],
+  "usage": { "tokens": L } }` — `PredictContactsAsync` of a model with a contact head (`PredictsContacts`: ESM-2, ESM-1b; others get a 400 with
+  `param` "model"). `top` = K lists the K most likely pairs with j − i ≥ `min_separation` (6 is the usual contact-precision convention), most likely
+  first; `"map": false` leaves the L × L map out (then `top` must be > 0). The first call compiles the contact graph; the host part costs
+  layers · heads · L² · D multiply-adds (ESM-2 650M, 300 residues: ~4 GFLOP).
+- `POST /v1/bio/likelihood` (#1865) `{ "model", "sequences": [...] (or one string) }` → `{ "object": "bio.likelihood", "model", "data": [{ "index",
+  "log_likelihood", "mean_log_likelihood", "scored_tokens" }], "usage": { "tokens" } }` — `ScoreSequencesAsync` of a causal model (`IsCausal`: Evo 1,
+  `sharplight serve --model evo=PATH,task=bio-sequence`): Σ log p(token | the tokens before it) over every token but the first (natural log), its mean
+  and the tokens scored; usage counts every token (scored + 1 per sequence). Masked language models get a 400 (`param` "model"), and causal models
+  get a 400 on `/v1/bio/predict` and `/v1/bio/contacts` (no masked-LM or contact head); their `/v1/bio/variants` default is `log_likelihood_ratio`.
+- `POST /v1/bio/structure` (#1871) `{ "model", "sequence", "recycles": null, "pae": false }` → `{ "object": "bio.structure", "model", "length": L,
+  "sequence" (upper case, whitespace removed), "recycles" (as run: the model's `DefaultRecycles` when null), "pdb": PDB text (`ProteinStructure.ToPdb()`,
+  chain A, pLDDT as B-factor), "mean_plddt", "ptm", "plddt": [L floats, 0-100: each residue's Cα], "pae": [[L floats], ... L rows] (Å; row i = aligned on
+  residue i; only with `"pae": true`), "usage": { "tokens": L } }` — a host `protein-structure` model (`IProteinStructurePredictor`, ESMFold;
+  `sharplight serve --model esmfold=PATH,task=protein-structure`). Folding runs on the host CPU after the language model, cubic in L (ESMFold on the
+  CPU: ~2 s per trunk pass at 72 residues, ~13 s at 256; `recycles` + 1 passes), so `BioSequenceApiOptions.MaxStructureResidues` (1022) and
+  `MaxRecycles` (12) bound a request; longer sequences are 400 `context_length_exceeded`. A client that disconnects cancels the fold between trunk blocks.
+
+Malformed variants, wild-type letters that differ from the sequence and too long sequences (`code` "context_length_exceeded") are 400 errors. Limits (sequences per embeddings / likelihood request, variants,
+`top_k`, contact pairs `MaxTopContacts`, structure residues `MaxStructureResidues` and `MaxRecycles`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
+them `bio.embeddings`, `bio.predict`, `bio.variants`, `bio.contacts`, `bio.likelihood` and `bio.structure`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+`Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
+
+```csharp
+services.AddBioSequenceModel(o => { o.ModelPath = "facebook/esm2_t33_650M_UR50D"; o.Devices = [slot]; });
+var esm = provider.GetRequiredService<IBioSequenceModel>();
+using var embeddings = await esm.EmbedAsync(["MKTAYIAKQRQISFVKSHFSRQ"]);
+ReadOnlyMemory<float> vector = embeddings.Embeddings[0].Vector;
+using var prediction = await esm.PredictAsync("MKTAYIAK" + esm.MaskToken + "QRQISFVKSHFSRQ");
+string filled = prediction.MostLikelySequence();
+IReadOnlyList<BioVariantScore> scores = await esm.ScoreVariantsAsync("MKTAYIAKQRQISFVKSHFSRQ", ["K2R", "A4G:Y5F"]);
+```
+
+`protein-structure` models predict a protein's 3D structure from its sequence (`Sharplight.Bio.IProteinStructurePredictor`,
+`services.AddProteinStructurePredictor(...)`, #1851). ESMFold (`facebook/esmfold_v1`) runs its ESM-2 3B language model as the graph
+`predict_structure` (`WellKnown.PredictStructureGraph`: the softmax-weighted mix of every layer's hidden state through `esm_s_mlp`). The folding
+trunk (48 blocks over an [L, L, 128] pair representation), the structure module (invariant point attention, 8 shared blocks) and the pLDDT /
+pTM heads run in f32: on a GPU as one graph per padded length (everything but the pLDDT head and the recycling distogram bins; ~0.06 s per pass
+at 72 residues, 1.5 s at 512 on an RTX 4090), on the CPU as host code (about 2 s per pass at 72 residues and 13 s at 256 on a 16-core CPU).
+The default is 4 passes (3 recycles). The result holds atom37 coordinates and mask, per-atom and mean pLDDT (0-100), pTM and the predicted aligned error.
+`ToPdb()` writes PDB ATOM records with the pLDDT as B-factor.
+
+```csharp
+services.AddProteinStructurePredictor(o => { o.ModelPath = "facebook/esmfold_v1"; });
+var folder = provider.GetRequiredService<IProteinStructurePredictor>();
+using var structure = await folder.PredictStructureAsync("MKTAYIAKQRQISFVKSHFSRQ", new ProteinStructureOptions { Recycles = 3 });
+File.WriteAllText("prediction.pdb", structure.ToPdb());
+Console.WriteLine($"pLDDT {structure.MeanPlddt:F1}, pTM {structure.Ptm:F3}");
+```
+
 ### Video enhancement
 
 Video restoration and super-resolution models are of kind `video-enhancement` with the client `IVideoEnhancer`: the frames of a clip
@@ -891,22 +989,27 @@ decoder (`ChatModelOptions.RgbImage` / `AudioInput`), and `ModelService` takes i
 
 ## 3. Serve many requests: the engine
 
-`InferenceEngine` is a continuous-batching scheduler. It owns a batch decoder (several sequence slots advanced in one forward
-pass), admits requests from any thread, shares cached prompt prefixes between them and streams results. Use it instead of
-a text generator whenever more than one caller is involved. `LlmModel.CreateEngine(ChatModelOptions)` builds it: `Slots`, the paged KV
-cache (`KvCacheTokens`, `KvStateSnapshots`, `KvWindowSlots`), the scheduler settings (`Engine`, an `EngineOptions`), speculative decoding
-(`MtpDraftTokens`, `NgramDraftTokens`), decode micro-batches and image / audio input; it is the same engine a hosted chat model serves. The
-batch decoders, their KV-block interface and the engine's constructors are internal (#1093). Dispose the engine before the model.
+An engine (`IGenerationEngine`, #1946) admits requests from any thread, runs them on the model and streams results. Use it
+instead of a text generator whenever more than one caller is involved. `LlmModel.CreateEngine(ChatModelOptions)` builds the engine of
+`ChatModelOptions.Engine` (an `IGenerationEngineFactory`; null = `SequentialEngineFactory.Default`); it is the same engine a hosted chat
+model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
+requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
+independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
+(multi-turn reuse when the new prompt continues it), decodes one token per step and keeps output constraints.
+Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
+scheduling, micro-batches) and speculative decoding (draft heads, n-gram drafts) are Sharplight Server features (#1947); they are not in
+the open packages. The open packages keep the pieces a batching engine is built from (the multi-sequence graph transforms, paged-attention
+ops, `IBatchDecoder`, `LlmModel.PlanBatchDecoder` / `PlanDraftHead`, `MultiSequenceCompilation.Compile`, `PagedKvLayout`; see
+[Extension points for a batching engine](#extension-points-for-a-batching-engine)). Dispose the engine before the model.
 
 ```csharp
-using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+using var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
 
 var request = new GenerationRequest
 {
     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
     MaxTokens = 64,
     StopStrings = ["."],
-    Priority = 1,                            // higher runs first when requests queue
     Timeout = TimeSpan.FromSeconds(30),
 };
 await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engine.Submit(request) for a handle
@@ -914,7 +1017,7 @@ await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engi
     Console.Write(chunk.Text);               // the last chunk carries Finish and Usage
 }
 
-var snapshot = engine.GetMetrics();          // queue depth, slot use, TTFT / inter-token histograms, prefix-cache hits
+var snapshot = engine.GetMetrics();          // queue depth, running requests, TTFT / inter-token histograms, tokens held by the sessions
 ```
 
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
@@ -925,7 +1028,7 @@ A request that fails ends with `FinishReason.Error` and the exception in `Genera
 `DeviceExecutionException` (the device stays usable; the engine drops cached contexts and keeps serving) or a `DeviceLostException`
 (#668: Vulkan `VK_ERROR_DEVICE_LOST` from any device call, a Metal command buffer whose device was removed or whose GPU access was revoked,
 CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). After a loss every running and waiting request ends with it,
-`InferenceEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
+`IGenerationEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
 (`DevicePool.Retire(lost.ComputeDevice)`, so the next open creates a new one; a CUDA reopen resets the primary context) and load again.
 `ModelHost` does that by itself (see hosting.md, "Devices and placement"); `ServingChatClient` rethrows the loss, HTTP answers 503
 (`device_lost` when the request was rejected).
@@ -956,16 +1059,14 @@ distribution as it is, `SamplingOptions.Greedy` is arg-max), `StopStrings`, `Sto
 effort of models that steer by it; null = the model's default) and `ResponseFormat` (`OutputFormat.JsonObject` is JSON mode;
 `WithPromptHint(false)` keeps its instruction out of the prompt). Results: one `FinishReason` (with `ToolCalls` for chat), `Text` for
 generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatChoice`, `Failure` (the exception) for errors, and
-`TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `InferenceEngine.Submit` / `ModelService.Submit` return handles,
-`InferenceEngine.GenerateStreamingAsync` streams.
+`TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `IGenerationEngine.Submit` / `ModelService.Submit` return handles,
+`engine.GenerateStreamingAsync` streams.
 
 ### Scheduling
 
-Every engine step has a token budget (`EngineOptions.MaxBatchTokens`, default the decoder's batch size): decoding sequences
-get their rows first, prompts fill the rest in chunks of at most `PrefillChunk` rows, so a long prompt never stalls running
-streams for more than one step (chunked prefill). Queued requests are admitted by `Priority`, then by fair share: among
-equal priorities the `Tenant` with the least recent usage (tokens, decaying with a 60 s half-life) goes first. A
-cancelled request (token or client disconnect) frees its slot at the next step boundary. `MinTokens` suppresses end-of-
+The sequential engine takes queued requests in arrival order (`Priority` and `Tenant` fair share are Sharplight Server features) and
+feeds a prompt in chunks of the decoder's batch size. A cancelled request (token or client disconnect) frees its session at the next
+step boundary, a queued one leaves the queue. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
 
 ### Structured outputs
@@ -994,57 +1095,34 @@ anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 
 ### Speculative decoding
 
-`ChatModelOptions.MtpDraftTokens` / `NgramDraftTokens` turn on speculative decoding for `LlmModel.CreateEngine` and hosted models (the
-speculators themselves are internal since #1093; custom speculators are not supported). A speculator proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
-is kept while it equals what the target samples at that position. That is speculative rejection sampling for a point draft
-(accept with probability p(draft), else sample from p without the draft), so greedy output is token-identical and sampled
-output is distributed exactly as without speculation. Numerically, a speculative target decoder computes its verification steps
-(any input `Speculative`) of up to k + 1 rows (k = draft tokens) with the arithmetic of single rows, so its verification rows reproduce
-plain decoding bit for bit. Its other steps run the batched kernels of a plain decoder: GPU compiles with
-`CompileOptions.RowInvariantRows` hold both forms and the decoder chooses per step through the symbol
-`WellKnown.RowInvariantStepSymbol` (#794). So a prompt chunk of 2 .. k + 1 rows (a prompt of that length, the last chunk of a longer
-one such as 516 tokens at `MaxBatchTokens` 512 with k = 3, or the uncached rest of a prompt after a prefix-cache hit) gives the
-session's logits too; until #794 such chunks took the row-invariant kernels, and the logits from there on differed in the last bits
-(#536: up to 0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M on CUDA). The cost is a second lowering of the target's segments at load
-(the plain form's launches run over the same weights, states and activation arena). `SHARPLIGHT_ROW_INVARIANT_STEPS=0` keeps
-one form, row-invariant for every step. Two speculators exist (`MtpDraftTokens` takes the draft head where the model has one, else
-`NgramDraftTokens` the n-gram drafts):
+Speculative decoding (MTP / NextN draft heads, n-gram prompt lookup, EAGLE-3 / DFlash drafters) is a Sharplight Server feature (#1947).
+The open engine decodes one token per step: `ChatModelOptions.NgramDraftTokens` / `MtpDraftTokens` / `DraftMinConfidence`, the hosting
+keys of the same names and the CLI's `--speculate-ngram` / `--speculate-mtp` / `--draft` are gone (see docs/migration.d/1947.md). The
+open code keeps what a speculating engine needs from the model: `LlmModel.PlanDraftHead` (a `DraftHeadPlan`: the draft graph and its
+sizes), `LlmModel.PlanBatchDecoder` (with draft rows and rollback), the row-invariant verification lowering
+(`CompileOptions.RowInvariantRows`, `WellKnown.RowInvariantStepSymbol`, #794), `Graph.RecurrentRollback` / `RecurrentSnapshots` for models
+with recurrent state, and `IBatchDecoder.CaptureHiddenStates` / `MaxSpeculativeRows`. `LlmModel.EstimateFootprint(..., draftTokens, ...)`
+still counts the rollback states and verification rows of a decoder planned with them.
 
-- The n-gram speculator (`NgramDraftTokens`) drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
-  edits, code and quoting.
-- The draft-head speculator (`MtpDraftTokens`, when `LlmModel.HasDraftHead`) runs the model's own
-  multi-token-prediction head (the `mtp_draft` graph that adapters build from MTP / NextN layers, see `MtpDraftHead`): its
-  own multi-sequence decoder with one attention layer and KV cache per MTP layer, fed the target's hidden states
-  (`ISpeculator.UsesHiddenStates`, `Observe`; the decoder captures them through `IBatchDecoder.CaptureHiddenStates` /
-  `HiddenStates`). Drafts are the head's greedy choices, chained k times per step. Heads: Qwen3.5 / Qwen3-Next MTP layers,
-  the hyper-connected MTP head of Qwen3.8-Flash-Next (`qwen4exp`: reads the trunk's residual streams before the final mixer,
-  the decode output `hidden_streams` named by `WellKnown.DraftHiddenSource`, and mixes its own streams before the LM head;
-  `MtpDraftHead.BuildHyperConnected`), and the NextN layer of DeepSeek-V3 (`latent_decoder`), GLM-4.5 and MiMo-7B (`decoder`, any family whose checkpoint carries a NextN
-  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against the decoder's shared weight registry, so its
-  embedding and LM head are the decoder's buffers (only its own layer adds device memory).
+### Extension points for a batching engine
 
-Verification runs on the device when the decoder samples there (`LlmLoadOptions.DeviceSampling`, `IDeviceSamplingDecoder`):
-every verification row is sampled (greedy or from the sequence's seeded stream at that row's position) by the sampling head,
-and the step reads back one token and log-probability per row instead of logits rows. The decoder downloads hidden states
-only for the rows the draft head asks for (`HiddenStates(input, rows)`), and not at all when nothing captures them.
+A scheduler that merges many requests into one forward pass lives outside the open packages (Sharplight Server, a separate repository).
+It is built on these public types, which stay in `Sharplight.Core` and follow the same API rules as the rest:
 
-The decoder is created with room for the verification rows and the drafts (`ChatModelOptions.MtpDraftTokens` /
-`NgramDraftTokens` size it). Attention-only models roll back any number of rows by truncation; models with recurrent state (gated
-delta nets, Mamba, RWKV, short convs) get their recurrent ops compiled in rollback form for `k + 1` rows
-(`Graph.RecurrentRollback`, `IBatchDecoder.MaxSpeculativeRows`): a speculative run records its per-row op inputs and leaves
-the state at the run start, `Truncate` picks how many rows to keep, and the slot's next run replays them inside the same
-kernel before its own rows. The engine speculates while at most `SpeculationMaxBatch` sequences decode and verifies at most
-`SpeculationMaxDraftRows` drafts per step (fewer per sequence as the batch grows); requests with an output constraint are not
-speculated. CLI and server: `--speculate-mtp k`, `--speculate-ngram k` (the CLI's `--gpus N` places the model over N physical GPUs; `--draft <file>` loads an MTP draft file such as
-`mtp-*.gguf`, an EAGLE-3 or a DFlash drafter as the `draft` auxiliary source; Studio: the load option "Draft head tokens", 0 = off); `sharplight-convert precompile --drafts k` stores
-the kernels of the verifying decoders and the draft head. `LlmModel.EstimateFootprint(slots, ctx, kvCacheTokens, draftTokens,
-draftHead, maxLogitsRows)` counts the rollback record states, the verification logits rows and (with `draftHead`) the head's
-own weights, KV cache and activations; the hosted loader uses it for admission when `MtpDraftTokens` is set.
+- Planning and compiling: `LlmModel.PlanBatchDecoder` (a `MultiSequenceDecoderSpec`: slots, step rows, paged pool and window sizing),
+  `LlmModel.PlanDraftHead`, `MultiSequenceCompilation.Compile`, `PagedKvLayout` (block and window-pool sizing).
+- The decoder contract: `IBatchDecoder`, `SequenceInput`, and the graph helpers `MultiSequence`, `RecurrentRollback`,
+  `RecurrentSnapshots`, `SamplingHead`.
+- Request state and shared rules: `EngineSequence`, `EngineSlot`, `EngineMetrics` (recorders), `RequestSampler`, `StopStringFilter`,
+  `PromptLayout`, `RequestAdmission`, `SequenceSampling`, `ChatEngineBuilder`, and the `FeatureToggles` readers.
+
+The open sequential engine uses the same request checks and sampling (`RequestAdmission`, `SequenceSampling`), so both engines answer a
+request the same way.
 
 ### Weight sharing between compiled models
 
-Compiled models of the same `ModelSource` use one device buffer per weight (an internal `SharedWeights` registry, passed in
-the internal `CompileOptions.SharedWeights` since #1096): buffers are keyed by device, weight source, type, size and the provider's
+Compiled models of the same `ModelSource` use one device buffer per weight (a `SharedWeights` registry, passed in
+`CompileOptions.SharedWeights`; public again since #1948): buffers are keyed by device, weight source, type, size and the provider's
 layout (repack), reference counted, filled by the first holder and freed with the last. Providers opt in through
 `IComputeDevice.SharesWeights` (CPU and Vulkan do); placement does not count weights already resident. `LlmModel` passes its
 registry to every decoder and draft head it compiles.
@@ -1059,18 +1137,21 @@ the report format are not stable.
 
 ### Several machines
 
-A model larger than one machine runs pipeline parallel over segment workers on other nodes ([multinode.md](multinode.md)): their devices
-(`RemoteComputeDevice`) go into `LlmLoadOptions.Devices` after the local ones, and everything above (sessions, decoders, the engine) is
-unchanged.
+Multi-node pipeline-parallel inference (segment workers on other machines) is a Sharplight Server feature (#1948).
 
-```csharp
-using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
-using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
-{
-    ModelPath = path,
-    Devices = [new DeviceSlot { Device = gpu }, .. remote.OpenAll().Select(w => new DeviceSlot { Device = w })],
-}));
-```
+### Extension points for remote segments
+
+An execution provider whose devices run in other processes (Sharplight Server's segment workers) is built on these public members of
+`Sharplight.Core`:
+
+- `DeviceInfo.IsRemote`: the provider marks its devices as running in another process; schedulers treat each such device as a stage that
+  runs concurrently with the others. Core and placement know no provider by name.
+- `SegmentCodec` (`Sharplight.Package`): `Write` / `WriteNode` serialize a placed segment, `Read` rebuilds it as a graph against the
+  reader's copy of the model, `ResolveSplitWeight` / `ResolveMergedWeight` resolve the weights placement derives (row pieces, merged
+  products), `WithSubgraphs` lists a graph's subgraphs, `IsView` tells cheap-to-read weight views. Both sides must run the same build.
+- `SharedWeights` with `CompileOptions.SharedWeights` (one device buffer per weight across the segments a worker compiles) and
+  `ExpertStore.Create` with `CompileOptions.DiskExperts` (routed experts left on disk).
+- `FeatureToggles.Normalize` (canonical toggle names, for toggles a coordinator forwards to its workers).
 
 ### Several models
 
@@ -1082,7 +1163,7 @@ using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 2L << 30, I
 host.Register(new ModelRegistration
 {
     Name = "qwen3-4b",
-    Loader = new LlmChatModelLoader(loader, "qwen3-4b", "qwen3-4b-q4_k_m.gguf", load, new ChatModelOptions { Slots = 4 }),
+    Loader = new LlmChatModelLoader(loader, "qwen3-4b", "qwen3-4b-q4_k_m.gguf", load, new ChatModelOptions { MaxConcurrentRequests = 2 }),
 });
 
 using var lease = await host.AcquireAsync("qwen3-4b");            // loads if needed
@@ -1099,10 +1180,15 @@ upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightSer
 `/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
 `restart_required` after a device loss the driver keeps for the process, #744; see
 [hosting.md](hosting.md#readiness)), `/metrics`
-(Prometheus: queue depth, batch size, step time, TTFT / inter-token histograms, KV-cache use, speculation acceptance) and
-`/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the fair-share
-tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
-vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
+(Prometheus, per model: queue depth, running requests, sessions, throughput, request / token counters, TTFT, inter-token, queue-wait and request-duration
+histograms, steps and step time; the KV gauges count the tokens the sessions hold against `sessions x context`. The batch-size, shared-block and
+speculation series are 0 on the sequential engine) and
+`/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the
+tenant for usage records; fair-share queueing is a Sharplight Server feature), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
+vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`), vLLM's
+`continue_final_message` on `/v1/chat/completions` (#2281: the trailing assistant message is continued, not answered — the prompt ends with
+its text, `ChatTemplate.RenderContinuation`, and the response holds the text after it, leading whitespace kept; `ChatRequest.ContinueFinalMessage`,
+in the MEAI clients `ChatOptions.AdditionalProperties["continue_final_message"] = true`, `ServingChatClient.ContinueFinalMessageProperty`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
 Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#1067) `video_url` as vLLM takes it, `{"type": "video_url",
@@ -1125,7 +1211,7 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   `instructions` and the system / developer messages before the conversation form one system message.
 - `tools` (function tools; hosted tools such as `web_search` are left out), `tool_choice` (`auto` / `none` / `required` / `{"type": "function", "name"}`),
   `max_output_tokens`, `temperature`, `top_p` (and the sampling extensions of the chat endpoint), `text.format` (`text`, `json_object`, `json_schema`),
-  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the fair-share tenant).
+  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the tenant).
 - The answer is a `response` object whose `output` holds a `reasoning` item (the raw reasoning as `reasoning_text`; no summary, no encrypted
   content), a `message` item (`output_text`) and `function_call` items (`call_id` is the chat API's tool-call id). The token limit ends it as
   `status: "incomplete"` with `incomplete_details.reason = "max_output_tokens"`; a failed generation answers with the chat endpoint's error status.
@@ -1170,6 +1256,54 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   transcriptions at once, and uploads go to its least busy recognizer. `AudioApiOptions.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
+
+### OpenAI Realtime transcription over HTTP
+
+`GET /v1/realtime?intent=transcription` with a WebSocket upgrade (#1773) speaks OpenAI's Realtime API in its transcription form over the same
+live transcription, so OpenAI's SDKs and browser samples work unchanged (point their base URL at the server). Both of OpenAI's event shapes are
+taken: the GA one (`session.update` with `session.type` `transcription` and `session.audio.input.{format, transcription, turn_detection}`) and
+the beta one (`transcription_session.update` with `input_audio_format`, `input_audio_transcription`, `turn_detection`; a client sending the
+header `OpenAI-Beta: realtime=v1` gets `transcription_session.created` / `.updated` instead of `session.created` / `.updated`). Settings can
+change at any time and apply from the next turn; the input format only before the first audio. Only transcription sessions are served:
+another `intent` is 400, another session type an `error` event (spoken conversations are `/v1/audio/conversation`).
+
+- **Model**: the query's `model` (looked up before the upgrade: 404 / 429 `model_busy` as HTTP), else the session's `transcription.model`, else
+  the only registered recognizer (OpenAI's model names such as `gpt-4o-transcribe` / `whisper-1` fall back to it). The session holds one live
+  transcription of the recognizer for its whole length, like the `/v1/audio/transcriptions` WebSocket.
+- **Audio**: `input_audio_buffer.append` with base64 audio (binary messages also work); 16-bit PCM at 24 kHz by default (`audio/pcm` with
+  any `rate`, `audio/pcmu` / `audio/pcma` = G.711 mu-law / A-law at 8 kHz; beta `pcm16`, `g711_ulaw`, `g711_alaw`; Sharplight also takes
+  `float32` and an `input_sample_rate`); other rates are resampled to the recognizer's.
+- **Turns**: with `turn_detection` `server_vad` (the default; `semantic_vad` is taken as `server_vad`) the server opens a turn when the audio's
+  RMS level rises above `threshold` (0-1 mapped onto -60..-20 dBFS, default 0.5 = -40 dBFS) and closes it after `silence_duration_ms` (500)
+  below it, with `prefix_padding_ms` (300) of audio before the start; it sends `input_audio_buffer.speech_started` / `.speech_stopped`
+  (`audio_start_ms` / `audio_end_ms`, `item_id`). With `turn_detection: null` the client ends each turn with `input_audio_buffer.commit`
+  (an empty buffer: `error` `input_audio_buffer_commit_empty`); `input_audio_buffer.clear` drops the open turn (`input_audio_buffer.cleared`).
+  A commit also closes a server-detected turn early.
+- **Turns with a voice activity model** (#1780, #1786): when a voice activity detector applies, `server_vad` classifies the 10 ms
+  frames by the detector's speech probability instead of the level. The detector is, first that exists: the model the client names
+  (Sharplight's extension `turn_detection.model`, or the query's `vad_model`: a `voice-activity` model of the host, leased for the session as a
+  companion of the recognizer without a second admission, or an `IVoiceActivityDetector` registered under that key; an unknown name is 404
+  `model_not_found` before the upgrade, an `error` event in a `session.update`; it can change only before the first audio); the recognizer's
+  attached detector (`recognizer.WithVoiceActivityDetector(detector)`; without `?model=` the recognizer is bound at the first audio, so this
+  counts for `transcription.model` too); the server's default model (`SharplightServerOptions.VoiceActivityModel`, per request
+  `SharplightRequestContext.VoiceActivityModel`, same lookup) when this server serves it — a default it does not serve (another node of a
+  cluster holds it) is skipped silently; the container's `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero).
+  `session.*` events echo the client's name as `turn_detection.model`. With a detector a frame is speech when a detector frame overlapping it reaches `threshold`
+  (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
+  behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
+  the input classifies what is held back first. Without a detector the energy rule above applies.
+- **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
+  `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
+  deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`
+  (`item_id`, `previous_item_id`), the remaining deltas and `conversation.item.input_audio_transcription.completed` (`transcript`, `usage`
+  `{"type": "duration", "seconds"}`). Turns run one after the other; audio of the next turn waits (back-pressure) while the previous finishes.
+- Sharplight's live settings (`update_interval`, `agreement_passes`, `max_pending_audio`, `partial_results`) are taken from the query or the
+  session's top level and reported under `session.sharplight`. `partial_results` (off here by default) adds our own
+  `conversation.item.input_audio_transcription.partial` events (`item_id`, `text`: the unconfirmed text after the deltas, replacing the
+  previous one) that OpenAI clients ignore.
+- Server events carry an `event_id`; `input_audio_buffer.end` (ours) ends the input, the open turn completes and the server closes (1000).
+  Authentication also takes OpenAI's browser subprotocol `openai-insecure-api-key.<key>` (the server selects `realtime` when offered). The
+  usage record's API name is `openai.realtime.transcription` (input audio as on the other WebSockets).
 
 ### Saved voices over HTTP
 
@@ -1288,7 +1422,9 @@ markup and code blocks are not spoken (`SpeakableText`).
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
 false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
-tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
+tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names and those that are HTML table
+markup (`SpecialTokenSets.Markup`, #2181: DeepSeek-OCR declares `<td>`, `</td>`, `<tr>`, `</tr>` special, and hiding them glued every table's
+cells together; its remote code decodes with special tokens). Token ids and logprobs report
 all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
 text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
 do the same, and so do `Generator` and the raw engine since #1082 (`TextGenerationOptions` / `GenerationRequest.SkipSpecialTokens` default
@@ -1366,10 +1502,12 @@ services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [
 services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = [slot]; });
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
-TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so
-var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
-var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
+using TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);   // owns a pooled block: dispose it (#1515)
+ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so; a view, valid until Dispose
+using var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
+using var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });          // Matryoshka cut
+var block = new float[texts.Count * embedder.Dimensions];
+await embedder.EmbedIntoAsync(texts, block);                  // straight into your own buffer (vector-DB ingestion), nothing to dispose
 ```
 
 `ITextReranker` scores documents against a query with a cross-encoder or a yes/no decoder reranker:
@@ -1443,8 +1581,9 @@ services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = 
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
-var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
-var q = (await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
+using var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);   // pooled token vectors: dispose
+using var query = await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query });
+var q = query.Embeddings[0];
 float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
 
 var splade = provider.GetRequiredService<ISparseEmbedder>();
@@ -1607,8 +1746,9 @@ var answer = await chat.GetResponseAsync("Why is the sky blue?");
 Console.WriteLine(answer.Text);
 ```
 
-`ServingChatClient` is the `IChatClient` over the batched serving engine (a `ModelService`, e.g. a chat model of a `ModelHost`): calls share
-the model with every other request, queued per tenant and isolated in the prefix cache per partition. Both clients take options of the same
+`ServingChatClient` is the `IChatClient` over the serving engine (a `ModelService`, e.g. a chat model of a `ModelHost`): calls share
+the model with every other request through the engine's FIFO queue (`Tenant` and `Priority` take effect on a batching
+engine from Sharplight Server, the sequential engine ignores them; `CachePartition` / `CacheSalt` keep a session's reusable context apart). Both clients take options of the same
 shape, classes with settable properties and the same names for the same things: `ModelId`, `DefaultMaxOutputTokens`, `DefaultSampling`
 (`SamplingOptions`), `DefaultReasoning` (`ChatReasoning`; per call `ChatOptions.Reasoning`) and `ResponseFormatHint`; the serving client adds
 `Tenant`, `CachePartition`, `CacheSalt`, `Priority`, `DefaultSystemPrompt` and `Timeout`, the session client `ToolCallParsers`, `ImageDecoder`
@@ -1679,10 +1819,10 @@ foreach (var set in store?.ArtifactSets ?? [])
 
 ## Conventions
 
-- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `InferenceEngine`,
+- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `IGenerationEngine`,
   `ModelHost`, `VisionEncoder`) are `IDisposable`; dispose them in reverse order of creation (a
   service container does that for the clients and models it created).
-- `InferenceEngine`, `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
+- Engines (`IGenerationEngine`), `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
   samplers are not: one thread at a time.
 - Request options are immutable records with defaults that work. Load and host options are classes with settable properties for
   Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclass `LlmLoadOptions`
@@ -1732,23 +1872,29 @@ foreach (var set in store?.ArtifactSets ?? [])
   `SHARPLIGHT_EXPERT_CACHE_POLICY`, `.HostReserveBytes` `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`, `.SplitFromLayers` `SHARPLIGHT_SPLIT_EXPERTS`),
   `.SegmentReserveBytes` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`), `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`),
   `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.WarmUp` (task clients prepared at
-  load: compiled and run once on a second of silence, `ITaskClient.PrepareAsync`, `SHARPLIGHT_TASK_WARMUP`, #1463), `.FragmentationCheck`
+  load: compiled and run once on a short input, `ITaskClient.PrepareAsync`, `SHARPLIGHT_TASK_WARMUP`, #1463 / #1468), `.FragmentationCheck`
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
-  CUDA, #817, and Metal, #1170), next to `DeviceReserveBytes`,
-  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.KvAdmission` (the step-floor, rows-per-sequence,
-  tile-aware and shape-bucket switches are toggles only since #1093: `SHARPLIGHT_STEP_FLOOR_WAVES`, `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE`,
-  `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
+  CUDA, #817, Metal, #1170, and discrete Vulkan GPUs, #1546), next to `DeviceReserveBytes`,
+  `.Performance` (`PerformanceOptions`, #1966: per-load overrides of the speed / precision defaults of the vLLM comparisons, null = the
+  engine's rule — `.Bf16ResidualStream` `SHARPLIGHT_RESIDUAL_BF16`, `.Bf16GatedActivations` `SHARPLIGHT_FP4_DUAL_BF16`,
+  `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`, `.F16RerankerAttention` (#2059); carried as `CompileOptions.Performance`),
+  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling`, `ModelServiceOptions.SpokenFirstAudioHold` /
+  `ChatSpokenAnswer.FirstAudioHold` (the longest a spoken answer's voice holds the generation for its first audio, default 1 s,
+  `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS`, #1969; hosting JSON `spokenFirstAudioHold`, serve `--model` key `first-audio-hold-ms`, #1978). The batching scheduler's switches (step floor, rows per sequence, tile-aware prompts, tile
+  edges, shape buckets and their price, step pace divisor, spoken first-audio share, step stretch, wave hold, KV admission) are typed
+  properties of Sharplight Server's `EngineOptions` since #1969 (server configuration `inference:batching:scheduler:*`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
+  `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `performance` (`{ "bf16ResidualStream": false, ... }`, member by member over the defaults', #1966), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
   `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `warmUp` (`TaskLoadOptions.WarmUp`, #1463), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
-  `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
+  `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
+  `--bf16-projection-outputs` / `--fused-attention-gate` / `--f16-reranker-attention on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
+  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`);
+  Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
-  Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
+  Engine toggles*.
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and
   `DeviceOptions.MemoryLimits` (or `SHARPLIGHT_LIMIT_*`) simulates smaller hardware; see [hardware.md](hardware.md) for each
   provider's requirements and fallbacks.

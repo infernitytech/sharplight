@@ -109,21 +109,13 @@ internal static class MoshiStreams
     public static float[] Compose(Tables tables, ReadOnlySpan<int> input)
     {
         var row = new float[tables.Hidden];
-        Add(row, tables.TextRow(input[0]));
+        DenseMath.AddInPlace(row, tables.TextRow(input[0]));
         for (int s = 1; s < input.Length; s++)
         {
-            Add(row, tables.AudioRow(s - 1, input[s]));
+            DenseMath.AddInPlace(row, tables.AudioRow(s - 1, input[s]));
         }
 
         return row;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     /// <summary>The host-side embedding tables (rows read on demand from the model's weights).</summary>
@@ -143,8 +135,8 @@ internal static class MoshiStreams
 
         public int Hidden { get; }
 
-        public float[] TextRow(int token) => WeightConversions.ReadFloats(_text, (long)token * Hidden, Hidden);
+        public float[] TextRow(int token) => WeightValues.ReadFloats(_text, (long)token * Hidden, Hidden);
 
-        public float[] AudioRow(int stream, int token) => WeightConversions.ReadFloats(_audio[stream], (long)token * Hidden, Hidden);
+        public float[] AudioRow(int stream, int token) => WeightValues.ReadFloats(_audio[stream], (long)token * Hidden, Hidden);
     }
 }

@@ -72,6 +72,13 @@ jobs:
           merge-multiple: true
           path: native/sharplight_audio/out
 
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
+
       # Sharplight's own FFmpeg libraries (native.yml) that Sharplight.Video copies next to its output and packs.
       - uses: actions/download-artifact@v4
         with:
@@ -171,8 +178,10 @@ jobs:
           vpk upload s3 --channel "${{ matrix.rid }}-$CHANNEL_KIND" --outputDir artifacts/studio ${keep[@]+"${keep[@]}"}
 
   catalog:
-    # The verified-model catalog Studio refreshes from download.sharplight.dev/catalog/verified-models.json (docs/verified-catalog.md):
+    # The verified-model catalog Studio refreshes from download.sharplight.dev/catalog/v2/verified-models.json (docs/verified-catalog.md):
     # validated on every run, uploaded to R2 from main pushes only (the same studio-release environment and R2 secrets as the packages).
+    # catalog/verified-models.json is the legacy copy for hosts older than #1902 (they ignore a variant's "requires"): the tool's
+    # legacy command leaves out the variants that require host features.
     runs-on: ubuntu-latest
     env:
       UPLOAD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -190,6 +199,7 @@ jobs:
         run: |
           dotnet run --project tools/catalog/Sharplight.CatalogTool -c Release -- validate
           dotnet run --project tools/catalog/Sharplight.CatalogTool -c Release --no-build -- docs --check
+          dotnet run --project tools/catalog/Sharplight.CatalogTool -c Release --no-build -- legacy --output "$RUNNER_TEMP/verified-models.legacy.json"
 
       - name: Upload the catalog to Cloudflare R2
         if: env.UPLOAD == 'true'
@@ -199,7 +209,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          CATALOG_KEY: ${{ vars.STUDIO_CATALOG_KEY || 'catalog/verified-models.json' }}
+          CATALOG_KEY: ${{ vars.STUDIO_CATALOG_KEY || 'catalog/v2/verified-models.json' }}
+          LEGACY_CATALOG_KEY: ${{ vars.STUDIO_LEGACY_CATALOG_KEY || 'catalog/verified-models.json' }}
         run: |
           # Until every R2 secret of the studio-release environment is set, the catalog is only validated.
           if [ -z "$R2_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
@@ -207,6 +218,8 @@ jobs:
             exit 0
           fi
           aws s3 cp catalog/verified-models.json "s3://$R2_BUCKET/$CATALOG_KEY" --endpoint-url "$R2_ENDPOINT" \
+            --content-type application/json --cache-control "public, max-age=3600"
+          aws s3 cp "$RUNNER_TEMP/verified-models.legacy.json" "s3://$R2_BUCKET/$LEGACY_CATALOG_KEY" --endpoint-url "$R2_ENDPOINT" \
             --content-type application/json --cache-control "public, max-age=3600"
 
   screenshots:
@@ -228,6 +241,13 @@ jobs:
           pattern: native-audio-*
           merge-multiple: true
           path: native/sharplight_audio/out
+
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
 
       - uses: actions/download-artifact@v4
         with:

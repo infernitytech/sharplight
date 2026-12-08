@@ -173,7 +173,7 @@ public class TripoSrTests
         if (Environment.GetEnvironmentVariable("SHARPLIGHT_TRIPOSR_WRITE_CUTOUT") == "1")
         {
             File.WriteAllBytes(mattePath, alpha);
-            File.WriteAllBytes(Path.Combine(photoDir, "cutout.png"), PngCodec.EncodeRgba(photo, alpha));
+            File.WriteAllBytes(Path.Combine(photoDir, "cutout.png"), PngCodec.EncodeRgba(photo, alpha).ToArray());
             TestContext.Current.SendDiagnosticMessage($"wrote {mattePath} and cutout.png; now run tools/triposr-reference.py on the cut-out");
         }
 

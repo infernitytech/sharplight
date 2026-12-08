@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -73,7 +74,7 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
             [a + "mid_position_embeddings"] = c.GetBool("use_mid_position_embeddings") == true,
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -99,16 +100,16 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "embeddings.cls_token":
-                    collector.Add(HfTransforms.ToF32(info, "class_embedding", new Shape(hidden)));
+                    collector.Add(WeightValues.ToF32(info, "class_embedding", new Shape(hidden)));
                     continue;
                 case "embeddings.detection_tokens":
-                    collector.Add(HfTransforms.ToF32(info, "detection_embedding.weight", new Shape(detection, hidden)));
+                    collector.Add(WeightValues.ToF32(info, "detection_embedding.weight", new Shape(detection, hidden)));
                     continue;
                 case "embeddings.patch_embeddings.projection.weight":
-                    collector.Add(HfTransforms.Plain(info, "patch_embed.weight"));
+                    collector.Add(WeightTransforms.Plain(info, "patch_embed.weight"));
                     continue;
                 case "embeddings.patch_embeddings.projection.bias":
-                    collector.Add(HfTransforms.Plain(info, "patch_embed.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "patch_embed.bias"));
                     continue;
                 case "embeddings.position_embeddings":
                     collector.Add(PositionTable(info, "position_embedding.weight", 1, hidden, detection, sourceHeight, sourceWidth, grid));
@@ -118,14 +119,14 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
                         sourceHeight, sourceWidth, grid));
                     continue;
                 case "layernorm.weight" or "layernorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "output_norm." + name["layernorm.".Length..]));
+                    collector.Add(WeightTransforms.Plain(info, "output_norm." + name["layernorm.".Length..]));
                     continue;
             }
 
             if (HeadLayer().Match(rawName) is { Success: true } head)
             {
                 string canonical = $"{(head.Groups[1].Value == "class_labels_classifier" ? "class_head" : "box_head")}.{head.Groups[2].Value}.{head.Groups[3].Value}";
-                collector.Add(HfTransforms.Plain(info, canonical));
+                collector.Add(WeightTransforms.Plain(info, canonical));
                 continue;
             }
 
@@ -136,7 +137,7 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
                 if (dot > 0 && s_layerModules.TryGetValue(rest[..dot], out var module))
                 {
                     string canonical = $"layers.{layer.Groups[1].Value}.{module}.{rest[(dot + 1)..]}";
-                    collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+                    collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
                     continue;
                 }
             }
@@ -155,7 +156,7 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
         long rows = 1 + (long)grid * grid + detection;
         return WeightInfo.Derived(name, DataType.F32, tables == 1 && name == "position_embedding.weight" ? new Shape(rows, hidden) : new Shape(tables, rows, hidden), () =>
         {
-            var values = HfTransforms.DecodeF32(info);
+            var values = WeightValues.ReadFloats(info);
             var result = new float[tables * rows * hidden];
             float[] my = PositionGridResampling.Bicubic(sourceHeight, grid);
             float[] mx = PositionGridResampling.Bicubic(sourceWidth, grid);
@@ -206,18 +207,8 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, System.Globalization.CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^(class_labels_classifier|bbox_predictor)\.layers\.(\d+)\.(weight|bias)$")]

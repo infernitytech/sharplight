@@ -54,6 +54,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly int _latentChannels;
     private readonly int _downscale;
     private readonly int _nativeWidth;
+    private readonly int _sizeMultiple;
     private readonly int _nativeHeight;
     private readonly int _defaultSteps;
     private readonly float _defaultGuidance;
@@ -170,6 +171,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             : [];
         _nativeWidth = description.ConfigValue(DiffusionConfigKeys.Width, 512);
         _nativeHeight = description.ConfigValue(DiffusionConfigKeys.Height, 512);
+        _sizeMultiple = description.ConfigValue(DiffusionConfigKeys.SizeMultiple, _downscale);
         _defaultSteps = description.ConfigValue(DiffusionConfigKeys.Steps, 25);
         _defaultGuidance = description.ConfigValue(DiffusionConfigKeys.GuidanceScale, 7.5f);
         _defaultImageGuidance = _conditionMode == DiffusionConfigKeys.ConditionImage ? description.ConfigValue(DiffusionConfigKeys.ImageGuidanceScale, 1.5f) : 0f;
@@ -208,6 +210,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// <inheritdoc/>
     public ImageGenerationCapabilities Capabilities => new()
     {
+        SizeMultiple = _sizeMultiple,
         SupportsClassifierFreeGuidance = _classifierFree && !_embeddedGuidance,
         MaxReferenceImages = _maxReferences,
         SupportsImageGuidance = _conditionMode == DiffusionConfigKeys.ConditionImage,
@@ -217,6 +220,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         ControlNets = _controlNet ? Math.Max(1, _controlNets) : 0,
         ControlModes = _controlModes,
         SupportsInpaintingControl = _controlNet && InpaintingControlNet,
+        SupportsControlImageEncoding = _controlNet && _controlLatent && !InpaintingControlNet,
     };
 
     /// <inheritdoc/>
@@ -226,6 +230,47 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         return serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model
             : serviceKey is null && serviceType.IsInstanceOfType(this) ? this
             : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1474): compiles the graphs of a plain text-to-image request at the model's native size (the text encoders, the
+    /// denoiser and the VAE decoder, whose activation range is measured on the way) and runs nothing through them: a denoising run is far
+    /// too long for a load. A request at another size, with an input image, control images, reference images or the tiny autoencoder still
+    /// compiles the graphs it needs for that (once per size). Models that do not keep the text encoders resident during denoising (they
+    /// barely fit the device) compile only the text encoders, the first stage of a request.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            Prepare(cancellationToken);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>Compiles the graphs of a text-to-image request at the native size (<see cref="PrepareAsync"/>).</summary>
+    private void Prepare(CancellationToken cancellationToken)
+    {
+        Compiled(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode, null, cancellationToken);
+        if (_secondEncoderRole is not null)
+        {
+            Compiled(_secondEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
+        }
+
+        if (_thirdTokenizer is not null)
+        {
+            Compiled(DiffusionGraphs.ThirdTextEncoderRole, DiffusionGraphs.TextEncode3, null, cancellationToken);
+        }
+
+        if (_releaseTextEncoders)
+        {
+            return;
+        }
+
+        Compiled(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, null, cancellationToken);
+        Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode, null, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -745,7 +790,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             var condition = RgbImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
             var pre = encoder.Preprocess(condition);
             preprocessed.Add(pre);
-            embeddings.Add(encoder.Encode(pre));
+            embeddings.Add(encoder.EncodeToArray(pre));
         }
 
         return new ImagePrompt(preprocessed, embeddings);
@@ -982,7 +1027,20 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             float start = condition.Start ?? 0f;
             float end = condition.End ?? 1f;
             CheckControlRange(start, end, $"Control condition {k + 1}'s Start", "End");
-            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? 1f, modes > 0 ? mode!.Value : 0, start, end));
+            var encoding = condition.Encoding ?? ControlImageEncoding.Signed;
+            if (!Enum.IsDefined(encoding))
+            {
+                throw new ArgumentOutOfRangeException(nameof(conditions), $"Control condition {k + 1} has an unknown Encoding ({(int)encoding}).");
+            }
+
+            if (encoding != ControlImageEncoding.Signed && (!_controlLatent || InpaintingControlNet))
+            {
+                throw new NotSupportedException($"Control condition {k + 1} asks for the {encoding} control image encoding, but {_model.Definition.Name}'s "
+                    + (InpaintingControlNet ? "ControlNet is an inpainting ControlNet" : "ControlNet takes the control image's pixels, not its VAE latents")
+                    + $"; only {ControlImageEncoding.Signed} applies.");
+            }
+
+            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? 1f, modes > 0 ? mode!.Value : 0, start, end, encoding));
         }
 
         for (int k = resolved.Count; k < _controlNets; k++)
@@ -1009,7 +1067,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             var values = run.ControlMask is { } mask ? InpaintControlLatents(image, mask, run, cancellationToken)
-                : _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken) : ControlPixels(image, run);
+                : _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken, run.Controls[k].Encoding) : ControlPixels(image, run);
             values.CopyTo(inputs, k * size);
         }
 
@@ -1250,9 +1308,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
         decoder.Run(parameters);
-        var pixels = new float[3 * run.Width * run.Height];
-        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels);
-        return RgbImage.FromPlanar(pixels, run.Width, run.Height, 0f, 1f);
+        using var pixels = _model.BufferPool.Rent<float>(3 * run.Width * run.Height);
+        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels.Span);
+        return RgbImage.FromPlanar(pixels.Span, run.Width, run.Height, 0f, 1f, _model.BufferPool);
     }
 
     /// <summary>The control image as the ControlNet takes it: resized to the output size (Lanczos, as diffusers' image processor), [3, H, W] in [0, 1].</summary>
@@ -1327,13 +1385,23 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <summary>
     /// The model latents of the input image (resized to the output size): the VAE encoder's scaled mean; with <paramref name="tiny"/> the
-    /// tiny autoencoder's when the run asks for it.
+    /// tiny autoencoder's when the run asks for it; a control image with <paramref name="encoding"/>.
     /// </summary>
-    private float[] EncodeImage(RgbImage image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default)
+    private float[] EncodeImage(RgbImage image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default,
+        ControlImageEncoding encoding = ControlImageEncoding.Signed)
     {
         var planes = new float[3 * image.Width * image.Height];
         image.ToPlanar(planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos);
+        if (encoding == ControlImageEncoding.HalfByteRange)
+        {
+            // The encoder graph maps its [0, 1] input y to 2y − 1; x · 255 · 0.5 + 0.5 into the encoder is y = 63.75 · x + 0.75.
+            for (int i = 0; i < resized.Length; i++)
+            {
+                resized[i] = (resized[i] * 127.5f + 1.5f) * 0.5f;
+            }
+        }
+
         var encoder = tiny && run.TinyAutoencoder && _tinyEncoder
             ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions, cancellationToken)
             : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);

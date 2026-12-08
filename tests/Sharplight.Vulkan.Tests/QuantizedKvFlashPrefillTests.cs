@@ -17,6 +17,8 @@ public sealed class QuantizedKvFlashPrefillTests
     [Theory]
     [InlineData("f8e4m3_b32", 512, 8, 2)]
     [InlineData("f8e4m3_b32", 256, 8, 2)]
+    [InlineData("f8e4m3", 512, 8, 2)]   // per-tensor FP8 rows (#1956) read as scale-less 32-value blocks
+    [InlineData("f8e4m3", 256, 8, 2)]
     [InlineData("q8_0", 512, 8, 2)]
     [InlineData("f16", 512, 8, 2)]
     public void PromptRowsTakeTheFlashKernel(string cacheType, int D, int Hq, int Hkv)

@@ -17,9 +17,6 @@ internal sealed partial class OnnxTranslator
     private readonly Dictionary<string, TranslatedTensor> _env = new(StringComparer.Ordinal);
     private Dictionary<(OnnxConst, string), Value> _constValues = new();
     private readonly HashSet<string> _usedNames = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<OnnxNode>> _consumers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, OnnxNode> _liveProducers = new(StringComparer.Ordinal);
-    private readonly HashSet<OnnxNode> _skip = [];
     private readonly Dictionary<OnnxNode, IReadOnlyList<string>> _reads = [];
     private readonly HashSet<string> _graphOutputs;
     private readonly Dictionary<string, OnnxOutputLayout> _outputLayouts = new(StringComparer.Ordinal);
@@ -66,10 +63,7 @@ internal sealed partial class OnnxTranslator
 
         foreach (var node in live)
         {
-            if (!_skip.Contains(node))
-            {
-                TranslateNode(node);
-            }
+            TranslateNode(node);
         }
 
         foreach (var output in _graph.Outputs)
@@ -99,19 +93,11 @@ internal sealed partial class OnnxTranslator
         return names;
     }
 
-    /// <summary>Records which live node produces and which read each value (used for pattern fusions such as Conv + BatchNormalization and to detect unsupported optional outputs).</summary>
+    /// <summary>Records which values live nodes read (to detect unsupported optional outputs).</summary>
     private void IndexConsumers(List<OnnxNode> live)
     {
         foreach (var node in live)
         {
-            foreach (var output in node.Outputs)
-            {
-                if (output != "")
-                {
-                    _liveProducers[output] = node;
-                }
-            }
-
             foreach (var input in Reads(node))
             {
                 if (input == "")
@@ -120,13 +106,6 @@ internal sealed partial class OnnxTranslator
                 }
 
                 _usedNames.Add(input);
-                if (!_consumers.TryGetValue(input, out var consumers))
-                {
-                    consumers = [];
-                    _consumers[input] = consumers;
-                }
-
-                consumers.Add(node);
             }
         }
     }
@@ -573,6 +552,17 @@ internal sealed partial class OnnxTranslator
         if ((c.ElemType == OnnxType.Float || half) && c.HasBackingSource)
         {
             w = new WeightInfo { Name = wname, Type = OnnxImporter.ToDataType(c.ElemType)!, Shape = shape, Source = c.Source! };
+        }
+        else if (c.ElemType == OnnxType.Float && c.Rank > 0 && c.Count > 0 && c.ScaledCodes is { } scaled && scaled.RowScales(c.Dims[0]) is { } rowScales)
+        {
+            // A dequantized int8 weight (#1743): the optimizer's int8 products read its codes, the f32 values are computed only when read.
+            // The CLR lets a byte[] be viewed as sbyte[] (same element size), so the codes are not copied.
+            var codes = scaled.Codes;
+            w = new WeightInfo
+            {
+                Name = wname, Type = DataType.F32, Shape = shape,
+                Source = new ScaledCodesWeightSource(c.Dims[0], c.Count / c.Dims[0], () => (sbyte[])(object)codes.ReadBytes(), rowScales),
+            };
         }
         else if (c.ElemType == OnnxType.Float || half)
         {

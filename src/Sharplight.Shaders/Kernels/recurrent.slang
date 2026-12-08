@@ -32,8 +32,8 @@ struct ConvParams
     float* state;
     float* y;
     float* bias;
-#if QK_PLANES
-    half* qk;   // the chunked delta rule's q / k planes (conv1d_tokens' QK_PLANES form)
+#if QK_PLANES || QK_ARG
+    half* qk;   // the chunked delta rule's q / k planes (conv1d_tokens' QK_PLANES form; QK_ARG: the binding of a form that does not write them)
 #endif
 #if MULTI_SEQ
     int* runs;   // [U, 4] (slot, first row, row count, first position); grid z = run; state [S, KS-1, C]
@@ -44,6 +44,9 @@ struct ConvParams
 #endif
 #if SNAPSHOT
     int* snaps;
+#endif
+#if CONV_ARRIVALS
+    uint* arrivals;   // conv1d_tokens' STATE_FUSED arrival counters, one per channel workgroup (zero between launches)
 #endif
     uint T;
 #if MULTI_SEQ
@@ -181,9 +184,17 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 // conv1d_tokens computes TOK consecutive outputs of one channel per thread (grid y = token block; single sequence: of the
 // whole batch with a sliding window; multi-sequence: of the batch's rows, each looking up its run, so a step with many
 // one-row runs launches no empty blocks) from x and the old state; conv1d_state then writes the new state (the last KS-1
-// inputs of each run) after a barrier.
+// inputs of each run) after a barrier, or (STATE_FUSED, multi-sequence) conv1d_tokens writes it itself.
 #ifndef TOK
 #define TOK 8
+#endif
+// CONV_STATE_LOADS (#1955, multi-sequence conv1d_tokens): every tap of a row loads its input (x inside the row's run, else the run's
+// carried state) instead of the windows below, which hold x and the state rows of the block's runs in registers and select each
+// tap's carried value over the KS - 1 state rows: TOK x KS x (KS - 1) unrolled selects, ~130K at Evo2's 128-tap HCL filters, which
+// Slang did not compile within 20 minutes. Default for filters longer than 16 taps (the short convs of Mamba / delta-net layers keep
+// the register windows of #1910).
+#ifndef CONV_STATE_LOADS
+#define CONV_STATE_LOADS (KS > 16)
 #endif
 
 // Input of channel c at run-local index i (negative: from the carried state, zero for a fresh sequence).
@@ -215,6 +226,132 @@ float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
 groupshared float conv_qk_sum[TOK * (CONV_NT / 32)];
 #endif
 
+#if MULTI_SEQ
+int4 conv_run_entry(ConvParams p, uint u)
+{
+    return u < p.U ? int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]) : int4(0, 0x7FFFFFFF, 0, 0);
+}
+
+// The table entries of runs u0 .. u0 + TOK - 1, u0 the run holding row r (runs cover the rows consecutively, in order, the first
+// from row 0; entries past the table start at int max). A search in which the lanes of a subgroup test one start each, so U runs
+// take ceil(log_lanes U) dependent loads instead of log2 U; the last round loads whole entries, which the lanes then pass on, so
+// the block's runs cost no further load level unless they reach past the subgroup's window. Every lane of the subgroup must call
+// it with the same r.
+// CONV_SUBGROUP 0 (devices without subgroup operations): a binary search, then the entries.
+#ifndef CONV_SUBGROUP
+#define CONV_SUBGROUP 1
+#endif
+uint conv_runs_of(ConvParams p, uint r, out int4 rr[TOK])
+{
+#if !CONV_SUBGROUP
+    uint lo = 0, hi = p.U - 1;
+    while (lo < hi)
+    {
+        uint mid = (lo + hi + 1) / 2;
+        if (uint(p.runs[mid * 4 + 1]) <= r) lo = mid; else hi = mid - 1;
+    }
+    [ForceUnroll] for (uint j = 0; j < TOK; j++) rr[j] = conv_run_entry(p, lo + j);
+    return lo;
+#else
+    uint lane = WaveGetLaneIndex(), lanes = WaveGetLaneCount();
+    uint lo = 0, n = p.U;
+    while (n > lanes)
+    {
+        uint step = (n + lanes - 1) / lanes;
+        bool at = false;
+        if (lane * step < n) at = uint(p.runs[(lo + lane * step) * 4 + 1]) <= r;
+        // The lanes whose start is at or before r are a prefix (lane 0's start, lo's, always is).
+        uint k = WaveActiveCountBits(at) - 1;
+        lo += k * step;
+        n = min(step, n - k * step);
+    }
+    int4 mine = conv_run_entry(p, lo + lane);
+    uint k = WaveActiveCountBits(lane < n && mine.y <= int(r)) - 1;
+    uint u0 = lo + k;
+    [ForceUnroll]
+    for (uint j = 0; j < TOK; j++)
+    {
+        if (k + j < lanes)
+        {
+            rr[j] = WaveReadLaneAt(mine, k + j);
+        }
+        else
+        {
+            rr[j] = conv_run_entry(p, u0 + j);
+        }
+    }
+    return u0;
+#endif
+}
+#endif
+
+#if MULTI_SEQ && STATE_FUSED
+#if CONV_STATE_LOADS
+#error STATE_FUSED needs the register-window form (KS <= 16), not CONV_STATE_LOADS
+#endif
+// STATE_FUSED (#1927; multi-sequence form): conv1d_tokens writes the new states itself instead of conv1d_state's second launch.
+// A run's old state is read by its first KS - 1 rows (its "readers"), so its new state may be written only once they have read it.
+// Every run starts in one block, and
+// - a run that also ends there (every decode run) stores its state at its last row, from the window the row computed: its readers
+//   are the same thread;
+// - a run that continues past the block but whose readers all lie in it (it starts at least KS - 1 rows before the block's end):
+//   the block loads its last KS - 1 x rows with the inputs and stores them at the end;
+// - a run whose readers straddle the block boundary at row b (it starts in [b - (KS - 2), b) and continues past b) is written by
+//   the second of the two blocks around b to arrive at b's counter (CONV_GROUPS counters per boundary, one per channel workgroup;
+//   the second resets it). TOK >= KS - 1, so no run's readers span three blocks.
+// A snapshot (SNAPSHOT) is stored by the row closing the run's first k rows, from its window (nothing reads a snapshot row here).
+// The values are the ones conv1d_state writes.
+groupshared uint4 gConvLast;   // 16 bytes, as splitk.slang's flag
+
+// Counts this workgroup's arrival at boundary counter `slot`; true in the second of its two workgroups. Every thread calls it.
+bool conv_arrive(ConvParams p, uint slot, uint tid)
+{
+    XWG_FENCE();
+    GroupMemoryBarrierWithGroupSync();
+    if (tid == 0)
+    {
+#if SL_METAL_COHERENT
+        XWG_FENCE();
+#endif
+        uint arrived;
+        InterlockedAdd(p.arrivals[slot], 1u, arrived);
+        bool last = arrived == 1;
+        if (last)
+        {
+            p.arrivals[slot] = 0;
+        }
+        gConvLast.x = last ? 1u : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    bool last = SL_UNIFORM(gConvLast.x != 0);   // a workgroup read: non-uniform to WGSL's uniformity analysis (#2146)
+    if (last)
+    {
+        XWG_FENCE();
+    }
+    return last;
+}
+
+// The window of run e (table entry) after its first k rows: the new state for k = its row count, a snapshot's for k = snapK.
+void conv_window(ConvParams p, int4 e, int k, uint cc, out float v[KS - 1])
+{
+    float* state = p.state + uint64_t(e.x) * (KS - 1) * C;
+    [ForceUnroll] for (int m = 0; m < KS - 1; m++) v[m] = conv_in(p, state, uint(e.y), e.w == 0, k - (KS - 1) + m, cc);
+}
+
+// Writes the new state of run e (a table entry) over channel c: all loads first.
+void conv_write_run(ConvParams p, int4 e, uint c, uint cc)
+{
+    float nv[KS - 1];
+    conv_window(p, e, e.z, cc, nv);
+#if PAR_MIN
+    if (e.z < PAR_MIN) return;   // walked by conv1d
+#endif
+    if (c >= C) return;
+    float* state = p.state + uint64_t(e.x) * (KS - 1) * C;
+    [ForceUnroll] for (int m = 0; m < KS - 1; m++) state[uint64_t(m) * C + c] = nv[m];
+}
+#endif
+
 [shader("compute")]
 [numthreads(CONV_NT, 1, 1)]
 void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ConvParams p)
@@ -224,63 +361,179 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     // 0: not a q / k workgroup, 1: q, 2: k (uniform per workgroup).
     uint c0 = gid.x * CONV_NT;
     uint which = c0 >= Q_C0 && c0 < Q_C0 + HK * DK ? 1u : c0 >= K_C0 && c0 < K_C0 + HK * DK ? 2u : 0u;
-    if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
+#if MULTI_SEQ
+    // The run search below is a subgroup operation: only whole workgroups leave before it.
+    if (which == 0 && gid.y * TOK >= p.T) return;   // gid.y = dtid.y (one row of threads), uniform to WGSL's analysis (#2146)
 #else
+    if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
+#endif
+#elif !MULTI_SEQ
     if (c >= C) return;
 #endif
     float sv[TOK];
     [ForceUnroll] for (uint i = 0; i < TOK; i++) sv[i] = 0.0;
 #if MULTI_SEQ
-    uint r0 = dtid.y * TOK;
+    bool keepRow[TOK];
+#endif
+#if MULTI_SEQ
+    uint r0 = gid.y * TOK;   // = dtid.y * TOK; gid keeps it workgroup-uniform for WGSL's uniformity analysis (#2146)
     if (r0 < p.T)
     {
-        // Run of the block's first row (runs cover the rows consecutively, in order).
-        uint lo = 0, hi = p.U - 1;
-        while (lo < hi)
-        {
-            uint mid = (lo + hi + 1) / 2;
-            if (uint(p.runs[mid * 4 + 1]) <= r0) lo = mid; else hi = mid - 1;
-        }
-
-        uint u = lo;
-        int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
-        float wk[KS];
-        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
+        // The runs of the block's rows are u0 .. u0 + TOK - 1 at most (every run has a row). Their table entries, x and the state
+        // values the windows need are loaded in at most three levels, all before the first store (#1215: y may alias x as far
+        // as the compiler knows, so loads between the stores would wait for them). #1910: walking the runs row by row (next run,
+        // then its state) cost two dependent loads per row, ~10 us per launch where a block holds eight one-row decode runs.
+        int4 rr[TOK];
+        uint u0 = conv_runs_of(p, r0, rr);
+        uint cc = min(c, C - 1);   // threads past C (a partial workgroup) compute a copy of the last channel and store nothing
+#if CONV_STATE_LOADS
 #if HAS_BIAS
-        float bias = p.bias[c];
+        float bias = p.bias[cc];
 #endif
-        // Sliding window as in the single-sequence form (same arithmetic), refilled from x / the state where a run begins.
-        float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
-        float win[KS];
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(r0) - run.y - (KS - 1) + j, c);
-        // The block's rows of x, all loaded before the first store (#1215): y may alias x as far as the compiler knows, so loads
-        // between the stores would wait for them, one memory round trip per row. A run starting inside the block refills its window
-        // from the state only (its earlier rows are the previous run's).
-        float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? x_load(p, r0 + i, c) : 0.0;
+        float* wc = p.w + uint64_t(cc) * KS;
+#else
+        float xw[TOK + KS - 1];   // x rows r0 - (KS - 1) .. r0 + TOK - 1
+        [ForceUnroll]
+        for (uint j = 0; j < TOK + KS - 1; j++)
+        {
+            int g = int(r0 + j) - (KS - 1);
+            xw[j] = g >= 0 && uint(g) < p.T ? x_load(p, uint(g), cc) : 0.0;
+        }
+        float wk[KS];
+        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(cc) * KS + j];
+#if HAS_BIAS
+        float bias = p.bias[cc];
+#endif
+        // Carried-state inputs: only workgroups holding one of a run's first KS - 1 rows read any (uniform per workgroup, which
+        // looks up the same runs). They load the state rows of every entry at once, unconditionally (entries past the table read
+        // slot 0's; a fresh sequence's are zero), and the rows select theirs; the others (inside one long run) skip them. Of the
+        // entries only the starts and row counts stay live (and the slots, STATE_FUSED).
+        bool needState = rr[0].y > int(r0) - (KS - 1);
+        [ForceUnroll] for (uint j = 1; j < TOK; j++) needState = needState || rr[j].y < int(r0 + TOK);
+        float stv[TOK][KS - 1];
+        int start[TOK], count[TOK];
+        [ForceUnroll]
+        for (uint j = 0; j < TOK; j++)
+        {
+            start[j] = rr[j].y;
+            count[j] = rr[j].z;
+            [ForceUnroll] for (int m = 0; m < KS - 1; m++) stv[j][m] = 0.0;
+        }
+        if (needState)
+        {
+            [ForceUnroll]
+            for (uint j = 0; j < TOK; j++)
+            {
+                [ForceUnroll]
+                for (int m = 0; m < KS - 1; m++)
+                {
+                    float v = p.state[(uint64_t(rr[j].x) * (KS - 1) + m) * C + cc];
+                    stv[j][m] = rr[j].w == 0 ? 0.0 : v;
+                }
+            }
+        }
+#if STATE_FUSED
+        // Slots of the entries; a snapshot's row count and state row (SNAPSHOT). The block's last run, when it starts here, continues
+        // past the block and its readers all lie here: its new state (the last KS - 1 x rows; it has at least KS - 1 rows) is loaded
+        // with the inputs and stored at the end. Runs that end in the block store theirs at their last row (below).
+        int slot[TOK];
+#if SNAPSHOT
+        int2 snap[TOK];
+#endif
+        int4 tail = rr[0];
+        [ForceUnroll]
+        for (uint j = 0; j < TOK; j++)
+        {
+            slot[j] = rr[j].x;
+#if SNAPSHOT
+            snap[j] = int2(p.snaps[(u0 + j) * 2], p.snaps[(u0 + j) * 2 + 1]);   // entries past the table: rows never reached
+#endif
+            tail = rr[j].y < int(r0 + TOK) ? rr[j] : tail;
+        }
+        bool ownTail = tail.y >= int(r0) && tail.y + tail.z > int(r0 + TOK) && tail.y + (KS - 1) <= int(r0 + TOK);
+#if PAR_MIN
+        ownTail = ownTail && tail.z >= PAR_MIN;   // walked by conv1d
+#endif
+        float tailNv[KS - 1];
+        [ForceUnroll] for (int m = 0; m < KS - 1; m++) tailNv[m] = ownTail ? x_load(p, uint(tail.y + tail.z - (KS - 1) + m), cc) : 0.0;
+#endif   // STATE_FUSED
+#endif
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
             uint t = r0 + i;
-            if (t >= p.T) break;
-            if (t >= uint(run.y + run.z))
-            {
-                while (t >= uint(run.y + run.z))
-                {
-                    u++;
-                    run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
-                }
-
-                state = p.state + uint64_t(run.x) * (KS - 1) * C;
-                [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(t) - run.y - (KS - 1) + j, c);
-            }
-
-            win[KS - 1] = xv[i];
+#if CONV_STATE_LOADS
+            // The row's run: the last of the block's runs starting at or before it (starts ascend). Rows are the same for every
+            // thread of the workgroup, so the taps' branches are uniform.
+            int4 run = rr[0];
+            [ForceUnroll] for (uint j = 1; j <= i; j++) run = rr[j].y <= int(t) ? rr[j] : run;
+            int runRows = run.z;
             float s = 0;
-            [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
-            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
+            if (t < p.T)
+            {
+                float* carried = p.state + uint64_t(run.x) * (KS - 1) * C + cc;
+                for (int j = 0; j < KS; j++)
+                {
+                    // Input row t - (KS - 1) + j: x inside the run, else the run's carried state (zero for a fresh sequence).
+                    int g = int(t) - (KS - 1) + j;
+                    float v = g >= run.y ? x_load(p, uint(g), cc) : run.w == 0 ? 0.0 : carried[uint64_t(KS - 1 + g - run.y) * C];
+                    s = fma(v, wc[j], s);
+                }
+            }
+#else
+            // The row's run: the last of the block's runs starting at or before it (starts ascend).
+            int runStart = start[0], runRows = count[0];
+            float sm[KS - 1] = stv[0];
+#if STATE_FUSED
+            int runSlot = slot[0];
+#if SNAPSHOT
+            int2 runSnap = snap[0];
+#endif
+#endif
+            [ForceUnroll]
+            for (uint j = 1; j <= i; j++)
+            {
+                bool at = start[j] <= int(t);
+                runStart = at ? start[j] : runStart;
+                runRows = at ? count[j] : runRows;
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) sm[m] = at ? stv[j][m] : sm[m];
+#if STATE_FUSED
+                runSlot = at ? slot[j] : runSlot;
+#if SNAPSHOT
+                runSnap = at ? snap[j] : runSnap;
+#endif
+#endif
+            }
+            float s = 0;
+            float in[KS];
+            [ForceUnroll]
+            for (int j = 0; j < KS; j++)
+            {
+                // Input row t - (KS - 1) + j: x inside the run, else the run's carried state.
+                int g = int(t) - (KS - 1) + j;
+                float carried = 0.0;
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) carried = KS - 1 + g - runStart == m ? sm[m] : carried;
+                in[j] = g >= runStart ? xw[i + j] : carried;
+                s = fma(in[j], wk[j], s);
+            }
+#if STATE_FUSED
+            // A run starting in this block stores its new state at its last row (the window's newest KS - 1 inputs): its readers are
+            // all in this thread. A snapshot (any run) at the row closing its first k rows: its row is read by nobody in the launch.
+            bool written = t < p.T && c < C;
 #if PAR_MIN
-            if (run.z < PAR_MIN) continue;   // walked by conv1d
+            written = written && runRows >= PAR_MIN;   // walked by conv1d
+#endif
+            if (written && runStart >= int(r0) && int(t) == runStart + runRows - 1)
+            {
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSlot) * (KS - 1) + m) * C + c] = in[m + 1];
+            }
+#if SNAPSHOT
+            if (written && runSnap.x > 0 && int(t) == runStart + runSnap.x - 1)
+            {
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.y) * (KS - 1) + m) * C + c] = in[m + 1];
+            }
+#endif
+#endif   // STATE_FUSED
 #endif
 #if HAS_BIAS
             s += bias;
@@ -288,12 +541,54 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #if ACT_SILU
             s = s / (1.0 + exp(-s));
 #endif
-            sv[i] = s;
-#if QK_PLANES && QK_F32_ROWS > 0
-            if (which != 0 && run.z >= QK_F32_ROWS) continue;
+            bool keep = t < p.T && c < C;
+#if PAR_MIN
+            if (runRows < PAR_MIN)   // walked by conv1d
+            {
+                keep = false;
+                s = 0.0;
+            }
 #endif
-            conv_store(p, t, c, s);
+            sv[i] = t < p.T ? s : 0.0;
+            keepRow[i] = keep;
+#if QK_PLANES && QK_F32_ROWS > 0
+            if (which != 0 && runRows >= QK_F32_ROWS) keepRow[i] = false;
+#endif
         }
+        [ForceUnroll]
+        for (uint i = 0; i < TOK; i++)
+        {
+            if (keepRow[i]) conv_store(p, r0 + i, c, sv[i]);
+        }
+#if STATE_FUSED
+        if (ownTail && c < C)
+        {
+            [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(tail.x) * (KS - 1) + m) * C + c] = tailNv[m];
+        }
+        // Runs straddling this block's first row (rr[0]) or the next block's: the second block around the boundary writes them.
+        // Both conditions are uniform per workgroup (r0 < T too, and no thread of such a workgroup has left).
+        uint bound = r0 / TOK;
+        // SL_UNIFORM: the run table's rows are uniform per workgroup but loaded through pointers (WGSL uniformity, #2146).
+        bool startsBefore = SL_UNIFORM(rr[0].y < int(r0) && rr[0].y + (KS - 2) >= int(r0));
+        if (startsBefore && conv_arrive(p, bound * CONV_GROUPS + gid.x, ltid.x))
+        {
+            conv_write_run(p, rr[0], c, cc);
+        }
+        int4 right = int4(0, 0, 0, 0);
+        bool straddles = false;
+        [ForceUnroll]
+        for (uint j = 0; j < TOK; j++)
+        {
+            bool at = rr[j].y >= int(r0 + TOK) - (KS - 2) && rr[j].y < int(r0 + TOK) && rr[j].y + rr[j].z > int(r0 + TOK);
+            right = at ? rr[j] : right;
+            straddles = straddles || at;
+        }
+        straddles = SL_UNIFORM(straddles);
+        if (straddles && conv_arrive(p, (bound + 1) * CONV_GROUPS + gid.x, ltid.x))
+        {
+            conv_write_run(p, right, c, cc);
+        }
+#endif
     }
 #else
     float* state = p.state;
@@ -527,12 +822,13 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
     uint part = ltid.x % LPR;               // this lane owns DK elements part + e * LPR (interleaved: conflict-free shared reads)
 
 #if MULTI_SEQ
-    int4 run = int4(p.runs[(gid.z) * 4], p.runs[(gid.z) * 4 + 1], p.runs[(gid.z) * 4 + 2], p.runs[(gid.z) * 4 + 3]);
+    // The run table bounds the row loop and guards returns before barriers: SL_UNIFORM for WGSL's uniformity analysis (#2146).
+    int4 run = int4(SL_UNIFORM(p.runs[(gid.z) * 4]), SL_UNIFORM(p.runs[(gid.z) * 4 + 1]), SL_UNIFORM(p.runs[(gid.z) * 4 + 2]), SL_UNIFORM(p.runs[(gid.z) * 4 + 3]));
 #if SEQ_MAX_ROWS && ROLLBACK
     // Longer runs take the chunked form (chunked.slang), which runs after this kernel: here they only replay their committed
     // rows into the state (never tentative: the lowering keeps SEQ_MAX_ROWS at or above the record rows).
     bool handoff = run.z > SEQ_MAX_ROWS;
-    if (handoff && (run.w == 0 || p.commits[gid.z * 4] == 0)) return;
+    if (handoff && (run.w == 0 || SL_UNIFORM(p.commits[gid.z * 4]) == 0)) return;
 #elif SEQ_MAX_ROWS
     if (run.z > SEQ_MAX_ROWS) return;   // longer runs take the chunked form (chunked.slang)
 #endif
@@ -551,7 +847,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
     [ForceUnroll] for (int e = 0; e < EPL; e++) M[e] = fresh ? 0.0 : state_load(st[e * LPR]);
 #if ROLLBACK
     // Rows r < replay come from the read bank (replayed, no outputs); row r >= replay is token tBeg + r - replay.
-    int4 cm = int4(p.commits[gid.z * 4], p.commits[gid.z * 4 + 1], p.commits[gid.z * 4 + 2], p.commits[gid.z * 4 + 3]);
+    int4 cm = int4(SL_UNIFORM(p.commits[gid.z * 4]), SL_UNIFORM(p.commits[gid.z * 4 + 1]), SL_UNIFORM(p.commits[gid.z * 4 + 2]), SL_UNIFORM(p.commits[gid.z * 4 + 3]));
     uint replay = fresh ? 0u : uint(cm.x);
     bool tentative = cm.z != 0;
     bool recordShared = tentative && gid.y == 0;

@@ -2,19 +2,19 @@ using Sharplight.Llm.Serving.Chat;
 
 namespace Sharplight.Llm.Serving.Hosting;
 
-/// <summary>A loaded chat model: weights on the devices, a batch decoder, its own scheduler thread (<see cref="Engine"/>) and chat layer.</summary>
+/// <summary>A loaded chat model: weights on the devices, its engine (<see cref="Engine"/>) and chat layer.</summary>
 internal sealed class ChatModelInstance : LoadedModel, IChatModel
 {
     private readonly LlmModel? _model;
     private readonly bool _ownsEngine;
     /// <inheritdoc/>
-    public InferenceEngine Engine { get; }
+    public IGenerationEngine Engine { get; }
     /// <inheritdoc/>
     public ModelService Service { get; }
     private readonly long _resident;
     private int _disposed;
 
-    internal ChatModelInstance(LlmModel? model, InferenceEngine engine, ModelService service, long resident, bool ownsEngine = true)
+    internal ChatModelInstance(LlmModel? model, IGenerationEngine engine, ModelService service, long resident, bool ownsEngine = true)
     {
         _model = model;
         Engine = engine;
@@ -66,7 +66,7 @@ internal sealed class ChatModelInstance : LoadedModel, IChatModel
         }
 
         Speech?.Dispose();
-        Engine.Dispose();   // stops the scheduler thread and disposes the decoder (device memory) and the image / audio prompts
+        Engine.Dispose();   // stops the engine's threads and disposes its decoders (device memory) and media towers
         _model?.Dispose();
     }
 }

@@ -88,6 +88,9 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuStreamSynchronize(nint stream);
 
+    [LibraryImport(CudaLibraries.Driver)]
+    public static partial int cuStreamQuery(nint stream);
+
     /// <summary><c>CU_STREAM_CAPTURE_MODE_THREAD_LOCAL</c>: only this thread's unsafe calls are prohibited during a capture.</summary>
     public const int CaptureModeThreadLocal = 1;
 
@@ -142,11 +145,31 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuLaunchHostFunc(nint stream, delegate* unmanaged[Cdecl]<void*, void> function, void* userData);
 
+    /// <summary>
+    /// Makes later work on <paramref name="stream"/> wait until the 32-bit word at <paramref name="address"/> satisfies the condition
+    /// (<see cref="StreamWaitValueGeq"/>: <c>(int)(*address - value) &gt;= 0</c>); the device polls the word, so host-mapped memory written by the CPU releases it.
+    /// </summary>
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuStreamWaitValue32_v2")]
+    public static partial int cuStreamWaitValue32(nint stream, ulong address, uint value, uint flags);
+
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemHostGetDevicePointer_v2")]
+    public static partial int cuMemHostGetDevicePointer(ulong* pointer, void* host, uint flags);
+
     [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemHostRegister_v2")]
     public static partial int cuMemHostRegister(void* pointer, nuint bytes, uint flags);
 
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuMemHostUnregister(void* pointer);
+
+    /// <summary>
+    /// Prefetches a range of managed or (with <c>CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS</c>) pageable memory to a location. Of a
+    /// shared file mapping it migrates nothing but sets up the device's mappings of the pages, so that kernels then read them without faults (#1432).
+    /// </summary>
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemPrefetchAsync_v2")]
+    public static partial int cuMemPrefetchAsync(ulong pointer, nuint bytes, CuMemLocation location, uint flags, nint stream);
+
+    /// <summary><c>CU_MEM_LOCATION_TYPE_DEVICE</c>.</summary>
+    public const int MemLocationTypeDevice = 1;
 
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuEventElapsedTime(float* milliseconds, nint start, nint end);
@@ -242,11 +265,17 @@ internal static unsafe partial class CudaApi
     /// <summary><c>CU_STREAM_NON_BLOCKING</c>: the stream does not synchronize with the legacy default stream.</summary>
     public const uint StreamNonBlocking = 1;
 
+    /// <summary><c>CUDA_ERROR_NOT_READY</c>: the queried work has not completed yet.</summary>
+    public const int ErrorNotReady = 600;
+
     /// <summary><c>CUDA_ERROR_OUT_OF_MEMORY</c>.</summary>
     public const int ErrorOutOfMemory = 2;
 
     /// <summary><c>CU_EVENT_RECORD_EXTERNAL</c>: a record during stream capture becomes an event record node of the graph.</summary>
     public const uint EventRecordExternal = 1;
+
+    /// <summary><c>CU_STREAM_WAIT_VALUE_GEQ</c>: <see cref="cuStreamWaitValue32"/> waits until the word reaches the value (cyclically).</summary>
+    public const uint StreamWaitValueGeq = 0;
 
     /// <summary><c>CU_MEMHOSTREGISTER_READ_ONLY</c>: the device only reads the registered memory (allows read-only file mappings).</summary>
     public const uint MemHostRegisterReadOnly = 8;

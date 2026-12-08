@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -24,7 +25,7 @@ internal static partial class HfTokenizerTranslator
         var vocab = ReadBpeVocabulary(model, addedTokens, tokenizerConfig, addedById);
         int vocabSize = config.GetInt("vocab_size") ?? (vocab.Count == 0 ? 0 : vocab.Values.Max() + 1);
         var (tokens, types) = BuildBpeTokens(vocab, addedById, vocabSize, spaceBpe: false);
-        var byteChars = ByteToUnicode();
+        var byteChars = ByteEncoding.ByteToChar;
         string Respell(string text) => Spell(Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)), byteChars);
         var characterMerges = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -62,5 +63,11 @@ internal static partial class HfTokenizerTranslator
         md[CanonicalKeys.TokenizerTokenTypes] = types;
         md[CanonicalKeys.TokenizerMerges] = (string[])[.. characterMerges, .. merges];
         HfSpecialVocab.AddTo(md, dir, config, tok, tokenizerConfig, addedTokens);
+        if (model.TryGetProperty("unk_token", out var unk) && unk.ValueKind == JsonValueKind.String && vocab.TryGetValue(unk.GetString()!, out int unkId))
+        {
+            // tokenizers writes the unknown token for a character the vocabulary lacks (DNABERT-2's N), one per run with fuse_unk.
+            md[CanonicalKeys.TokenizerBpeUnknown] = model.IsTrue("fuse_unk") ? "fused_unk" : "unk";
+            md.TryAdd(CanonicalKeys.TokenizerUnkId, (uint)unkId);
+        }
     }
 }

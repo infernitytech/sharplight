@@ -50,7 +50,6 @@ internal static class HostingOptionsBuilder
             {
                 Name = settings.PositionalModelName ?? DefaultName(positional),
                 Path = positional,
-                Workers = settings.Workers is { Count: > 0 } workers ? [.. workers] : null,
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string>(StringComparer.Ordinal) { [AuxiliaryRoles.Audio] = tower } : null,
             });
         }
@@ -104,29 +103,30 @@ internal static class HostingOptionsBuilder
         defaults.BatchTokens = Pick(fromFile, runtime.BatchTokens, RuntimeOptionSet.DefaultBatchTokens, defaults.BatchTokens);
         defaults.Slots = Pick(fromFile, settings.Slots, ServeOptionSet.DefaultSlots, defaults.Slots);
         defaults.MaxQueue = Pick(fromFile, settings.MaxQueue, ServeOptionSet.DefaultMaxQueue, defaults.MaxQueue);
-        defaults.PrefillChunk = Pick(fromFile, settings.PrefillChunk, ServeOptionSet.DefaultPrefillChunk, defaults.PrefillChunk);
-        defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
-        defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
-        defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
         defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload = On(runtime.CpuOffload, defaults.CpuOffload);
         defaults.Lazy = On(settings.Lazy, defaults.Lazy);
         defaults.IdleTimeout = settings.IdleTimeoutSeconds is { } idle ? TimeSpan.FromSeconds(idle) : defaults.IdleTimeout;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
+        defaults.BatchInvariant = runtime.BatchInvariant ?? defaults.BatchInvariant;
+        ApplyPerformance(defaults.Performance ??= new(), runtime);
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
         defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction;
         defaults.WarmUp = runtime.WarmUp ?? defaults.WarmUp;
         ApplyExperts(defaults.Experts ??= new(), runtime);
-        defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
-        defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
-        defaults.MaxInterTokenLatency = settings.MaxItlMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxItlMs.Value) : defaults.MaxInterTokenLatency;
-        defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
-        defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;
-        defaults.KvStateSnapshots = settings.KvStateSnapshots ?? defaults.KvStateSnapshots;
-        defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
+    }
+
+    /// <summary>Sets what the command line chose about the performance options on <paramref name="performance"/>; what it left open keeps the value already there.</summary>
+    public static void ApplyPerformance(HostedPerformanceOptions performance, RuntimeSettings runtime)
+    {
+        performance.Bf16ResidualStream = runtime.Bf16Residual ?? performance.Bf16ResidualStream;
+        performance.Bf16GatedActivations = runtime.Bf16GatedActivations ?? performance.Bf16GatedActivations;
+        performance.Bf16ProjectionOutputs = runtime.Bf16ProjectionOutputs ?? performance.Bf16ProjectionOutputs;
+        performance.FusedAttentionGate = runtime.FusedAttentionGate ?? performance.FusedAttentionGate;
+        performance.F16RerankerAttention = runtime.F16RerankerAttention ?? performance.F16RerankerAttention;
     }
 
     /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>

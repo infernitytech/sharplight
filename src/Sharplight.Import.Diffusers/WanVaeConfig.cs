@@ -101,7 +101,5 @@ internal static class WanVaeConfig
     }
 
     private static float[] Floats(JsonElement config, string key)
-        => config.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array
-            ? [.. value.EnumerateArray().Select(e => e.GetSingle())]
-            : throw new InvalidDataException($"The VAE configuration has no '{key}' list.");
+        => config.FloatsOrNull(key) ?? throw new InvalidDataException($"The VAE configuration has no '{key}' list.");
 }

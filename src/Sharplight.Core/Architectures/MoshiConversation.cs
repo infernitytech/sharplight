@@ -120,7 +120,8 @@ internal sealed class MoshiConversation : ISpeechConversation
         ObjectDisposedException.ThrowIf(_disposed, this);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = input.ConvertTo(SampleRate, 1).Samples.ToArray();
+            using var converted = input.ConvertTo(SampleRate, 1);
+            var samples = converted.Samples.ToArray();
             int frames = ((samples.Length + FrameSamples - 1) / FrameSamples) + ListenFrames(options);
             Array.Resize(ref samples, frames * FrameSamples);
             var conversation = Start(options);
@@ -155,7 +156,7 @@ internal sealed class MoshiConversation : ISpeechConversation
             }
 
             var words = conversation.TakeWords();
-            return new SpeechConversationResult(new AudioBuffer(audio, SampleRate), string.Concat(words.Select(w => w.Text)).Trim(), words);
+            return new SpeechConversationResult(AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool), string.Concat(words.Select(w => w.Text)).Trim(), words);
         }, cancellationToken);
     }
 
@@ -180,7 +181,11 @@ internal sealed class MoshiConversation : ISpeechConversation
             int stepped = 0;
             await foreach (var buffer in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                samples.AddRange(buffer.ConvertTo(SampleRate, 1).Samples.Span);
+                using (var converted = buffer.ConvertTo(SampleRate, 1))
+                {
+                    samples.AddRange(converted.Samples.Span);
+                }
+
                 while (samples.Count / FrameSamples - stepped >= chunk)
                 {
                     int count = samples.Count / FrameSamples - stepped;
@@ -261,7 +266,7 @@ internal sealed class MoshiConversation : ISpeechConversation
 
         var time = FrameTime(decoded);
         conversation.Decoded = end;
-        return new SpeechConversationUpdate(new AudioBuffer(audio, SampleRate), conversation.TakeWords(), time);
+        return new SpeechConversationUpdate(AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool), conversation.TakeWords(), time);
     }
 
     // The start of frame <paramref name="frame"/> on the conversation's timeline.

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -64,8 +66,7 @@ internal static partial class CogVlmVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         string act = vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() ?? "gelu" : "gelu";
         int imageSize = Int("image_size");
         md[a + "layer_count"] = Int("num_hidden_layers");
@@ -84,7 +85,7 @@ internal static partial class CogVlmVisionHfMapping
         md[a + "image_size"] = imageSize;
         md[a + "patch_size"] = Int("patch_size");
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("in_channels", 3);
+        md[a + "in_channels"] = vc.Int("in_channels", 3);
         md[a + "spatial_merge_size"] = 1;
         md[a + "position_embedding_count"] = Int("num_positions") - 1;   // without the class token's row
         md[a + "rope.base"] = 0f;
@@ -96,8 +97,8 @@ internal static partial class CogVlmVisionHfMapping
         md[a + "image_positions"] = "grouped";
         md[a + "media_weight_rows"] = "all_but_last";
         md[a + "image_token"] = "<unk>";
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = (long)imageSize * imageSize;
         md[a + "max_pixels"] = (long)imageSize * imageSize;
     }
@@ -112,11 +113,11 @@ internal static partial class CogVlmVisionHfMapping
             {
                 // The patch convolution kernel [hidden, C, p, p] flattened to the canonical [hidden, C·p·p].
                 var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-                return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+                return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
             }
             case "model.vision.patch_embedding.position_embedding.weight":
                 // Row 0 belongs to the class token (its own weight, see ClassPosition); the rest is the patch grid.
-                return HfTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
+                return WeightTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
             case "model.vision.patch_embedding.cls_embedding":
                 return Vector(w, "vision.class_embedding");
             case "model.vision.boi":
@@ -138,12 +139,12 @@ internal static partial class CogVlmVisionHfMapping
     public static WeightInfo ClassPosition(SafetensorsTensor positionEmbedding)
     {
         var w = positionEmbedding.ToWeightInfo();
-        return HfTransforms.ToF32(w.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(w.Shape[1].Fixed));
+        return WeightValues.ToF32(w.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(w.Shape[1].Fixed));
     }
 
     // A learned vector stored as [1, …, width] → f32 [width].
-    private static WeightInfo Vector(WeightInfo w, string name) => HfTransforms.ToF32(w, name, new Shape(w.Shape[w.Shape.Rank - 1].Fixed));
+    private static WeightInfo Vector(WeightInfo w, string name) => WeightValues.ToF32(w, name, new Shape(w.Shape[w.Shape.Rank - 1].Fixed));
 
     /// <summary>Norm weights, biases and vectors are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

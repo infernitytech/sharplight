@@ -10,8 +10,8 @@ public interface IChatModel
 {
     /// <summary>The loaded language model, or null when the instance does not own one (a service adopted with <see cref="ModelHost.Adopt(string, ModelService, string?)"/>).</summary>
     public LlmModel? Model { get; }
-    /// <summary>The scheduler serving the model.</summary>
-    public InferenceEngine Engine { get; }
+    /// <summary>The engine serving the model.</summary>
+    public IGenerationEngine Engine { get; }
     /// <summary>The chat layer over <see cref="Engine"/>.</summary>
     public ModelService Service { get; }
 }

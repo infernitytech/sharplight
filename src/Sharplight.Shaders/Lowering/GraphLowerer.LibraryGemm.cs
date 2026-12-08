@@ -58,13 +58,13 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when matmul <paramref name="p"/> with the epilogue <paramref name="epilogue"/> runs on the hand-written f16 GEMM with the
     /// epilogue in its store from <see cref="NativeBiasGemmMinRows"/> rows: the epilogue adds a constant f32 bias row of the output's width
-    /// (the q / k / v / o biases of gpt-oss or Qwen2), and the matmul suits the library path. <c>SHARPLIGHT_NATIVE_GEMM_BIAS=0</c> keeps
+    /// (the q / k / v / o biases of gpt-oss or Qwen2; a weight, or an ONNX model's inline constant, #1691), and the matmul suits the library path. <c>SHARPLIGHT_NATIVE_GEMM_BIAS=0</c> keeps
     /// such matmuls on the generated GEMMs. Marked matmuls (<see cref="StandardOps.F32ActivationsAttribute"/>) as in <see cref="UseLibraryGemm"/>.
     /// </summary>
     private bool UseNativeBiasGemm(MatMulPlan p, MatMulEpilogue? epilogue)
         => epilogue is { Group: [{ Op.Name: "Add" } add] } && add.Output == epilogue.Output && DiagnosticSwitches.NativeGemmBias && NativeGemmF16
            && (!p.SplitHalf || p.SplitActivationsOnly) && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]) && p.X.Shape[0] * p.RowsPerLead >= NativeBiasGemmMinRows
-           && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Kind: ValueKind.Weight, Shape.Rank: 1 } row && row.Type == DataType.F32
+           && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Kind: ValueKind.Weight or ValueKind.Constant, Shape.Rank: 1 } row && row.Type == DataType.F32
            && row.Shape[0].Equals(p.Node.Inputs[1].Shape[0]) && (add.Inputs[0] == p.Node.Output || add.Inputs[1] == p.Node.Output);
 
     /// <summary>
@@ -111,14 +111,36 @@ internal sealed partial class GraphLowerer
         return any;
     }
 
+    /// <summary>The f16 activations of the library path: the shared copy <paramref name="half"/>, else a copy from <see cref="LibraryGemmMinRows"/> rows.</summary>
+    private TensorRef LibraryActivations(MatMulPlan p, TensorRef? half)
+        => half ?? QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, 1, p.K, LibraryGemmMinRows, p.X.Shape[0], ActivationCode.F16);
+
     /// <summary>
     /// The library GEMM of <paramref name="p"/> for <see cref="LibraryGemmMinRows"/> rows and more, on the f16 copy of x the
     /// generated GEMMs read (<paramref name="half"/>, else converted here), with the row-range fix-up of that copy.
     /// </summary>
-    private void EmitLibraryGemm(MatMulPlan p, TensorRef? half, MatMulEpilogue? bias = null)
+    private void EmitLibraryGemm(MatMulPlan p, TensorRef? half, MatMulEpilogue? bias = null, MatMulEpilogue? residual = null)
     {
         string label = MatMulLabel(p);
-        var x = half ?? QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, 1, p.K, LibraryGemmMinRows, p.X.Shape[0], ActivationCode.F16);
+        var x = LibraryActivations(p, half);
+        if (residual is not null)
+        {
+            // #1149: the hand-written GEMM adds the residual rows in its store (after undoing the rows' range scales) and writes the Add's output.
+            var add = residual.Group[0];
+            var res = Ref(ResidualInput(add, p.Node));
+            var y = Produce(residual.Output);
+            long? residualScales = _rangeScales.TryGetValue(x, out long rrs) ? rrs : null;
+            // #1483 / #1944: the bf16 residual stream (default for FP8 stores; f16 / bf16 weights only under Fast / Reduced) — the residual read and the sum stored as bf16 planes from their rows on.
+            long readRows = ResidualBf16ReadRows(add, p.Node, res);
+            var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, LibraryGemmMinRows, quantizedWeights: false));
+            EmitNativeF16($"{label} native +residual", [p.Node, add],
+                sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: residualScales, streamK: sk, residual: true,
+                    res16: res16),
+                [Pointer(x), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X)],
+                [x, p.W, res], [y]);
+            return;
+        }
+
         if (bias is not null)
         {
             // The hand-written GEMM adds the bias row in its store (and undoes the rows' range scales first).
@@ -126,11 +148,13 @@ internal sealed partial class GraphLowerer
             var row = Ref(add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0]);
             var y = Produce(bias.Output);
             long? rangeScales = _rangeScales.TryGetValue(x, out long xrs) ? xrs : null;
+            // #1558: the bias epilogue stores bf16 too (H_BIAS + Y16_MIN) where the Add's readers take it (an attention layer's q / k / v).
+            long biasY16Min = p.N % 4 == 0 ? GemmOutputBf16MinRows(p, NativeBiasGemmMinRows, bias, y) : 0;
             var notMulti = NoteMultiGemmTallPart(p.Node, new MultiGemmTallPart(x, p.W, y, row, rangeScales, p.RowCount, NativeBiasGemmMinRows, p.X.Shape[0],
-                TallCondition(NativeBiasGemmMinRows, p.RowCount), TokenArg(p.X)));
+                TallCondition(NativeBiasGemmMinRows, p.RowCount), TokenArg(p.X), Y16Min: biasY16Min));
             EmitNativeF16($"{label} native fused[Add]", [p.Node, add],
                 sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, bias: true, rangeScales: rangeScales,
-                    streamK: sk), notMulti),
+                    streamK: sk, y16Min: biasY16Min > 0 ? [biasY16Min] : null), notMulti),
                 [Pointer(x), Pointer(p.W), Pointer(y), Pointer(row), TokenArg(p.X)],
                 [x, p.W, row], [y]);
             return;
@@ -139,20 +163,41 @@ internal sealed partial class GraphLowerer
         // The provider's hand-written f16 GEMM where it has one, else the vendor library (same operands and output).
         // A member of a q / k / v group leaves the rows its multi-output form serves to it (the hand-written GEMM only).
         Func<Bindings, bool> notMultiTall = _ => true;
+        // #1301 / #1558: the hand-written GEMM's prompt tiles (every form: tile by tile, stream-K, tensor copies, the multi-output form) store
+        // the output as bf16 where its readers take it (the gated norm's z gate, under Reduced a causal conv's input or an attention layer's
+        // q / k / v; the library cannot, and it is not used next to the hand-written GEMM).
+        long y16Min = NativeGemmF16 && p.N % 4 == 0 ? GemmOutputBf16MinRows(p, LibraryGemmMinRows) : 0;
         if (NativeGemmF16 && p.Y.IsDense && p.Macros.GetValueOrDefault("Y_STRIDE") == p.N.ToString(CultureInfo.InvariantCulture))
         {
             long? xrs = _rangeScales.TryGetValue(x, out long rs) ? rs : null;
             notMultiTall = NoteMultiGemmTallPart(p.Node, new MultiGemmTallPart(x, p.W, p.Y, null, xrs, p.RowCount, LibraryGemmMinRows, p.X.Shape[0],
-                TallCondition(LibraryGemmMinRows, p.RowCount), TokenArg(p.X)));
+                TallCondition(LibraryGemmMinRows, p.RowCount), TokenArg(p.X), Y16Min: y16Min));
         }
 
         // The hand-written GEMM undoes the rows' range scales in its store (H_XRS); the library's products are unscaled below.
         long? ranges = _rangeScales.TryGetValue(x, out long xScales) ? xScales : null;
         KernelArg[] args = [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(p.X)];
-        if (NativeGemmF16)
+        if (NativeGemmF16 && CodebookTileOf(p.W) is { } tile)
+        {
+            // #1321: a codebook product's decoded panel: up to the tile decode's rows the GEMM decodes the codes in its weight tile loads
+            // (codebook and scales after y), above it reads the panel.
+            long most = tile.MaxRows;
+            EmitNativeF16Rows(label + " native tile-decode", [p.Node],
+                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, extra: tile.Macros,
+                    streamK: sk, y16Min: y16Min > 0 ? [y16Min] : null, servedRows: r => r <= most), notMultiTall),
+                [Pointer(x), Pointer(tile.Codes), Pointer(p.Y), Pointer(tile.Books), Pointer(tile.Scales), TokenArg(p.X)],
+                [x, tile.Codes, tile.Books, tile.Scales], [p.Y]);
+            MarkCodebookTileRows(tile, LibraryGemmMinRows);
+            EmitNativeF16Rows(label + " native", [p.Node],
+                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, streamK: sk,
+                    y16Min: y16Min > 0 ? [y16Min] : null, servedRows: r => r > most), notMultiTall),
+                args, [x, p.W], [p.Y]);
+        }
+        else if (NativeGemmF16)
         {
             EmitNativeF16(label + " native", [p.Node],
-                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, streamK: sk), notMultiTall),
+                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, streamK: sk,
+                    y16Min: y16Min > 0 ? [y16Min] : null), notMultiTall),
                 args, [x, p.W], [p.Y]);
         }
         else

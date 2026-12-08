@@ -1,0 +1,676 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 16,
+   "early": 0,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 64,
+   "early": 0,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions.",
+  "",
+  " Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters and the setting in detail. Describe the characters",
+  "",
+  " history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins in history of the printing press begins",
+  " a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works: a short summary of a short summary of how photosynthesis works:",
+  " What are the most good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons to learn a second language?\nA: What are the good reasons",
+  "\n\nThis is a very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very, very,"
+ ]
+}

@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -7,6 +8,9 @@ internal sealed partial class GraphLowerer
 {
     /// <summary>Rows of a sequence from which the causal conv1d runs token-parallel (shorter runs walk their tokens).</summary>
     private const int Conv1dParallelMinRows = 16;
+
+    /// <summary>The arrival counters of <see cref="ConvArrivals"/>.</summary>
+    private BufferDecl? _convArrivals;
 
     // ---- recurrent ---------------------------------------------------------------------------
     /// <summary>
@@ -76,7 +80,7 @@ internal sealed partial class GraphLowerer
         int parallelMin = records is null ? Conv1dParallelMinRows : Math.Max(Conv1dParallelMinRows, (int)records.Shape[2] + 1);
         var macros = Macros([("C", C), ("KS", KS), ("XS", x.Strides[0]), ("ACT_SILU", n.Attributes.Get("activation", "none") == "silu"),
             ("HAS_BIAS", cb is not null), ("MULTI_SEQ", runs is not null), ("TOK", tok), .. rollback, .. snapshot,
-            ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0)]);
+            ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0), ("CONV_SUBGROUP", _opt.Has(DeviceFeatures.SubgroupOps))]);
         // The q / k planes of the chunked delta rule this conv feeds, written by the token-parallel kernel (#1117).
         var qkPlanes = records is null && parallelForm ? ConvQkPlanes(n, y) : null;
         if (qkPlanes is { } fused)
@@ -99,9 +103,26 @@ internal sealed partial class GraphLowerer
             macros[key] = value;
         }
 
+        // conv1d_tokens writes the new states itself (#1927; multi-sequence form, TOK >= KS - 1, KS <= 16 (not #1955's CONV_STATE_LOADS
+        // tap loop), not the q / k planes form): the block
+        // holding a run's first KS - 1 rows, or for a run straddling a block boundary the second of the two blocks to arrive at the
+        // boundary's counter (one per boundary and 128-channel workgroup; the binding is in every conv kernel's parameters, CONV_ARRIVALS).
+        // The planes form keeps conv1d_state: fused, its launch took 15.9 µs per layer instead of 12.6 + 3.0 on CUDA (RTX 4090; it had
+        // 96 registers already), 13.9 instead of 11.0 + 3.3 on Vulkan (benchmarks/1927.md).
+        long groups = Grid.Div(C, 128);
+        long rowsMax = x.Symbol is null ? x.Shape[0] : Bound(Dim.Sym(x.Symbol));
+        var arrivals = runs is not null && parallelForm && tok >= KS - 1 && KS <= 16 && DiagnosticSwitches.Conv1dStateFused
+            ? ConvArrivals((Grid.Div(rowsMax, tok) + 2) * groups) : null;
+        if (arrivals is not null)
+        {
+            macros["CONV_ARRIVALS"] = "1";
+            macros["CONV_GROUPS"] = groups.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         var k = Lib("recurrent.slang", "conv1d", macros);
         KernelArg[] args = [Pointer(x), Pointer(w), Pointer(st), Pointer(y), Pointer(cb ?? y), .. qkPlanes is { } planeArg ? [Pointer(planeArg.Planes)] : (KernelArg[])[],
-            .. SeqArgs(runs, commits, records, snaps), TokenArg(x), .. runs is null ? [] : (KernelArg[])[TokenArg(runs)]];
+            .. SeqArgs(runs, commits, records, snaps), .. arrivals is null ? [] : (KernelArg[])[Pointer(arrivals)], TokenArg(x),
+            .. runs is null ? [] : (KernelArg[])[TokenArg(runs)]];
         TensorRef[] reads = [x, w, st, .. cb is null ? [] : (TensorRef[])[cb], .. SequenceTables(runs, commits, records, snaps)];
         TensorRef[] recordWrites = records is null ? [] : [records];
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
@@ -121,14 +142,32 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> parallel = runs is null ? b => Rows(b, x) >= parallelMin : b => Rows(b, x) - Rows(b, runs) + 1 >= parallelMin;
         var state = Lib("recurrent.slang", "conv1d_state", macros);
         // A bf16 v (V16_MIN, #1248) or x (X16_MIN, #1305): one token-parallel kernel per store / load form, so none carries the other's path.
-        KernelVariant[] tokenVariants = [.. ConvTokenForms(macros).Select(form => new KernelVariant(
-            b => parallel(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid))];
+        // With the q / k planes, steps in which no run can reach the chunked delta rule (it serves runs of chunkMin rows on, the same rule
+        // as EmitChunkedDeltaRule's) take a form without them (#1910): 128-wide blocks over the batch only, no L2 norms, no plane stores.
+        int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+        Func<Bindings, bool> chunkable = qkPlanes is null ? _ => true
+            : runs is null ? b => Rows(b, x) >= chunkMin : b => Rows(b, x) - Rows(b, runs) + 1 >= chunkMin;
+        Func<Bindings, bool> planesWritten = b => parallel(b) && chunkable(b);
+        var tokenMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+        if (arrivals is not null)
+        {
+            tokenMacros["STATE_FUSED"] = "1";
+        }
+
+        var plainMacros = qkPlanes is { } withPlanes ? WithoutQkPlanes(tokenMacros, withPlanes.Macros) : tokenMacros;
+        Grid PlainGrid(Bindings b) => new(Grid.Div(C, 128), Grid.Div(Rows(b, x), tok), 1);
+        TensorRef[] stateWrites = arrivals is null ? [] : [st, arrivals];
+        KernelVariant[] tokenVariants = [.. ConvTokenForms(qkPlanes is null ? tokenMacros : macros).Select(form => new KernelVariant(
+            b => planesWritten(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid)),
+            .. qkPlanes is null ? [] : ConvTokenForms(plainMacros).Select(form => new KernelVariant(
+                b => parallel(b) && !chunkable(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros),
+                PlainGrid))];
 
         if (records is not null)
         {
             // The walk first (replay, short runs, records), then the long runs from the replayed state.
             Emit($"conv1d {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))], args, reads, [y, st, .. recordWrites]);
-            Emit($"conv1d {n.Output.Name}", [n], tokenVariants, args, reads, [y]);
+            Emit($"conv1d {n.Output.Name}", [n], tokenVariants, args, reads, [y, .. stateWrites]);
         }
         else
         {
@@ -136,15 +175,50 @@ internal sealed partial class GraphLowerer
             Emit($"conv1d {n.Output.Name}", [n],
                 [.. tokenVariants,
                  new KernelVariant(_ => true, k, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
-                args, reads, [y, st, .. planeWrites]);
+                args, reads, [y, st, .. planeWrites, .. arrivals is null ? [] : (TensorRef[])[arrivals]]);
             if (qkPlanes is { } wrote)
             {
-                _convQkWritten[wrote.Target.Delta] = (wrote.Q, wrote.K, parallel, wrote.Target.SkipF32);
+                _convQkWritten[wrote.Target.Delta] = (wrote.Q, wrote.K, planesWritten, wrote.Target.SkipF32);
             }
         }
 
-        Emit($"conv1d {n.Output.Name}", [n], [new KernelVariant(parallel, state, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
-            args, reads, [st]);
+        if (arrivals is null || qkPlanes is not null)
+        {
+            Func<Bindings, bool> stateLaunch = arrivals is null ? parallel : planesWritten;
+            Emit($"conv1d {n.Output.Name}", [n], [new KernelVariant(stateLaunch, state, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
+                args, reads, [st]);
+        }
+    }
+
+    /// <summary>
+    /// Zeroed arrival counters of conv1d_tokens' fused state writes (#1927), at least <paramref name="counters"/>; one buffer for every
+    /// conv (each launch leaves its counters at zero, and the convs of a graph are ordered through it).
+    /// </summary>
+    private TensorRef ConvArrivals(long counters)
+    {
+        long bytes = Math.Max(16, counters * 4);
+        if (_convArrivals is not { } buffer || buffer.Bytes < bytes)
+        {
+            buffer = _convArrivals = NewBuffer(BufferKind.Weight, "const:conv-arrivals", bytes, init: new byte[bytes]);
+        }
+
+        return new TensorRef(buffer, 0, DataType.U32, [bytes / 4], [1], null);
+    }
+
+    /// <summary>
+    /// The conv macros without the q / k plane ones (<paramref name="planeMacros"/>): conv1d_tokens then writes only the f32 outputs of every
+    /// row. <c>QK_ARG</c> keeps the plane binding in the parameters, which the launches of every form share.
+    /// </summary>
+    private static Dictionary<string, string> WithoutQkPlanes(Dictionary<string, string> macros, Dictionary<string, string> planeMacros)
+    {
+        var plain = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+        foreach (string key in planeMacros.Keys)
+        {
+            plain.Remove(key);
+        }
+
+        plain["QK_ARG"] = "1";
+        return plain;
     }
 
     /// <summary>

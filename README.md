@@ -6,9 +6,11 @@ generation, vision, ...), written in C# for .NET 11, with a Vulkan GPU backend
 
 - **Models:** GGUF and Hugging Face checkpoints for the llama.cpp architecture families ([docs/model-support.md](docs/model-support.md)),
   ONNX models including data-dependent shapes and control flow ([docs/onnx-support.md](docs/onnx-support.md)).
-- **Serving:** OpenAI- and Anthropic-compatible HTTP APIs for ASP.NET Core (`Sharplight.AspNetCore`), continuous batching,
-  paged KV cache with prefix sharing, quantized KV cache ([docs/kv-cache.md](docs/kv-cache.md)),
-  `Microsoft.Extensions.AI` adapters ([docs/extensions-ai.md](docs/extensions-ai.md)).
+- **Serving:** OpenAI- and Anthropic-compatible HTTP APIs for ASP.NET Core (`Sharplight.AspNetCore`) on a sequential engine (one request
+  at a time per model session, a bounded FIFO queue, optional independent sessions side by side, context reuse across turns), quantized
+  KV cache ([docs/kv-cache.md](docs/kv-cache.md)), `Microsoft.Extensions.AI` adapters ([docs/extensions-ai.md](docs/extensions-ai.md)).
+  Continuous batching, the cross-request prefix cache and speculative decoding are features of Sharplight Server (commercial), not of
+  these packages; the open packages provide the kernels, paged-attention ops and extension points it builds on (docs/api-overview.md).
 - **Model packages:** the `.slm` format stores optimized, device-independent graphs and weights, plus optional precompiled
   artifacts per execution provider (SPIR-V, driver binaries) ([docs/model-format.md](docs/model-format.md)). It holds every model
   kind: a model description names the kind (text generation, speech recognition, speech synthesis, image generation, ...) and
@@ -22,6 +24,10 @@ generation, vision, ...), written in C# for .NET 11, with a Vulkan GPU backend
 Start with the [public API overview](docs/api-overview.md). Benchmarks against llama.cpp and vLLM are in
 [docs/benchmarks.md](docs/benchmarks.md); the one-glance bar charts (Gemma 4 E4B and Qwen3.8-27B, tokens/sec of each engine on
 CUDA, Vulkan and Metal, one chart per context size) are in [docs/benchmarks/1444.md](docs/benchmarks/1444.md).
+Serving many requests at once (1-64 concurrent streams against vLLM and llama-server: throughput, time to first token,
+inter-token latency) is charted in [docs/benchmarks/1452.md](docs/benchmarks/1452.md).
+Vision transformers from ONNX files (ViT-B/16 and DINOv2-L at fp32 / fp16 / int8, batch 1-32) against ONNX Runtime and TensorRT
+on CUDA, Vulkan and CPU are charted in [docs/benchmarks/1491.md](docs/benchmarks/1491.md).
 
 ## Getting started
 
@@ -108,11 +114,11 @@ GGUF files and 72 Hugging Face checkpoints, 1080 and 49 of which import after br
 | RNN | `rwkv6`, `rwkv6qwen2`, `rwkv7`, `arwkv7` |
 | Hybrid conv | `lfm2`, `lfm2moe`, `lfm3` |
 | Linear-attention hybrid | `kimi-linear`, `kimi-k3`, `kimi-k31`, `bailingmoe3`, `minimax-01` |
-| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`TextDiffusionGenerator`, and served by the continuous-batching engine) |
+| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`TextDiffusionGenerator`, and served by the engine) |
 | Encoder-decoder | `t5` (plus the Hugging Face-only `bart`, `mbart`) |
 | Encoder | `t5encoder`, `bert`, `nomic-bert`, `nomic-bert-moe`, `modern-bert`, `neo-bert`, `jina-bert-v2`, `jina-bert-v3`, `eurobert` |
 | Multimodal | `clip`, `hunyuan_vl`, `cogvlm` |
-| Speculative drafters | `eagle3`, `gemma4-assistant`, `dflash` (plain DFlash and DFlash2; loaded as the `draft` auxiliary source of their target; MTP / NextN heads of the target itself also draft) |
+| Speculative drafters | `eagle3`, `gemma4-assistant`, `dflash` (plain DFlash and DFlash2; loaded as the `draft` auxiliary source of their target; MTP / NextN heads of the target itself): the graphs load, but the open engine does not speculate (Sharplight Server does, #1947) |
 | Decision models | `clef`, `vllm-decision2` (option scores of question spans through the `ISpanScorer` task client) |
 | Fork architectures | `inkling` (text decoder; unsloth's llama.cpp fork) |
 
@@ -162,7 +168,7 @@ PRO 6000, CPU rows on the Ryzen 9 9950X with both engines pinned to its 16 physi
 | **Sharplight CPU** | **3.03** | **1.80** |
 | llama.cpp CPU | 2.89 ± 0.03 | 1.69 ± 0.00 |
 
-Deep-context decode, batched serving (with vLLM), load times and the open gaps are in [docs/benchmarks.md](docs/benchmarks.md).
+Deep-context decode, batched serving (with vLLM), load times and the open gaps are in [docs/benchmarks.md](docs/benchmarks.md). Its serving, many-stream and speculative-decoding results were measured on the batching engine, which since 0.6 is part of Sharplight Server; the open engine serves one request at a time per session.
 Section 29 re-measures serving against vLLM (0.69-0.89x at 1-64 streams on the 27B FP8) and finds the sustained steps
 limited by the GPU's power cap rather than by idle compute units.
 Section 28 makes MTP speculative decoding reproduce plain greedy output on long prompts (verification rows now use the
@@ -218,6 +224,7 @@ macOS add the opt-in `Sharplight.Vulkan.MoltenVK`, docs/macos.md), `Sharplight.M
 [docs/hardware.md](docs/hardware.md)), `Sharplight.Audio` (native audio I/O),
 `Sharplight.Video` (video encoding and decoding with an LGPL FFmpeg build), `Sharplight.Hub`, `Sharplight.Hosting` (model hosting
 for servers and apps, [docs/hosting.md](docs/hosting.md)), `Sharplight.AspNetCore`, `Sharplight.Extensions.AI`,
+`Sharplight.Bashkit` (a sandboxed in-process bash as a tool for agents, [docs/bashkit.md](docs/bashkit.md)),
 `Sharplight.DesignTokens` (CSS and icons of the Sharplight look for web UIs, [docs/design-tokens.md](docs/design-tokens.md)), and
 one package per source format: `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.PyTorch`, `.WhisperCpp`, `.Diffusers`,
 `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad` and `.Ultralytics`.

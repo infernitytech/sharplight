@@ -4,7 +4,8 @@ using Sharplight.Metal.Interop;
 namespace Sharplight.Metal;
 
 /// <summary>
-/// One <c>MTLResidencySet</c> per device (macOS 15+), attached to the device's command queue: every buffer the device allocates or
+/// One <c>MTLResidencySet</c> per device (macOS 15+), attached to each of the device's command queues (the default one and the models' own,
+/// <see cref="MetalDevice.AcquireQueue"/>): every buffer the device allocates or
 /// wraps is added once, so command buffers need no per-encoder <c>useResources</c> over all of a segment's buffers (whose cost grows
 /// with the buffer count of large models), and Metal can make the set resident ahead of the first dispatch
 /// (<c>requestResidency</c>). Additions are committed before the next execution (<see cref="CommitPending"/>); a removal is committed
@@ -22,7 +23,8 @@ internal sealed unsafe class MetalResidencySet : IDisposable
     private const double MinReportedMs = 5;
 
     private readonly Lock _lock = new();
-    private readonly nint _queue;
+    /// <summary>The queues the set is attached to (guarded by <see cref="_lock"/>).</summary>
+    private readonly List<nint> _queues = [];
     private bool _pending;
     private bool _disposed;
     private int _pendingCount;
@@ -33,7 +35,7 @@ internal sealed unsafe class MetalResidencySet : IDisposable
     private MetalResidencySet(nint handle, nint queue)
     {
         Handle = handle;
-        _queue = queue;
+        _queues.Add(queue);
     }
 
     /// <summary>The retained <c>MTLResidencySet</c>.</summary>
@@ -89,6 +91,35 @@ internal sealed unsafe class MetalResidencySet : IDisposable
         finally
         {
             Foundation.Release(descriptor);
+        }
+    }
+
+    /// <summary>Attaches the set to another queue of the device (a model's own, <see cref="MetalDevice.AcquireQueue"/>).</summary>
+    internal void Attach(nint queue)
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ObjCRuntime.SendVoid(queue, Selectors.AddResidencySet, Handle);
+            _queues.Add(queue);
+        }
+    }
+
+    /// <summary>Detaches the set from a queue <see cref="Attach"/> attached it to, before the queue is released.</summary>
+    internal void Detach(nint queue)
+    {
+        lock (_lock)
+        {
+            if (_disposed || !_queues.Remove(queue))
+            {
+                return;
+            }
+
+            ObjCRuntime.SendVoid(queue, Selectors.RemoveResidencySet, Handle);
         }
     }
 
@@ -162,7 +193,7 @@ internal sealed unsafe class MetalResidencySet : IDisposable
         }
     }
 
-    /// <summary>Detaches the set from the queue, ends its residency and releases it.</summary>
+    /// <summary>Detaches the set from its queues, ends its residency and releases it.</summary>
     public void Dispose()
     {
         lock (_lock)
@@ -173,7 +204,12 @@ internal sealed unsafe class MetalResidencySet : IDisposable
             }
 
             _disposed = true;
-            ObjCRuntime.SendVoid(_queue, Selectors.RemoveResidencySet, Handle);
+            foreach (nint queue in _queues)
+            {
+                ObjCRuntime.SendVoid(queue, Selectors.RemoveResidencySet, Handle);
+            }
+
+            _queues.Clear();
             ObjCRuntime.SendVoid(Handle, Selectors.EndResidency);
             Foundation.Release(Handle);
         }

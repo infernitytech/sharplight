@@ -89,8 +89,8 @@ internal abstract partial class HfMoeFamilyMapping : HfDecoderFamilyMapping
         if (s_moeTensors.TryGetValue(suffix, out var canonical))
         {
             collector.Add(canonical == "mlp.router_bias"
-                ? HfTransforms.ToF32(w, layerPrefix + canonical, new Shape(w.Shape.Elements()))
-                : HfTransforms.Plain(w, layerPrefix + canonical));
+                ? WeightValues.ToF32(w, layerPrefix + canonical, new Shape(w.Shape.Elements()))
+                : WeightTransforms.Plain(w, layerPrefix + canonical));
             return true;
         }
 
@@ -108,7 +108,7 @@ internal abstract partial class HfMoeFamilyMapping : HfDecoderFamilyMapping
     private static WeightInfo JoinExperts(string name, IReadOnlyList<WeightInfo> parts)
     {
         var stacked = WeightInfo.Stack(name, parts);
-        return name.EndsWith(".bias", StringComparison.Ordinal) ? HfTransforms.ToF32(stacked, name) : stacked;
+        return name.EndsWith(".bias", StringComparison.Ordinal) ? WeightValues.ToF32(stacked, name) : stacked;
     }
 
     /// <inheritdoc/>

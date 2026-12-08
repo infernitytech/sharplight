@@ -47,6 +47,14 @@ public sealed class AdapterOptions
     public bool OptimizeGraphs { get; set; } = true;
 
     /// <summary>
+    /// Passes of the graph optimization phase to leave out, by name (<see cref="Graph.Optimization.GraphPasses"/>, e.g.
+    /// <see cref="Graph.Optimization.GraphPasses.AttentionFusion"/> to keep attention written out with elementary ops); empty (default)
+    /// runs the whole pipeline. A definition optimized without some passes records that, so a later load with the whole pipeline optimizes
+    /// it again.
+    /// </summary>
+    public IReadOnlyCollection<string> DisabledGraphPasses { get; set; } = [];
+
+    /// <summary>
     /// Element type of the recurrent state matrices of the ops that can keep their state in 16 bits (the gated delta rule, the
     /// selective scan of Mamba-1 / Mamba-2 / PLaMo-2 layers and the RWKV-6 / RWKV-7 recurrences): f32 (default), or bf16 / f16,
     /// which halve the state memory and its traffic in decode at reduced precision (the ops still compute in f32 and round the
@@ -90,7 +98,7 @@ public sealed class AdapterOptions
         IReadOnlyDictionary<string, long> dimensions) => new()
     {
         KvCacheType = kvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = contextLength,
-        EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs,
+        EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs, DisabledGraphPasses = DisabledGraphPasses,
         RecurrentStateType = recurrentStateType, Dimensions = dimensions, RequireKvCacheType = requireKvCacheType, PackageGraphs = PackageGraphs,
     };
 }

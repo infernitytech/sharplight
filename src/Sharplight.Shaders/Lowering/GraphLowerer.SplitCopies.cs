@@ -23,9 +23,9 @@ internal sealed partial class GraphLowerer
     private ActivationCode? SplitReaderCode(Value value, long k, long rowsBound)
     {
         bool any = false;
-        foreach (var node in _seg.Nodes)
+        foreach (var (node, input, _) in ReadersOfRoot(value))
         {
-            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || RootOf(node.Inputs[1]) == value)
+            if (input != 0 || node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[1]) == value)
             {
                 continue;
             }
@@ -259,17 +259,30 @@ internal sealed partial class GraphLowerer
             return [new KernelVariant(when, compile(macros), grid)];
         }
 
+        var copyMacros = new Dictionary<string, string>(macros);
+        if (s.Code == ActivationCode.ScaledF16)
+        {
+            copyMacros["SPLIT_PARTS"] = "1";
+        }
+
+        return LayerNormCopyVariants(output, copyMacros, compile, when, grid, writes, rows, fromRows, toRows);
+    }
+
+    /// <summary>
+    /// The variants of a LayerNorm launch that writes a copy of its output for its GEMM readers (split rows, or with LN_F16 in
+    /// <paramref name="copyMacros"/> the f16 copy, #1708) through LN_YS: LN_SPLIT 0 where <paramref name="writes"/> does not hold, else 1 (f32
+    /// rows and the copy) or, from the step at which every reader takes the copy (<see cref="ReadersUseCopyFrom"/>), 2 (the copy only).
+    /// </summary>
+    private List<KernelVariant> LayerNormCopyVariants(Value output, Dictionary<string, string> copyMacros,
+        Func<Dictionary<string, string>, CompiledKernel> compile, Func<Bindings, bool> when, Func<Bindings, Grid> grid, Func<Bindings, bool> writes,
+        Func<Bindings, long> rows, long fromRows, long toRows)
+    {
         Dictionary<string, string> With(int mode)
         {
-            var m = new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
+            var m = new Dictionary<string, string>(copyMacros) { ["LN_YS"] = "1" };
             if (mode > 0)
             {
                 m["LN_SPLIT"] = mode.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            if (s.Code == ActivationCode.ScaledF16)
-            {
-                m["SPLIT_PARTS"] = "1";
             }
 
             return m;

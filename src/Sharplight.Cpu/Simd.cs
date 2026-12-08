@@ -1,10 +1,11 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Tensors;
 
 namespace Sharplight.Cpu;
 
-/// <summary>Low level SIMD helpers (AVX-512 / AVX2 / Arm64 NEON / scalar fallbacks).</summary>
+/// <summary>Low level SIMD helpers (AVX-512 / AVX2 / Arm64 NEON / generic 128-bit / scalar fallbacks).</summary>
 internal static unsafe partial class Simd
 {
     /// <summary>dst[i] = src[2i] for i &lt; n; reads no element past src[2(n - 1)].</summary>
@@ -158,6 +159,14 @@ internal static unsafe partial class Simd
             r2 = res[2];
             r3 = res[3];
         }
+        else if (CpuIsa.Use128)
+        {
+            Dot4V128(x, w0, w1, w2, w3, n, ref i, res);
+            r0 = res[0];
+            r1 = res[1];
+            r2 = res[2];
+            r3 = res[3];
+        }
         for (; i < n; i++)
         {
             float xv = x[i];
@@ -296,6 +305,10 @@ internal static unsafe partial class Simd
         else if (CpuIsa.UseNeon)
         {
             Dot4x2Neon(x0, x1, w0, w1, w2, w3, n, ref i, res);
+        }
+        else if (CpuIsa.Use128)
+        {
+            Dot4x2V128(x0, x1, w0, w1, w2, w3, n, ref i, res);
         }
         for (; i < n; i++)
         {
@@ -641,21 +654,6 @@ internal static unsafe partial class Simd
         return Unsafe.As<Half, ushort>(ref h);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static float BFloatToFloat(ushort h) => BitConverter.UInt32BitsToSingle((uint)h << 16);
-
-    public static ushort FloatToBFloat(float f)
-    {
-        uint b = BitConverter.SingleToUInt32Bits(f);
-        if ((b & 0x7FFFFFFF) > 0x7F800000)
-        {
-            return (ushort)((b >> 16) | 0x40);
-        }
-
-        b += 0x7FFF + ((b >> 16) & 1);
-        return (ushort)(b >> 16);
-    }
-
     /// <summary>Converts 16 half values (as widened uint lanes) to float.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> HalfBitsToSingle(Vector512<uint> h)
@@ -731,7 +729,7 @@ internal static unsafe partial class Simd
 
         for (; i < n; i++)
         {
-            dst[i] = BFloatToFloat(src[i]);
+            dst[i] = BFloat16.ToFloat(src[i]);
         }
     }
 
@@ -831,6 +829,10 @@ internal static unsafe partial class Simd
         {
             StoreU8x16Neon(v, scale, offset, dst);
         }
+        else if (CpuIsa.Use128)
+        {
+            StoreU8x16V128(v, scale, offset, dst);
+        }
         else
         {
             for (int i = 0; i < 16; i++)
@@ -860,6 +862,10 @@ internal static unsafe partial class Simd
         {
             StoreI8x16Neon(v, scale, offset, dst);
         }
+        else if (CpuIsa.Use128)
+        {
+            StoreI8x16V128(v, scale, offset, dst);
+        }
         else
         {
             for (int i = 0; i < 16; i++)
@@ -868,4 +874,37 @@ internal static unsafe partial class Simd
             }
         }
     }
+
+    /// <summary>
+    /// The generic 128-bit form of <see cref="StoreU8x16"/> (WebAssembly SIMD128, x86 without AVX2): unfused multiply and add, so
+    /// every value rounds exactly as the scalar loop.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreU8x16V128(Vector128<byte> v, float scale, float offset, float* dst)
+    {
+        var (lo, hi) = Vector128.Widen(v);
+        var (l0, l1) = Vector128.Widen(lo);
+        var (h0, h1) = Vector128.Widen(hi);
+        StoreScaled(Vector128.ConvertToSingle(l0.AsInt32()), scale, offset, dst);
+        StoreScaled(Vector128.ConvertToSingle(l1.AsInt32()), scale, offset, dst + 4);
+        StoreScaled(Vector128.ConvertToSingle(h0.AsInt32()), scale, offset, dst + 8);
+        StoreScaled(Vector128.ConvertToSingle(h1.AsInt32()), scale, offset, dst + 12);
+    }
+
+    /// <summary>The generic 128-bit form of <see cref="StoreI8x16"/>, rounding exactly as its scalar loop.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreI8x16V128(Vector128<sbyte> v, float scale, float offset, float* dst)
+    {
+        var (lo, hi) = Vector128.Widen(v);
+        var (l0, l1) = Vector128.Widen(lo);
+        var (h0, h1) = Vector128.Widen(hi);
+        StoreScaled(Vector128.ConvertToSingle(l0), scale, offset, dst);
+        StoreScaled(Vector128.ConvertToSingle(l1), scale, offset, dst + 4);
+        StoreScaled(Vector128.ConvertToSingle(h0), scale, offset, dst + 8);
+        StoreScaled(Vector128.ConvertToSingle(h1), scale, offset, dst + 12);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreScaled(Vector128<float> f, float scale, float offset, float* dst) =>
+        (f * Vector128.Create(scale) + Vector128.Create(offset)).Store(dst);
 }

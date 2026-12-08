@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -28,8 +29,7 @@ public sealed partial class TripoSrImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public TripoSrImporter(TorchCheckpointOptions? torch = null)
     {
-        _options = TorchCheckpointOptions.CopyOf(torch);
-        _options.StateDictKey = null;
+        _options = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
@@ -74,50 +74,43 @@ public sealed partial class TripoSrImporter : IModelImporter
     public ModelSource Open(string path)
     {
         string checkpoint = CheckpointOf(path);
-        var config = ReadConfig(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(checkpoint))!, ConfigName));
-        var file = TorchCheckpointFile.Open(checkpoint, _options);
-        try
+        var config = FlatYaml.Read(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(checkpoint))!, ConfigName));
+        using var scope = new ImporterScope();
+        var file = scope.Own(TorchCheckpointFile.Open(checkpoint, _options));
+        var raw = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (key, entry) in file.Tensors)
         {
-            var raw = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            foreach (var (key, entry) in file.Tensors)
+            if (entry.DType != TorchDType.Float32 || entry.Permutation is not null)
             {
-                if (entry.DType != TorchDType.Float32 || entry.Permutation is not null)
-                {
-                    throw new NotSupportedException($"{Path.GetFileName(checkpoint)}: tensor '{key}' is not a contiguous float32 tensor.");
-                }
-
-                raw[key] = new WeightInfo
-                {
-                    Name = key,
-                    Type = DataType.F32,
-                    Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
-                    Source = new TorchTensorSource(file, entry.FileOffset, entry.ByteLength),
-                };
+                throw new NotSupportedException($"{Path.GetFileName(checkpoint)}: tensor '{key}' is not a contiguous float32 tensor.");
             }
 
-            if (!raw.ContainsKey("tokenizer.embeddings") || !raw.ContainsKey("post_processor.upsample.weight"))
+            raw[key] = new WeightInfo
             {
-                throw new NotSupportedException($"{Path.GetFileName(checkpoint)}: not a TripoSR checkpoint.");
-            }
-
-            var (weights, metadata) = Map(raw, config);
-            metadata[CanonicalKeys.Architecture] = "triposr";
-            metadata[CanonicalKeys.Name] = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(checkpoint))) ?? "TripoSR";
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = "triposr",
-                Metadata = metadata,
-                Weights = weights,
-                OwnedResources = [file],
-                Path = checkpoint,
+                Name = key,
+                Type = DataType.F32,
+                Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
+                Source = file.Source(entry),
             };
         }
-        catch
+
+        if (!raw.ContainsKey("tokenizer.embeddings") || !raw.ContainsKey("post_processor.upsample.weight"))
         {
-            file.Dispose();
-            throw;
+            throw new NotSupportedException($"{Path.GetFileName(checkpoint)}: not a TripoSR checkpoint.");
         }
+
+        var (weights, metadata) = Map(raw, config);
+        metadata[CanonicalKeys.Architecture] = "triposr";
+        metadata[CanonicalKeys.Name] = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(checkpoint))) ?? "TripoSR";
+        return new ModelSource
+        {
+            Format = FormatName,
+            Architecture = "triposr",
+            Metadata = metadata,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = checkpoint,
+        };
     }
 
     private static (Dictionary<string, WeightInfo> Weights, Dictionary<string, object> Metadata) Map(Dictionary<string, WeightInfo> raw, IReadOnlyDictionary<string, string> config)
@@ -182,7 +175,7 @@ public sealed partial class TripoSrImporter : IModelImporter
                 }
             }
 
-            return Bytes(result);
+            return WeightValues.ToBytes(result);
         }));
 
         int blocks = 0;
@@ -233,7 +226,7 @@ public sealed partial class TripoSrImporter : IModelImporter
                     Array.Copy(values, (r * 3 * planeChannels) + (offset * planeChannels), result, r * planeChannels, planeChannels);
                 }
 
-                return Bytes(result);
+                return WeightValues.ToBytes(result);
             }));
         }
 
@@ -283,23 +276,16 @@ public sealed partial class TripoSrImporter : IModelImporter
             var all = new float[width + patches.Length];
             values.AsSpan(0, width).CopyTo(all);
             patches.CopyTo(all.AsSpan(width));
-            return Bytes(all);
+            return WeightValues.ToBytes(all);
         });
     }
 
     private static float[] Floats(WeightInfo info)
     {
-        var bytes = info.ReadAll();
-        var values = new float[bytes.Length / 4];
-        Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
+        using var pooled = info.ReadPooled();
+        var values = new float[pooled.Length / 4];
+        pooled.Span.CopyTo(MemoryMarshal.AsBytes(values.AsSpan()));
         return values;
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * 4];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 
     private static int Int(IReadOnlyDictionary<string, string> config, string key, int fallback)
@@ -309,34 +295,6 @@ public sealed partial class TripoSrImporter : IModelImporter
         => config.TryGetValue(key, out var v) && float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) ? f : fallback;
 
     // TripoSR's config.yaml is flat enough to read as "key: value" lines (the last occurrence of a key wins; interpolations such as ${...} are skipped).
-    private static Dictionary<string, string> ReadConfig(string path)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (!File.Exists(path))
-        {
-            return values;
-        }
-
-        foreach (string line in File.ReadLines(path))
-        {
-            string text = line.Split('#')[0];
-            int colon = text.IndexOf(':', StringComparison.Ordinal);
-            if (colon <= 0)
-            {
-                continue;
-            }
-
-            string key = text[..colon].Trim();
-            string value = text[(colon + 1)..].Trim().Trim('"');
-            if (value.Length > 0 && !value.StartsWith("${", StringComparison.Ordinal))
-            {
-                values[key] = value;
-            }
-        }
-
-        return values;
-    }
-
     [GeneratedRegex(@"^image_tokenizer\.model\.encoder\.layer\.(\d+)\.(.+)\.(weight|bias)$")]
     private static partial Regex VitLayer();
 

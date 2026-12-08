@@ -1,0 +1,8 @@
+M=24 K=4096 N=24576: rotating cold (graph) 67.7 us
+M=24 K=2560 N=20480: rotating cold (graph) 34.3 us
+M=32 K=4096 N=24576: rotating cold (graph) 67.9 us
+M=32 K=2560 N=20480: rotating cold (graph) 34.3 us
+M=48 K=4096 N=24576: rotating cold (graph) 68.8 us
+M=48 K=2560 N=20480: rotating cold (graph) 34.4 us
+M=64 K=4096 N=24576: rotating cold (graph) 69.0 us
+M=64 K=2560 N=20480: rotating cold (graph) 34.4 us

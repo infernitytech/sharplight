@@ -9,7 +9,7 @@ namespace Sharplight.Llm;
 /// One sequence of autoregressive inference over a compiled decoder graph. Owns the position
 /// counter; persistent state (KV cache, recurrent state) lives inside the compiled model.
 /// Not thread-safe: use one session per sequence and drive it from one thread at a time. Create with
-/// <see cref="LlmModel.CreateSession(string, long?)"/>; most callers use it through a <see cref="Generator"/>.
+/// <see cref="LlmModel.CreateSession(string, long?, int)"/>; most callers use it through a <see cref="Generator"/>.
 /// <para>Encoder-decoder models (<see cref="IsEncoderDecoder"/>): the first <see cref="Process(ReadOnlySpan{int})"/> of a context takes
 /// the source sequence, runs the encoder over it and starts the decoder with the model's start token; later calls continue the
 /// decoder (generated tokens). <see cref="Position"/> counts decoder rows.</para>
@@ -23,7 +23,9 @@ internal sealed class InferenceSession : IDisposable
     private readonly Value? _positions;
     private readonly Value? _outputRows;
     private readonly PrunedRowInputs? _prunedRows;    // a graph that computes only the output rows in its last layers (#1317)
-    private readonly int[] _outRow = new int[1], _prunedRun = new int[4];
+    private readonly int[] _outRow, _prunedRun = new int[4];
+    private readonly int _maxLogitsRows;
+    private float[] _rowLogits = [];             // ProcessRows: the logits of the rows it returns
     private readonly Value? _embeddings;
     private readonly Value? _embeddingMask;
     private readonly Value? _mediaWeightMask;   // layers with a media weight set (visual experts): which rows use it
@@ -31,7 +33,7 @@ internal sealed class InferenceSession : IDisposable
     private readonly Value? _lookahead;         // image rows that attend to their whole image (Gemma 3): rows of the pass each row also sees
     private int[] _lookBuf = [];
     private bool _lookSet;                      // whether this pass's lookahead entries are in _lookBuf
-    private readonly int[] _paramBuf = new int[SamplingRow.Width];
+    private int[] _paramBuf = new int[SamplingRow.Width];
     private readonly int[] _sampledToken = new int[1];
     private readonly float[] _sampledLogprob = new float[1];
     private SamplingRow? _sampleRow;
@@ -49,6 +51,9 @@ internal sealed class InferenceSession : IDisposable
     private readonly float[] _logits;
     private readonly RunParameters _run = new();
     private int[] _posBuf = [];
+
+    // The token ids of a multimodal pass, reused across passes (#1563: live speech feeds one row per pass).
+    private int[] _tokBuf = [];
     private readonly CompiledModel? _encoder;
     private readonly Value? _encoderOutputInput;
     private readonly int[] _decoderStart;
@@ -150,9 +155,15 @@ internal sealed class InferenceSession : IDisposable
     /// <param name="contextLength">Rows of the context (default: the compiled context length).</param>
     /// <param name="efforts">The model's reasoning efforts (<see cref="ReasoningEffortSteering.Read"/>), used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
     /// <param name="wrapCachePositions">Whether the session runs without a context limit (<see cref="WrapsCachePositions"/>; needs a <see cref="SessionKvLayout.WindowOnly"/> layout).</param>
+    /// <param name="maxLogitsRows">
+    /// The most rows of one pass whose logits <see cref="ProcessRows"/> returns (the graph compiled with the <c>R</c> symbol bounded by it, #1972); 1: the last row only.
+    /// </param>
     internal InferenceSession(CompiledModel compiled, CompiledModel? encoder = null, int decoderStartToken = 0, int textPositionAxes = WellKnown.DefaultTextPositionAxes,
-        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null, bool wrapCachePositions = false)
+        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null, bool wrapCachePositions = false, int maxLogitsRows = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLogitsRows, 1);
+        _maxLogitsRows = maxLogitsRows;
+        _outRow = new int[maxLogitsRows];
         if (wrapCachePositions)
         {
             if (kvLayout is not { WindowOnly: true })
@@ -260,10 +271,71 @@ internal sealed class InferenceSession : IDisposable
         {
             int n = Math.Min(tokens.Length, _maxTokens);
             MakeRoom(n);
-            RunChunk(tokens[..n], wantLogits: n == tokens.Length);
+            RunChunk(tokens[..n], n == tokens.Length ? 1 : 0, _logits);
             tokens = tokens[n..];
         }
         return _logits;
+    }
+
+    /// <summary>The most rows whose logits one <see cref="ProcessRows"/> call returns (1: the last row only, as <see cref="Process(ReadOnlySpan{int})"/>).</summary>
+    public int MaxLogitsRows => _maxLogitsRows;
+
+    /// <summary>
+    /// Feeds tokens like <see cref="Process(ReadOnlySpan{int})"/> and returns the logits of its last <paramref name="logitsRows"/> rows, row-major
+    /// ([<paramref name="logitsRows"/>, <see cref="VocabSize"/>]): every row computed as a prompt row of the pass it runs in (#1972, perplexity and
+    /// logits parity through the prompt path). The returned memory is reused by the next call.
+    /// </summary>
+    /// <param name="tokens">The tokens to append.</param>
+    /// <param name="logitsRows">Rows at the end of <paramref name="tokens"/> whose logits are returned: 1 .. <see cref="MaxLogitsRows"/>, at most the token count.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="logitsRows"/> is out of range.</exception>
+    /// <exception cref="NotSupportedException">An encoder-decoder session (its first call takes the source sequence).</exception>
+    /// <exception cref="InvalidOperationException">The tokens do not fit the remaining context.</exception>
+    public ReadOnlyMemory<float> ProcessRows(ReadOnlySpan<int> tokens, int logitsRows)
+    {
+        if (logitsRows < 1 || logitsRows > _maxLogitsRows || logitsRows > tokens.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(logitsRows), logitsRows, $"1 .. {Math.Min(_maxLogitsRows, tokens.Length)} rows of logits.");
+        }
+
+        if (_encoder is not null)
+        {
+            throw new NotSupportedException("An encoder-decoder session returns the logits of its last row only.");
+        }
+
+        if (logitsRows == 1)
+        {
+            return Process(tokens);
+        }
+
+        if (_outputRows is null)
+        {
+            throw new NotSupportedException("The session's graph has no output-rows input: it returns the logits of the last row only.");
+        }
+
+        TokenEmbeddingRows.Check(tokens, EmbeddingRows, nameof(tokens));
+        if (_wrapRows == 0 && Position + tokens.Length > ContextLength)
+        {
+            throw new InvalidOperationException($"Context full ({Position} + {tokens.Length} > {ContextLength}).");
+        }
+
+        if (_rowLogits.Length < logitsRows * VocabSize)
+        {
+            _rowLogits = new float[_maxLogitsRows * VocabSize];
+        }
+
+        // Passes of up to MaxBatchTokens rows; each returns the logits of its rows among the last logitsRows of the tokens.
+        int firstRow = tokens.Length - logitsRows;
+        int at = 0;
+        while (at < tokens.Length)
+        {
+            int n = Math.Min(tokens.Length - at, _maxTokens);
+            int rows = Math.Max(0, at + n - Math.Max(at, firstRow));
+            MakeRoom(n);
+            RunChunk(tokens.Slice(at, n), rows, rows == 0 ? default : _rowLogits.AsSpan((at + n - rows - firstRow) * VocabSize, rows * VocabSize));
+            at += n;
+        }
+
+        return _rowLogits.AsMemory(0, logitsRows * VocabSize);
     }
 
     /// <summary>
@@ -359,7 +431,8 @@ internal sealed class InferenceSession : IDisposable
     private (int Token, float Logprob) Sampled()
         => _sampledToken[0] >= 0 ? (_sampledToken[0], _sampledLogprob[0]) : throw new InvalidLogitsException();
 
-    private void RunChunk(ReadOnlySpan<int> tokens, bool wantLogits)
+    /// <summary>One pass over <paramref name="tokens"/>; the logits of its last <paramref name="logitsRows"/> rows (0: none) go to <paramref name="logits"/>.</summary>
+    private void RunChunk(ReadOnlySpan<int> tokens, int logitsRows, Span<float> logits)
     {
         int T = tokens.Length;
         _compiled.SetInput(_tokens, tokens);
@@ -398,7 +471,7 @@ internal sealed class InferenceSession : IDisposable
             _mediaBuf.AsSpan(0, T).Clear();
             _compiled.SetInput<float>(_mediaWeightMask, _mediaBuf.AsSpan(0, T));
         }
-        Execute(T, wantLogits);
+        Execute(T, logitsRows, logits);
         RopePosition += T;
     }
 
@@ -420,8 +493,13 @@ internal sealed class InferenceSession : IDisposable
         }
     }
 
-    private void Execute(int T, bool wantLogits)
+    private void Execute(int T, bool wantLogits) => Execute(T, wantLogits ? 1 : 0, _logits);
+
+    /// <summary>Runs one pass of <paramref name="T"/> rows; the logits of its last <paramref name="logitsRows"/> rows (0: none) go to <paramref name="logits"/>.</summary>
+    private void Execute(int T, int logitsRows, Span<float> logits)
     {
+        bool wantLogits = logitsRows > 0;
+        int outRows = Math.Max(1, logitsRows);
         if (_steering is not null)
         {
             if (_steeringBuf.Length < T)
@@ -435,20 +513,24 @@ internal sealed class InferenceSession : IDisposable
 
         if (_outputRows is not null)
         {
-            _outRow[0] = T - 1;
+            for (int r = 0; r < outRows; r++)
+            {
+                _outRow[r] = T - outRows + r;
+            }
+
             if (_prunedRows is not null)
             {
-                // The pruned layers compute the last row only, or every row when the hidden states are read.
+                // The pruned layers compute the output rows (the last row, or the rows ProcessRows returns), or every row when the hidden states are read.
                 _prunedRun[0] = 0;
                 _prunedRun[1] = 0;
                 _prunedRun[2] = T;
                 _prunedRun[3] = Position;
                 // A multimodal pass's lookahead entries (set by FillLookahead, cleared by SetLookahead below) select those of the pruned rows (#1326).
-                _prunedRows.Set(_compiled, _run, _prunedRun, 1, _outRow, _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes), CaptureHidden,
+                _prunedRows.Set(_compiled, _run, _prunedRun, 1, _outRow.AsSpan(0, outRows), _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes), CaptureHidden,
                     lookahead: _lookahead is not null && _lookSet ? _lookBuf.AsSpan(0, T) : default);
             }
 
-            _compiled.SetInput<int>(_outputRows, _outRow);
+            _compiled.SetInput<int>(_outputRows, _outRow.AsSpan(0, outRows));
         }
 
         bool sample = wantLogits && _sampleRow is not null;
@@ -460,10 +542,16 @@ internal sealed class InferenceSession : IDisposable
             }
             else
             {
-                SamplingRow.WriteSkip(_paramBuf);
+                // One skipped row per logits row (the parameters are [R, width]).
+                if (_paramBuf.Length < outRows * SamplingRow.Width)
+                {
+                    _paramBuf = new int[_maxLogitsRows * SamplingRow.Width];
+                }
+
+                _paramBuf.AsSpan(0, outRows * SamplingRow.Width).Clear();
             }
 
-            _compiled.SetInput<int>(_samplingParams, _paramBuf);
+            _compiled.SetInput<int>(_samplingParams, _paramBuf.AsSpan(0, (sample ? 1 : outRows) * SamplingRow.Width));
         }
         else if (sample)
         {
@@ -471,7 +559,7 @@ internal sealed class InferenceSession : IDisposable
         }
 
         _run.Symbols[WellKnown.TokenSymbol] = T;
-        _run.Symbols["R"] = 1;
+        _run.Symbols["R"] = outRows;
         if (_lookahead is not null)
         {
             SetLookahead(T);
@@ -504,7 +592,7 @@ internal sealed class InferenceSession : IDisposable
         }
         else if (wantLogits)
         {
-            _compiled.GetOutput<float>("logits", _logits);
+            _compiled.GetOutput<float>("logits", logits[..(outRows * VocabSize)]);
         }
 
         _lastHiddenLength = 0;
@@ -712,7 +800,12 @@ internal sealed class InferenceSession : IDisposable
             _posBuf = new int[_maxTokens * _posAxes];
         }
 
-        var toks = new int[_maxTokens];
+        if (_tokBuf.Length < _maxTokens)
+        {
+            _tokBuf = new int[_maxTokens];
+        }
+
+        var toks = _tokBuf;
         for (int start = 0, T; start < prompt.Length; start += T)
         {
             T = MultimodalPassRows(prompt, start);

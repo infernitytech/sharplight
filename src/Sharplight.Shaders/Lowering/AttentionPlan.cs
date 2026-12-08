@@ -118,4 +118,15 @@ internal sealed class AttentionPlan
         Selection = Selection, Compressed = Compressed, Lookahead = lookahead, Spans = Spans, Mask = Mask, SequenceRows = SequenceRows,
         Cross = Cross, HQ = HQ, HKV = HKV, D = D, DV = DV, Macros = macros,
     };
+
+    /// <summary>A copy of this plan reading its queries from <paramref name="q"/> with <paramref name="macros"/> (<see cref="FlashRows"/> kept).</summary>
+    /// <param name="q">The queries of the copy.</param>
+    /// <param name="macros">The copy's kernel macros.</param>
+    public AttentionPlan WithQuery(TensorRef q, Dictionary<string, string> macros) => new()
+    {
+        Node = Node, Full = Full, Q = q, K = K, V = V, Output = Output, Sinks = Sinks, Seq = Seq, Runs = Runs, Pages = Pages,
+        RelativeBias = RelativeBias, PositionBias = PositionBias, Disentangled = Disentangled, DisentangledIndex = DisentangledIndex,
+        Selection = Selection, Compressed = Compressed, Lookahead = Lookahead, Spans = Spans, Mask = Mask, SequenceRows = SequenceRows,
+        Cross = Cross, HQ = HQ, HKV = HKV, D = D, DV = DV, Macros = macros, FlashRows = FlashRows,
+    };
 }

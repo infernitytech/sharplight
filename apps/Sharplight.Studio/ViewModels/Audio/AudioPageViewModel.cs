@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Audio;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Studio.Services.Runtime;
@@ -513,7 +514,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             context.Report(null, "Loading the model");
             if (mode == AudioMode.Music)
             {
-                AudioBuffer music;
+                AudioGenerationResult generated;
                 if (model.Kind == ModelKinds.AudioGeneration)
                 {
                     // Diffusion audio models: prompt, lyrics and their language (ACE-Step), a negative prompt (Stable Audio), duration, steps, shift and seed; guidance only where
@@ -527,7 +528,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                         Duration = settings.Generation.Duration > lease.Client.MaxDuration ? lease.Client.MaxDuration : settings.Generation.Duration,
                     };
                     context.Report(null, "Generating");
-                    music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.GenerationOptions, context.CancellationToken), context).ConfigureAwait(false);
+                    generated = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.GenerationOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }
                 else
                 {
@@ -539,10 +540,12 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                         Duration = TimeSpan.FromSeconds(Math.Min(30, settings.Music.Duration.TotalSeconds)),
                         Melody = lease.Client.Capabilities.SupportsMelody ? audio : null,
                     };
-                    music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
+                    generated = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }
 
-                byte[] stored = Services.Encoder.Encode(music);
+                using var owned = generated;
+                var music = generated.Audio;
+                byte[] stored = Services.Encoder.EncodeToArray(music);
                 files = new Dictionary<string, byte[]> { [MusicName] = stored };
                 musicFile = MusicName;
                 metadata["length"] = $"{music.Duration.TotalSeconds:0.0} s at {music.SampleRate / 1000.0:0.#} kHz";
@@ -566,12 +569,22 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 var separated = await lease.Client.SeparateAsync(audio!, settings.Separation, progress, context.CancellationToken).ConfigureAwait(false);
                 files = new Dictionary<string, byte[]>();
                 stems = [];
-                foreach (var stem in separated)
+                try
                 {
-                    byte[] stored = Services.Encoder.Encode(stem.Audio);
-                    string file = $"stem-{stem.Name}.wav";
-                    files[file] = stored;
-                    stems.Add((stem.Name, file));
+                    foreach (var stem in separated)
+                    {
+                        byte[] stored = Services.Encoder.EncodeToArray(stem.Audio);
+                        string file = $"stem-{stem.Name}.wav";
+                        files[file] = stored;
+                        stems.Add((stem.Name, file));
+                    }
+                }
+                finally
+                {
+                    foreach (var stem in separated)
+                    {
+                        stem.Dispose();
+                    }
                 }
 
                 metadata["stems"] = string.Join(", ", separated.Select(s => s.Name));
@@ -580,13 +593,15 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             {
                 using var lease = await model.AcquireClientAsync<IAudioCodec>(context.CancellationToken).ConfigureAwait(false);
                 context.Report(null, "Encoding");
-                var codes = await lease.Client.EncodeAsync(audio!, settings.Codec, context.CancellationToken).ConfigureAwait(false);
+                using var codes = await lease.Client.EncodeAsync(audio!, settings.Codec, context.CancellationToken).ConfigureAwait(false);
                 context.Report(null, "Decoding");
-                var decoded = await DecodeInVoiceAsync(lease.Client, codes, codecVoice, context.CancellationToken).ConfigureAwait(false);
-                byte[] stored = Services.Encoder.Encode(decoded);
+                using var decoded = await DecodeInVoiceAsync(lease.Client, codes, codecVoice, context.CancellationToken).ConfigureAwait(false);
+                byte[] stored = Services.Encoder.EncodeToArray(decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored };
-                var input = audio!.ConvertTo(lease.Client.SampleRate, 1).Samples.Span;
-                var output = decoded.ToMono().Samples.Span;
+                using var inputMono = audio!.ConvertTo(lease.Client.SampleRate, 1);
+                using var outputMono = decoded.ToMono();
+                var input = inputMono.Samples.Span;
+                var output = outputMono.Samples.Span;
                 double error2 = 0;
                 double energy = 0;
                 for (int i = 0; i < Math.Min(input.Length, output.Length); i++)
@@ -913,8 +928,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             }), presets);
     }
 
-    /// <summary>Runs a generation, reporting its steps, and returns its audio.</summary>
-    private static async Task<AudioBuffer> GenerateAsync(IAsyncEnumerable<AudioGenerationUpdate> updates, RunContext context)
+    /// <summary>Runs a generation, reporting its steps, and returns its result (the caller disposes it).</summary>
+    private static async Task<AudioGenerationResult> GenerateAsync(IAsyncEnumerable<AudioGenerationUpdate> updates, RunContext context)
     {
         AudioGenerationResult? result = null;
         await foreach (var update in updates.ConfigureAwait(false))
@@ -924,9 +939,18 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 context.Report((double)update.Step / update.TotalSteps, "Generating");
             }
 
-            result = update.Result ?? result;
+            if (update.Result is { } final)
+            {
+                result?.Dispose();
+                result = final;
+                update.Preview?.Dispose();
+            }
+            else
+            {
+                update.Dispose();
+            }
         }
 
-        return (result ?? throw new InvalidOperationException("The generation ended without a result.")).Audio;
+        return result ?? throw new InvalidOperationException("The generation ended without a result.");
     }
 }

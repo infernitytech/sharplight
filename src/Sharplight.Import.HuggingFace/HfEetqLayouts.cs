@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -32,7 +34,7 @@ internal static unsafe class HfEetqLayouts
     /// <exception cref="NotSupportedException">The shape does not meet EETQ's tiling (K and N multiples of 64).</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
-        string? weights = HfPackedBits.String(settings, "weights");
+        string? weights = settings.StringOrNull("weights");
         if (weights is not (null or "int8"))
         {
             throw new NotSupportedException($"EETQ weights '{weights}' are not supported (int8).");

@@ -12,6 +12,9 @@
 // split_rows' layout: per row K hi halves, K lo halves (SPLIT_PARTS 1: none) and 1 / split_scale of the row's largest magnitude,
 // 2 * LN_HALVES * D + 16 bytes), written from the normalized values (bit-identical to split_rows of the f32 output) where
 // LN_SPLIT is 1 (also the f32 rows) or 2 (the split rows only: every reader of the output takes them).
+// LN_F16 (layernorm_wg only, #1708): ys is instead the f16 copy the f16 tensor-core GEMMs read (rows of D halves); with LN_F16_RS
+// (the byte offset of its per-row scale words in ys) a row-ranged copy (common.slang, f16_range_scale): bit-identical to
+// to_f16_ranged (data.slang) of the f32 output, so its readers need no conversion launch. LN_SPLIT 1 / 2 as above.
 #ifndef LN_SPLIT
 #define LN_SPLIT 0
 #endif
@@ -100,9 +103,9 @@ groupshared float lnPart[LN_THREADS];
 
 float ln_block_sum(float v, uint tid)
 {
-    v = WaveActiveSum(v);
+    v = wave_sum_f(v);
     uint lanes = WaveGetLaneCount();
-    if (WaveIsFirstLane()) lnPart[tid / lanes] = v;
+    if (wave_first_lane()) lnPart[tid / lanes] = v;
     GroupMemoryBarrierWithGroupSync();
     float total = 0;
     for (uint i = 0; i < LN_THREADS / lanes; i++) total += lnPart[i];
@@ -112,9 +115,9 @@ float ln_block_sum(float v, uint tid)
 
 float ln_block_max(float v, uint tid)
 {
-    v = WaveActiveMax(v);
+    v = wave_max_f(v);
     uint lanes = WaveGetLaneCount();
-    if (WaveIsFirstLane()) lnPart[tid / lanes] = v;
+    if (wave_first_lane()) lnPart[tid / lanes] = v;
     GroupMemoryBarrierWithGroupSync();
     float total = 0;
     for (uint i = 0; i < LN_THREADS / lanes; i++) total = max(total, lnPart[i]);
@@ -145,8 +148,10 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     [ForceUnroll]
     for (uint k = 0; k < LN_PER; k++)
     {
-        float d = v[k] - mean;
-        q += tid + k * LN_THREADS < D ? d * d : 0.0;
+        // Explicit fma (#1708): the driver contracts a plain sum of products differently per variant (LN_SPLIT 0 / 1 / 2, LN_F16),
+        // and every variant must compute the same rows (docs/notes/gpu-common.md, contraction).
+        float d = tid + k * LN_THREADS < D ? v[k] - mean : 0.0;
+        q = fma(d, d, q);
     }
     float rstd = rsqrt(ln_block_sum(q, tid) / float(D) + EPS);
 #if LN_SPLIT
@@ -159,10 +164,11 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
         if (i < D)
         {
             float r = (v[k] - mean) * rstd;
-#if HAS_W
+#if HAS_W && HAS_B
+            r = fma(r, p.w[i], p.b[i]);
+#elif HAS_W
             r *= p.w[i];
-#endif
-#if HAS_B
+#elif HAS_B
             r += p.b[i];
 #endif
 #if LN_SPLIT != 2
@@ -174,7 +180,26 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #endif
         }
     }
-#if LN_SPLIT
+#if LN_SPLIT && defined(LN_F16)
+#ifdef LN_F16_RS
+    float sc = f16_range_scale(ln_block_max(m, tid));
+#else
+    float sc = 1.0;
+#endif
+    uint64_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * uint64_t(D));
+    [ForceUnroll]
+    for (uint k = 0; k < LN_PER; k++)
+    {
+        // A lane pair stores one word: the even lane both halves.
+        uint i = tid + k * LN_THREADS;
+        uint h = f32tof16(v[k] * sc);
+        uint hOther = WaveReadLaneAt(h, WaveGetLaneIndex() ^ 1u);
+        if (i < D && (tid & 1u) == 0) *(uint*)(ysr + uint64_t(i) * 2) = h | (hOther << 16);
+    }
+#ifdef LN_F16_RS
+    if (tid == 0) *(uint*)(uint64_t(p.ys) + LN_F16_RS + uint64_t(row) * 4) = sc == 1.0 ? 0u : asuint(1.0 / sc);
+#endif
+#elif LN_SPLIT
     float sc = split_scale(ln_block_max(m, tid));
     uint64_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * LN_HALVES * uint64_t(D) + 16);
     [ForceUnroll]

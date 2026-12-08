@@ -374,7 +374,11 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   least 4096) and Q6_K from 1024 for N of at least 4096 (§199 / §200); smaller batches keep the f16 GEMMs. `SHARPLIGHT_NATIVE_MMQ=1` applies the
   Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
 
-- **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
+- **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) and
+  Q4Z_G128 (GPTQ / AWQ int4 group 128 in the file layout, `KQ_FMT` 62, #1448: two 68-byte blocks per 256-value step, decoded as gemm_cm2
+  does; not on Vulkan's cooperative-matrix form; `SHARPLIGHT_NATIVE_KQ_Q4Z=0` keeps the skinny GEMM and split-K gemm_cm2) and Q4Z_G32
+  (AWQ / compressed-tensors int4 group 32, `KQ_FMT` 61, #1652: eight 20-byte blocks per step; 5-32 rows, the int8 MMA GEMM from 33 rows on
+  Blackwell, [benchmarks/1652.md](benchmarks/1652.md); `SHARPLIGHT_NATIVE_KQ_Q4Z=0` restores the matvec, skinny GEMM and split-K gemm_cm2) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
   multi-output form, and a dual gate / up form (`KQ_DUAL`: the tiles interleave the rows of both matrices, 32 outputs of each per block, and
   the store applies the activation product; `SHARPLIGHT_NATIVE_KQ_DUAL=0` keeps two launches and the elementwise launch); batches whose
@@ -422,6 +426,13 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   gemm_cm2's ((1024 + q) - (1024 + z) exact in half, one rounding at * d), so outputs match gemm_cm2's. They take every step above the
   per-item matvec range (no skinny GEMM), on 32-row tiles up to 12 items per expert and 64-row tiles above (the 128-row dual tile needs
   255 registers, one block per SM, and lost at every size on the RTX 4090), all of 128 weight rows. `SHARPLIGHT_NATIVE_MOE_Q4Z=0` keeps them on the generated GEMMs.
+  From 32 items per expert on average they take the expert-grouped form of the int8 MMA GEMM instead (`gemm_mmq_native.cu` `MQN_MOE`,
+  #1455, [benchmarks/1455.md](benchmarks/1455.md); where the int8 GEMM is preferred, GeForce Ada): 128-row routing tiles of the same
+  routing, x quantized to q8_1 rows (per token for gate / up, per item for the down projection, whose rows the gate / up store writes),
+  the same CUDA epilogues (`NM_EPI2` / `NM_EPI1`). `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps `gemm_moe_native`, `=1` turns it on elsewhere.
+  Q4_K / Q5_K / Q4Z_G32 experts (GGUF K-quant MoE checkpoints, #1580, [benchmarks/1580.md](benchmarks/1580.md)) take the same form
+  instead of the grouped gemm_cm2 (f16 MMAs after dequantizing) for every prompt-sized batch above the per-item matvec and the skinny
+  GEMM; Q6_K experts stay on gemm_cm2. `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps gemm_cm2.
 - **`gemm_fp8_tma.cu`** (`native_gemm_fp8` and `tensor_copies`, compute capability 9.0+): the 128-row tiles of the FP8 GEMM in a
   warp-specialized persistent form. At most one block per SM walks its share of the tiles (the copies of a tile's first K blocks
   overlap the previous tile's last blocks and stores); one lane of a copy warp issues tensor copies (`cp.async.bulk.tensor`, 128-byte
@@ -429,7 +440,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   full and empty barriers replace the block barrier per K block; the eight computing warps do the MMAs and the promotion of
   `gemm_fp8_native.cu`, bit for bit the same results. Qwen3-8B-FP8 prefill +9-11 % (0.86-0.99x of vLLM, [benchmarks.md
   §57](benchmarks.md)). `SHARPLIGHT_FP8_TMA=0` or disabling `tensor_copies` keeps `gemm_fp8_native.cu`. Two forms
-  ([benchmarks.md §86](benchmarks.md)): `QOUT` (dual gate / up pairs from 256 rows in the block-scaled mode; with the promotion it
+  ([benchmarks.md §86](benchmarks.md)): `QOUT` (dual gate / up pairs in the block-scaled mode at the steps whose 128-output tile-pair walk takes no costly extra wave, #1779, [benchmarks/1779.md](benchmarks/1779.md); with the promotion it
   spills at the 168 registers of a 288-thread block) stores the down projection's E4M3 rows
   and scales instead of f32 rows, bit for bit what `quantize_fp8` writes from them (a block walks the two 64-output tiles of a
   128-value scale group back to back and combines the rows' maxima in shared memory), so the f32 round trip and the quantization
@@ -461,7 +472,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   and fragment (4 warps of two 16-row fragments for head size 64, so each K / V fragment feeds twice the MMAs: +7-12 % from 16K keys,
   [benchmarks.md §65.3](benchmarks.md), `SHARPLIGHT_ATTN_MR`; 8 warps of one for 128) of one head; each warp keeps its Q · SCALE fragments (f16), its scores, the online-softmax
   statistics and its output accumulators in registers for the whole key loop, and the probabilities become the A operands of P · V in
-  the accumulator layout. The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
+  the accumulator layout. On GeForce cards (`half_rate_f32_accumulation`) P · V sums each 32-key chunk in f16 before adding it to the
+  f32 accumulators (`FN_PV16`, not at `MatrixPrecision.Full`, `SHARPLIGHT_ATTN_PV16=0` off): −11-16 % on the RTX 5090, mean error at the
+  level of an f16 output ([benchmarks/1548.md](benchmarks/1548.md)). The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
   block has the SM to itself: +0.5-1 % at 16K-128K, `SHARPLIGHT_ATTN_STAGES`; 16-byte chunks, XOR swizzle; `ldmatrix` for K, `ldmatrix.trans` for V), one block barrier per tile. Masks are applied only on tiles that cross a row's
   limits (diagonal, window start), and tiles a warp's rows cannot see are skipped by a warp-uniform branch. Blocks run the longest query
   tiles first. Single-sequence passes of 16-64 query tiles and at most 8 waves (head sizes 128-256, f16 caches, no window or chunk) take
@@ -497,6 +510,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   loading the current one (key ranges of four tiles per warp or more), so its loads wait on L2 rather than DRAM: 4 x 130,048 keys of gpt-oss-20b 1.44 → 1.31 ms per layer
   (739 → 815 GB/s) in the harness, 2-9 % at every shape measured, gpt-oss-20b 4 x 128K decode step -2 %
   ([benchmarks.md §78](benchmarks.md)); `SHARPLIGHT_ATTN_DECODE_PF=0` turns it off (`=n`: n tiles ahead).
+  Where a launch's blocks per key range (rows x blocks per row) reach one per SM, every row runs one key range and the
+  `decode_combine` launch is skipped (`DEC_ONE_RANGE_WG`; head size 64, and 128 with at least 4 query heads per block since #1448,
+  [benchmarks/1448.md](benchmarks/1448.md); `SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n` blocks per SM, `0` off).
   `SHARPLIGHT_NATIVE_DECODE=0` keeps `decode`.
 
 **Tensor maps.** A CUDA C++ kernel can take tensor maps (`CUtensorMap`) after its scalars: the lowering states them in a header line
@@ -532,7 +548,7 @@ checkpoints' f32 scales and the promoting GEMM, bit for bit the earlier default:
 | where | setting |
 |---|---|
 | code | `block_scaled_fp8` (`DeviceFeatures.BlockScaledFp8`) in `TaskLoadOptions.DisabledFeatures` (`LlmLoadOptions`, ...) |
-| CLI (`sharplight`, `run`, `serve`, `segment-worker`) | `--fp8-block-scaled off` (same as `--disable-features block_scaled_fp8`) |
+| CLI (`sharplight`, `run`, `serve`) | `--fp8-block-scaled off` (same as `--disable-features block_scaled_fp8`) |
 | hosting JSON (`sharplight serve --config`, Sharplight.Hosting) | `"disabledFeatures": ["block_scaled_fp8"]` in `defaults` (host level) or per model |
 | environment (process-wide override) | `SHARPLIGHT_FP8_BLOCK_SCALED=0` (off) / `=1` (on even where a load's options turned it off) |
 
@@ -966,7 +982,8 @@ directory with cuBLASLt, searched first); the libraries load once per process, s
 `CudaProviderOptions.IncludeIntegrated = false` leaves out integrated GPUs.
 `DiagnosticSwitches` of `Sharplight.Cuda`:
 `SHARPLIGHT_CUDA_DUMP_SOURCE=dir` (CUDA C++ and PTX of every kernel compiled), `SHARPLIGHT_CUDA_TRACE=1` (module loads, recordings),
-`SHARPLIGHT_CUDA_PROFILE=1` (per-launch event timing in `--bench`, summed per launch kind like the Vulkan profile),
+`SHARPLIGHT_CUDA_PROFILE=1` (per-launch timing in `--bench`, launches back to back between timer stamps since #1721, summed per launch
+kind like the Vulkan profile; `SHARPLIGHT_CUDA_PROFILE_ISOLATED=1` times each launch alone as before, docs/notes/cuda.md "Profiles"),
 `SHARPLIGHT_CUDA_SYNC=1` (synchronize after every launch, so a faulting kernel is named), `SHARPLIGHT_CUDA_MAX_SHARED=bytes` (shared
 memory the kernels are lowered for; 49152 keeps the static limit); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
 f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the hand-written FP8 GEMM serves, default 65),
@@ -975,7 +992,7 @@ f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the h
 `SHARPLIGHT_NATIVE_MOE_MIN_ROWS` (average routed rows per expert from which the hand-written grouped MXFP4 GEMM serves, default 12),
 `SHARPLIGHT_FP8_TMA=0` (128-row FP8 tiles on `gemm_fp8_native.cu` instead of `gemm_fp8_tma.cu`), `SHARPLIGHT_FP8_BLOCK_SCALED=1|0`
 (the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `DisabledFeatures` `block_scaled_fp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from
-which the dual gate / up GEMM stores E4M3 rows; 0: never, default 256), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
+which the dual gate / up GEMM stores E4M3 rows at every step; 0: never; unset: the tile-pair wave rule of #1779), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
 requantization alone), `SHARPLIGHT_FP8_DECODE_KERNEL=0` (FP8 matmuls, dual pairs and q / k / v groups at 9-16 rows off `gemm_fp8_decode.cu`), `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` (`gemm_fp8_decode.cu` up to 32 rows), `SHARPLIGHT_FP8_L2_PREFETCH=n`
 (K blocks of its weight rows each FP8 decode block asks L2 for before the dependency wait; slower in every setting measured), `SHARPLIGHT_FP8_TALL_COST` (relative
 cost of a 128-row FP8 block in the tile choice), `SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH` (widest head group whose decode attention merges

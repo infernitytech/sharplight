@@ -1,13 +1,13 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face DETR (<c>detr</c>: DetrForObjectDetection with the timm ResNet backbone) → canonical <c>detr</c> (documented on <c>DetrAdapter</c>).
-/// Frozen batch norms are folded into the backbone convolutions. The graph runs on a fixed square canvas (<see cref="InputSize"/>): the stored
+/// Frozen batch norms are stored as the backbone convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The graph runs on a fixed square canvas (<see cref="InputSize"/>): the stored
 /// processor resizes every image to it (the checkpoint's own processor resizes to 800/1333 pixels preserving the aspect ratio, which a static graph
 /// cannot follow).
 /// </summary>
@@ -80,7 +80,7 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
             [a + "pre_norm"] = c.ModelType == "table-transformer",
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -115,7 +115,7 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
             }
 
             collector.Add(info.Shape.Rank == 1 || canonical.StartsWith("input_proj.", StringComparison.Ordinal) || canonical == "query_position.weight"
-                ? HfTransforms.ToF32(info, canonical)
+                ? WeightValues.ToF32(info, canonical)
                 : info.As(canonical));
         }
 
@@ -192,21 +192,7 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
             return;
         }
 
-        SafetensorsTensor T(string suffix) => tensors[BackbonePrefix + bnName + suffix];
-        var (w, b) = HfBatchNormFolding.Fold(tensors[rawName].ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-            T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), 1e-5f, canonical);
-        collector.Add(w);
-        collector.Add(b);
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, System.Globalization.CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
+        HfConvBatchNorm.Add(collector, canonical, tensors[rawName].ToWeightInfo(), null, p => tensors[BackbonePrefix + bnName + "." + p].ToWeightInfo(), 1e-5f);
     }
 
     [GeneratedRegex(@"^bbox_predictor\.layers\.(\d+)\.(weight|bias)$")]

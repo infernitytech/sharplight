@@ -140,7 +140,7 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
                     x = b.Emit1("Conv1d", inputs, Attributes.From(("stride", strides[i])), $"conv{i}");
                     if (b.HasWeight(p + "norm.weight"))
                     {
-                        x = convNorm == "layer" ? LayerNorm(b, x, p + "norm", convEps) : ChannelNorm(b, x, p + "norm", convEps);
+                        x = convNorm == "layer" ? b.LayerNormModule(x, p + "norm", convEps) : ChannelNorm(b, x, p + "norm", convEps);
                     }
 
                     x = Activate(b, x, convActivation);
@@ -149,7 +149,7 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
 
             using (b.Group("encoder.projection"))
             {
-                x = LayerNorm(b, x, "encoder.projection_norm", convEps);
+                x = b.LayerNormModule(x, "encoder.projection_norm", convEps);
                 x = b.Linear(x, "encoder.projection.weight", "encoder.projection.bias", "projection");
             }
 
@@ -162,7 +162,7 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
                 x = b.Add(x, Activate(b, conv, "gelu"));
                 if (!stable)
                 {
-                    x = LayerNorm(b, x, "encoder.norm", eps);
+                    x = b.LayerNormModule(x, "encoder.norm", eps);
                 }
             }
 
@@ -171,21 +171,21 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
             {
                 using var _ = b.Group($"encoder.layers.{il}");
                 string p = $"encoder.layers.{il}.";
-                var h = stable ? LayerNorm(b, x, p + "attention_norm", eps) : x;
+                var h = stable ? b.LayerNormModule(x, p + "attention_norm", eps) : x;
                 var q = b.Reshape(b.Linear(h, p + "attention.q.weight", p + "attention.q.bias"), 0, heads, headDim);
                 var k = b.Reshape(b.Linear(h, p + "attention.k.weight", p + "attention.k.bias"), 0, heads, headDim);
                 var v = b.Reshape(b.Linear(h, p + "attention.v.weight", p + "attention.v.bias"), 0, heads, headDim);
                 var attention = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", scale), ("causal", false)), $"{p}attn");
                 var o = b.Linear(b.Reshape(attention, 0, hidden), p + "attention.o.weight", p + "attention.o.bias", $"{p}attn_out");
-                x = stable ? b.Add(x, o) : LayerNorm(b, b.Add(x, o), p + "attention_norm", eps);
-                var m = stable ? LayerNorm(b, x, p + "mlp_norm", eps) : x;
+                x = stable ? b.Add(x, o) : b.LayerNormModule(b.Add(x, o), p + "attention_norm", eps);
+                var m = stable ? b.LayerNormModule(x, p + "mlp_norm", eps) : x;
                 var ffn = b.Linear(Activate(b, b.Linear(m, p + "mlp.up.weight", p + "mlp.up.bias"), activation), p + "mlp.down.weight", p + "mlp.down.bias", $"{p}ffn_out");
-                x = stable ? b.Add(x, ffn) : LayerNorm(b, b.Add(x, ffn), p + "mlp_norm", eps);
+                x = stable ? b.Add(x, ffn) : b.LayerNormModule(b.Add(x, ffn), p + "mlp_norm", eps);
             }
 
             if (stable)
             {
-                x = LayerNorm(b, x, "encoder.norm", eps);
+                x = b.LayerNormModule(x, "encoder.norm", eps);
             }
 
             using (b.Group("output"))
@@ -198,10 +198,7 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
         }
     }
 
-    private static WeightInfo ToF32(WeightInfo w, string name) => w.Type == DataType.F32 ? w.As(name, w.Shape) : WeightConversions.ToF32(w, name, w.Shape);
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string module, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));
+    private static WeightInfo ToF32(WeightInfo w, string name) => w.Type == DataType.F32 ? w.As(name, w.Shape) : WeightValues.ToF32(w, name, w.Shape);
 
     // A group norm with one group per channel over the time-major signal [T, C]: mean and variance over time, then a scale and shift per channel.
     private static Value ChannelNorm(GraphBuilder b, Value x, string module, float eps)

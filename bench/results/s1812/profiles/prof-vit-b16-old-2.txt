@@ -1,0 +1,20 @@
+load before: { 9.71 11.16 9.67 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"vit-b16-int8-qdq.json","provider":"cpu","stage":"ok","model":"vit-b16-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":342,"nodes":690,"compileMs":198,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":274.508,"outputs":[{"Name":"logits","Count":8000,"MaxAbs":0.6449556350708008,"MaxRel":3.3446693941235535,"Rms":0.08034630054064869,"Scale":15.753678321838379,"Ok":true}],"parityOk":true,"worstRms":0.08034630054064869,"warmupRuns":9,"earlyRunsMs":[224.632,227.282,235.631,226.67,225.749],"minMs":224.632,"medMs":232.356,"p90Ms":269.564,"runs":26,"readMinMs":0.003}
+cpu profile T>1: 8484.1 ms total
+  MatMul.F32 768x3072+Bias+Add                 2608.6 ms  30.7%      432 calls
+  MatMul.Q8_0 3072x768                         1565.0 ms  18.4%      432 calls
+  MatMul.Q8_0 2304x768                         1143.7 ms  13.5%      432 calls
+  Attention.tiled                               841.7 ms   9.9%      432 calls
+  MatMul.Q8_0 768x768                           607.5 ms   7.2%      468 calls
+  Binary.Mul                                    501.1 ms   5.9%     3600 calls
+  Binary.Div                                    331.7 ms   3.9%     3600 calls
+  Binary.Add                                    266.7 ms   3.1%     2736 calls
+  Unary.Round                                   224.8 ms   2.6%     3600 calls
+  Unary.Clip                                    171.2 ms   2.0%     3600 calls
+  Unary.Gelu                                    133.3 ms   1.6%      432 calls
+  Row.LayerNorm                                  74.7 ms   0.9%      900 calls
+  Copy                                            8.8 ms   0.1%       36 calls
+  Concat                                          4.0 ms   0.0%       36 calls
+  MatMul.Q8_0 1000x768                            0.8 ms   0.0%       36 calls
+  Fill                                            0.5 ms   0.0%       36 calls

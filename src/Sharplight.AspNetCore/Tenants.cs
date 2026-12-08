@@ -12,7 +12,7 @@ internal static class Tenants
 {
     /// <summary>
     /// The API key of the request (<c>Authorization: Bearer</c> or <c>x-api-key</c>; for a WebSocket handshake, which browsers cannot give headers, also the
-    /// subprotocol <c>sharplight-insecure-api-key.&lt;key&gt;</c>), or null.
+    /// subprotocol <c>sharplight-insecure-api-key.&lt;key&gt;</c> or OpenAI's <c>openai-insecure-api-key.&lt;key&gt;</c>), or null.
     /// </summary>
     public static string? PresentedKey(HttpContext http)
     {
@@ -35,6 +35,11 @@ internal static class Tenants
                 {
                     return protocol[WebSocketKeyProtocolPrefix.Length..];
                 }
+
+                if (protocol.StartsWith(OpenAiWebSocketKeyProtocolPrefix, StringComparison.Ordinal))
+                {
+                    return protocol[OpenAiWebSocketKeyProtocolPrefix.Length..];
+                }
             }
         }
 
@@ -43,6 +48,9 @@ internal static class Tenants
 
     /// <summary>The prefix of the WebSocket subprotocol that carries the API key (<c>sharplight-insecure-api-key.&lt;key&gt;</c>, as OpenAI's Realtime API does it).</summary>
     public const string WebSocketKeyProtocolPrefix = "sharplight-insecure-api-key.";
+
+    /// <summary>OpenAI's form of <see cref="WebSocketKeyProtocolPrefix"/> (browser clients of the Realtime API send it next to <c>realtime</c>).</summary>
+    public const string OpenAiWebSocketKeyProtocolPrefix = "openai-insecure-api-key.";
 
     /// <summary>The tenant of a request; API keys are hashed so they never appear in memory dumps or logs.</summary>
     public static string? Of(HttpContext http, string? user)

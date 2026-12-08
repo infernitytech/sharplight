@@ -7,6 +7,14 @@ namespace Sharplight.ImageGeneration;
 public sealed record ImageGenerationCapabilities
 {
     /// <summary>
+    /// What a requested width and height (<see cref="ImageGenerationOptions.Width"/> / <see cref="ImageGenerationOptions.Height"/>) must be a
+    /// multiple of, in pixels: 64 for Stable Diffusion 1.5 / 2.x, 32 for SDXL, 16 for FLUX, SD3 and the other transformer models (the VAE's
+    /// downscale times the patch size or the UNet's downsampling). A generation at another size fails with an <see cref="ArgumentException"/>;
+    /// front ends round or refuse sizes by it first. 0 when the generator does not know its rule.
+    /// </summary>
+    public int SizeMultiple { get; init; }
+
+    /// <summary>
     /// Whether the guidance scale runs classifier-free guidance; false for guidance-distilled models (FLUX.1-dev: the scale is a denoiser
     /// input, best left at the default) and models without guidance (FLUX.1-schnell).
     /// </summary>
@@ -58,4 +66,13 @@ public sealed record ImageGenerationCapabilities
     /// offers the image and mask inputs for it instead of a control image.
     /// </summary>
     public bool SupportsInpaintingControl { get; init; }
+
+    /// <summary>
+    /// Whether the loaded ControlNet takes VAE latents of its control image and is not an inpainting ControlNet (SD3 / SD3.5 and FLUX.1 latent
+    /// ControlNets), so <see cref="ControlCondition.Encoding"/> applies; false without a ControlNet and for ControlNets that take pixels (UNet,
+    /// XLabs). The engine can't tell which encoding a ControlNet was trained with (stabilityai/stable-diffusion-3.5-large-controlnet-canny wants
+    /// <see cref="ControlImageEncoding.HalfByteRange"/>, its depth and blur siblings have the same config and want the default): a front end
+    /// offers the choice and may pick a default from the ControlNet's name or catalog entry.
+    /// </summary>
+    public bool SupportsControlImageEncoding { get; init; }
 }

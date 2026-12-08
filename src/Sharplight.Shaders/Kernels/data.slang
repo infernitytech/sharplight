@@ -6,7 +6,9 @@
 // Gather rows: table [V, D] of format WFMT (ROW_BYTES per row) or f32 with row stride TS
 // (when WFMT == FMT_F32 and TS is defined the table may be an intermediate); idx i32 [N];
 // out dense [N, D] f32. One thread per 8 values.
-// Macros: D, WFMT, ROW_BYTES
+// SUB_D (optional): a table row is D / SUB_D stored rows of SUB_D values, ROW_BYTES each — a rank-3 [V, H, W] table whose
+// W-value rows were repacked one by one (Q8_0R, #1799).
+// Macros: D, WFMT, ROW_BYTES, SUB_D
 struct GatherParams
 {
 #if HAS_GRID
@@ -29,7 +31,11 @@ void gather(uint3 dtid : SV_DispatchThreadID, uniform GatherParams p)
     uint n = id / G, g = id % G;
     uint row = uint(p.idx[n]);
     float v[8];
+#ifdef SUB_D
+    load8(p.table, ROW_BYTES, row * (D / SUB_D) + g / (SUB_D / 8), g % (SUB_D / 8), v);
+#else
     load8(p.table, ROW_BYTES, row, g, v);
+#endif
     float* yr = p.y + uint64_t(n) * D + g * 8;
     [ForceUnroll] for (int i = 0; i < 8; i++) yr[i] = v[i];
 }
@@ -40,7 +46,7 @@ void gather(uint3 dtid : SV_DispatchThreadID, uniform GatherParams p)
 // ---------------------------------------------------------------------------------------------
 // Cache write: x [T, R1, INNER] with strides (S0, S1) → state rows [n_past + t] (dense rows of
 // R1*INNER elements) converting to f16 when DST_F16; `cache_write_q` quantizes to the block format DST_FMT
-// (FMT_Q8_0 / FMT_Q4_0 / FMT_F8E4M3_B32, INNER a multiple of 32). KV_COMP > 1 (`cache_write` only): a compressed cache, see seq_row_c.
+// (FMT_Q8_0 / FMT_Q4_0 / FMT_F8E4M3_B32 / FMT_F8E4M3, INNER a multiple of 32). KV_COMP > 1 (`cache_write` only): a compressed cache, see seq_row_c.
 // Macros: R1, INNER, S0, S1, DST_F16 / DST_FMT, KV_COMP / COMP_SLOT_CTX
 struct CacheParams
 {
@@ -54,6 +60,9 @@ struct CacheParams
     int* pages; // [slots, PAGE_MB] block table
 #endif
     uint T;
+#if DST_FMT == FMT_F8E4M3
+    float inv;  // f8e4m3 (#1975): 1 / the cache's static per-tensor scale (StateDefinition.KvScale): the codes are of x * inv
+#endif
 };
 
 [shader("compute")]
@@ -97,7 +106,7 @@ void cache_write(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
 // magnitude / -8, as llama.cpp's reference quantizers; f8e4m3_b32: amax / 448), then the f16 scale and the quants as 16-bit
 // words (blocks of 34 / 18 bytes are 2-byte aligned; f8e4m3_b32: an f32 scale and 32-bit words).
 #define CQ_BPR (R1 * INNER / 32)                         // blocks per token row
-#define CQ_BYTES (DST_FMT == FMT_F8E4M3_B32 ? 36 : DST_FMT == FMT_Q8_0 ? 34 : 18)
+#define CQ_BYTES (DST_FMT == FMT_F8E4M3_B32 ? 36 : DST_FMT == FMT_F8E4M3 ? 32 : DST_FMT == FMT_Q8_0 ? 34 : 18)
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void cache_write_q(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
@@ -133,6 +142,14 @@ void cache_write_q(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
     for (uint i = 0; i < 8; i++)
     {
         *(uint*)(dst + 4 + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]), d);
+    }
+#elif DST_FMT == FMT_F8E4M3
+    // f8e4m3 (#1956): the E4M3 codes of the values times p.inv (1 / the static per-tensor scale, #1975; 1 for unit scales), saturated at
+    // ±448, rounded to nearest even, as 32-bit words.
+    [ForceUnroll]
+    for (uint i = 0; i < 8; i++)
+    {
+        *(uint*)(dst + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]) * p.inv, 1.0);
     }
 #elif DST_FMT == FMT_Q8_0
     float d = amax / 127.0;
@@ -196,14 +213,14 @@ void to_f16(uint3 dtid : SV_DispatchThreadID, uniform ToF16Params p)
     uint64_t g = dtid.x;
     uint64_t row = g / (K / 8), c = (g % (K / 8)) * 8;
     if (row >= p.T) return;
-    float4* xp = (float4*)(p.x + row * X_STRIDE + c);
-    float4 a = xp[0], b = xp[1];
+    float* xp = p.x + row * X_STRIDE + c;
+    float4 a = CV_F4(xp), b = CV_F4(xp + 4);
     uint4 u;
     u.x = f32tof16(a.x) | (f32tof16(a.y) << 16);
     u.y = f32tof16(a.z) | (f32tof16(a.w) << 16);
     u.z = f32tof16(b.x) | (f32tof16(b.y) << 16);
     u.w = f32tof16(b.z) | (f32tof16(b.w) << 16);
-    ((uint4*)(p.y + row * K + c))[0] = u;
+    CV_ST16(p.y + row * K + c, u);
 }
 #endif
 
@@ -235,6 +252,9 @@ void to_f16_ranged(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifor
 // flags[t] to the bits of the largest magnitude it saw from 2^15 on (atomic max; 0 otherwise). Rows with a flag are converted
 // again from the f32 rows x (row stride K) with f16_range_scale, and every row gets its scale word (at byte offset Y_RS of y).
 // The flags are left zero for the next launch. One workgroup per row.
+// FIXUP_FROM_HALF (a row norm's ranged copy, #1147: the norm may leave its f32 rows out): only the values whose unscaled f16 reaches
+// 2^15 are read from x (the norm stores those); the others are scaled from their f16 value, which is the conversion's result except
+// where the scaled value is an f16 subnormal (rounded twice there, at most one subnormal step apart).
 struct F16RangeFixupParams
 {
     float* x;
@@ -265,9 +285,17 @@ void f16_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * K * 2;
     for (uint c = tid * 8; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0] * s, b = ((float4*)(xr + c))[1] * s;
-        *(uint4*)(yr + uint64_t(c) * 2) = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+#ifdef FIXUP_FROM_HALF
+        uint4 h = CV_U4(yr + uint64_t(c) * 2);
+        float v[8] = { f16tof32(h.x & 0xFFFFu), f16tof32(h.x >> 16), f16tof32(h.y & 0xFFFFu), f16tof32(h.y >> 16),
+                       f16tof32(h.z & 0xFFFFu), f16tof32(h.z >> 16), f16tof32(h.w & 0xFFFFu), f16tof32(h.w >> 16) };
+        [ForceUnroll] for (uint e = 0; e < 8; e++) if (abs(v[e]) >= 32768.0) v[e] = xr[c + e];
+        float4 a = float4(v[0], v[1], v[2], v[3]) * s, b = float4(v[4], v[5], v[6], v[7]) * s;
+#else
+        float4 a = CV_F4(xr + c) * s, b = CV_F4(xr + c + 4) * s;
+#endif
+        CV_ST16(yr + uint64_t(c) * 2, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                            f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
     }
     if (tid == 0)
     {
@@ -340,7 +368,7 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     float m = 0;
     for (uint c = tid * 8; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         m = max(m, max(max(max(abs(a.x), abs(a.y)), max(abs(a.z), abs(a.w))), max(max(abs(b.x), abs(b.y)), max(abs(b.z), abs(b.w)))));
     }
     m = WaveActiveMax(m);
@@ -351,13 +379,13 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = tid * 8; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         float v[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
         uint4 lo;
         uint4 hi = split8_scaled(v, s, lo);
-        *(uint4*)(yr + uint64_t(c) * 2) = hi;
+        CV_ST16(yr + uint64_t(c) * 2, hi);
 #if SPLIT_HALVES == 2
-        *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+        CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     }
     if (tid == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
@@ -380,7 +408,7 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     {
         for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
         {
-            float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+            float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
             m = max(m, max(max(max(abs(a.x), abs(a.y)), max(abs(a.z), abs(a.w))), max(max(abs(b.x), abs(b.y)), max(abs(b.z), abs(b.w)))));
         }
     }
@@ -390,13 +418,13 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         float v[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
         uint4 lo;
         uint4 hi = split8_scaled(v, s, lo);
-        *(uint4*)(yr + uint64_t(c) * 2) = hi;
+        CV_ST16(yr + uint64_t(c) * 2, hi);
 #if SPLIT_HALVES == 2
-        *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+        CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     }
     if (l == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
@@ -436,7 +464,7 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     if (live)
     {
         float* xr = p.x + row * X_STRIDE + c;
-        float4 a = ((float4*)xr)[0], b = ((float4*)xr)[1];
+        float4 a = CV_F4(xr), b = CV_F4(xr + 4);
         v[0] = a.x; v[1] = a.y; v[2] = a.z; v[3] = a.w; v[4] = b.x; v[5] = b.y; v[6] = b.z; v[7] = b.w;
     }
     float m = 0;
@@ -448,9 +476,9 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     uint4 lo;
     uint4 hi = split8_scaled(v, s, lo);
     uint64_t yr = uint64_t(p.y) + row * (2 * SPLIT_BLOCK_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K));
-    *(uint4*)(yr + c * 2) = hi;
+    CV_ST16(yr + c * 2, hi);
 #if SPLIT_BLOCK_HALVES == 2
-    *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+    CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     if (c % 32 == 0) *(float*)(yr + 2 * SPLIT_BLOCK_HALVES * uint64_t(K) + (c / 32) * 4) = 1.0 / s;
 }
@@ -538,9 +566,9 @@ void split_strided(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifor
             [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] = gSsTile[wr][g * 8 + e];
             uint4 lo;
             uint4 hi = split8_scaled(v, s, lo);
-            *(uint4*)(yr + uint64_t(k) * 2) = hi;
+            CV_ST16(yr + uint64_t(k) * 2, hi);
 #if SPLIT_HALVES == 2
-            *(uint4*)(yr + (uint64_t(K) + k) * 2) = lo;
+            CV_ST16(yr + (uint64_t(K) + k) * 2, lo);
 #endif
         }
     }

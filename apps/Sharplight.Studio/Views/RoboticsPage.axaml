@@ -1,0 +1,135 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:rb="using:Sharplight.Studio.ViewModels.Robotics"
+             xmlns:iv="using:Sharplight.Studio.Views.Inference"
+             xmlns:inf="using:Sharplight.Studio.ViewModels.Inference"
+             xmlns:par="using:Sharplight.Studio.ViewModels.Inference.Parameters"
+             x:Class="Sharplight.Studio.Views.RoboticsPage"
+             x:DataType="rb:RoboticsPageViewModel">
+  <UserControl.Styles>
+    <!-- The action in the robot's units stands out from its normalized values and tokens. -->
+    <Style Selector="StackPanel.action TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </UserControl.Styles>
+  <iv:InferenceFrame>
+    <iv:InferenceFrame.Workspace>
+      <!-- Scrolls when the window is too small for the input and the result, instead of laying the result out over the controls around it. -->
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="14">
+        <!-- Input -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Classes="h2" Text="Observation" />
+            <ItemsControl ItemsSource="{Binding Cameras}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="inf:ImageInputViewModel">
+                  <iv:ImageInputView />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="label" Text="Instruction" />
+            <TextBox x:Name="InstructionBox" Text="{Binding Instruction}" AcceptsReturn="False" TextWrapping="Wrap"
+                     PlaceholderText="What the robot should do, for example: pick up the red block" />
+            <!-- The robot's proprioceptive state, only for policies that take one (pi0, OpenVLA-OFT). -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasState}">
+              <TextBlock Classes="label" Text="{Binding StateLabel}" />
+              <TextBox x:Name="StateBox" Classes="mono" Text="{Binding State}" AcceptsReturn="False" TextWrapping="Wrap"
+                       PlaceholderText="Comma-separated numbers, for example: 0, 0, 0, 0, 0, 0, 0, 0" />
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="The robot's current state in its own units, in the order the model was trained on (LIBERO: end-effector position x, y, z, rotation as axis-angle, then the two gripper joints)." />
+            </StackPanel>
+            <!-- Wraps: the label, the list and its explanation stack in a narrow window. -->
+            <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
+              <TextBlock Classes="label" Text="Dataset" VerticalAlignment="Center" />
+              <ComboBox x:Name="DatasetBox" ItemsSource="{Binding Dataset.Choices}" SelectedItem="{Binding Dataset.Selected}" MinWidth="220"
+                        ToolTip.Tip="{Binding Dataset.Hint}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="par:ParameterChoice">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </WrapPanel>
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="The dataset names the robot and setup the model was trained on; its action statistics turn the prediction into that robot's units." />
+            <!-- Wraps: the hint and the model's facts go under the buttons in a narrow window. -->
+            <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
+              <Button Classes="accent" Content="Predict action" Command="{Binding RunCommand}" />
+              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsPredicting}" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Classes="caption" Text="{Binding ModelInfo}" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+        <!-- Result -->
+        <Border Grid.Row="1" Classes="card" ClipToBounds="True">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="h2" Text="Action" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
+                <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" ToolTip.Tip="Save the action as CSV: per step the values, the normalized values and the tokens" />
+                <Button Classes="small" Content="Export JSON" Command="{Binding ExportJsonCommand}" ToolTip.Tip="Save the action with its instruction, dataset and labels as JSON" />
+              </StackPanel>
+            </Grid>
+            <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasResult}"
+                       Text="The predicted action appears here: one column per action dimension (for OpenVLA the end-effector deltas x, y, z, roll, pitch, yaw and the gripper), in the robot's units, normalized and as the raw action tokens." />
+            <TextBlock Classes="caption" Text="{Binding ResultSummary}" TextWrapping="Wrap" IsVisible="{Binding HasResult}" />
+            <!-- As wide as its columns; scrolls sideways inside the card when the workspace is narrower. -->
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" IsVisible="{Binding HasResult}">
+              <StackPanel Spacing="4" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Classes="caption" Width="130" Text="" />
+                  <ItemsControl ItemsSource="{Binding Labels}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <TextBlock Classes="caption" Width="88" Text="{Binding}" TextAlignment="Right" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+                <ItemsControl ItemsSource="{Binding Rows}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="4" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="rb:RobotActionRowViewModel">
+                      <StackPanel Orientation="Horizontal" Classes.action="{Binding IsAction}">
+                        <TextBlock Classes="caption" Width="130" Text="{Binding Label}" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding Cells}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <TextBlock Classes="mono" Width="88" Text="{Binding}" TextAlignment="Right" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+      </Grid>
+      </ScrollViewer>
+    </iv:InferenceFrame.Workspace>
+  </iv:InferenceFrame>
+</UserControl>

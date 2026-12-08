@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/5): decode 1084 -> 1084 nodes, decode_embeddings 1083 -> 1083 nodes [68 ms]
+Loaded gpt-oss-20b (decoder, text-generation, components decoder): 412 tensors, 13.23 GB [666 ms]
+Rows per forward pass: 2048 (automatic, 22648 MiB available).
+[load] lower segment 0: 791 ms (2460 launches, 488 buffers)
+Compiling 209 / 209, 209 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 13.23 / 13.23 GB (NVIDIA GeForce RTX 4090)
+[load] upload segment 0: 11387 ms, 13.23 GB; Runtime 0.0 MiB, Activations 889.6 MiB, Input 0.1 MiB, State 1080.0 MiB, Output 71.6 MiB
+[load] kernels segment 0: waited 0 ms for 209 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 209 linked, 0 cubins cached, 3841 ms summed
+[load] NVIDIA GeForce RTX 4090 after compiling 'decode': 8778 MiB available, 14661 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens, window-sized caches for the 128-key window layers (832 blocks, 75 full windows) in 12504 ms
+slot 0 NVIDIA GeForce RTX 4090: 26 groups, 13.38 GiB weights+state
+1 segment(s): [0@0: 1085 nodes]
+Ready (decode)
+Model 'gpt-oss-20b' loaded in 14488 ms (estimated 16219 MiB, resident 14661 MiB).
+Serving 'gpt-oss-20b' (both API, VRAM reserve per device) on http://127.0.0.1:18080
+  gpt-oss-20b [Chat] Loaded 14.3 GiB

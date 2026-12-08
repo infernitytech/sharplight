@@ -1,0 +1,30 @@
+round 1 base_gu: energy 989.6 mJ/launch avg 296 W clk 1657 sustained 3339.2 us T=2048 best 2691.1 us 219 TOPS sustained
+round 1 z_gu: energy 958.9 mJ/launch avg 301 W clk 1687 sustained 3184.2 us T=2048 best 2560.0 us 229 TOPS sustained
+round 1 marlin_gu: marlin T=2048 K=5120 N=34816 energy 988.7 mJ/launch avg 300 W clk 1702 sustained 3297.7 us
+round 1 base_dn: energy 509.2 mJ/launch avg 294 W clk 1725 sustained 1729.6 us T=2048 best 1400.8 us 211 TOPS sustained
+round 1 z_dn: energy 509.2 mJ/launch avg 306 W clk 1740 sustained 1666.7 us T=2048 best 1351.7 us 219 TOPS sustained
+round 1 marlin_dn: marlin T=2048 K=17408 N=5120 energy 479.9 mJ/launch avg 291 W clk 1687 sustained 1648.1 us
+round 1 base_in: energy 479.0 mJ/launch avg 305 W clk 1605 sustained 1568.9 us T=2048 best 1218.6 us 219 TOPS sustained
+round 1 z_in: energy 449.8 mJ/launch avg 297 W clk 1620 sustained 1513.1 us T=2048 best 1177.6 us 227 TOPS sustained
+round 1 marlin_in: marlin T=2048 K=5120 N=16384 energy 508.1 mJ/launch avg 289 W clk 1815 sustained 1755.6 us
+round 1 base_o: energy 180.4 mJ/launch avg 275 W clk 1860 sustained 656.3 us T=2048 best 493.6 us 196 TOPS sustained
+round 1 z_o: energy 181.6 mJ/launch avg 296 W clk 1860 sustained 612.9 us T=2048 best 475.1 us 210 TOPS sustained
+round 1 marlin_o: marlin T=2048 K=6144 N=5120 energy 181.8 mJ/launch avg 285 W clk 1845 sustained 638.3 us
+round 1 base_qkv: energy 449.4 mJ/launch avg 297 W clk 1717 sustained 1515.6 us T=2048 best 1091.6 us 198 TOPS sustained
+round 1 z_qkv: energy 419.2 mJ/launch avg 287 W clk 1740 sustained 1459.0 us T=2048 best 1056.8 us 206 TOPS sustained
+round 1 marlin_qkv: marlin T=2048 K=5120 N=14336 energy 449.4 mJ/launch avg 299 W clk 1800 sustained 1503.9 us
+round 2 base_gu: energy 1109.2 mJ/launch avg 300 W clk 1725 sustained 3703.3 us T=2048 best 3154.9 us 197 TOPS sustained
+round 2 z_gu: energy 1047.4 mJ/launch avg 299 W clk 1702 sustained 3499.1 us T=2048 best 2866.2 us 209 TOPS sustained
+round 2 marlin_gu: marlin T=2048 K=5120 N=34816 energy 1111.0 mJ/launch avg 303 W clk 1762 sustained 3662.8 us
+round 2 base_dn: energy 570.1 mJ/launch avg 299 W clk 1777 sustained 1906.8 us T=2048 best 1419.3 us 191 TOPS sustained
+round 2 z_dn: energy 538.9 mJ/launch avg 293 W clk 1800 sustained 1840.5 us T=2048 best 1364.0 us 198 TOPS sustained
+round 2 marlin_dn: marlin T=2048 K=17408 N=5120 energy 509.7 mJ/launch avg 290 W clk 1672 sustained 1760.1 us
+round 2 base_in: energy 508.5 mJ/launch avg 305 W clk 1680 sustained 1665.5 us T=2048 best 1228.9 us 206 TOPS sustained
+round 2 z_in: energy 508.3 mJ/launch avg 306 W clk 1695 sustained 1659.5 us T=2048 best 1187.9 us 207 TOPS sustained
+round 2 marlin_in: marlin T=2048 K=5120 N=16384 energy 509.2 mJ/launch avg 295 W clk 1777 sustained 1727.2 us
+round 2 base_o: energy 181.2 mJ/launch avg 274 W clk 1845 sustained 661.0 us T=2048 best 495.6 us 195 TOPS sustained
+round 2 z_o: energy 181.0 mJ/launch avg 286 W clk 1875 sustained 632.1 us T=2048 best 480.3 us 204 TOPS sustained
+round 2 marlin_o: marlin T=2048 K=6144 N=5120 energy 214.5 mJ/launch avg 334 W clk 1830 sustained 642.6 us
+round 2 base_qkv: energy 480.5 mJ/launch avg 314 W clk 1710 sustained 1527.9 us T=2048 best 1099.8 us 197 TOPS sustained
+round 2 z_qkv: energy 449.5 mJ/launch avg 305 W clk 1732 sustained 1473.6 us T=2048 best 1054.8 us 204 TOPS sustained
+round 2 marlin_qkv: marlin T=2048 K=5120 N=14336 energy 450.2 mJ/launch avg 298 W clk 1777 sustained 1510.8 us

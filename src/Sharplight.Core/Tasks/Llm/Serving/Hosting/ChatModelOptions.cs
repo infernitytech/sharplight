@@ -1,42 +1,54 @@
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
-using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
 
-/// <summary>How a chat model is served: batching slots, engine and chat-service settings.</summary>
+/// <summary>
+/// How a chat model is served: the engine that runs its requests (<see cref="Engine"/>), how many run at once and wait, speculation, media
+/// input, and chat-service settings. Engine-specific tuning (continuous batching's slots, step budgets, prefix cache, ...) belongs to the engine
+/// factory's own options (<c>BatchingEngineOptions</c>), not here.
+/// </summary>
 public sealed class ChatModelOptions
 {
-    /// <summary>Concurrent sequences batched per forward pass, each with the load option's context length.</summary>
-    public int Slots { get; set; } = 4;
     /// <summary>
-    /// Paged KV cache shared by the slots, in tokens. With paging, admission is bounded by free cache blocks rather than slots, so
-    /// <see cref="Slots"/> can exceed what fixed per-slot contexts would fit, and prompts share cached blocks by content (prefix
-    /// caching). Null (the default): paged with every slot's full context (<c>DefaultKvCacheTokens</c>) where the
-    /// devices run the paged kernels, shrunk to fit when the model host has to load the model into less memory than it needs;
-    /// 0: the contiguous per-slot cache.
+    /// The engine that runs the model's requests (<see cref="IGenerationEngineFactory"/>); null (default): the open sequential engine
+    /// (<see cref="SequentialEngineFactory.Default"/>, one request at a time per session). Continuous batching is a Sharplight Server feature.
+    /// </summary>
+    public IGenerationEngineFactory? Engine { get; set; }
+
+    /// <summary>
+    /// Requests that run at the same time; null (default): the engine's own default (the sequential engine: 1; continuous batching: 4 slots).
+    /// The sequential engine runs this many independent sessions side by side (each with its own KV cache and activations), never merging
+    /// their sequences into one step.
+    /// </summary>
+    public int? MaxConcurrentRequests { get; set; }
+
+    /// <summary>Requests that may wait for a free session before new ones are refused (<see cref="QueueFullException"/>, HTTP 429); default 256.</summary>
+    public int MaxQueue { get; set; } = 256;
+
+    /// <summary>
+    /// KV budget of an engine whose sequences share one KV pool, in tokens (continuous batching's paged cache; null: the engine's default, 0: one
+    /// contiguous cache per sequence). The sequential engine keeps one context per session and ignores it.
     /// </summary>
     public long? KvCacheTokens { get; set; }
+
+    /// <summary>Longest time a request may take from submission to its end (null: unbounded); requests may set their own.</summary>
+    public TimeSpan? DefaultTimeout { get; set; }
+
+    /// <summary>Longest time a request may wait in the queue (null: unbounded); requests may set their own.</summary>
+    public TimeSpan? DefaultQueueTimeout { get; set; }
+
+    /// <summary>Called on an engine thread when a request ended (logging, accounting); must not block or throw.</summary>
+    public Action<FinishedRequest>? RequestFinished { get; set; }
+
     /// <summary>
-    /// Recurrent-state snapshots of a paged cache for prefix caching of models with recurrent state (null: <c>DefaultStateSnapshots</c>,
-    /// 0: none). Each costs one slot's recurrent state.
-    /// </summary>
-    public int? KvStateSnapshots { get; set; }
-    /// <summary>
-    /// Paged cache of a model with sliding-window layers (Gemma 3 / 4, gpt-oss): the slots whose full windows the pool of the window-sized
-    /// caches holds at once (null: all <see cref="Slots"/>). Fewer save memory when few of the sequences are longer than a window; the engine
-    /// then admits and preempts by free window blocks too.
-    /// </summary>
-    public int? KvWindowSlots { get; set; }
-    /// <summary>
-    /// Serve image input through the engine for a model with a vision tower (default on): its decoder is compiled from the multimodal graph
-    /// and its vision encoder is loaded with it (both counted in the model's
-    /// footprint), so image requests are batched with text requests and share the prefix cache. Off: text only (image parts are rejected).
+    /// Serve image input for a model with a vision tower (default on): its decoder is compiled from the multimodal graph and its vision encoder
+    /// is loaded with it (both counted in the model's footprint). Off: text only (image parts are rejected).
     /// </summary>
     public bool RgbImage { get; set; } = true;
     /// <summary>
-    /// Serve audio input through the engine for a model with chat audio input (<see cref="LlmModel.SupportsAudio"/>, default on): as
-    /// <see cref="RgbImage"/>, with the audio tower loaded beside the decoder. Off: audio parts are rejected.
+    /// Serve audio input for a model with chat audio input (<see cref="LlmModel.SupportsAudio"/>, default on): as <see cref="RgbImage"/>, with
+    /// the audio tower loaded beside the decoder. Off: audio parts are rejected.
     /// </summary>
     public bool AudioInput { get; set; } = true;
     /// <summary>
@@ -46,55 +58,7 @@ public sealed class ChatModelOptions
     /// are not looked for and take no memory. Ignored when <see cref="ModelServiceOptions.SpeechOutput"/> is set.
     /// </summary>
     public bool OwnVoice { get; set; } = true;
-    /// <summary>
-    /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
-    /// share of the paged KV cache), stepping as soon as its previous step returned.
-    /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
-    /// device they only cost the other lanes' activation memory. 0 (default): automatic, one lane per pipeline stage of the placement (remote
-    /// segment workers or several local GPUs) while every lane keeps at least 16 slots, else one lane. Ignored
-    /// (one lane) for speculative decoding.
-    /// </summary>
-    public int MicroBatches { get; set; }
 
-    /// <summary>Slots each lane of the automatic micro-batch rule keeps at least (benchmarks §274.1).</summary>
-    internal const int AutomaticLaneSlots = 16;
-
-    /// <summary>
-    /// The automatic decode micro-batches (<see cref="MicroBatches"/> = 0): one lane per pipeline stage while every lane keeps at least
-    /// <see cref="AutomaticLaneSlots"/> slots, else as many lanes as keep that many, at least one. On GPU stages a decode step barely shrinks
-    /// with its rows, so lanes of half a 16-slot batch lose (Qwen3-8B Q4_K_M over two GPUs: 0.93x) while lanes of 16 and 32 slots gain
-    /// 1.11x and 1.34x (benchmarks §274.1).
-    /// </summary>
-    /// <param name="slots">Slots of the model's engine.</param>
-    /// <param name="stages">Pipeline stages that run concurrently (1 in one process).</param>
-    internal static int AutomaticMicroBatches(int slots, int stages) => Math.Max(1, Math.Min(stages, slots / AutomaticLaneSlots));
-
-    /// <summary>
-    /// Pipeline stages of a placement whose steps overlap, for <see cref="AutomaticMicroBatches"/>: every device when one of them is a
-    /// remote segment worker (provider <c>remote</c>; benchmarks §274.1), else the distinct local devices other than the native CPU provider
-    /// (several GPUs in one process, e.g. <c>cuda:0,cuda:1</c>: two lanes gain as over a worker, §286), else 1 — one device's lanes only cost,
-    /// and CPU stages next to GPUs are unmeasured. The same GPU listed twice (or under two providers, by <see cref="DeviceInfo.Uuid"/>) is
-    /// one stage.
-    /// </summary>
-    /// <param name="devices">The placement's devices in pipeline order.</param>
-    internal static int ConcurrentStages(IReadOnlyList<DeviceInfo> devices)
-    {
-        if (devices.Count > 1 && devices.Any(d => d.Provider == RemoteProviderName))
-        {
-            return devices.Count;
-        }
-
-        int local = devices.Where(d => d.Provider != CpuProviderName).Select(d => d.Uuid ?? $"{d.Provider}:{d.Index}").Distinct().Count();
-        return Math.Max(1, local);
-    }
-
-    /// <summary>Provider name of segment-worker devices (<c>Sharplight.Distributed.RemoteProvider.ProviderName</c>).</summary>
-    private const string RemoteProviderName = "remote";
-
-    /// <summary>Provider name of the native CPU provider.</summary>
-    private const string CpuProviderName = "cpu";
-    /// <summary>Scheduler settings of the model's engine.</summary>
-    public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>
     public ModelServiceOptions Service { get; set; } = new();
 
@@ -104,21 +68,4 @@ public sealed class ChatModelOptions
     /// Hosting sets the application's library (<c>StorageLayout</c>'s <c>voices</c> folder, shared with Studio).
     /// </summary>
     public Speech.VoiceLibrary? VoiceLibrary { get; set; }
-    /// <summary>
-    /// N-gram (prompt lookup) speculation: draft tokens per step copied from the sequence's own context where its last tokens occurred before,
-    /// verified by the model in one pass; 0 (default) for none. Used for models without a draft head, or when <see cref="MtpDraftTokens"/> is 0.
-    /// The decoder is then sized for the verification rows (drafts + 1 per speculating sequence), and models with recurrent state get their
-    /// recurrent ops compiled for rollback of rejected drafts.
-    /// </summary>
-    public int NgramDraftTokens { get; set; }
-    /// <summary>
-    /// Multi-token-prediction speculation: drafts per step from the model's own MTP or block-draft head, 0 (default) for none. Takes
-    /// precedence over <see cref="NgramDraftTokens"/> for models that have a draft head (<see cref="LlmModel.HasDraftHead"/>); others fall back to it.
-    /// </summary>
-    public int MtpDraftTokens { get; set; }
-    /// <summary>
-    /// With <see cref="MtpDraftTokens"/>: the smallest confidence a draft of a block drafter with a confidence head (DSpark) needs; a proposal
-    /// ends before the first draft below it (llama.cpp <c>--spec-draft-p-min</c>). 0: off.
-    /// </summary>
-    public float DraftMinConfidence { get; set; }
 }

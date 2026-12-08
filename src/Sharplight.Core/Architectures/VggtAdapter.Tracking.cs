@@ -43,7 +43,7 @@ internal sealed partial class VggtAdapter
         var maps = DptHead(b, TrackPrefix + "feature_extractor", features, d, height, width, positions: false, featureOnly: true);
         long pixels = (long)(height / 2) * (width / 2);
         var channelsLast = b.Contiguous(b.Permute(b.Reshape(maps, d.Views, TrackChannels, pixels), 0, 2, 1));
-        return LayerNorm(b, channelsLast, Tracker + "fmap_norm", 1e-5f);
+        return b.LayerNormModule(channelsLast, Tracker + "fmap_norm", 1e-5f);
     }
 
     // One refinement step: rows are point-major (point · views + view).
@@ -76,7 +76,7 @@ internal sealed partial class VggtAdapter
         var delta = b.Contiguous(b.Slice(flow, 1, 0, 2));
         var deltaFeatures = b.Contiguous(b.Slice(flow, 1, 2, TrackChannels));
         // GroupNorm with one group over [rows, C] is a layer norm over C.
-        var update = b.Unary("Gelu", b.Linear(LayerNorm(b, deltaFeatures, Tracker + "ffeat_norm", 1e-5f), Tracker + "ffeat_updater.0.weight",
+        var update = b.Unary("Gelu", b.Linear(b.LayerNormModule(deltaFeatures, Tracker + "ffeat_norm", 1e-5f), Tracker + "ffeat_updater.0.weight",
             Tracker + "ffeat_updater.0.bias"));
         var next = b.Add(update, state);
         b.Output(ReconstructionGraphs.TrackDeltaOutput, delta);
@@ -91,7 +91,7 @@ internal sealed partial class VggtAdapter
         const string p = Tracker + "updateformer.";
         int points = queries * views;
         int all = (queries + VirtualTracks) * views;
-        var tokens = b.Linear(LayerNorm(b, x, p + "input_norm", 1e-5f), p + "input_transform.weight", p + "input_transform.bias");
+        var tokens = b.Linear(b.LayerNormModule(x, p + "input_norm", 1e-5f), p + "input_transform.weight", p + "input_transform.bias");
         var initial = tokens;
 
         // The virtual tracks, each repeated over the views: [64 · views, hidden] after the points' rows (track-major as the points).
@@ -120,24 +120,24 @@ internal sealed partial class VggtAdapter
         }
 
         var output = b.Add(b.Slice(tokens, 0, 0, points), initial);
-        return b.Linear(LayerNorm(b, output, p + "output_norm", 1e-5f), p + "flow_head.weight", p + "flow_head.bias");
+        return b.Linear(b.LayerNormModule(output, p + "output_norm", 1e-5f), p + "flow_head.weight", p + "flow_head.bias");
     }
 
     // The tracker's self-attention block (co-tracker's AttnBlock): the residual starts from the normalized input. Sequences of `sequence` rows attend within.
     private static Value AttentionBlock(GraphBuilder b, Value x, string p, int rows, int sequence)
     {
-        x = LayerNorm(b, x, p + "norm1", 1e-5f);
+        x = b.LayerNormModule(x, p + "norm1", 1e-5f);
         x = b.Add(x, MultiHead(b, x, x, p + "attn.", rows, rows, sequence, sequence));
-        return b.Add(x, Mlp(b, LayerNorm(b, x, p + "norm2", 1e-5f), p + "mlp."));
+        return b.Add(x, Mlp(b, b.LayerNormModule(x, p + "norm2", 1e-5f), p + "mlp."));
     }
 
     // CrossAttnBlock: normalized queries attend to the normalized context; `sequences` groups of `queryRows` query rows see their group's `keyRows` key rows.
     private static Value CrossAttentionBlock(GraphBuilder b, Value x, Value context, string p, int queryRows, int keyRows, int sequences)
     {
-        x = LayerNorm(b, x, p + "norm1", 1e-5f);
-        context = LayerNorm(b, context, p + "norm_context", 1e-5f);
+        x = b.LayerNormModule(x, p + "norm1", 1e-5f);
+        context = b.LayerNormModule(context, p + "norm_context", 1e-5f);
         x = b.Add(x, MultiHead(b, x, context, p + "cross_attn.", queryRows * sequences, keyRows * sequences, queryRows, keyRows));
-        return b.Add(x, Mlp(b, LayerNorm(b, x, p + "norm2", 1e-5f), p + "mlp."));
+        return b.Add(x, Mlp(b, b.LayerNormModule(x, p + "norm2", 1e-5f), p + "mlp."));
     }
 
     // nn.MultiheadAttention (8 heads, batch first) with the packed projection split at import; query row blocks of `querySequence` rows see key row blocks of

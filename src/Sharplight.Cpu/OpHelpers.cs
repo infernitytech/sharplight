@@ -87,19 +87,6 @@ internal static unsafe class OpHelpers
         return n;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static long[] Strides(long[] d)
-    {
-        var s = new long[d.Length];
-        long e = 1;
-        for (int i = d.Length - 1; i >= 0; i--)
-        {
-            s[i] = e;
-            e *= d[i];
-        }
-        return s;
-    }
-
     public static long Wrap(long id, long n, string what)
     {
         if (id < 0)

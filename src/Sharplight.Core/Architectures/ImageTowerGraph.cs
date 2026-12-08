@@ -30,7 +30,7 @@ internal static class ImageTowerGraph
         x = TowerBlocks.Layers(b, x, t, rows, causal: false, rotate: o.RopeTheta > 0 ? TowerBlocks.PatchRope(b, grid, t.HeadSize, o.RopeTheta, rows) : null);
         using (b.Group(p + "output"))
         {
-            x = TowerBlocks.LayerNorm(b, x, p + "output_norm", t.Eps);
+            x = b.LayerNormModule(x, p + "output_norm", t.Eps);
             Value pooled;
             switch (o.Pooling)
             {
@@ -99,7 +99,7 @@ internal static class ImageTowerGraph
 
             if (b.HasWeight(p + "embedding_norm.weight"))
             {
-                x = TowerBlocks.LayerNorm(b, x, p + "embedding_norm", t.Eps);
+                x = b.LayerNormModule(x, p + "embedding_norm", t.Eps);
             }
         }
 
@@ -117,7 +117,7 @@ internal static class ImageTowerGraph
         var v = b.Reshape(b.Linear(x, p + "attention.v.weight", p + "attention.v.bias"), rows, t.Heads, t.HeadSize);
         var attn = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(t.HeadSize)), ("causal", false)));
         var residual = b.Linear(b.Reshape(attn, 1, t.Hidden), p + "attention.o.weight", p + "attention.o.bias");
-        var h = TowerBlocks.LayerNorm(b, residual, p + "norm", t.Eps);
+        var h = b.LayerNormModule(residual, p + "norm", t.Eps);
         var mlp = b.Linear(TowerBlocks.Activation(b, b.Linear(h, p + "mlp.up.weight", p + "mlp.up.bias"), t.Activation), p + "mlp.down.weight", p + "mlp.down.bias");
         return b.Add(residual, mlp);
     }

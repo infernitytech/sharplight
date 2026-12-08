@@ -102,6 +102,23 @@ public class NarrowProductMergingTests
         }
     }
 
+    /// <summary>
+    /// The pieces of a split weight (#747, 64-row pieces of an f32 [256, K] weight) are narrow siblings of one x, but stay apart (#1889):
+    /// merged, placement would split the weight again behind a Slice → Concat copy instead of the in-place column stores (#759).
+    /// </summary>
+    [Fact]
+    public void PiecesOfASplitWeightStayApart()
+    {
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, K);
+        var w = tg.W("w", DataType.F32, new Shape(256, K), System.Runtime.InteropServices.MemoryMarshal.AsBytes(Kit.Rand(256 * K, 5, 0.2f).AsSpan()).ToArray());
+        tg.B.Output("y", tg.B.Silu(tg.B.MatMul(x, w)));
+        var split = WeightSplitting.Split(tg.B.Build(), 64 * K * 4);
+        Assert.Equal(4, split.Nodes.Count(n => n.Op.Name == "MatMul"));
+
+        Assert.Same(split, NarrowProductMerging.Merge(split));
+    }
+
     [Fact]
     public void ProductsThatAreGraphOutputsStayApart()
     {
@@ -119,5 +136,25 @@ public class NarrowProductMergingTests
         var b = NarrowProductMerging.Merge(g).Weights.Single(v => v.Shape[0].Fixed == 32);
 
         Assert.Same(a.Weight!.Source, b.Weight!.Source);
+    }
+
+    [Fact]
+    public void AnotherCopyOfTheModelResolvesTheMergedWeightByName()
+    {
+        // A segment worker reads the coordinator's merged products by name (#1524): it resolves the members in its own copy and gets the
+        // same merged weight (same name, type, shape and source) the merge gives.
+        var (g, _) = Build();
+        var mergedWeight = NarrowProductMerging.Merge(g).Weights.Single(v => v.Shape[0].Fixed == 32).Weight!;
+        var own = g.Weights.Select(v => v.Weight!).ToDictionary(w => w.Name, StringComparer.Ordinal);
+
+        var resolved = NarrowProductMerging.Resolve(mergedWeight.Name, own.GetValueOrDefault);
+
+        Assert.NotNull(resolved);
+        Assert.Equal("beta+alpha", resolved.Name);
+        Assert.Equal(mergedWeight.Shape, resolved.Shape);
+        Assert.Same(mergedWeight.Source, resolved.Source);
+        Assert.Null(NarrowProductMerging.Resolve("beta", own.GetValueOrDefault));
+        Assert.Null(NarrowProductMerging.Resolve("beta+missing", own.GetValueOrDefault));
+        Assert.Null(NarrowProductMerging.Resolve("beta+half", own.GetValueOrDefault));
     }
 }

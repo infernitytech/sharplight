@@ -102,7 +102,8 @@ int main()
 #endif
     p.y = y; p.T = M;
     int perSm = 0, sms = 0;
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&perSm, gemm_fp8_decode, F8D_THREADS, 0);
+    cudaFuncSetAttribute(gemm_fp8_decode, cudaFuncAttributeMaxDynamicSharedMemorySize, F8D_DYN_BYTES);
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&perSm, gemm_fp8_decode, F8D_THREADS, F8D_DYN_BYTES);
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
 #ifdef UNCAPPED
     dim3 grid(F8D_TILES);   // as the lowering launches it: one block per block tile
@@ -110,7 +111,7 @@ int main()
     dim3 grid(F8D_TILES < perSm * sms ? F8D_TILES : perSm * sms);
 #endif
     printf("  tiles %d, resident %d x %d, grid %d\n", F8D_TILES, perSm, sms, grid.x);
-    gemm_fp8_decode<<<grid, F8D_THREADS>>>(p);
+    gemm_fp8_decode<<<grid, F8D_THREADS, F8D_DYN_BYTES>>>(p);
     cudaError_t e = cudaDeviceSynchronize();
     if (e) { printf("error %s\n", cudaGetErrorString(e)); return 1; }
     {
@@ -133,7 +134,7 @@ int main()
 #else
         flushRead<<<328, 256>>>((const uint4*)flush, flushBytes / 16, (unsigned*)y);
 #endif
-        cudaEventRecord(e0); gemm_fp8_decode<<<grid, F8D_THREADS>>>(p); cudaEventRecord(e1); cudaEventSynchronize(e1);
+        cudaEventRecord(e0); gemm_fp8_decode<<<grid, F8D_THREADS, F8D_DYN_BYTES>>>(p); cudaEventRecord(e1); cudaEventSynchronize(e1);
         float ms; cudaEventElapsedTime(&ms, e0, e1); if (it > 2) { best = fmin(best, ms); sum += ms; cnt++; }
     }
     double wbytes = (double)N * (K + K / 32) * (DUAL ? 2 : 1);
@@ -154,7 +155,7 @@ int main()
 #if DUAL
                 q.w2 = cw2[c];
 #endif
-                gemm_fp8_decode<<<grid, F8D_THREADS>>>(q);
+                gemm_fp8_decode<<<grid, F8D_THREADS, F8D_DYN_BYTES>>>(q);
             }
             cudaEventRecord(e1); cudaEventSynchronize(e1);
             float ms; cudaEventElapsedTime(&ms, e0, e1); if (rep > 0 && (rot == 0 || ms / copies < rot)) rot = ms / copies;
@@ -164,7 +165,7 @@ int main()
 #ifdef SPIN_NS
     {
         cudaLaunchAttribute at; at.id = cudaLaunchAttributeProgrammaticStreamSerialization; at.val.programmaticStreamSerializationAllowed = 1;
-        cudaLaunchConfig_t cfg = {}; cfg.gridDim = grid; cfg.blockDim = dim3(F8D_THREADS); cfg.attrs = &at; cfg.numAttrs = 1;
+        cudaLaunchConfig_t cfg = {}; cfg.gridDim = grid; cfg.blockDim = dim3(F8D_THREADS); cfg.dynamicSmemBytes = F8D_DYN_BYTES; cfg.attrs = &at; cfg.numAttrs = 1;
         for (int pdl = 0; pdl < 3; pdl++)
         {
             float b2 = 1e9;
@@ -174,7 +175,7 @@ int main()
                 cudaEventRecord(e0);
                 spin<<<16, 256>>>(SPIN_NS, (unsigned*)flush);
                 if (pdl == 1) cudaLaunchKernelEx(&cfg, gemm_fp8_decode, p);
-                else if (pdl == 0) gemm_fp8_decode<<<grid, F8D_THREADS>>>(p);
+                else if (pdl == 0) gemm_fp8_decode<<<grid, F8D_THREADS, F8D_DYN_BYTES>>>(p);
                 cudaEventRecord(e1); cudaEventSynchronize(e1);
                 float ms; cudaEventElapsedTime(&ms, e0, e1); if (it > 2) b2 = fmin(b2, ms);
             }
@@ -182,6 +183,6 @@ int main()
         }
     }
 #endif
-    printf("T=%3d K=%5d N=%5d dual=%d RF=%d KS=%d RT=%d D=%d grid=%d: min %.1f us mean %.1f us, %.0f GB/s (min); back to back %.1f us, %.0f GB/s\n", M, K, N, DUAL,
-        F8D_RF, F8D_KS, F8D_RT, F8D_DEPTH, grid.x, best * 1e3, sum / cnt * 1e3, wbytes / best / 1e6, rot * 1e3, wbytes / rot / 1e6);
+    printf("T=%3d K=%5d N=%5d dual=%d NT=%d RF=%d KS=%d RT=%d D=%d smem=%d grid=%d: min %.1f us mean %.1f us, %.0f GB/s (min); back to back %.1f us, %.0f GB/s\n", M, K, N, DUAL, F8D_NT,
+        F8D_RF, F8D_KS, F8D_RT, F8D_DEPTH, F8D_DYN_BYTES, grid.x, best * 1e3, sum / cnt * 1e3, wbytes / best / 1e6, rot * 1e3, wbytes / rot / 1e6);
 }

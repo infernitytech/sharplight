@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Speech;
@@ -86,16 +87,22 @@ public sealed class ChatSpeechConversation : ISpeechConversation
         ArgumentNullException.ThrowIfNull(input);
         int rate = SampleRate;
         int lead = (int)Math.Round(input.Duration.TotalSeconds * rate);
-        var samples = new List<float>(lead);
-        samples.AddRange(new float[lead]);
+        // The answer's samples after the input's silence, gathered in a pooled buffer that the result takes over; each chunk is disposed once copied.
+        using var samples = new PooledBufferWriter<float>(BufferPool.Shared, lead);
+        samples.GetSpan(lead)[..lead].Clear();
+        samples.Advance(lead);
         var words = new List<SpeechConversationText>();
         await foreach (var update in RespondStreamingAsync(One(input), options, cancellationToken).ConfigureAwait(false))
         {
-            samples.AddRange(update.Audio.Samples.Span);
-            words.AddRange(update.Words);
+            using (update)
+            {
+                samples.Write(update.Audio.Samples.Span);
+                words.AddRange(update.Words);
+            }
         }
 
-        return new SpeechConversationResult(new AudioBuffer(samples.ToArray(), rate), string.Concat(words.Select(w => w.Text)).Trim(), words);
+        var audio = new AudioBuffer(samples.DetachBuffer(), rate);
+        return new SpeechConversationResult(audio, string.Concat(words.Select(w => w.Text)).Trim(), words);
     }
 
     /// <inheritdoc/>
@@ -161,10 +168,26 @@ public sealed class ChatSpeechConversation : ISpeechConversation
                         break;
                     }
 
-                    var mono = audio.Current.ConvertTo(rate, 1);
+                    // Each update owns its chunk: the voice's own when it already is mono at the rate, else the converted copy (the voice's chunk is
+                    // returned at once).
+                    var chunk = audio.Current;
+                    AudioBuffer mono;
+                    if (chunk.SampleRate == rate && chunk.Channels == 1)
+                    {
+                        mono = chunk;
+                    }
+                    else
+                    {
+                        using (chunk)
+                        {
+                            mono = chunk.ConvertTo(rate, 1);
+                        }
+                    }
+
                     var time = start + TimeSpan.FromSeconds((double)produced / rate);
+                    int frames = mono.FrameCount;
                     yield return new SpeechConversationUpdate(mono, Take(pending, time), time);
-                    produced += mono.FrameCount;
+                    produced += frames;
                 }
 
                 await text.ConfigureAwait(false);
@@ -253,31 +276,29 @@ public sealed class ChatSpeechConversation : ISpeechConversation
         }
     }
 
+    // The user's audio as one mono recording at the first buffer's rate. It goes into the request (which the engine may read until the run ends), so it is a plain
+    // array; the pieces are gathered in a pooled writer and the converted intermediates returned at once.
     private static async Task<AudioBuffer> Gather(IAsyncEnumerable<AudioBuffer> input, CancellationToken cancellationToken)
     {
-        var samples = new List<float>();
+        using var samples = new PooledBufferWriter<float>(BufferPool.Shared);
         int rate = 0;
         await foreach (var buffer in input.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            var mono = buffer.ToMono();
             if (rate == 0)
             {
-                rate = mono.SampleRate;
-            }
-            else if (mono.SampleRate != rate)
-            {
-                mono = mono.Resample(rate);
+                rate = buffer.SampleRate;
             }
 
-            samples.AddRange(mono.Samples.Span);
+            using var mono = buffer.ConvertTo(rate, 1);
+            samples.Write(mono.Samples.Span);
         }
 
-        if (samples.Count == 0)
+        if (samples.WrittenCount == 0)
         {
             throw new ArgumentException("The user's audio is empty.", nameof(input));
         }
 
-        return new AudioBuffer(samples.ToArray(), rate);
+        return new AudioBuffer(samples.WrittenSpan.ToArray(), rate);
     }
 
     private static async IAsyncEnumerable<AudioBuffer> One(AudioBuffer buffer)

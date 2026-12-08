@@ -27,6 +27,12 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
 {
     private const string MissingBoundPrefix = "No bound";
 
+    /// <summary>
+    /// Speculating sequences per step that a multi-slot speculative decoder is precompiled for: the default of Sharplight Server's
+    /// batching engine (its <c>EngineOptions.SpeculationMaxBatch</c>), so a package precompiled here matches the decoder the server builds.
+    /// </summary>
+    private const int ServerSpeculationMaxBatch = 16;
+
     /// <summary>Opens packages only: their definitions are prebuilt, so no architecture is needed. Immutable.</summary>
     private static readonly ModelLoader s_packageLoader = new(new ModelImporterCatalog([new ModelPackageImporter()]), new ArchitectureCatalog([]));
 
@@ -45,7 +51,8 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
         }
         else if (definition.Graphs.ContainsKey(WellKnown.DecodeGraph) || definition.Graphs.ContainsKey(WellKnown.EmbedGraph)
             || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph)
-            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
+            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) || definition.Graphs.ContainsKey(WellKnown.PredictMaskedGraph)
+            || definition.Graphs.ContainsKey(WellKnown.PredictStructureGraph))
         {
             CompileLanguageModel(device, artifacts);
         }
@@ -80,12 +87,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
                 using var encoder = model.CreateVisionEncoder();
             }
 
-            // One slot: the hosts serve on a one-slot multi-sequence decoder (prefix caching, #714), not on the session.
-            using (options.Slots > 1
-                ? model.CreateBatchDecoder(options.Slots, options.ContextLength, kvCacheTokens: options.KvCacheTokens)
-                : model.CreateBatchDecoder(1, options.ContextLength, null, null, options.KvCacheTokens, 0, null, false, singleSlotSession: false))
-            {
-            }
+            // Sharplight Server's batching engine serves on a multi-sequence decoder, also with one slot (prefix caching, #714); the open
+            // engine serves on the session compiled above.
+            CompilePlan(options.Slots > 1
+                ? model.PlanBatchDecoder(options.Slots, options.ContextLength, kvCacheTokens: options.KvCacheTokens)
+                : model.PlanBatchDecoder(1, options.ContextLength, null, null, options.KvCacheTokens, 0, null, false, singleSlotSession: false));
 
             if (options.DraftTokens > 0)
             {
@@ -129,38 +135,51 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             {
                 Optional(WellKnown.ExtractEntitiesGraph, () => new Classification.EntityExtractorClient(model));
             }
+
+            if (definition.Graphs.ContainsKey(WellKnown.PredictMaskedGraph))
+            {
+                Optional(WellKnown.PredictMaskedGraph, () => new Bio.BioSequenceModelClient(model));
+            }
+
+            if (definition.Graphs.ContainsKey(WellKnown.PredictStructureGraph))
+            {
+                Optional(WellKnown.PredictStructureGraph, () => new Bio.ProteinStructurePredictorClient(model));
+            }
         }
     }
 
     /// <summary>
-    /// The decoders speculative decoding compiles, sized as their callers size them: the CLI's one-slot decoder and draft head,
-    /// and the server's (logits rows for the slots plus the drafts of up to <see cref="Llm.Serving.EngineOptions.SpeculationMaxBatch"/>
-    /// speculating sequences).
+    /// The decoders speculative decoding compiles in Sharplight Server's batching engine, sized as it sizes them: the one-slot decoder and
+    /// draft head, and with several slots logits rows for the slots plus the drafts of up to <see cref="ServerSpeculationMaxBatch"/>
+    /// speculating sequences.
     /// </summary>
     private void CompileSpeculative(LlmModel model)
     {
         int k = options.DraftTokens;
-        using (model.CreateBatchDecoder(1, options.ContextLength, maxLogitsRows: k + 1, draftTokens: k))
-        {
-        }
-
+        CompilePlan(model.PlanBatchDecoder(1, options.ContextLength, maxLogitsRows: k + 1, draftTokens: k));
         if (model.HasDraftHead)
         {
-            using var head = model.CreateMtpSpeculator(1, k, options.ContextLength);
+            CompilePlan(model.PlanDraftHead(1, k, options.ContextLength).Decoder);
         }
 
         if (options.Slots > 1)
         {
-            int speculating = Math.Min(options.Slots, new Llm.Serving.EngineOptions().SpeculationMaxBatch);
-            using (model.CreateBatchDecoder(options.Slots, options.ContextLength, maxLogitsRows: options.Slots + (speculating * k),
-                kvCacheTokens: options.KvCacheTokens, draftTokens: k))
-            {
-            }
-
+            int speculating = Math.Min(options.Slots, ServerSpeculationMaxBatch);
+            CompilePlan(model.PlanBatchDecoder(options.Slots, options.ContextLength, maxLogitsRows: options.Slots + (speculating * k),
+                kvCacheTokens: options.KvCacheTokens, draftTokens: k));
             if (model.HasDraftHead)
             {
-                using var head = model.CreateMtpSpeculator(options.Slots, k, options.ContextLength, options.KvCacheTokens);
+                CompilePlan(model.PlanDraftHead(options.Slots, k, options.ContextLength, options.KvCacheTokens).Decoder);
             }
+        }
+    }
+
+    /// <summary>Compiles a planned multi-sequence decoder into the artifacts and releases it (nothing when the model has none).</summary>
+    private static void CompilePlan(Llm.Serving.MultiSequenceDecoderSpec? spec)
+    {
+        if (spec is not null)
+        {
+            Llm.Serving.MultiSequenceCompilation.Compile(spec).Dispose();
         }
     }
 

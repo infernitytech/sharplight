@@ -294,7 +294,7 @@ public class Qwen35ParityTests(ParityFixture fx) : IClassFixture<ParityFixture>
             BitConverter.TryWriteBytes(src.AsSpan(i * 2), (short)i);
         }
 
-        var dst = HfTransforms.ReorderVHeads(src, 2, 1, numK, vPerK, d);
+        var dst = WeightTransforms.ReorderVHeads(src, 2, 1, numK, vPerK, d);
         for (int k = 0; k < numK; k++)
         {
             for (int v = 0; v < vPerK; v++)
@@ -312,7 +312,7 @@ public class Qwen35ParityTests(ParityFixture fx) : IClassFixture<ParityFixture>
             BitConverter.TryWriteBytes(big.AsSpan(i * 2), (short)i);
         }
 
-        var rb = HfTransforms.ReorderVHeads(big, 2, 3, numK, vPerK, d);
+        var rb = WeightTransforms.ReorderVHeads(big, 2, 3, numK, vPerK, d);
         int row = numK * vPerK * d;
         for (int r = 0; r < 3; r++)
         {

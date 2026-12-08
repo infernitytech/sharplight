@@ -67,13 +67,69 @@ public sealed class GraphLogMelSpectrogramTests
     }
 
     /// <summary>
-    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU and
-    /// the host otherwise.
+    /// A pass's input written straight from the samples (#1651) equals the whole padded signal cast to f32, value for value: centered
+    /// reflect and constant padding, edge padding, trailing padding, pre-emphasis with and without the reflect edge, recordings shorter
+    /// than the padding, and windows reaching past both ends.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "reflect", 0, 0, 0.0, "none")]
+    [InlineData(true, "reflect", 0, 4000, 0.0, "none")]
+    [InlineData(true, "constant", 0, 0, 0.97, "none")]
+    [InlineData(true, "reflect", 0, 0, 0.97, "reflect")]
+    [InlineData(false, "constant", 0, 0, 0.0, "none")]
+    [InlineData(false, "reflect", 96, 300, 0.97, "reflect")]
+    [InlineData(false, "constant", 96, 0, 0.97, "none")]
+    public void PassInputEqualsTheWholeSignal(bool center, string padMode, int edgePadding, int trailingPadding, double preemphasis, string edge)
+    {
+        (string, object)[] config =
+        [
+            ("type", "log-mel"), ("sampleRate", 16000), ("fftSize", 512), ("hopLength", 160), ("melBins", 8), ("center", center),
+            ("padMode", padMode), ("edgePadding", edgePadding), ("trailingPadding", trailingPadding), ("preemphasis", preemphasis),
+            ("preemphasisEdge", edge),
+        ];
+        var filters = SlaneyMelFilterBank.Create(8, 512, 16000, 0, 8000);
+        var component = new ModelComponent { Role = ModelComponentRoles.FeatureExtractor, Config = ComponentConfig.Of(config) };
+        var bytes = new byte[filters.Length * sizeof(float)];
+        Buffer.BlockCopy(filters, 0, bytes, 0, bytes.Length);
+        var host = new LogMelSpectrogram(component, bytes);
+        var random = new Random(7);
+        foreach (int count in new[] { 0, 1, 2, 3, 100, 257, 5000 })
+        {
+            var samples = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                samples[i] = (float)((random.NextDouble() * 2) - 1);
+            }
+
+            int length = host.PaddedLength(count);
+            var whole = new double[length];
+            host.PadSignal(samples, whole);
+            foreach (long start in new long[] { -300, 0, 1, 255, 256, 1000, length - 50 })
+            {
+                foreach (int size in new[] { 1, 37, 640, 3 * length + 100 })
+                {
+                    var pass = new float[size];
+                    Array.Fill(pass, float.NaN);
+                    host.PadSignal(samples, start, pass);
+                    for (int j = 0; j < size; j++)
+                    {
+                        long p = start + j;
+                        float expected = p >= 0 && p < length ? (float)whole[p] : 0f;
+                        Assert.True(expected.Equals(pass[j]), $"{count} samples, start {start}, size {size}: [{j}] {pass[j]} vs {expected}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU or
+    /// a discrete Vulkan GPU (#1546) and the host otherwise (the CPU, integrated and software Vulkan GPUs).
     /// </summary>
     [Theory]
     [InlineData("cpu")]
     [InlineData("vulkan")]
-    public void AutoTakesTheGraphOnCudaAndMetal(string device)
+    public void AutoTakesTheGraphOnGpus(string device)
     {
         var target = SpeechEnvironment.Device(device);
         if (target is null)
@@ -88,16 +144,37 @@ public sealed class GraphLogMelSpectrogramTests
 
         var options = new TaskLoadOptions { Devices = [new DeviceSlot { Device = target }] };
         Assert.Equal(AudioFeatureExtraction.Auto, options.AudioFeatureExtraction);
-        var expected = target.Info.Provider is "cuda" or "metal" ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
+        var expected = target.Info.Provider is "cuda" or "metal" || (target.Info.Provider == "vulkan" && target.Info.Kind == DeviceKind.DiscreteGpu)
+            ? AudioFeatureExtraction.Graph
+            : AudioFeatureExtraction.Host;
         Assert.Equal(expected, options.EffectiveAudioFeatureExtraction());
         options.AudioFeatureExtraction = AudioFeatureExtraction.Host;
         Assert.Equal(AudioFeatureExtraction.Host, options.EffectiveAudioFeatureExtraction());
     }
 
     /// <summary>
+    /// <see cref="AudioFeatureExtraction.Auto"/> follows the device's <see cref="DeviceInfo.PrefersGraphFrontEnds"/>, whatever the provider's name (#2049;
+    /// the providers' own rule: Vulkan takes the graph only on discrete GPUs, #1546).
+    /// </summary>
+    [Theory]
+    [InlineData("cuda", DeviceKind.DiscreteGpu, true)]
+    [InlineData("vulkan", DeviceKind.IntegratedGpu, false)]
+    [InlineData("any", DeviceKind.Other, true)]
+    [InlineData("cpu", DeviceKind.Cpu, false)]
+    public void AutoRuleFollowsTheDevice(string provider, DeviceKind kind, bool graph)
+        => Assert.Equal(graph, TaskLoadOptions.TakesGraphByDefault(new DeviceInfo { Provider = provider, Index = 0, Name = "test", Kind = kind, PrefersGraphFrontEnds = graph }));
+
+    /// <summary>
     /// Host against graph feature time for a 30 s and a 10 min recording (docs/benchmarks.md, #752); best of 5 after a warm-up run.
     /// Run with <c>-method "*FeatureTime" -explicit only -showLiveOutput</c>.
     /// </summary>
+    /// <remarks>
+    /// On NVIDIA Vulkan only the first GPU case of a process is measured at P0: the device's creation and compiles raise the clocks, and
+    /// during the host timing (~1 s) the GPU drops to P5 (810 MHz, PCIe Gen 2), where the short, transfer-bound passes never raise it again.
+    /// A later case then takes 3-4x as long (#1694, docs/benchmarks/1694.md: NeMo 10 min 12 ms first, 35-42 ms second). CUDA holds P2 /
+    /// Gen 4 while its context lives. Compare front ends one per process, or watch <c>nvidia-smi --query-gpu=pstate,pcie.link.gen.current</c>.
+    /// The features are disposed, so the pool hands the same buffer back instead of a fresh one each call that page-faults on first write.
+    /// </remarks>
     [Theory(Explicit = true)]
     [InlineData("whisper-80", "cpu")]
     [InlineData("whisper-80", "vulkan")]
@@ -116,8 +193,8 @@ public sealed class GraphLogMelSpectrogramTests
         foreach (int seconds in new[] { 30, 600 })
         {
             float[] samples = Recording(seconds * host.SampleRate, seed: 1);
-            double hostMs = Best(() => host.Extract(samples));
-            double graphMs = Best(() => graph.Extract(samples));
+            double hostMs = Best(() => host.Extract(samples).Dispose());
+            double graphMs = Best(() => graph.Extract(samples).Dispose());
             TestContext.Current.TestOutputHelper?.WriteLine(
                 $"{frontEnd} {target.Info.Name} {seconds} s: host {hostMs:F1} ms, graph {graphMs:F1} ms ({hostMs / graphMs:F2}x)");
         }

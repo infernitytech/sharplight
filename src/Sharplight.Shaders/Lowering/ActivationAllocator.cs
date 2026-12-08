@@ -253,26 +253,25 @@ internal sealed class ActivationAllocator
         }
     }
 
-    /// <summary>Adds a free block and coalesces its neighbours.</summary>
+    /// <summary>
+    /// Adds a free block and coalesces it with its neighbours. The free list holds no adjacent blocks (every block enters here), so only the
+    /// new block's neighbours can merge (#1952: a scan of the whole list per free was quadratic in the free blocks).
+    /// </summary>
     private void AddFree(long off, long size)
     {
         _free.Add(off, size);
-        bool merged = true;
-        while (merged)
+        int i = _free.IndexOfKey(off);
+        if (i + 1 < _free.Count && off + size == _free.Keys[i + 1])
         {
-            merged = false;
-            for (int i = 0; i + 1 < _free.Count; i++)
-            {
-                if (_free.Keys[i] + _free.Values[i] == _free.Keys[i + 1])
-                {
-                    long start = _free.Keys[i];
-                    long total = _free.Values[i] + _free.Values[i + 1];
-                    _free.RemoveAt(i + 1);
-                    _free[start] = total;
-                    merged = true;
-                    break;
-                }
-            }
+            size += _free.Values[i + 1];
+            _free.RemoveAt(i + 1);
+            _free.SetValueAtIndex(i, size);
+        }
+
+        if (i > 0 && _free.Keys[i - 1] + _free.Values[i - 1] == off)
+        {
+            _free.SetValueAtIndex(i - 1, _free.Values[i - 1] + size);
+            _free.RemoveAt(i);
         }
     }
 }

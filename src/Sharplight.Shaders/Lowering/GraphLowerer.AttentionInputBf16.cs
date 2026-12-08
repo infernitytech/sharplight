@@ -11,18 +11,20 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Node, LoweringUnit> _fusedUnitOf = [];
 
     /// <summary>
-    /// The readers of FP8 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
+    /// The readers of FP8, NVFP4 (#1963, the FP4 GEMM) or (#1558, the hand-written f16 GEMM) bf16 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
     /// the merged q / k norm + rope + cache write launches of attention layers (<see cref="_ropeQkv"/>, <c>rope_qkv</c> <c>Q16_MIN</c> / <c>K16_MIN</c> /
     /// <c>V16_MIN</c>) reading a view of it as their query, key or value rows (by their key cache write node), and plain fused elementwise
     /// groups (no row norm, matmul or conv head; <c>LowerElementwise</c>'s last form) reading views of it (by their reading nodes): a gated
     /// attention layer's q / k / v projections (Qwen3.5 / 3.8: the query rows interleave the output gate, which the gate's Sigmoid · Mul reads).
     /// Null when another reader (or a segment output) sees it, or no such launch does. CUDA only (the merged launch is); under
-    /// <see cref="MatrixPrecision.Reduced"/> unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the attention's q / k / v then enter
-    /// with 8 significant bits, the KV cache with them).
+    /// <see cref="MatrixPrecision.Reduced"/> or, for the hand-written FP8 GEMM (<paramref name="fp8"/>, #1914), every precision but
+    /// <see cref="MatrixPrecision.Full"/>, as for the FP4 GEMM (<paramref name="fp4"/>, #1963; <see cref="ProjectionOutputsBf16"/>), unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the
+    /// attention's q / k / v then enter with 8 significant bits, the KV cache with them).
     /// </summary>
-    private HashSet<Node>? AttentionInputBf16Readers(Value y)
+    private HashSet<Node>? AttentionInputBf16Readers(Value y, bool fp8, bool fp4 = false)
     {
-        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? _opt.Compile.AllowReducedPrecision) || !_compiler.CompilesCuda(_opt.Target))
+        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? ProjectionOutputsBf16(fp8, fp4))
+            || !_compiler.CompilesCuda(_opt.Target))
         {
             return null;
         }
@@ -118,9 +120,11 @@ internal sealed partial class GraphLowerer
     /// The custom loads (<c>EmitElementwiseKernel</c> <c>loads</c>) of a plain elementwise group's <paramref name="inputs"/> that are bf16
     /// planes (<see cref="AttentionInputBf16Readers"/>; <paramref name="values"/>: the value of each input), read by <paramref name="group"/>
     /// over <paramref name="shape"/>: from the plane's step rows on (p.n counts the elements of a step) the 16-bit word of the element, the
-    /// plane holding element e of its tensor as the word e of its bytes. Marks the planes read.
+    /// plane holding element e of its tensor as the word e of its bytes. Marks the planes read. <paramref name="rowLength"/>: the group in
+    /// its row form (#1148), where p.rows counts rows of that many elements instead.
     /// </summary>
-    private Dictionary<int, string?> ElementwiseBf16Loads(List<Node> group, List<TensorRef> inputs, Dictionary<Value, int> values, long[] shape)
+    private Dictionary<int, string?> ElementwiseBf16Loads(List<Node> group, List<TensorRef> inputs, Dictionary<Value, int> values, long[] shape,
+        long? rowLength = null)
     {
         var loads = new Dictionary<int, string?>();
         if (_bf16Planes.Count == 0 || shape.Length == 0)
@@ -147,7 +151,9 @@ internal sealed partial class GraphLowerer
             long inner = shape.Skip(1).Aggregate(1L, (a, d) => a * d);
             // The input's pointer is its f32 element offset / 4 into the plane: the 16-bit words start that many elements before.
             string word = $"(((uint16_t*)p.in{i}) - {(offset / 4).ToString(CultureInfo.InvariantCulture)})[{ElementwiseCodegen.Offset(x, shape)}]";
-            loads[i] = $"(p.n >= {(plane.MinRows * inner).ToString(CultureInfo.InvariantCulture)}u ? bf2f({word}) : {ElementwiseCodegen.Load(x, i, shape)})";
+            string count = rowLength is { } length ? $"p.rows >= {(plane.MinRows * inner / length).ToString(CultureInfo.InvariantCulture)}u"
+                : $"p.n >= {(plane.MinRows * inner).ToString(CultureInfo.InvariantCulture)}u";
+            loads[i] = $"({count} ? bf2f({word}) : {ElementwiseCodegen.Load(x, i, shape)})";
             readers.ExceptWith(group);
             plane.Read = true;
         }

@@ -27,6 +27,11 @@ public sealed class PagedAttentionTests
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 128, 128, 16, 4)]   // FP8 rows on CUDA's tensor-core decode kernel (ND_KVF8)
     [InlineData("f8e4m3_b32", 128, 128, 32, 8)]
+    [InlineData("f8e4m3", 64, 64, 8, 2)]   // per-tensor FP8 rows (#1956): ND_KVF8 = 2 on CUDA
+    [InlineData("f8e4m3", 128, 128, 16, 4)]
+    [InlineData("f8e4m3", 128, 128, 32, 8)]
+    [InlineData("f8e4m3*", 64, 64, 8, 2)]   // with static per-tensor k / v scales (#1975)
+    [InlineData("f8e4m3*", 128, 128, 16, 4)]
     [InlineData("f32", 64, 64, 4, 4)]
     [InlineData("f16", 576, 512, 16, 1)]   // latent attention (fa_mqa)
     [InlineData("q4_0", 288, 256, 40, 1)]
@@ -78,9 +83,17 @@ public sealed class PagedAttentionTests
     [InlineData("q8_0", 256, 256, 8, 2, 40)]
     [InlineData("q8_0", 512, 512, 16, 2, 0)]
     [InlineData("q4_0", 288, 256, 8, 1, 0)]
+    [InlineData("f16", 256, 256, 8, 2, 40)]   // f16 in 16-row blocks with a window: runs long against it take the copy (#1431)
     [InlineData("f8e4m3_b32", 64, 64, 8, 2, 17)]
     [InlineData("f8e4m3_b32", 256, 256, 8, 2, 40)]   // Gemma 4 E4B's window / global layers over FP8 rows: fe (#1325)
     [InlineData("f8e4m3_b32", 512, 512, 16, 2, 0)]
+    [InlineData("f8e4m3", 64, 64, 8, 2, 17)]
+    [InlineData("f8e4m3", 128, 128, 16, 4, 0)]
+    [InlineData("f8e4m3", 256, 256, 8, 2, 40)]
+    [InlineData("f8e4m3", 512, 512, 16, 2, 0)]
+    [InlineData("f8e4m3*", 128, 128, 16, 4, 0)]   // static per-tensor k / v scales (#1975): FN_KVF8 = 2 on CUDA
+    [InlineData("f8e4m3*", 256, 256, 8, 2, 40)]
+    [InlineData("f8e4m3*", 512, 512, 16, 2, 0)]
     public void PagedSingleRunPrompts(string cacheType, int D, int valueDims, int Hq, int Hkv, int window)
     {
         var script = new List<(int Slot, int Tokens)[]>
@@ -110,6 +123,7 @@ public sealed class PagedAttentionTests
     [InlineData("f16", 256, 8, 2, 40)]
     [InlineData("f16", 512, 16, 2, 0)]
     [InlineData("f8e4m3_b32", 256, 8, 2, 40)]
+    [InlineData("f8e4m3", 128, 16, 4, 0)]
     public void PagedMultiRunPrompts(string cacheType, int D, int Hq, int Hkv, int window)
     {
         const int slots = 72, slotContext = 256;
@@ -137,6 +151,7 @@ public sealed class PagedAttentionTests
     [InlineData("q8_0", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 128, 128, 32, 8)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
+    [InlineData("f8e4m3", 128, 128, 32, 8)]
     public void ManySequencesDecodeOneRowEach(string cacheType, int D, int valueDims, int Hq, int Hkv)
     {
         const int slots = 72;
@@ -150,19 +165,23 @@ public sealed class PagedAttentionTests
     /// <summary>
     /// Decode rows of 64 sequences of 520-620 keys at head size 64 with 8 workgroups per row (Llama-3.2-1B's 32 / 8 heads): on CUDA the
     /// hand-written decode kernel runs one key range per row there (at least one block per SM, <c>DEC_ONE_RANGE_WG</c>, #713 / #896) where its
-    /// split rule alone gives two ranges and the combine; also the rows of 8 sequences (several ranges).
+    /// split rule alone gives two ranges and the combine; also the rows of 8 sequences (several ranges). Head size 128 with 8 query heads per
+    /// KV head (Qwen3-30B-A3B's 32 / 4: 4 blocks per row) takes the same rule from 4 heads per block (#1448).
     /// </summary>
     [Theory]
-    [InlineData("f16")]
-    [InlineData("f8e4m3_b32")]
-    public void ManySequencesLongContextsDecode(string cacheType)
+    [InlineData("f16", 64, 32, 8)]
+    [InlineData("f8e4m3_b32", 64, 32, 8)]
+    [InlineData("f8e4m3", 128, 32, 8)]
+    [InlineData("f8e4m3*", 128, 32, 8)]
+    [InlineData("f16", 128, 32, 4)]
+    public void ManySequencesLongContextsDecode(string cacheType, int D, int Hq, int Hkv)
     {
         const int slots = 64;
         var prompt = Enumerable.Range(0, slots).Select(s => (s, 170 + s % 7 * 15)).ToArray();
         var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
         var few = Enumerable.Range(0, 8).Select(s => (s * 8, 1)).ToArray();
         var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, prompt, decode, few, decode };
-        Check(cacheType, 64, 64, 32, 8, slots, 1024, slots * 1024 / BlockSize, script, resetStep: -1, maxTokens: slots * 260);
+        Check(cacheType, D, D, Hq, Hkv, slots, 1024, slots * 1024 / BlockSize, script, resetStep: -1, maxTokens: slots * 260);
     }
 
     /// <summary>
@@ -227,6 +246,37 @@ public sealed class PagedAttentionTests
         var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
         var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, prompt, prompt, mixed, mixedShort, decode };
         Check(cacheType, D, D, Hq, Hkv, slots, slotContext, slotContext / BlockSize + slots * 2, script, resetStep: -1, maxTokens: 2048);
+    }
+
+    /// <summary>
+    /// Mixed steps whose decode rows split their keys by the step's runs (#1762, attention.slang <c>DEC_MIX_PARTS</c>): <paramref name="decodeRows"/>
+    /// decode rows of 600-700 keys next to a prompt chunk of 96 and one of 200 rows (beyond the decode kernel's 64 rows: the
+    /// mixed form, its decode half in several key ranges per row, merged by the mixed combine before the flash half runs), then decode rows
+    /// of every sequence. Head size 256 with 24 / 4 heads is Qwen3.8's. On CUDA the f16 / q8_0 cases run the hand-written decode kernel
+    /// (#1909), which splits only while the runs' blocks stay under a quarter of the SMs (<c>DEC_MIX_ONE_RANGE_WG</c>): the 4-row cases.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 256, 24, 4, 16)]
+    [InlineData("q8_0", 256, 24, 4, 16)]
+    [InlineData("f8e4m3_b32", 256, 24, 4, 16)]   // FP8 rows at head size 256: fa_mqa on CUDA (f16 / q8_0 take the hand-written decode kernel there)
+    [InlineData("f16", 128, 16, 4, 16)]
+    [InlineData("f16", 64, 8, 2, 16)]
+    [InlineData("f16", 256, 24, 4, 4)]
+    [InlineData("q8_0", 256, 24, 4, 4)]
+    [InlineData("f16", 128, 16, 4, 4)]
+    [InlineData("f16", 64, 8, 2, 4)]
+    public void MixedStepsSplitDecodeRows(string cacheType, int D, int Hq, int Hkv, int decodeRows)
+    {
+        // Vulkan's FP8 cache rows already miss the oracle's tolerance in the prompt steps (#1287, also ManySequencesLongContextsDecode).
+        Assert.SkipWhen(cacheType == "f8e4m3_b32" && TestSwitches.Provider == "vulkan", "Vulkan FP8 cache prompt rows: #1287");
+        const int slotContext = 1024;
+        int slots = decodeRows + 1;
+        var prompt = Enumerable.Range(0, decodeRows).Select(s => (s, 300 + s * 7)).ToArray();
+        var mixed = Enumerable.Range(0, slots).Select(s => (s, s == decodeRows ? 96 : 1)).ToArray();
+        var mixedLong = Enumerable.Range(0, slots).Select(s => (s, s == decodeRows ? 200 : 1)).ToArray();
+        var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
+        var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, mixed, mixedLong, decode };
+        Check(cacheType, D, D, Hq, Hkv, slots, slotContext, slots * slotContext / BlockSize, script, resetStep: -1, maxTokens: prompt.Sum(p => p.Item2));
     }
 
     /// <summary>
@@ -306,8 +356,15 @@ public sealed class PagedAttentionTests
         var T = TG.T;
         var qi = tg.InF("q", T, Hq, D);
         var ki = tg.InF("k", T, Hkv, D);
-        var type = DataType.Get(cacheType);
+        // "f8e4m3*": f8e4m3 caches with static per-tensor scales (#1975; the codes are of k / 0.0371 and v / 2.75).
+        bool scaled = cacheType.EndsWith('*');
+        var type = DataType.Get(cacheType.TrimEnd('*'));
         var kc = tg.State("kc", type, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        if (scaled)
+        {
+            kc.State!.KvScale = 0.0371f;
+        }
+
         tg.B.CacheWrite(kc, ki);
         tg.B.RuntimeScalar("n_past");
         var attrs = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past") };
@@ -325,6 +382,11 @@ public sealed class PagedAttentionTests
         {
             var vi = tg.InF("v", T, Hkv, D);
             vc = tg.State("vc", type, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            if (scaled)
+            {
+                vc.State!.KvScale = 2.75f;
+            }
+
             tg.B.CacheWrite(vc, vi);
         }
 

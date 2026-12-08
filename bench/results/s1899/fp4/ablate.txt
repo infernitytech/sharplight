@@ -1,0 +1,30 @@
+# T=2048 12:44 58 C
+ours gu_k T=2048 n=10612 yhash 068c916ce59aee01 energy 248.6 mJ/launch avg 299 W clk 1569 MHz sustained 830.3 us 
+ours gu_ns T=2048 n=12818 yhash 0226fb6a76768383 energy 207.4 mJ/launch avg 302 W clk 1552 MHz sustained 687.5 us 
+ours gu_nc T=2048 n=13123 yhash 58696702ee7a1627 energy 149.2 mJ/launch avg 245 W clk 2340 MHz sustained 609.7 us 
+ours gu_nm T=2048 n=12636 yhash aa051f930e5a72d3 energy 211.7 mJ/launch avg 301 W clk 1807 MHz sustained 703.1 us 
+ours gu_ncs T=2048 n=18348 yhash 0226fb6a76768383 energy 112.6 mJ/launch avg 258 W clk 2340 MHz sustained 435.9 us 
+ours gu_ld T=2048 n=19455 yhash b8921b8bfc5fb7cd energy 110.1 mJ/launch avg 268 W clk 2340 MHz sustained 410.3 us 
+ours dn_k T=2048 n=23564 yhash 2ee0ae07229f3825 energy 112.9 mJ/launch avg 300 W clk 1650 MHz sustained 376.1 us 
+ours dn_kres T=2048 n=22650 yhash 2ee0ae07229f3825 energy 116.7 mJ/launch avg 300 W clk 1650 MHz sustained 389.0 us 
+ours dn_nsres T=2048 n=23866 yhash ead2c743119d0383 energy 110.6 mJ/launch avg 299 W clk 1642 MHz sustained 370.5 us 
+ours dn_ns T=2048 n=24140 yhash ead2c743119d0383 energy 109.5 mJ/launch avg 299 W clk 1642 MHz sustained 365.8 us 
+ours dn_nc T=2048 n=30828 yhash ead2c743119d0383 energy 58.4 mJ/launch avg 225 W clk 2340 MHz sustained 259.0 us 
+ours dn_nm T=2048 n=35492 yhash a9875893fe974b31 energy 74.5 mJ/launch avg 301 W clk 1747 MHz sustained 248.0 us 
+ours dn_ncs T=2048 n=32141 yhash ead2c743119d0383 energy 56.1 mJ/launch avg 226 W clk 2340 MHz sustained 248.2 us 
+ours dn_ld T=2048 n=67739 yhash e76259780d4d3791 energy 35.2 mJ/launch avg 299 W clk 2310 MHz sustained 117.8 us 
+# T=8192 12:50 63 C
+ours gu_k T=8192 n=2599 yhash ef33dc01c30d3ead energy 994.5 mJ/launch avg 299 W clk 1530 MHz sustained 3325.5 us 
+ours gu_ns T=8192 n=3216 yhash 4963eeecff030383 energy 813.1 mJ/launch avg 299 W clk 1527 MHz sustained 2717.5 us 
+ours gu_nc T=8192 n=3432 yhash a1f1f0de8e0c54c2 energy 630.4 mJ/launch avg 271 W clk 2340 MHz sustained 2325.6 us 
+ours gu_nm T=8192 n=3237 yhash 0663a408f86832eb energy 817.0 mJ/launch avg 299 W clk 1724 MHz sustained 2736.3 us 
+ours gu_ncs T=8192 n=4718 yhash 4963eeecff030383 energy 450.5 mJ/launch avg 265 W clk 2340 MHz sustained 1699.1 us 
+ours gu_ld T=8192 n=4979 yhash 225c90b61e8f1855 energy 464.6 mJ/launch avg 292 W clk 2340 MHz sustained 1590.0 us 
+ours dn_k T=8192 n=5979 yhash 2e2d464b4219e048 energy 449.8 mJ/launch avg 302 W clk 1444 MHz sustained 1488.3 us 
+ours dn_kres T=8192 n=5508 yhash 2e2d464b4219e048 energy 483.4 mJ/launch avg 300 W clk 1447 MHz sustained 1609.7 us 
+ours dn_nsres T=8192 n=6350 yhash 6d23edfaeb9d0383 energy 416.1 mJ/launch avg 299 W clk 1515 MHz sustained 1391.9 us 
+ours dn_ns T=8192 n=6421 yhash 6d23edfaeb9d0383 energy 414.2 mJ/launch avg 301 W clk 1515 MHz sustained 1375.5 us 
+ours dn_nc T=8192 n=8926 yhash 6d23edfaeb9d0383 energy 237.1 mJ/launch avg 265 W clk 2332 MHz sustained 895.7 us 
+ours dn_nm T=8192 n=8874 yhash 47c22e8e9fa41cf2 energy 302.9 mJ/launch avg 299 W clk 1485 MHz sustained 1011.6 us 
+ours dn_ncs T=8192 n=9263 yhash 6d23edfaeb9d0383 energy 214.4 mJ/launch avg 248 W clk 2340 MHz sustained 864.4 us 
+ours dn_ld T=8192 n=19890 yhash 6d23edfaeb9d0383 energy 132.1 mJ/launch avg 300 W clk 2085 MHz sustained 440.3 us 

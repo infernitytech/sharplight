@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -79,10 +80,10 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "logit_scale":
-                    collector.Add(HfTransforms.ToF32(info, "text.logit_scale", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "text.logit_scale", new Shape(1)));
                     continue;
                 case "logit_bias":
-                    collector.Add(HfTransforms.ToF32(info, "text.logit_bias", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "text.logit_bias", new Shape(1)));
                     continue;
                 case "visual_projection.weight":
                     collector.Add(info.As("vision.projection.weight"));
@@ -91,25 +92,25 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("text.projection.weight"));
                     continue;
                 case "vision_model.embeddings.class_embedding":
-                    collector.Add(HfTransforms.ToF32(info, "vision.class_embedding", new Shape(vh)));
+                    collector.Add(WeightValues.ToF32(info, "vision.class_embedding", new Shape(vh)));
                     continue;
                 case "vision_model.embeddings.patch_embedding.weight":
                     collector.Add(info.As("vision.patch_embed.weight", new Shape(vh, info.Shape.Elements() / vh)));
                     continue;
                 case "vision_model.embeddings.patch_embedding.bias":
-                    collector.Add(HfTransforms.Plain(info, "vision.patch_embed.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "vision.patch_embed.bias"));
                     continue;
                 case "vision_model.embeddings.position_embedding.weight":
-                    collector.Add(HfTransforms.ToF32(info, "vision.position_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "vision.position_embedding.weight"));
                     continue;
                 case "vision_model.pre_layrnorm.weight" or "vision_model.pre_layrnorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "vision.embedding_norm." + Last(name)));
+                    collector.Add(WeightTransforms.Plain(info, "vision.embedding_norm." + Last(name)));
                     continue;
                 case "vision_model.post_layernorm.weight" or "vision_model.post_layernorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "vision.output_norm." + Last(name)));
+                    collector.Add(WeightTransforms.Plain(info, "vision.output_norm." + Last(name)));
                     continue;
                 case "vision_model.head.probe":
-                    collector.Add(HfTransforms.ToF32(info, "vision.head.probe", new Shape(vh)));
+                    collector.Add(WeightValues.ToF32(info, "vision.head.probe", new Shape(vh)));
                     continue;
                 case "vision_model.head.attention.in_proj_weight" or "vision_model.head.attention.in_proj_bias":
                     foreach (var part in SplitQkv(info, "vision.head.attention", vh))
@@ -122,7 +123,7 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
                     collector.Add(Linear(info, "vision.head.attention.o." + Last(name)));
                     continue;
                 case "vision_model.head.layernorm.weight" or "vision_model.head.layernorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "vision.head.norm." + Last(name)));
+                    collector.Add(WeightTransforms.Plain(info, "vision.head.norm." + Last(name)));
                     continue;
                 case "vision_model.head.mlp.fc1.weight" or "vision_model.head.mlp.fc1.bias":
                     collector.Add(Linear(info, "vision.head.mlp.up." + Last(name)));
@@ -134,10 +135,10 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("text.token_embedding.weight"));
                     continue;
                 case "text_model.embeddings.position_embedding.weight":
-                    collector.Add(HfTransforms.ToF32(info, "text.position_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "text.position_embedding.weight"));
                     continue;
                 case "text_model.final_layer_norm.weight" or "text_model.final_layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, "text.final_norm." + Last(name)));
+                    collector.Add(WeightTransforms.Plain(info, "text.final_norm." + Last(name)));
                     continue;
                 case "text_model.head.weight" or "text_model.head.bias":
                     collector.Add(Linear(info, "text.projection." + Last(name)));
@@ -178,7 +179,7 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
 
     private static string Last(string name) => name[(name.LastIndexOf('.') + 1)..];
 
-    private static WeightInfo Linear(WeightInfo info, string name) => info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name);
+    private static WeightInfo Linear(WeightInfo info, string name) => info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name);
 
     // The attention head's fused in_proj (rows q, k, v) as the three projections.
     private static IEnumerable<WeightInfo> SplitQkv(WeightInfo info, string prefix, int hidden)
@@ -192,8 +193,8 @@ internal sealed partial class ClipHfMapping : IHfArchitectureMapping
             var shape = bias ? new Shape(hidden) : new Shape(hidden, hidden);
             yield return WeightInfo.Derived($"{prefix}.{names[i]}.{kind}", DataType.F32, shape, () =>
             {
-                var all = HfTransforms.DecodeF32(info);
-                return HfTransforms.EncodeF32(all.AsSpan(part * (int)shape.Elements(), (int)shape.Elements()).ToArray());
+                var all = WeightValues.ReadFloats(info);
+                return WeightValues.ToBytes(all.AsSpan(part * (int)shape.Elements(), (int)shape.Elements()).ToArray());
             });
         }
     }

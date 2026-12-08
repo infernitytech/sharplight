@@ -1,0 +1,53 @@
+# #1764.4: SHARPLIGHT_BENCH=1 dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -class Sharplight.Cpu.Tests.AcceleratePathBenchTests
+# Mac mini M6, 12 threads, best of the rounds (ms). "acc xN" = Accelerate with N concurrent column calls.
+# Run A: SHARPLIGHT_BENCH_ROUNDS=25 SHARPLIGHT_BENCH_ROWS=8,16,24,32,48,197, load average 6-12
+f32 4096x4096 rows 8: neon 0.856 | acc x1 1.947 / x2 1.267 / x4 1.389 / x8 1.486 / x12 1.547 ms
+f32 4096x4096 rows 16: neon 1.180 | acc x1 1.961 / x2 1.355 / x4 1.333 / x8 1.537 / x12 1.563 ms
+f32 4096x4096 rows 24: neon 1.196 | acc x1 2.031 / x2 1.569 / x4 1.569 / x8 1.952 / x12 1.862 ms
+f32 4096x4096 rows 32: neon 1.613 | acc x1 1.824 / x2 1.306 / x4 1.499 / x8 1.305 / x12 1.619 ms
+f32 4096x4096 rows 48: neon 2.004 | acc x1 2.064 / x2 1.548 / x4 1.788 / x8 1.655 / x12 2.043 ms
+f32 4096x4096 rows 197: neon 7.782 | acc x1 4.638 / x2 3.731 / x4 4.525 / x8 4.270 / x12 4.875 ms
+f32 3072x768 rows 8: neon 0.076 | acc x1 0.184 / x2 0.122 / x4 0.116 / x8 0.119 / x12 0.172 ms
+f32 3072x768 rows 16: neon 0.112 | acc x1 0.176 / x2 0.115 / x4 0.113 / x8 0.103 / x12 0.182 ms
+f32 3072x768 rows 24: neon 0.141 | acc x1 0.188 / x2 0.138 / x4 0.158 / x8 0.144 / x12 0.330 ms
+f32 3072x768 rows 32: neon 0.209 | acc x1 0.185 / x2 0.140 / x4 0.158 / x8 0.141 / x12 0.331 ms
+f32 3072x768 rows 48: neon 0.271 | acc x1 0.296 / x2 0.198 / x4 0.215 / x8 0.189 / x12 0.408 ms
+f32 3072x768 rows 197: neon 1.083 | acc x1 0.782 / x2 0.643 / x4 0.632 / x8 0.645 / x12 0.845 ms
+f32 768x3072 rows 8: neon 0.084 | acc x1 0.208 / x2 0.134 / x4 0.113 / x8 0.107 / x12 0.182 ms
+f32 768x3072 rows 16: neon 0.118 | acc x1 0.206 / x2 0.135 / x4 0.113 / x8 0.106 / x12 0.187 ms
+f32 768x3072 rows 24: neon 0.147 | acc x1 0.214 / x2 0.166 / x4 0.160 / x8 0.146 / x12 0.277 ms
+f32 768x3072 rows 32: neon 0.221 | acc x1 0.221 / x2 0.172 / x4 0.160 / x8 0.152 / x12 0.279 ms
+f32 768x3072 rows 48: neon 0.286 | acc x1 0.304 / x2 0.222 / x4 0.216 / x8 0.205 / x12 0.413 ms
+f32 768x3072 rows 197: neon 1.106 | acc x1 0.823 / x2 0.701 / x4 0.674 / x8 0.731 / x12 0.961 ms
+f16 4096x4096 rows 8: neon 1.709 | acc x1 1.591 / x2 1.081 / x4 1.318 / x8 0.981 / x12 1.327 ms
+f16 4096x4096 rows 16: neon 1.920 | acc x1 1.604 / x2 1.069 / x4 1.272 / x8 1.035 / x12 1.321 ms
+f16 4096x4096 rows 24: neon 2.101 | acc x1 1.624 / x2 1.213 / x4 1.460 / x8 1.299 / x12 1.654 ms
+f16 4096x4096 rows 32: neon 2.573 | acc x1 1.629 / x2 1.247 / x4 1.410 / x8 1.243 / x12 1.576 ms
+f16 4096x4096 rows 48: neon 2.984 | acc x1 1.885 / x2 1.531 / x4 1.836 / x8 1.639 / x12 1.908 ms
+f16 4096x4096 rows 197: neon 8.524 | acc x1 4.479 / x2 3.750 / x4 4.559 / x8 4.396 / x12 4.963 ms
+bf16 4096x4096 rows 8: neon 1.420 | acc x1 1.676 / x2 1.076 / x4 1.358 / x8 1.014 / x12 1.365 ms
+bf16 4096x4096 rows 16: neon 1.660 | acc x1 1.598 / x2 1.081 / x4 1.246 / x8 1.052 / x12 1.343 ms
+bf16 4096x4096 rows 24: neon 1.854 | acc x1 1.619 / x2 1.210 / x4 1.436 / x8 1.302 / x12 1.593 ms
+bf16 4096x4096 rows 32: neon 2.323 | acc x1 1.617 / x2 1.229 / x4 1.401 / x8 1.199 / x12 1.565 ms
+bf16 4096x4096 rows 48: neon 2.745 | acc x1 1.873 / x2 1.562 / x4 1.846 / x8 1.580 / x12 1.898 ms
+bf16 4096x4096 rows 197: neon 8.239 | acc x1 4.469 / x2 3.685 / x4 4.500 / x8 4.269 / x12 4.734 ms
+f16 3072x768 rows 8: neon 0.258 | acc x1 0.169 / x2 0.132 / x4 0.106 / x8 0.111 / x12 0.176 ms
+f16 3072x768 rows 16: neon 0.292 | acc x1 0.190 / x2 0.117 / x4 0.103 / x8 0.104 / x12 0.205 ms
+f16 3072x768 rows 24: neon 0.323 | acc x1 0.192 / x2 0.142 / x4 0.158 / x8 0.140 / x12 0.263 ms
+f16 3072x768 rows 32: neon 0.393 | acc x1 0.200 / x2 0.145 / x4 0.157 / x8 0.137 / x12 0.323 ms
+f16 3072x768 rows 48: neon 0.455 | acc x1 0.286 / x2 0.196 / x4 0.210 / x8 0.192 / x12 0.384 ms
+f16 3072x768 rows 197: neon 1.281 | acc x1 0.782 / x2 0.641 / x4 0.616 / x8 0.674 / x12 0.839 ms
+# Run B: SHARPLIGHT_BENCH_ROUNDS=7 SHARPLIGHT_BENCH_ROWS=197,512,1576, load average ~11
+f32 4096x4096 rows 512: neon 18.323 | acc x1 8.521 / x2 7.818 / x4 8.941 / x8 9.778 / x12 10.628 ms
+f32 4096x4096 rows 1576: neon 60.142 | acc x1 26.831 / x2 27.123 / x4 28.637 / x8 30.943 / x12 31.842 ms
+f32 3072x768 rows 512: neon 2.770 | acc x1 1.454 / x2 1.297 / x4 1.534 / x8 1.476 / x12 1.486 ms
+f32 3072x768 rows 1576: neon 8.374 | acc x1 4.246 / x2 3.771 / x4 4.057 / x8 3.954 / x12 4.041 ms
+f32 768x3072 rows 512: neon 2.804 | acc x1 1.538 / x2 1.382 / x4 1.648 / x8 1.620 / x12 1.827 ms
+f32 768x3072 rows 1576: neon 8.691 | acc x1 4.056 / x2 3.958 / x4 4.544 / x8 4.614 / x12 5.456 ms
+f16 4096x4096 rows 512: neon 21.102 | acc x1 9.735 / x2 8.924 / x4 10.322 / x8 11.024 / x12 11.652 ms
+f16 4096x4096 rows 1576: neon 74.130 | acc x1 29.402 / x2 27.596 / x4 33.202 / x8 37.141 / x12 33.703 ms
+bf16 4096x4096 rows 512: neon 22.822 | acc x1 10.383 / x2 9.009 / x4 10.450 / x8 11.671 / x12 13.068 ms
+bf16 4096x4096 rows 1576: neon 69.819 | acc x1 30.968 / x2 28.725 / x4 29.940 / x8 31.757 / x12 32.225 ms
+f16 3072x768 rows 512: neon 3.098 | acc x1 1.466 / x2 1.387 / x4 1.633 / x8 1.614 / x12 1.550 ms
+f16 3072x768 rows 1576: neon 9.508 | acc x1 4.537 / x2 4.068 / x4 4.153 / x8 4.233 / x12 4.158 ms
+# OnnxBench vit-b16-fp32.json cpu, --budget-s 8, min ms (two passes, load 6-7): b1 split1 32.9 / 34.9, split2 30.9 / 30.9; b8 split1 179.0 / (406, disturbed), split2 182.3 / 186.0

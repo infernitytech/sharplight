@@ -31,11 +31,14 @@ public sealed record HostedModelSettings
     public required int BatchTokens { get; init; }
 
     /// <summary>
-    /// Concurrent sequences of a chat model (default 4); concurrent conversations of a speech-to-speech model or concurrent live transcriptions of a
+    /// Requests of a chat model that run at the same time (default 1); concurrent conversations of a speech-to-speech model or concurrent live transcriptions of a
     /// speech-recognition model (default 1: one conversation / recognizer client each over the shared weights,
     /// <see cref="Loaders.TaskKindClients.ClientCount(string, HostedModelSettings)"/>).
     /// </summary>
     public required int Slots { get; init; }
+
+    /// <summary>The requests a chat model runs at the same time (<see cref="HostedModelTuning.Slots"/>), or null when neither the model nor the defaults set it (the engine's own default).</summary>
+    public int? ConcurrentRequests { get; init; }
 
     /// <summary>Paged KV cache size in tokens, or null.</summary>
     public long? KvCacheTokens { get; init; }
@@ -70,14 +73,14 @@ public sealed record HostedModelSettings
     /// <summary>Device features this model's compilations must not use (<see cref="HostedModelOptions.DisabledFeatures"/>).</summary>
     public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
-    /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
-    public IReadOnlyList<string> Workers { get; init; } = [];
-
-    /// <summary>Decode micro-batches (scheduler lanes) of a chat model; 1 for one, 0 automatic (<see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>).</summary>
-    public int MicroBatches { get; init; }
-
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
+
+    /// <summary>Batch-invariant serving of a chat model (<see cref="Llm.LlmLoadOptions.BatchInvariant"/>).</summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>Overrides of the engine's performance defaults (<see cref="Tasks.TaskLoadOptions.Performance"/>).</summary>
+    public Runtime.PerformanceOptions Performance { get; init; } = Runtime.PerformanceOptions.Default;
 
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
@@ -91,47 +94,14 @@ public sealed record HostedModelSettings
     /// <summary>Speak a chat model's answers in its own voice when its speech models lie beside it (<see cref="Llm.Serving.Hosting.ChatModelOptions.OwnVoice"/>).</summary>
     public bool OwnVoice { get; init; } = true;
 
+    /// <summary>The longest a spoken answer holds the engine's steps for its first audio (<see cref="Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>), or null for the engine's default.</summary>
+    public TimeSpan? SpokenFirstAudioHold { get; init; }
+
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
     /// <summary>Waiting requests before new ones are refused.</summary>
     public int MaxQueue { get; init; }
-
-    /// <summary>Prompt rows per step and sequence (0 = the step's rows).</summary>
-    public int PrefillChunk { get; init; }
-
-    /// <summary>Prefix caching on.</summary>
-    public bool PrefixCache { get; init; } = true;
-
-    /// <summary>Recurrent-state snapshots for prefix caching, or null for the default.</summary>
-    public int? KvStateSnapshots { get; init; }
-
-    /// <summary>Slots the window-sized KV pool is sized for, or null for all.</summary>
-    public int? KvWindowSlots { get; init; }
-
-    /// <summary>Token budget of one engine step, or null.</summary>
-    public int? StepTokens { get; init; }
-
-    /// <summary>Smallest token budget of the load-adaptive engine step, or null (the engine's default).</summary>
-    public int? MinStepTokens { get; init; }
-
-    /// <summary>The inter-token latency engine steps are bounded to while some sequence decodes, or null (off).</summary>
-    public TimeSpan? MaxInterTokenLatency { get; init; }
-
-    /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
-    public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
-
-    /// <summary>Prompt-lookup draft length (0 = off).</summary>
-    public int NgramDraftTokens { get; init; }
-
-    /// <summary>Multi-token-prediction draft length (0 = off).</summary>
-    public int MtpDraftTokens { get; init; }
-
-    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (0 = off).</summary>
-    public float DraftMinConfidence { get; init; }
-
-    /// <summary>Speculate only while at most this many sequences decode.</summary>
-    public int SpeculationMaxBatch { get; init; }
 
     /// <summary>Text shown in listings.</summary>
     public string? Description { get; init; }
@@ -153,6 +123,7 @@ public sealed record HostedModelSettings
         var experts = HostedExpertOptions.Resolve(model.Experts, defaults.Experts, model.Name);
         string? device = string.IsNullOrWhiteSpace(model.Device) ? defaults.Device : model.Device;
         var idle = model.IdleTimeout ?? defaults.IdleTimeout;
+        int? concurrent = model.Slots ?? defaults.Slots;
         return new HostedModelSettings
         {
             Name = model.Name,
@@ -162,7 +133,8 @@ public sealed record HostedModelSettings
             Device = string.IsNullOrWhiteSpace(device) ? DeviceSpecifications.Auto : device,
             ContextLength = model.ContextLength ?? defaults.ContextLength ?? 4096,
             BatchTokens = model.BatchTokens ?? defaults.BatchTokens ?? 0,
-            Slots = Math.Max(1, model.Slots ?? defaults.Slots ?? (model.Kind == HostedModelKind.Chat ? 4 : 1)),
+            Slots = Math.Max(1, model.Slots ?? defaults.Slots ?? 1),
+            ConcurrentRequests = concurrent is { } requests ? Math.Max(1, requests) : null,
             KvCacheTokens = model.KvCacheTokens ?? defaults.KvCacheTokens,
             KvCacheType = model.KvCacheType ?? defaults.KvCacheType,
             Projector = model.Projector ?? defaults.Projector,
@@ -174,28 +146,18 @@ public sealed record HostedModelSettings
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload ?? false,
             Experts = experts,
             DisabledFeatures = model.DisabledFeatures is { } disabled ? [.. disabled] : [],
-            Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
-            MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
+            BatchInvariant = model.BatchInvariant ?? defaults.BatchInvariant ?? false,
+            Performance = HostedPerformanceOptions.Resolve(model.Performance, defaults.Performance),
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
             AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             WarmUp = model.WarmUp ?? defaults.WarmUp ?? true,
             OwnVoice = model.OwnVoice ?? defaults.OwnVoice ?? true,
+            SpokenFirstAudioHold = model.SpokenFirstAudioHold ?? defaults.SpokenFirstAudioHold,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
-            PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,
-            PrefixCache = model.PrefixCache ?? defaults.PrefixCache ?? true,
-            KvStateSnapshots = model.KvStateSnapshots ?? defaults.KvStateSnapshots,
-            KvWindowSlots = model.KvWindowSlots ?? defaults.KvWindowSlots,
-            StepTokens = model.StepTokens ?? defaults.StepTokens,
-            MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
-            MaxInterTokenLatency = (model.MaxInterTokenLatency ?? defaults.MaxInterTokenLatency) is { } itl && itl > TimeSpan.Zero ? itl : null,
-            KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
-            NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
-            MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
-            DraftMinConfidence = model.DraftMinConfidence ?? defaults.DraftMinConfidence ?? 0,
-            SpeculationMaxBatch = model.SpeculationMaxBatch ?? defaults.SpeculationMaxBatch ?? 16,
             Description = model.Description ?? model.Path,
         };
     }
 }
+

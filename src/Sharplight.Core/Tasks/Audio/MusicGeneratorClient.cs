@@ -67,36 +67,47 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
         _codecCodebooks = codec.ConfigValue(AudioCodecGraphs.CodebooksKey, 0);
         _codecFrames = (int)codec.SymbolBounds.GetValueOrDefault(WellKnown.TokenSymbol, 1500);
         _tokenizer = model.CreateTokenizer(ModelComponentRoles.Tokenizer);
-        _text = model.CompileComponent(ModelComponentRoles.TextEncoder, MusicGenerationGraphs.TextGraph);
-        _step = model.CompileComponent(ModelComponentRoles.Decoder, MusicGenerationGraphs.StepGraph);
-        _unconditional = model.CompileComponent(ModelComponentRoles.Decoder, MusicGenerationGraphs.UnconditionalStepGraph);
-        _codec = model.CompileComponent(ModelComponentRoles.Vocoder, AudioCodecGraphs.DecodeGraph);
-        _tokens = _text.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.TokensInput);
-        Prepended = decoder.ConfigValue(MusicGenerationGraphs.ConditioningKey, "") == MusicGenerationGraphs.PrependedConditioning;
-        Capabilities = new MusicGenerationCapabilities { SupportsMelody = Prepended };
-        if (Prepended)
+        // The compiled graphs belong to this client: a constructor that throws (e.g. a decoder that does not fit the device) frees the ones
+        // compiled so far, or their device memory stays held until the process exits.
+        try
         {
-            _chromaBins = text.ConfigValue(MusicGenerationGraphs.ChromaBinsKey, 12);
-            _chromaRows = text.ConfigValue(MusicGenerationGraphs.ChromaRowsKey, 235);
-            _melodyChroma = new MelodyChroma(new MelodyChromaSettings(text.ConfigValue(MusicGenerationGraphs.ChromaSampleRateKey, 32000),
-                text.ConfigValue(MusicGenerationGraphs.ChromaFftSizeKey, 16384), text.ConfigValue(MusicGenerationGraphs.ChromaHopKey, 4096), _chromaBins,
-                text.ConfigValue(MusicGenerationGraphs.ChromaMaxSamplesKey, 960000)));
-            _chroma = model.CompileComponent(ModelComponentRoles.TextEncoder, MusicGenerationGraphs.ChromaGraph);
-            _chromaInput = _chroma.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.ChromaInput);
-            _stepPrefix = new PrefixInputs(_step);
-            _unconditionalPrefix = new PrefixInputs(_unconditional);
+            _text = model.CompileComponent(ModelComponentRoles.TextEncoder, MusicGenerationGraphs.TextGraph);
+            _step = model.CompileComponent(ModelComponentRoles.Decoder, MusicGenerationGraphs.StepGraph);
+            _unconditional = model.CompileComponent(ModelComponentRoles.Decoder, MusicGenerationGraphs.UnconditionalStepGraph);
+            _codec = model.CompileComponent(ModelComponentRoles.Vocoder, AudioCodecGraphs.DecodeGraph);
+            _tokens = _text.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.TokensInput);
+            Prepended = decoder.ConfigValue(MusicGenerationGraphs.ConditioningKey, "") == MusicGenerationGraphs.PrependedConditioning;
+            Capabilities = new MusicGenerationCapabilities { SupportsMelody = Prepended };
+            if (Prepended)
+            {
+                _chromaBins = text.ConfigValue(MusicGenerationGraphs.ChromaBinsKey, 12);
+                _chromaRows = text.ConfigValue(MusicGenerationGraphs.ChromaRowsKey, 235);
+                _melodyChroma = new MelodyChroma(new MelodyChromaSettings(text.ConfigValue(MusicGenerationGraphs.ChromaSampleRateKey, 32000),
+                    text.ConfigValue(MusicGenerationGraphs.ChromaFftSizeKey, 16384), text.ConfigValue(MusicGenerationGraphs.ChromaHopKey, 4096), _chromaBins,
+                    text.ConfigValue(MusicGenerationGraphs.ChromaMaxSamplesKey, 960000)));
+                _chroma = model.CompileComponent(ModelComponentRoles.TextEncoder, MusicGenerationGraphs.ChromaGraph);
+                _chromaInput = _chroma.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.ChromaInput);
+                _stepPrefix = new PrefixInputs(_step);
+                _unconditionalPrefix = new PrefixInputs(_unconditional);
+            }
+            else
+            {
+                _condition = _step.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.ConditionInput);
+            }
+
+            _stepCodes = [.. Enumerable.Range(0, _codebooks).Select(q => _step.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.CodeInput(q)))];
+            _unconditionalCodes = [.. Enumerable.Range(0, _codebooks).Select(q => _unconditional.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.CodeInput(q)))];
+            _stepPositions = _step.Graph.Inputs.First(v => v.Input!.Name == "positions");
+            _unconditionalPositions = _unconditional.Graph.Inputs.First(v => v.Input!.Name == "positions");
+            _codecMask = _codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput);
+            _codecCodes = [.. Enumerable.Range(0, _codecCodebooks).Select(q => _codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.CodesName(q)))];
         }
-        else
+        catch
         {
-            _condition = _step.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.ConditionInput);
+            DisposeGraphs();
+            throw;
         }
 
-        _stepCodes = [.. Enumerable.Range(0, _codebooks).Select(q => _step.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.CodeInput(q)))];
-        _unconditionalCodes = [.. Enumerable.Range(0, _codebooks).Select(q => _unconditional.Graph.Inputs.First(v => v.Input!.Name == MusicGenerationGraphs.CodeInput(q)))];
-        _stepPositions = _step.Graph.Inputs.First(v => v.Input!.Name == "positions");
-        _unconditionalPositions = _unconditional.Graph.Inputs.First(v => v.Input!.Name == "positions");
-        _codecMask = _codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput);
-        _codecCodes = [.. Enumerable.Range(0, _codecCodebooks).Select(q => _codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.CodesName(q)))];
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -151,12 +162,18 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
         }
 
         _disposed = true;
-        _text.Dispose();
-        _chroma?.Dispose();
-        _step.Dispose();
-        _unconditional.Dispose();
-        _codec.Dispose();
+        DisposeGraphs();
         _gate.Dispose();
+    }
+
+    /// <summary>Disposes the compiled graphs; also those of a constructor that threw, where the later ones are still null.</summary>
+    private void DisposeGraphs()
+    {
+        _text?.Dispose();
+        _chroma?.Dispose();
+        _step?.Dispose();
+        _unconditional?.Dispose();
+        _codec?.Dispose();
     }
 
     /// <summary>
@@ -182,10 +199,10 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
                 if (pieces)
                 {
                     int from = Math.Max(0, emitted - StreamContextFrames);
-                    var audio = Decode(session.Codes(from, target - from), token);
+                    using var audio = Decode(session.Codes(from, target - from), token);
                     int skip = (emitted - from) * _samplesPerFrame * _channels;
                     int count = (end - emitted) * _samplesPerFrame * _channels;
-                    piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate, _channels);
+                    piece = AudioBuffer.CopyOf(audio.Samples.Span.Slice(skip, count), SampleRate, _channels, _model.BufferPool);
                 }
 
                 emit(new AudioGenerationUpdate(end, session.Frames, Preview: piece));
@@ -202,10 +219,25 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
     /// </summary>
     private AudioBuffer Decode(CodecCodes codes, CancellationToken cancellationToken)
     {
+        var audioBuffer = AudioBuffer.RentSamples(_model.BufferPool, codes.Frames * _samplesPerFrame, _channels);
+        try
+        {
+            Decode(codes, audioBuffer.Span, cancellationToken);
+        }
+        catch
+        {
+            audioBuffer.Dispose();
+            throw;
+        }
+
+        return new AudioBuffer(audioBuffer, SampleRate, _channels);
+    }
+
+    private void Decode(CodecCodes codes, Span<float> audio, CancellationToken cancellationToken)
+    {
         int perChannel = codes.Codebooks / _channels;
         var mask = new float[_codecCodebooks];
         mask.AsSpan(0, Math.Min(perChannel, _codecCodebooks)).Fill(1f);
-        var audio = new float[codes.Frames * _samplesPerFrame * _channels];
         var part = new float[Math.Min(_codecFrames, codes.Frames) * _samplesPerFrame];
         for (int channel = 0; channel < _channels; channel++)
         {
@@ -232,8 +264,6 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
                 }
             }
         }
-
-        return new AudioBuffer(audio, SampleRate, _channels);
     }
 
     /// <summary>The inputs of a melody step graph.</summary>
@@ -400,7 +430,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
             float[] chroma;
             if (_request.Melody is { } melody)
             {
-                var mono = melody.ConvertTo(_client._melodyChroma!.Settings.SampleRate, 1);
+                using var mono = melody.ConvertTo(_client._melodyChroma!.Settings.SampleRate, 1, _client._model.BufferPool);
                 chroma = _client._melodyChroma.OneHot(mono.Samples.Span);
             }
             else

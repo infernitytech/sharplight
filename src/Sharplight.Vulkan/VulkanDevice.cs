@@ -690,7 +690,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         }
         catch
         {
-            WaitQuietly(pipelines);
+            TaskWaiting.WaitQuietly(pipelines);
             throw;
         }
 
@@ -726,18 +726,6 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             Pipeline(kernel, cache);
             device.Add();
         }, ct);
-
-    private static void WaitQuietly(Task task)
-    {
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            // The caller is already failing with another exception.
-        }
-    }
 
     /// <summary>
     /// Creates the driver pipeline cache on first compile, seeded from a saved model's cache when present and its header names this

@@ -57,7 +57,7 @@ public class Gemma4UnifiedVisionTests
         Assert.Equal(VisionParameters.SlidingBidirectionalImageAttention, vision.Parameters.ImageAttention);
         var pre = vision.Preprocess(PngCodec.Read(Png));
         Assert.Equal(266, pre.TokenCount);
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         // GPU bounds (#883): measured 1.5e-4 / 1.25e-3 on CUDA and Vulkan (RTX PRO 6000) and on Metal (M6, #881).
         Check(embeddings, pre.TokenCount, vision.EmbeddingSize, numpy, "numpy f64", gpu ? 1e-3 : 1e-4, device.Provider);
         Check(embeddings, pre.TokenCount, vision.EmbeddingSize, llamaCpp, "libmtmd", gpu ? 2.5e-3 : 2e-3, device.Provider);
@@ -122,7 +122,7 @@ public class Gemma4UnifiedVisionTests
         };
         var assembled = vision.Multimodal!.Assemble(context, tokens, [pre], 0);
         Assert.Equal(285, assembled.Length);
-        float[] logits = session.Process(assembled, [vision.Encode(pre)]);
+        float[] logits = session.Process(assembled, [vision.EncodeToArray(pre)]);
         var deficits = new float[ExpectedIds.Length];
         var best = new int[ExpectedIds.Length];
         float divergeGap = 0;

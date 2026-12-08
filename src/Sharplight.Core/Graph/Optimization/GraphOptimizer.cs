@@ -10,10 +10,19 @@ namespace Sharplight.Graph.Optimization;
 /// changed the graph, the whole pipeline runs again, up to <see cref="MaxRounds"/> rounds.
 /// </summary>
 /// <remarks>
+/// The default pipeline (<see cref="GraphPasses"/>) cleans up (identities, view chains, constant folding, common subexpressions, dead
+/// nodes) and fuses what exporters and traced modules write out with elementary ops (scale folding, GELU, LayerNorm, attention,
+/// sibling projections), so every importer and hand-built graph gets the same fused ops. Backend-specific fusions (elementwise chains,
+/// matmul epilogues, convolution layouts) stay in the backends' lowering. Single passes can be switched off with <see cref="Without"/>
+/// (loaders: <see cref="AdapterOptions.DisabledGraphPasses"/>).
+/// </remarks>
+/// <remarks>
+/// <para>
 /// A model definition records the pipeline that optimized it in <see cref="OptimizedProperty"/>; loading a definition without the
 /// current <see cref="PipelineId"/> optimizes it once (<see cref="PrepareForLoad"/>), a definition that carries it is used as is.
 /// The phase can be switched off for debugging with the <see cref="DisableEnvironmentVariable"/> environment variable or the
 /// loaders' options. Instances are immutable and thread-safe.
+/// </para>
 /// </remarks>
 public sealed class GraphOptimizer
 {
@@ -21,7 +30,7 @@ public sealed class GraphOptimizer
     /// Id of the default pipeline (<see cref="Default"/>). Changing what the default pipeline does changes this id, so stored
     /// definitions optimized by an older pipeline are optimized again when loaded.
     /// </summary>
-    internal const string PipelineId = "sharplight-ir/1";
+    internal const string PipelineId = "sharplight-ir/9";
 
     /// <summary>The <see cref="ModelDefinition.Properties"/> key that records the id of the pipeline that optimized the definition.</summary>
     internal const string OptimizedProperty = "graph.optimized";
@@ -53,11 +62,43 @@ public sealed class GraphOptimizer
     internal IReadOnlyList<IGraphPass> Passes { get; }
 
     /// <summary>
-    /// The passes of the default pipeline: identity removal, view chain simplification, constant folding, common-subexpression
-    /// elimination and dead-node elimination.
+    /// The passes of the default pipeline (<see cref="GraphPasses.All"/>): identity removal, view chain simplification, constant folding,
+    /// transpose sinking, batch-norm folding, scale folding, GELU, LayerNorm, activation (SiLU / HardSwish / Mish), RMSNorm and attention
+    /// fusion, projection merging, static int8 products, common-subexpression elimination and dead-node elimination.
     /// </summary>
     internal static IReadOnlyList<IGraphPass> CreateDefaultPasses() =>
-        [new IdentityElimination(), new ViewChainSimplification(), new ConstantFolding(), new CommonSubexpressionElimination(), new DeadNodeElimination()];
+    [
+        new IdentityElimination(), new ViewChainSimplification(), new ConstantFolding(), new TransposeSinking(), new BatchNormFolding(),
+        new ScaleFolding(), new GeluFusion(), new LayerNormFusion(), new ActivationFusion(), new RmsNormFusion(), new AttentionFusion(),
+        new ProjectionMerge(), new QuantizedProducts(),
+        new CommonSubexpressionElimination(), new DeadNodeElimination(),
+    ];
+
+    /// <summary>The names of this pipeline's passes, in order.</summary>
+    public IReadOnlyList<string> PassNames => [.. Passes.Select(p => p.Name)];
+
+    /// <summary>
+    /// This pipeline without the named passes (<see cref="GraphPasses"/>), or this pipeline itself when <paramref name="passNames"/> is
+    /// empty. Its <see cref="Id"/> names the left-out passes, so a definition optimized by it is optimized again by the full pipeline.
+    /// </summary>
+    /// <param name="passNames">Names of passes of this pipeline.</param>
+    /// <exception cref="ArgumentException">A name is not a pass of this pipeline.</exception>
+    public GraphOptimizer Without(IEnumerable<string> passNames)
+    {
+        ArgumentNullException.ThrowIfNull(passNames);
+        var names = passNames.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (names.Count == 0)
+        {
+            return this;
+        }
+
+        if (names.FirstOrDefault(n => Passes.All(p => p.Name != n)) is { } unknown)
+        {
+            throw new ArgumentException($"'{unknown}' is not a graph optimization pass (passes: {string.Join(", ", Passes.Select(p => p.Name))}).", nameof(passNames));
+        }
+
+        return new GraphOptimizer($"{Id} without {string.Join(",", names)}", Passes.Where(p => !names.Contains(p.Name)));
+    }
 
     /// <summary>Whether <see cref="DisableEnvironmentVariable"/> is set to an "on" value (<c>1</c>, <c>true</c>, <c>on</c>, <c>yes</c>).</summary>
     internal static bool DisabledByEnvironment => ProcessOverrides.OptimizeGraphs == false;
@@ -73,26 +114,38 @@ public sealed class GraphOptimizer
     /// <param name="definition">The loaded or freshly built definition.</param>
     /// <param name="enabled">The loader's option (false skips the phase).</param>
     /// <param name="log">Receives a one-line summary when the phase runs, or <see langword="null"/>.</param>
+    /// <param name="disabledPasses">Passes of the default pipeline to leave out (<see cref="GraphPasses"/>), or <see langword="null"/>.</param>
     /// <returns>The definition to use: <paramref name="definition"/> itself or its optimized copy.</returns>
-    public static ModelDefinition PrepareForLoad(ModelDefinition definition, bool enabled = true, Action<string>? log = null)
+    /// <exception cref="ArgumentException">A name in <paramref name="disabledPasses"/> is not a pass of the default pipeline.</exception>
+    public static ModelDefinition PrepareForLoad(ModelDefinition definition, bool enabled = true, Action<string>? log = null,
+        IEnumerable<string>? disabledPasses = null)
     {
-        if (!enabled || DisabledByEnvironment || IsOptimized(definition))
+        ArgumentNullException.ThrowIfNull(definition);
+        var optimizer = disabledPasses is null ? Default : Default.Without(disabledPasses);
+        if (!enabled || DisabledByEnvironment || IsOptimized(definition, optimizer.Id))
         {
             return definition;
         }
 
-        var result = Default.Optimize(definition);
-        log?.Invoke($"Graph optimization ({PipelineId}): {string.Join(", ", result.NodesBefore.Select(kv => $"{kv.Key} {kv.Value} -> {result.NodesAfter[kv.Key]} nodes"))} [{result.Elapsed.TotalMilliseconds:F0} ms]");
+        var result = optimizer.Optimize(definition);
+        log?.Invoke($"Graph optimization ({optimizer.Id}): {string.Join(", ", result.NodesBefore.Select(kv => $"{kv.Key} {kv.Value} -> {result.NodesAfter[kv.Key]} nodes"))} [{result.Elapsed.TotalMilliseconds:F0} ms]");
         return result.Definition;
     }
 
     /// <summary>
-    /// Optimizes every graph of a definition. The result carries <see cref="OptimizedProperty"/> = <see cref="Id"/>; weights,
-    /// states, metadata and owned resources are shared with <paramref name="definition"/>, which stays valid.
+    /// Optimizes every graph of a definition. The result carries <see cref="OptimizedProperty"/> = <see cref="Id"/>; weights, states,
+    /// metadata and owned resources are shared with <paramref name="definition"/>, which stays valid (weights the passes derive, such as
+    /// merged projections named <c>a+b+c</c>, are views of those weights that only the graphs reference). Passes with <see cref="IGraphPass.RequiresStatelessModel"/> are skipped for a definition with states.
     /// </summary>
     /// <param name="definition">The definition to optimize (it is not modified).</param>
     public ModelOptimizationResult Optimize(ModelDefinition definition)
     {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (definition.States.Count > 0 && Passes.Any(p => p.RequiresStatelessModel))
+        {
+            return new GraphOptimizer(Id, Passes.Where(p => !p.RequiresStatelessModel)).Optimize(definition);
+        }
+
         var watch = Stopwatch.StartNew();
         var statistics = new List<GraphPassStatistics>();
         var graphs = new Dictionary<string, ComputeGraph>(definition.Graphs.Count, StringComparer.Ordinal);

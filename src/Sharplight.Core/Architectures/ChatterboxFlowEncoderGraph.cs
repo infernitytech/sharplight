@@ -56,7 +56,7 @@ internal static class ChatterboxFlowEncoderGraph
 
         var x = b.Gather(b.Weight(P + "input_embedding.weight"), tokens, "s3gen.token_embedding");
         x = Embed(b, x, P + "encoder.embed.out");
-        var positions = PositionEmbeddings(b, distances, "s3gen.positions");
+        var positions = MiniCpmoToken2WavGraphs.PositionEmbeddings(b, distances, "s3gen.positions");
         x = PreLookahead(b, x, P + "encoder.pre_lookahead_layer.");
         for (int i = 0; i < layers; i++)
         {
@@ -64,15 +64,15 @@ internal static class ChatterboxFlowEncoderGraph
         }
 
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
-        x = Conv(b, x, P + "encoder.up_layer.conv", 4, 0);
+        x = b.Conv1dModule(x, P + "encoder.up_layer.conv", 4, 0);
         x = Embed(b, x, P + "encoder.up_embed.out");
-        var upPositions = PositionEmbeddings(b, upDistances, "s3gen.up_positions");
+        var upPositions = MiniCpmoToken2WavGraphs.PositionEmbeddings(b, upDistances, "s3gen.up_positions");
         for (int i = 0; i < upLayers; i++)
         {
             x = Layer(b, x, upPositions, $"{P}encoder.up_encoders.{i}.");
         }
 
-        x = Norm(b, x, P + "encoder.after_norm", 1e-5f);
+        x = b.LayerNormModule(x, P + "encoder.after_norm", 1e-5f);
         var mu = b.Linear(x, P + "encoder_proj.weight", P + "encoder_proj.bias", MuOutput);
         b.Output(MuOutput, mu);
 
@@ -88,7 +88,7 @@ internal static class ChatterboxFlowEncoderGraph
     private static Value Embed(GraphBuilder b, Value x, string module)
     {
         x = b.Linear(x, module + ".0.weight", module + ".0.bias");
-        x = Norm(b, x, module + ".1", 1e-5f);
+        x = b.LayerNormModule(x, module + ".1", 1e-5f);
         return b.Scale(x, MathF.Sqrt(Hidden));
     }
 
@@ -96,7 +96,7 @@ internal static class ChatterboxFlowEncoderGraph
     {
         using var _ = b.Group(p.TrimEnd('.'));
         int headDim = Hidden / Heads;
-        var h = Norm(b, x, p + "norm_mha", LayerEps);
+        var h = b.LayerNormModule(x, p + "norm_mha", LayerEps);
         var q = b.Reshape(b.Linear(h, p + "self_attn.linear_q.weight", p + "self_attn.linear_q.bias"), 0, Heads, headDim);
         var k = b.Reshape(b.Linear(h, p + "self_attn.linear_k.weight", p + "self_attn.linear_k.bias"), 0, Heads, headDim);
         var v = b.Reshape(b.Linear(h, p + "self_attn.linear_v.weight", p + "self_attn.linear_v.bias"), 0, Heads, headDim);
@@ -105,7 +105,7 @@ internal static class ChatterboxFlowEncoderGraph
         var position = b.Add(q, b.Weight(p + "self_attn.pos_bias_v"));
         var attention = b.Emit1("RelativeAttention", [content, position, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(headDim))), p + "attn");
         x = b.Add(x, b.Linear(b.Reshape(attention, 0, Hidden), p + "self_attn.linear_out.weight", p + "self_attn.linear_out.bias"));
-        h = Norm(b, x, p + "norm_ff", LayerEps);
+        h = b.LayerNormModule(x, p + "norm_ff", LayerEps);
         var ff = b.Linear(b.Silu(b.Linear(h, p + "feed_forward.w_1.weight", p + "feed_forward.w_1.bias")), p + "feed_forward.w_2.weight", p + "feed_forward.w_2.bias");
         return b.Add(x, ff, p + "out");
     }
@@ -113,32 +113,9 @@ internal static class ChatterboxFlowEncoderGraph
     // Right-padded convolution (the lookahead), leaky ReLU, left-padded convolution, plus the input.
     private static Value PreLookahead(GraphBuilder b, Value x, string p)
     {
-        var h = Conv(b, x, p + "conv1", 0, 3);
+        var h = b.Conv1dModule(x, p + "conv1", 0, 3);
         h = b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f)));
-        h = Conv(b, h, p + "conv2", 2, 0);
+        h = b.Conv1dModule(h, p + "conv2", 2, 0);
         return b.Add(h, x);
-    }
-
-    private static Value Conv(GraphBuilder b, Value x, string module, long padLeft, long padRight)
-        => b.Emit1("Conv1d", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("pad_left", padLeft), ("pad_right", padRight)));
-
-    private static Value Norm(GraphBuilder b, Value x, string module, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));
-
-    // ESPnet's relative positional encoding: sin and cos of distance · 10000^(−2i/d), interleaved: [P, d].
-    private static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
-    {
-        int half = Hidden / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = MathF.Exp(2 * i * -(MathF.Log(10000f) / Hidden));
-        }
-
-        var table = b.Constant(name + ".frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies));
-        var angles = b.Mul(b.Emit1("Cast", [distances], Attributes.From(("type", "f32"))), table);
-        var sine = b.Reshape(b.Unary("Sin", angles), 0, half, 1);
-        var cosine = b.Reshape(b.Unary("Cos", angles), 0, half, 1);
-        return b.Reshape(b.Concat(2, sine, cosine), 0, Hidden);
     }
 }

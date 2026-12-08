@@ -125,7 +125,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
         {
             string hf = $"layers.{il}.";
             WeightInfo Pending(string suffix) => pending.GetValueOrDefault(hf + suffix) ?? throw new InvalidDataException($"limite: missing model.layers.{il}.{suffix}.");
-            float Scalar(string suffix) => HfTransforms.DecodeF32(Pending(suffix))[0];
+            float Scalar(string suffix) => WeightValues.ReadFloats(Pending(suffix))[0];
 
             collector.Add(Folded(Pending("self_attn.q_proj.weight"), hf + "attention.q.weight", () => Scalar("self_attn.qkv_scale"), SwapPairs(headDim, pairs)));
             collector.Add(Folded(Pending("self_attn.k_proj.weight"), hf + "attention.k.weight", () => Scalar("self_attn.qkv_scale"), SwapPairs(headDim, pairs)));
@@ -133,8 +133,8 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
             collector.Add(Folded(Pending("self_attn.o_proj.weight"), hf + "attention.o.weight",
                 () => Scalar("self_attn.o_scale") * Scalar("post_lambda_attn") * gateScale));
             collector.Add(Folded(Pending("mlp.down_proj.weight"), hf + "mlp.down.weight", () => Scalar("post_lambda_mlp")));
-            collector.Add(HfTransforms.ToF32(Pending("resid_lambda_attn"), hf + "attention.residual_alpha", new Shape(1)));
-            collector.Add(HfTransforms.ToF32(Pending("resid_lambda_mlp"), hf + "mlp.residual_alpha", new Shape(1)));
+            collector.Add(WeightValues.ToF32(Pending("resid_lambda_attn"), hf + "attention.residual_alpha", new Shape(1)));
+            collector.Add(WeightValues.ToF32(Pending("resid_lambda_mlp"), hf + "mlp.residual_alpha", new Shape(1)));
             if (pending.GetValueOrDefault(hf + "self_attn.attn_gate") is { } gate)
             {
                 collector.Add(PaddedColumns(gate, hf + "attention.gate.weight", (int)gate.Shape[0].Fixed, hidden));
@@ -147,7 +147,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
 
             if (xsaLayers.Contains(il) && pending.GetValueOrDefault(hf + "self_attn.xsa_alpha") is { } alpha)
             {
-                collector.Add(HfTransforms.ToF32(alpha, hf + "attention.exclusive.weight", map: MathF.Tanh));
+                collector.Add(WeightValues.ToF32(alpha, hf + "attention.exclusive.weight", map: MathF.Tanh));
             }
         }
 
@@ -172,12 +172,12 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
             // Rows [0, n) mix the attention input, rows [n, 2n) the residual stream.
             int n = taps.Length;
             string prefix = $"layers.{layer}.dense.";
-            collector.Add(HfTransforms.ToF32(dense1, prefix + "down.weight"));
+            collector.Add(WeightValues.ToF32(dense1, prefix + "down.weight"));
             var up = WeightInfo.ConcatRows(prefix + "up.weight",
                 [dense2.RowSlice("", layer, 1).As("", new Shape(n, inner)), dense2Mlp.RowSlice("", layer, 1).As("", new Shape(n, inner))]);
             var upBias = WeightInfo.ConcatRows(prefix + "up.bias", [bias.RowSlice("", layer, 1).As("", new Shape(n)), biasMlp.RowSlice("", layer, 1).As("", new Shape(n))]);
-            collector.Add(HfTransforms.ToF32(up, prefix + "up.weight"));
-            collector.Add(HfTransforms.ToF32(upBias, prefix + "up.bias"));
+            collector.Add(WeightValues.ToF32(up, prefix + "up.weight"));
+            collector.Add(WeightValues.ToF32(upBias, prefix + "up.bias"));
         }
     }
 
@@ -229,7 +229,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
         var type = w.Type == DataType.BF16 ? DataType.BF16 : DataType.F32;
         return WeightInfo.Derived(name, type, w.Shape, () =>
         {
-            var source = HfTransforms.DecodeF32(w);
+            var source = WeightValues.ReadFloats(w);
             float factor = scale();
             var values = new float[source.Length];
             for (int r = 0; r < rows; r++)
@@ -251,14 +251,14 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
         int columns = (int)w.Shape[1].Fixed;
         return WeightInfo.Derived(name, DataType.F32, new Shape(rows, width), () =>
         {
-            var source = HfTransforms.DecodeF32(w);
+            var source = WeightValues.ReadFloats(w);
             var values = new float[rows * width];
             for (int r = 0; r < rows; r++)
             {
                 Array.Copy(source, r * columns, values, r * width, columns);
             }
 
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         });
     }
 
@@ -272,7 +272,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
         var type = w.Type == DataType.BF16 ? DataType.BF16 : DataType.F32;
         return WeightInfo.Derived("value_embedding.weight", type, new Shape(vocab, kvHeads * headDim), () =>
         {
-            var source = HfTransforms.DecodeF32(w);
+            var source = WeightValues.ReadFloats(w);
             var values = new float[vocab * kvHeads * headDim];
             for (long t = 0; t < vocab; t++)
             {
@@ -293,13 +293,13 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
     {
         if (type != DataType.BF16)
         {
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         }
 
         var bytes = new byte[values.LongLength * 2];
         for (long i = 0; i < values.LongLength; i++)
         {
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(checked((int)(i * 2))), HfFp8Codec.ToBFloat16(values[i]));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(checked((int)(i * 2))), BFloat16.FromFloat(values[i]));
         }
 
         return bytes;

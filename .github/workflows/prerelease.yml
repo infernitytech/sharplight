@@ -140,6 +140,16 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
       - uses: actions/download-artifact@v4
         if: steps.target.outputs.skip != 'true'
         with:
@@ -236,8 +246,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.pack.outputs.sha }}
-          sparse-checkout: tools
-          sparse-checkout-cone-mode: true
+          # tools/nuget-org-packages.sh reads the library set from src/*/*.csproj (#2250): the project files only, not all of src/.
+          sparse-checkout: |
+            /tools/
+            /src/*/*.csproj
+          sparse-checkout-cone-mode: false
 
       # nuget.org lists a pushed version only minutes later, so the recheck also asks GitHub: a nuget-org-pushed-sharplight marker
       # artifact (uploaded after every successful push) of another run of this workflow in the last 20 h means the day's alpha is out

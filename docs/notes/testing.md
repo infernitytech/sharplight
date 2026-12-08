@@ -8,6 +8,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
   Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
 
+- Tiny Evo 1 / StripedHyena model (#1849): artifact `models/tiny-random-evo-issue-1849.tar.gz` (extract into `~/models/hf` with `-x`), from
+  `tests/Sharplight.Embeddings.Tests/Fixtures/make_evo_reference.py --make-tiny` (seed 0; the fixture `evo-tiny-random-evo.json` belongs to this
+  exact file — regenerate both together). Used by EvoReferenceTests and the recurrent-form suites (RecurrentRollbackTests, StepStateSnapshotTests,
+  PrefixCacheParityTests) as the `ModalScan` case.
+
+- Tiny Evo 2 / StripedHyena 2 model (#1850): artifact `models/tiny-random-evo2-issue-1850.tar.gz` (vortex `.pt` + evo2 YAML; extract into
+  `~/models/hf` with `-x`), from `Fixtures/make_evo2_reference.py --make-tiny` (seed 0; regenerate it together with `evo-tiny-random-evo2.json`).
+  Used by EvoReferenceTests and the recurrent-form suites as the HCS / HCM (`CausalConv1d` 7- / 128-tap) case.
+
+- Tiny Stable Audio models (#1538): artifacts `models/tiny-random-stable-audio-issue-1538.tar.gz` and `models/tiny-random-stable-audio-3-issue-1538.tar.gz`
+  (extract into `~/models/audio-models` with `-x`). The generators (`tools/make-tiny-stable-audio*.py`) draw random weights that differ per torch version, so
+  never compare generated audio against in-source hashes: `SeedCompatibilityTests` rebuilds the 32-bit seeds' noise streams instead. Regenerating
+  `-3` needs the gated `google/t5gemma-b-b-ul2` tokenizer (or `--tokenizer <local folder>`).
+
 - Popularity sweeps (#24, docs/model-support.md sections 17, 19-21, 23, 33): rank with the Hub API, check with `bench/ModelSweep`
   (`HF_PYTHON=<python with transformers>` for the HF tokenizer check, `SWEEP_IDS=1` prints ids), compare with `bench/ParitySweep`
   + `tools/parity/`; verified models go into catalog/verified-models.json (`tools/catalog/Sharplight.CatalogTool resolve`, `docs`).
@@ -37,6 +51,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
   minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
   protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
+
+- Child test runs in Sharplight.Vulkan.Tests (switches read once per process, `SHARPLIGHT_*_BF16` and the like) go through
+  `ChildTestRun.Run(typeof(X), method, environment, total)`, never a hand-written `Process.Start` (#2161): a child that cannot open the
+  device skips with `Failed: 0`, and the helper turns that into a failure with the child's reason ("No usable cuda device: ... out of
+  memory (2)" when another process fills the GPU) instead of a later `FileNotFoundException` on the child's outputs. Skips for other reasons
+  (a missing device feature) still pass the check: a parent that reads the child's outputs must expect only the cases the device runs.
 
 ## Models shared across test cases (#1285)
 

@@ -5,7 +5,7 @@ namespace Sharplight.Llm;
 /// <summary>
 /// Text generation (kind <see cref="Models.ModelKinds.TextGeneration"/>): a prompt in, generated text out. The text-generation
 /// instance of the task-client pattern shared by every model kind (<see cref="ITaskClient"/>). Each request starts from an empty
-/// context; for multi-turn chat with prefix reuse and continuous batching use <see cref="Serving.InferenceEngine"/> and
+/// context; for multi-turn chat with prefix reuse use <see cref="Serving.IGenerationEngine"/> (<see cref="LlmModel.CreateEngine"/>) and
 /// <see cref="Serving.Chat.ModelService"/>. Created with <see cref="LlmModel.CreateTextGenerator"/>, from a <see cref="TaskModel"/> through
 /// <see cref="TaskClientProvider"/>, or resolved from the service container (<c>services.AddTextGenerator(...)</c>). Not thread-safe.
 /// </summary>

@@ -99,12 +99,12 @@ internal static class PrismHadamard
         long rows = elems / k;
         return WeightInfo.Derived(w.Name, DataType.F16, w.Shape, () =>
         {
-            var src = w.ReadAll();
+            using var pooled = w.ReadPooled();
             var dst = new byte[elems * 2];
             float norm = 1f / MathF.Sqrt(block);
             Parallel.For(0, (int)Math.Min(rows, int.MaxValue), () => new float[k], (r, _, row) =>
             {
-                Dequantize(w.Type, src, r * (long)k, k, row);
+                Dequantize(w.Type, pooled.Span, r * (long)k, k, row);
                 for (int b = 0; b < k; b += block)
                 {
                     Fwht(row.AsSpan(b, block));
@@ -139,7 +139,7 @@ internal static class PrismHadamard
         }
     }
 
-    private static float H16(byte[] b, long o) => (float)BitConverter.ToHalf(b, (int)o);
+    private static float H16(ReadOnlySpan<byte> b, long o) => (float)BitConverter.ToHalf(b.Slice((int)o));
 
     /// <summary>The n-th base-3 digit (as -1, 0, 1) of a byte holding five packed ternary values.</summary>
     private static int Trit(byte b, int n)
@@ -154,35 +154,11 @@ internal static class PrismHadamard
     }
 
     /// <summary>Managed reference decoder of the group-wise formats (plus plain float types) for one row of <paramref name="count"/> elements starting at element <paramref name="first"/>.</summary>
-    private static void Dequantize(DataType t, byte[] src, long first, int count, float[] dst)
+    private static void Dequantize(DataType t, ReadOnlySpan<byte> src, long first, int count, float[] dst)
     {
-        if (t == DataType.F32)
+        if (t.BlockSize == 1)
         {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = BitConverter.ToSingle(src, (int)((first + i) * 4));
-            }
-
-            return;
-        }
-
-        if (t == DataType.F16)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = H16(src, (first + i) * 2);
-            }
-
-            return;
-        }
-
-        if (t == DataType.BF16)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = BitConverter.UInt32BitsToSingle((uint)BitConverter.ToUInt16(src, (int)((first + i) * 2)) << 16);
-            }
-
+            WeightValues.Decode(t, src[checked((int)(first * t.BlockBytes))..], dst.AsSpan(0, count));
             return;
         }
 
@@ -194,7 +170,7 @@ internal static class PrismHadamard
 
         for (long blk = first / bs, end = (first + count) / bs; blk < end; blk++)
         {
-            long o = blk * t.BlockBytes;
+            int o = checked((int)(blk * t.BlockBytes));
             int e0 = (int)((blk * bs) - first);
             if (t == DataType.Q1_0)
             {
@@ -240,13 +216,9 @@ internal static class PrismHadamard
                     }
                 }
             }
-            else if (TrellisBlocks.Is(t))
-            {
-                TrellisBlocks.DecodeBlock(t, src.AsSpan((int)o, t.BlockBytes), dst.AsSpan(e0, (int)bs));
-            }
             else
             {
-                throw new NotSupportedException($"Hadamard-rotated weights of type {t} are not supported.");
+                BlockDecoder.Decode(t, src.Slice((int)o, t.BlockBytes), dst.AsSpan(e0, (int)bs));
             }
         }
     }

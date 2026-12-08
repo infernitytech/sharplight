@@ -23,6 +23,8 @@
     <DefineConstants Condition="'$(NativeCuda)' == 'true'">$(DefineConstants);NATIVE_CUDA</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The writers and exports are internal; tests/Sharplight.Native.Tests calls them in-process (#1518). -->
+    <InternalsVisibleTo Include="Sharplight.Native.Tests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
@@ -30,6 +32,7 @@
     <ProjectReference Include="../Sharplight.Metal/Sharplight.Metal.csproj" />
     <ProjectReference Include="../Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <ProjectReference Include="../Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
     <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeCuda)' == 'true'">
@@ -54,5 +57,18 @@
   <Target Name="PublishImportLibrary" AfterTargets="Publish" Condition="'$(NativeLib)' == 'Shared' and $(RuntimeIdentifier.StartsWith('win'))">
     <Error Condition="!Exists('$(NativeOutputPath)$(TargetName).lib')" Text="No import library $(NativeOutputPath)$(TargetName).lib after the native link." />
     <Copy SourceFiles="$(NativeOutputPath)$(TargetName).lib" DestinationFolder="$(PublishDir)" />
+  </Target>
+  <!--
+    macOS: Sharplight.Cpu's SME int8 kernel (#1803, libsharplight_cpu.dylib) comes through the project reference as
+    runtimes/osx-arm64/native/ (a RID-less library build). The C API ships it next to libSharplight.Native.dylib, where SmeInt8 finds it
+    (@loader_path), and packaging/c-api/package.sh lists it there.
+  -->
+  <Target Name="PublishCpuNativeFlat" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('osx')) And Exists('$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib')">
+    <Copy SourceFiles="$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib" DestinationFolder="$(PublishDir)" />
+    <Delete Files="$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib" />
+    <ItemGroup>
+      <_SharplightRuntimesLeft Include="$(PublishDir)runtimes/**/*" />
+    </ItemGroup>
+    <RemoveDir Condition="'@(_SharplightRuntimesLeft)' == ''" Directories="$(PublishDir)runtimes" />
   </Target>
 </Project>

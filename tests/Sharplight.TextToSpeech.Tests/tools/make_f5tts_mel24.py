@@ -2,7 +2,14 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs"))
+# stubs/ (#1645): torchaudio always comes from the stand-in (its load reads the wav through soundfile; torchaudio >= 2.9 needs torchcodec and
+# FFmpeg for that), the other stand-ins (datasets, wandb: imported by f5_tts for training only) only when the venv lacks the real package —
+# the folder is appended after the stand-in torchaudio is imported, so an installed datasets is no longer shadowed.
+STUBS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
+sys.path.insert(0, STUBS)
+import torchaudio  # noqa: E402,F401
+sys.path.remove(STUBS)
+sys.path.append(STUBS)
 import librosa  # noqa: E402
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402

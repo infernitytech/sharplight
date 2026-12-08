@@ -109,7 +109,7 @@ public static class NumericFormats
             case NumericFormat.F16:
                 return (double)(Half)x;
             case NumericFormat.BF16:
-                return RoundBFloat16((float)x);
+                return BFloat16.Round((float)x);
             case NumericFormat.F8E8M0:
                 return Decode(format, EncodeE8M0((float)x, saturate, rounding));
         }
@@ -158,7 +158,7 @@ public static class NumericFormats
             case NumericFormat.F16:
                 return BitConverter.HalfToUInt16Bits((Half)x);
             case NumericFormat.BF16:
-                return (int)(BitConverter.SingleToUInt32Bits((float)RoundBFloat16((float)x)) >> 16);
+                return (int)(BitConverter.SingleToUInt32Bits((float)BFloat16.Round((float)x)) >> 16);
             case NumericFormat.F8E8M0:
                 return EncodeE8M0((float)x, saturate, rounding);
         }
@@ -195,18 +195,6 @@ public static class NumericFormats
         int bits = Bits(format);
         long raw = bits == 32 ? (uint)code : code & ((1L << bits) - 1);
         return Wrap(raw, bits, IntegerRange(format).Min < 0);
-    }
-
-    private static double RoundBFloat16(float x)
-    {
-        if (float.IsNaN(x))
-        {
-            return x;
-        }
-
-        uint bits = BitConverter.SingleToUInt32Bits(x);
-        bits += 0x7FFF + ((bits >> 16) & 1);
-        return BitConverter.UInt32BitsToSingle(bits & 0xFFFF0000);
     }
 
     private static double RoundMini(MiniFloat f, double x, bool saturate)

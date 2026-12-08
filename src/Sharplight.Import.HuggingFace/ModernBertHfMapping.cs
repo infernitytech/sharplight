@@ -120,7 +120,7 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         {
             if (IsSparseUp(c) && c.GetString("vocab_fold") is not null)
             {
-                collector.Add(HfTransforms.Plain(w, WellKnown.SparseFoldIndexWeight));
+                collector.Add(WeightTransforms.Plain(w, WellKnown.SparseFoldIndexWeight));
             }
 
             return true;
@@ -128,7 +128,7 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
 
         if (IsSparse(c) && s_mlmHead.TryGetValue(bare, out var mlm))
         {
-            collector.Add(HfTransforms.Plain(w, mlm));
+            collector.Add(WeightTransforms.Plain(w, mlm));
             return true;
         }
 
@@ -145,11 +145,11 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         // The masked-LM head (head.* next to decoder.*) is not used.
         if (IsSequenceClassifier(c) && s_classifier.TryGetValue(bare, out var canonical))
         {
-            collector.Add(HfTransforms.Plain(w, canonical));
+            collector.Add(WeightTransforms.Plain(w, canonical));
         }
         else if (HfClassifierLabels.IsTokenClassifier(c) && s_tokenClassifier.TryGetValue(bare, out var tokenCanonical))
         {
-            collector.Add(HfTransforms.Plain(w, tokenCanonical));
+            collector.Add(WeightTransforms.Plain(w, tokenCanonical));
         }
 
         return true;
@@ -221,14 +221,14 @@ internal sealed partial class ModernBertHfMapping : HfDecoderFamilyMapping
         switch (suffix)
         {
             case "attn.Wqkv.weight" or "attn.Wqkv.bias":
-                collector.Add(HfTransforms.Plain(w.RowSlice($"{layerPrefix}attention.q.{parameter}", 0, hidden), $"{layerPrefix}attention.q.{parameter}"));
-                collector.Add(HfTransforms.Plain(w.RowSlice($"{layerPrefix}attention.k.{parameter}", hidden, hidden), $"{layerPrefix}attention.k.{parameter}"));
-                collector.Add(HfTransforms.Plain(w.RowSlice($"{layerPrefix}attention.v.{parameter}", 2 * hidden, hidden), $"{layerPrefix}attention.v.{parameter}"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice($"{layerPrefix}attention.q.{parameter}", 0, hidden), $"{layerPrefix}attention.q.{parameter}"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice($"{layerPrefix}attention.k.{parameter}", hidden, hidden), $"{layerPrefix}attention.k.{parameter}"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice($"{layerPrefix}attention.v.{parameter}", 2 * hidden, hidden), $"{layerPrefix}attention.v.{parameter}"));
                 return true;
             case "mlp.Wi.weight" or "mlp.Wi.bias":
                 // chunk(2): the first half goes through the activation (the canonical gate), the second multiplies it.
-                collector.Add(HfTransforms.Plain(w.RowSlice($"{layerPrefix}mlp.gate.{parameter}", 0, ffn), $"{layerPrefix}mlp.gate.{parameter}"));
-                collector.Add(HfTransforms.Plain(w.RowSlice($"{layerPrefix}mlp.up.{parameter}", ffn, ffn), $"{layerPrefix}mlp.up.{parameter}"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice($"{layerPrefix}mlp.gate.{parameter}", 0, ffn), $"{layerPrefix}mlp.gate.{parameter}"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice($"{layerPrefix}mlp.up.{parameter}", ffn, ffn), $"{layerPrefix}mlp.up.{parameter}"));
                 return true;
             default:
                 return false;

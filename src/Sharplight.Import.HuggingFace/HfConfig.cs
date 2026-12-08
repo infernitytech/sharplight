@@ -167,18 +167,22 @@ internal sealed partial class HfConfig : IDisposable
     /// The model type: the root <c>model_type</c> (e.g. "qwen3_5"), falling back to text_config's, then to the model type of a
     /// remote-code <c>architectures</c> class whose configs omit it (e.g. <c>BailingMoeV2ForCausalLM</c>). EAGLE-3 drafters, whose configs say
     /// <c>llama</c>, are <c>eagle3</c>; DFlash drafters (<c>qwen3</c> configs with a <c>dflash_config</c>) and DSpark drafters (<c>Qwen3DSparkModel</c>, speculators' <c>DSparkDraftModel</c>, ...) are <c>dflash</c>; remote-code classes whose configs name another family (<c>GroveMoeForCausalLM</c>, configs say
-    /// <c>qwen3_moe</c>) get their own type, as do the Chronos forecasters (T5 configs with a <c>chronos_config</c>) the timesfm package's TimesFM 2.5 (its config says <c>timesfm</c>) uni2ts' Moirai (module kwargs without a model type) and VGGT (a hub-mixin config of img_size / patch_size / embed_dim).
+    /// <c>qwen3_moe</c>) get their own type, as do the Chronos forecasters (T5 configs with a <c>chronos_config</c>), LeRobot pi0 and pi0-FAST policies (<c>"type": "pi0"</c> / <c>"pi0_fast"</c>), Prismatic VLA training runs (a <c>vla</c> object, <c>prismatic_vla</c>), the timesfm package's TimesFM 2.5 (its config says <c>timesfm</c>) uni2ts' Moirai (module kwargs without a model type) and VGGT (a hub-mixin config of img_size / patch_size / embed_dim).
     /// </summary>
     public string? ModelType
         => _modelType ?? (IsMistralFormat ? (MistralDsparkHfMapping.IsDrafter(this) ? MistralDsparkHfMapping.ModelType : null)
             : DflashHfMapping.IsDrafter(this) ? DflashHfMapping.ModelType
             : Eagle3HfMapping.IsDrafter(this) ? "eagle3"
             : ChronosHfMapping.IsTokenModel(this) ? ChronosHfMapping.ModelType
+            : Pi0HfMapping.IsConfig(this) ? Pi0HfMapping.ModelType
+            : Pi0FastHfMapping.IsConfig(this) ? Pi0FastHfMapping.ModelType
+            : PrismaticVlaHfMapping.IsConfig(this) ? PrismaticVlaHfMapping.ModelType
             : TimesFm25HfMapping.IsPackageConfig(this) ? TimesFm25HfMapping.ModelType
             : MoiraiHfMapping.Detect(this) is { } moirai ? moirai
             : Architectures.Select(a => s_remoteCodeOverrides.GetValueOrDefault(a)).FirstOrDefault(t => t is not null) is { } overridden ? overridden
             : Root.TryGetProperty("model_type", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()
             : GetString("model_type") ?? Architectures.Select(a => s_remoteCodeModelTypes.GetValueOrDefault(a)).FirstOrDefault(t => t is not null)
+                ?? RemoteConfigModelType()
                 ?? (Root.TryGetProperty("sources", out _) && Root.TryGetProperty("t_layers", out _) ? "htdemucs"
                     : VggtHfMapping.IsConfig(this) ? VggtHfMapping.ModelType
                     : Root.TryGetProperty("model_name", out _) && Root.TryGetProperty("config", out var inner) && inner.ValueKind == JsonValueKind.Object && inner.TryGetProperty("cam_enc", out _) ? Da3HfMapping.ModelType : DiaHfMapping.IsOriginal(this) ? DiaHfMapping.ModelType : TimmModelType()));
@@ -238,6 +242,20 @@ internal sealed partial class HfConfig : IDisposable
         ["CogVLMForCausalLM"] = "cogvlm",
         ["BiRefNet"] = "birefnet",
     };
+
+    // Remote-code config classes (auto_map's AutoConfig, the class name after the module) of configs without model_type: the Nucleotide
+    // Transformer v2's esm_config.EsmConfig, DNABERT / DNABERT-2's configuration_bert.BertConfig.
+    private static readonly Dictionary<string, string> s_remoteConfigModelTypes = new(StringComparer.Ordinal)
+    {
+        ["EsmConfig"] = "esm",
+        ["BertConfig"] = "bert",
+    };
+
+    private string? RemoteConfigModelType()
+        => Root.ValueKind == JsonValueKind.Object && Root.TryGetProperty("auto_map", out var map) && map.ValueKind == JsonValueKind.Object
+            && map.TryGetProperty("AutoConfig", out var config) && config.ValueKind == JsonValueKind.String
+            ? s_remoteConfigModelTypes.GetValueOrDefault(config.GetString()![(config.GetString()!.LastIndexOf('.') + 1)..])
+            : null;
 
     // Remote-code causal-LM classes whose config.json names another family's model_type (GroveMoE says qwen3_moe): the class decides.
     private static readonly Dictionary<string, string> s_remoteCodeOverrides = new(StringComparer.Ordinal)

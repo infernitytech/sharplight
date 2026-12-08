@@ -87,8 +87,21 @@
 // when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's
 // (y_2), so only the members whose reader loads bf16 store it. The tile epilogue is the stream-K fix-up's too: both store so.
 //
-// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK and
-// Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
+// F8N_RES (#1149; single-matrix f32 form: not with DUAL, MULTI, QOUT or Y16_MIN): the store (the tile epilogue and the stream-K fix-up's)
+// adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before; y may be res (in place). RES16_IN / RES16_OUT (#1483: a bf16 residual
+// stream): at steps of that many rows or more (1: every step; 0: never) res is read / y is written as bf16 words (element (t, n) as 16-bit
+// word t Y_STRIDE + n, rounded to nearest even after the add), as gemm_f16_native.cu's RES16_IN / RES16_OUT.
+//
+// F8N_SLICES (#1640; not with DUAL, QOUT, F8N_SK or F8N_WIDE; (K / 128) % F8N_SLICES == 0): gemm_fp8_native.cu's F8N_SLICES on the 128-row
+// tiles (batch-invariant products with a fixed K split, #1508): the K blocks of each of F8N_SLICES equal slices are summed into fresh
+// accumulators (promoting: the per-block multiply-adds; F8N_BLOCK_SCALED: the running MMA accumulation), which join a running total in
+// slice order with one round-to-nearest add each, ((0 + s0) + s1) + ...; the total is the tile's result (F8N_BLOCK_SCALED: then the rows'
+// mantissa factors). So a split product's outputs here equal gemm_fp8_native.cu's sliced tiles and its split launch bit for bit. The total
+// holds another 64 floats per thread: the lowering runs it with F8N_WG only (232 registers).
+//
+// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK, F8N_KADD and
+// Y16_MIN (Y16_MIN_1, Y16_MIN_2), F8N_RES, F8N_SLICES. Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
 // even Y_STRIDE. Grid: x = persistent blocks (at most the number of tiles), 288 threads (F8N_WG: 384), F8N_SHARED bytes of dynamic shared memory.
 //
 // SL_NVRTC_SASS: NVRTC also compiles this kernel to machine code for the GPU (compute capability 12.x), which the device loads instead
@@ -132,6 +145,21 @@
 #if F8N_Y16 && (DUAL || QOUT)
 #error "gemm_fp8_tma: Y16_MIN with DUAL or QOUT"
 #endif
+#ifndef F8N_RES
+#define F8N_RES 0
+#endif
+#if F8N_RES && (DUAL || MULTI || QOUT || F8N_Y16)
+#error "gemm_fp8_tma: F8N_RES with DUAL, MULTI, QOUT or Y16_MIN"
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !F8N_RES
+#error "gemm_fp8_tma: RES16_IN / RES16_OUT without F8N_RES"
+#endif
 #if (Y16_MIN_1 && MULTI < 2) || (Y16_MIN_2 && MULTI < 3)
 #error "gemm_fp8_tma: Y16_MIN_1 / Y16_MIN_2 without that member"
 #endif
@@ -142,6 +170,15 @@
 #endif
 #if F8N_WIDE && (!F8N_BLOCK_SCALED || !F8N_WG || QOUT || F8N_SK || F8N_PARTIAL)
 #error "gemm_fp8_tma: F8N_WIDE needs F8N_BLOCK_SCALED and F8N_WG, not QOUT, F8N_SK or F8N_PARTIAL"
+#endif
+#ifndef F8N_SLICES
+#define F8N_SLICES 1
+#endif
+#if F8N_SLICES > 1 && (DUAL || QOUT || F8N_SK || F8N_WIDE)
+#error "gemm_fp8_tma: F8N_SLICES with DUAL, QOUT, F8N_SK or F8N_WIDE"
+#endif
+#if (K / 128) % F8N_SLICES != 0
+#error "gemm_fp8_tma: F8N_SLICES must divide the K blocks"
 #endif
 #if F8N_WIDE
 // 256 x 128 tiles: two stages of 48 KB (no room for a scale ring: the computing warps read the scales from global memory), 4 x 2
@@ -220,6 +257,9 @@ struct F8nParams
     const f8n_u8* w2;
 #endif
     float* y;
+#if F8N_RES
+    const float* res;
+#endif
 #if MULTI
     const f8n_u8* w_1;
 #if MULTI > 2
@@ -248,7 +288,41 @@ struct F8nParams
 #endif
 };
 
-#if F8N_Y16
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void f8n_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f8n_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f8n_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f8n_u32)live) : "memory");
+}
+
+// Two 32-bit words (8-byte aligned).
+static __device__ __forceinline__ void f8n_stw2(void* a, f8n_u32 w0, f8n_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((f8n_u32)live) : "memory");
+}
+
+// One 16-bit value (the low half of v).
+static __device__ __forceinline__ void f8n_sth(void* a, f8n_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((f8n_u32)live) : "memory");
+}
+
+// One 32-bit word.
+static __device__ __forceinline__ void f8n_stw1(void* a, f8n_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((f8n_u32)live) : "memory");
+}
+
+#if F8N_Y16 || RES16_OUT
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
 {
@@ -319,6 +393,27 @@ static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1),
                    "r"(sa), "h"((unsigned short)0), "h"((unsigned short)0), "r"(sb), "h"((unsigned short)0), "h"((unsigned short)0));
+}
+
+#ifndef F8N_KADD
+#define F8N_KADD 0
+#endif
+// F8N_KADD (#1361, measurement switch SHARPLIGHT_FP8_MMA_ADD=1): every block-scaled MMA multiplies into zeroed registers and its
+// 32-value sums are added to the accumulators by f32 adds (round to nearest) instead of keeping the whole K in the tensor-core
+// accumulator (benchmarks/1361.md). Off by default.
+static __device__ __forceinline__ void f8n_mma_acc(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1, f8n_u32 sa, f8n_u32 sb)
+{
+#if F8N_KADD
+    float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f8n_mma(part, a, b0, b1, sa, sb);
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        c[e] += part[e];
+    }
+#else
+    f8n_mma(c, a, b0, b1, sa, sb);
+#endif
 }
 #else
 static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1)
@@ -848,6 +943,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         }
     }
 
+#if F8N_SLICES > 1
+    // The running total of the slices' sums (zero at each tile's start: reset where the tile's result leaves it).
+    float sliceSum[F8N_FM][F8N_FN][4];
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                sliceSum[i][j][e] = 0.0f;
+            }
+        }
+    }
+#endif
 #if QOUT
     // The first tile's outputs of the current pair.
     float held[F8N_FM][2][F8N_FN / 2][2];
@@ -967,7 +1079,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                         for (int j = 0; j < F8N_FN; j++)
                         {
-                            f8n_mma(acc[i][j], a, b[j][0], b[j][1], xe[i], we[j]);
+                            f8n_mma_acc(acc[i][j], a, b[j][0], b[j][1], xe[i], we[j]);
                         }
                     }
                 }
@@ -1063,7 +1175,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                         for (int j = 0; j < F8N_FN; j++)
                         {
-                            f8n_mma(acc[i][j], a, b[kk][j][0], b[kk][j][1], xe[i], we[j]);
+                            f8n_mma_acc(acc[i][j], a, b[kk][j][0], b[kk][j][1], xe[i], we[j]);
                         }
                     }
                 }
@@ -1126,6 +1238,27 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 {
                     f8n_mbar_arrive(emptyBars + s * 8);
                 }
+#if F8N_SLICES > 1
+                // The slice's last K block: its sums join the running total (no contraction: a plain round-to-nearest add, as
+                // gemm_fp8_native.cu's F8N_SLICES and splitk_reduce).
+                if ((kb + 1) % (nk / F8N_SLICES) == 0)
+                {
+#pragma unroll
+                    for (int i = 0; i < FA; i++)
+                    {
+#pragma unroll
+                        for (int j = 0; j < F8N_FN; j++)
+                        {
+#pragma unroll
+                            for (int e = 0; e < 4; e++)
+                            {
+                                sliceSum[i][j][e] = __fadd_rn(sliceSum[i][j][e], acc[i][j][e]);
+                                acc[i][j][e] = 0.0f;
+                            }
+                        }
+                    }
+                }
+#endif
 #endif
             }
 #if F8N_PARTIAL
@@ -1151,6 +1284,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         }
 #endif
 
+#if F8N_SLICES > 1
+        // The tile's result is the slices' total (the fragments the partial loop skipped hold zeros in both).
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j++)
+            {
+#pragma unroll
+                for (int e = 0; e < 4; e++)
+                {
+                    acc[i][j][e] = sliceSum[i][j][e];
+                    sliceSum[i][j][e] = 0.0f;
+                }
+            }
+        }
+#endif
 #if F8N_BLOCK_SCALED && !F8N_SK
         f8n_residuals(p, acc, n0, wn, c4);
 #endif
@@ -1228,25 +1378,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                if (t < p.T)
-                {
-                    f8n_u8* qr = q + (f8n_u64)t * F8N_QRS;
-                    const float inv = scale[i][h] > 0.0f ? 1.0f / scale[i][h] : 0.0f;
+                // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the outputs (f8n_st2).
+                f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                const bool live = t < p.T;
+                t = live ? t : p.T - 1;
+                f8n_u8* qr = q + (f8n_u64)t * F8N_QRS;
+                const float inv = scale[i][h] > 0.0f ? 1.0f / scale[i][h] : 0.0f;
 #pragma unroll
-                    for (int jj = 0; jj < F8N_FN / 2; jj++)
-                    {
-                        const f8n_u32 n = wn * (F8N_TN / 2) + jj * 8 + c4 * 2;
-                        *(unsigned short*)(qr + pair0 + n) = f8n_e4m3x2(held[i][h][jj][0] * inv, held[i][h][jj][1] * inv);
-                        *(unsigned short*)(qr + n0 + n) = f8n_e4m3x2(out[i][h][jj][0] * inv, out[i][h][jj][1] * inv);
-                    }
-
-                    if (wn == 0 && c4 == 0)
-                    {
-                        *(float*)(qr + N + (pair0 / 128) * 4) = scale[i][h];
-                        *(float*)(q + (f8n_u64)QCAP * F8N_QRS + ((f8n_u64)(pair0 / 128) * QCAP + t) * 4) = scale[i][h];
-                    }
+                for (int jj = 0; jj < F8N_FN / 2; jj++)
+                {
+                    const f8n_u32 n = wn * (F8N_TN / 2) + jj * 8 + c4 * 2;
+                    f8n_sth(qr + pair0 + n, f8n_e4m3x2(held[i][h][jj][0] * inv, held[i][h][jj][1] * inv), live);
+                    f8n_sth(qr + n0 + n, f8n_e4m3x2(out[i][h][jj][0] * inv, out[i][h][jj][1] * inv), live);
                 }
+
+                const bool scaleLane = live && wn == 0 && c4 == 0;
+                f8n_st1((float*)(qr + N + (pair0 / 128) * 4), scale[i][h], scaleLane);
+                f8n_st1((float*)(q + (f8n_u64)QCAP * F8N_QRS + ((f8n_u64)(pair0 / 128) * QCAP + t) * 4), scale[i][h], scaleLane);
             }
         }
 #else
@@ -1363,8 +1511,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                 for (int h = 0; h < 2; h++)
                 {
+                    // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
                     const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                    unsigned short* yr = yh + (f8n_u64)t * ys;
+                    const bool live = t < p.T;
+                    unsigned short* yr = yh + (f8n_u64)(live ? t : p.T - 1) * ys;
 #pragma unroll
                     for (int j = 0; j < F8N_FN; j += 2)
                     {
@@ -1374,10 +1524,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                         const f8n_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
                         const f8n_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
                         const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 4;
-                        if (t < p.T)
-                        {
-                            *(uint2*)(yr + n) = make_uint2(lo, hi);
-                        }
+                        f8n_stw2(yr + n, lo, hi, live);
                     }
 
 #pragma unroll
@@ -1395,30 +1542,72 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
         for (int i = 0; i < F8N_FM; i++)
         {
+#if F8N_RES
+            // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued).
+            float2 rv[2][F8N_FN];
+#if RES16_IN
+            // Block-uniform (1: every step, no test).
+            const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                if (t < p.T)
+                const f8n_u64 rrow = (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+                const float* rr = p.res + rrow;
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
                 {
-                    float* yr = yb + (f8n_u64)t * ys;
-#if DUAL
-#pragma unroll
-                    for (int j = 0; j < F8N_FN; j += 2)
+                    const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                    if (res16)
                     {
-                        const f8n_u32 n = n0 + wn * (F8N_TN / 2) + (j / 2) * 8 + c4 * 2;
-                        *(float2*)(yr + n) = make_float2(F8N_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2]),
-                            F8N_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1]));
-                    }
-#else
-#pragma unroll
-                    for (int j = 0; j < F8N_FN; j++)
-                    {
-                        const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
-                        *(float2*)(yr + n) = make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]);
+                        // Two bf16 words (4-byte aligned: n and Y_STRIDE are even).
+                        const f8n_u32 w = *(const f8n_u32*)((const unsigned short*)p.res + rrow + n);
+                        rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                        continue;
                     }
 #endif
+                    rv[h][j] = *(const float2*)(rr + n);
                 }
+            }
+#endif
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
+                const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                const bool live = t < p.T;
+                float* yr = yb + (f8n_u64)(live ? t : p.T - 1) * ys;
+#if DUAL
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j += 2)
+                {
+                    const f8n_u32 n = n0 + wn * (F8N_TN / 2) + (j / 2) * 8 + c4 * 2;
+                    f8n_st2(yr + n, F8N_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2]), F8N_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1]), live);
+                }
+#else
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#if F8N_RES
+                    const float s0 = __fadd_rn(rv[h][j].x, acc[i][j][h * 2]), s1 = __fadd_rn(rv[h][j].y, acc[i][j][h * 2 + 1]);
+#if RES16_OUT
+                    if (RES16_OUT == 1 || p.T >= RES16_OUT)
+                    {
+                        unsigned short* yr16 = (unsigned short*)yb + (f8n_u64)(live ? t : p.T - 1) * ys;
+                        f8n_stw1(yr16 + n, f8n_f2bf(s0) | (f8n_f2bf(s1) << 16), live);
+                    }
+                    else
+#endif
+                    {
+                        f8n_st2(yr + n, s0, s1, live);
+                    }
+#else
+                    f8n_st2(yr + n, acc[i][j][h * 2], acc[i][j][h * 2 + 1], live);
+#endif
+                }
+#endif
 
 #pragma unroll
                 for (int j = 0; j < F8N_FN; j++)

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!--
+    WebGPU browser check (#2130, docs/notes/webgpu.md "Browser"): the WebGPU provider in a browser-wasm app on the Mono runtime (needs the
+    wasm-tools workload, hence not in Sharplight.slnx). Sharplight.WebGpu.Browser.targets links emdawnwebgpu and JSPI; tools/webgpu-browser/run.sh
+    publishes it, precompiles a model for the browser's device profile on the host and runs it in headless Chrome.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Sharplight.WebGpu/browser/Sharplight.WebGpu.Browser.targets" />
+</Project>

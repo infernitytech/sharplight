@@ -1,4 +1,3 @@
-using Sharplight.Llm.Serving;
 using System.Text.Json.Serialization;
 using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
@@ -49,8 +48,8 @@ internal sealed record LoadSettings
     public string ConcreteKvCacheType(string? resolved = null) => IsAutoKvCache ? resolved ?? DefaultKvCacheType : KvCacheType!;
 
     /// <summary>
-    /// Concurrent sequences batched together (chat plus API requests). One by default: a single-sequence session, whose window-sized caches
-    /// make long contexts of sliding-window models fit; more serve concurrent API clients at the cost of a cache per slot.
+    /// Concurrent requests (chat plus API requests), each in its own session. One by default: a single session, whose window-sized caches
+    /// make long contexts of sliding-window models fit; more serve concurrent API clients at the cost of a cache per session.
     /// </summary>
     public int Slots { get; init; } = 1;
 
@@ -97,10 +96,22 @@ internal sealed record LoadSettings
     public bool ReproducibleDecode { get; init; }
 
     /// <summary>
+    /// Batch-invariant serving of a chat model (<c>LlmLoadOptions.BatchInvariant</c>): serving steps choose their attention kernel per request
+    /// instead of per step (CUDA), so an answer depends less on what runs beside it; default off.
+    /// </summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>
     /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>);
     /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> also trades precision for speed in other kernels (f16 products where Strict keeps near-f32 accuracy).
     /// </summary>
     public MatrixPrecision MatrixPrecision { get; init; }
+
+    /// <summary>
+    /// Overrides of the engine's performance choices for the graphs a load compiles (<c>TaskLoadOptions.Performance</c>: bf16 residual stream,
+    /// gated activations and projection outputs, the fused attention gate); every choice left null follows the engine's default.
+    /// </summary>
+    public PerformanceOptions Performance { get; init; } = PerformanceOptions.Default;
 
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
     public Sharplight.Models.PackageGraphs PackageGraphs { get; init; }
@@ -119,12 +130,6 @@ internal sealed record LoadSettings
     /// whose memory the load then counts); other models ignore it.
     /// </summary>
     public bool OwnVoice { get; init; } = true;
-
-    /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
-    public int NgramDraftTokens { get; init; }
-
-    /// <summary>Draft length of multi-token-prediction speculation with the model's own draft head; 0 disables it (ignored without a head).</summary>
-    public int MtpDraftTokens { get; init; }
 
     /// <summary>
     /// The settings file's former reduced-precision switch (<c>AllowReducedPrecision</c>), read only so <see cref="Migrated"/> can turn it into
@@ -146,9 +151,6 @@ internal sealed record LoadSettings
     /// and on other devices.
     /// </summary>
     public bool Fp4Activations { get; init; } = true;
-
-    /// <summary>What happens to new requests when the KV cache is full, or null for the engine's default, queueing (several slots only).</summary>
-    public KvAdmissionPolicy? KvAdmission { get; init; }
 
     /// <summary>These settings with the former reduced-precision switch of an older settings file mapped to <see cref="MatrixPrecision"/> <c>Reduced</c>.</summary>
     public LoadSettings Migrated()

@@ -19,6 +19,15 @@ internal static class ProcessOverrides
         _ => null,
     };
 
+    /// <summary><c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>: whether multi-sequence steps compute every sequence as a step of it alone would (#1453).</summary>
+    public static bool? BatchInvariant => FeatureToggles.ReadBool("SHARPLIGHT_BATCH_INVARIANT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>: the longest a spoken answer's voice holds the generation for its first audio (#1424; 0 = never), over
+    /// <c>ChatSpokenAnswer.FirstAudioHold</c> / <c>ModelServiceOptions.SpokenFirstAudioHold</c>. Negative values count as 0.
+    /// </summary>
+    public static TimeSpan? SpokenFirstAudioHold => FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null;
+
     /// <summary><c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>: bytes kept free per extra device segment.</summary>
     public static long? SegmentReserveBytes => Mebibytes("SHARPLIGHT_SEGMENT_RESERVE_MIB");
 
@@ -62,18 +71,6 @@ internal static class ProcessOverrides
         "frequency" => Experts.ExpertCachePolicy.Frequency,
         _ => null,
     };
-
-    /// <summary><c>SHARPLIGHT_REMOTE_FORWARDING=0|1</c>: whether boundary values between remote segments go straight from worker to worker.</summary>
-    public static bool? RemoteForwarding => FeatureToggles.ReadBool("SHARPLIGHT_REMOTE_FORWARDING");
-
-    /// <summary>
-    /// <c>SHARPLIGHT_REMOTE_BOUNDARY</c> = <c>f32</c> | <c>f16</c> | <c>bf16</c>: the precision of f32 activations between remote stages, as
-    /// given (Sharplight.Distributed parses it; an unknown name is ignored there).
-    /// </summary>
-    public static string? RemoteBoundary => FeatureToggles.Read("SHARPLIGHT_REMOTE_BOUNDARY") is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : null;
-
-    /// <summary><c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0|1</c>: whether a segment worker runs the requests of different segments concurrently.</summary>
-    public static bool? WorkerConcurrentSegments => FeatureToggles.ReadBool("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS");
 
     /// <summary>A size toggle given in MiB, in bytes; null when unset, negative or not a number.</summary>
     private static long? Mebibytes(string name) => FeatureToggles.ReadLong(name) is { } mib && mib >= 0 ? mib << 20 : null;

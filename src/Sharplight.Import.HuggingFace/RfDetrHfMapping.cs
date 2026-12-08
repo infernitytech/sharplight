@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -73,7 +73,7 @@ internal sealed partial class RfDetrHfMapping : IHfArchitectureMapping
             [a + "norm_eps"] = (float)(c.GetDouble("layer_norm_eps") ?? 1e-5),
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -122,9 +122,9 @@ internal sealed partial class RfDetrHfMapping : IHfArchitectureMapping
             {
                 string p = $"decoder.layers.{fused.Groups[1].Value}.self_attn.";
                 string kind = fused.Groups[2].Value;
-                collector.Add(HfTransforms.Plain(info.RowSlice("", 0, d), p + "q." + kind));
-                collector.Add(HfTransforms.Plain(info.RowSlice("", d, d), p + "k." + kind));
-                collector.Add(HfTransforms.Plain(info.RowSlice("", 2L * d, d), p + "v." + kind));
+                collector.Add(WeightTransforms.Plain(info.RowSlice("", 0, d), p + "q." + kind));
+                collector.Add(WeightTransforms.Plain(info.RowSlice("", d, d), p + "k." + kind));
+                collector.Add(WeightTransforms.Plain(info.RowSlice("", 2L * d, d), p + "v." + kind));
                 continue;
             }
 
@@ -135,7 +135,7 @@ internal sealed partial class RfDetrHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -189,16 +189,6 @@ internal sealed partial class RfDetrHfMapping : IHfArchitectureMapping
         }
 
         return null;
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^backbone\.0\.encoder\.encoder\.encoder\.layer\.(\d+)\.(.+)$")]

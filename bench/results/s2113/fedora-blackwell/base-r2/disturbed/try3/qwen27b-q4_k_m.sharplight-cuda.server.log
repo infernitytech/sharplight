@@ -1,0 +1,2 @@
+Model 'Qwen3.8-27B-Q4_K_M' loaded in 6642 ms (estimated 82657 MiB, resident 81913 MiB).
+Serving ~/models/s1292/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf with the batching engine on http://127.0.0.1:18452

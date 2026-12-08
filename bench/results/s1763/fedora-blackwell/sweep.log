@@ -1,0 +1,19 @@
+14:52:04 qwen27b-nvfp4.default
+{"concurrency": 64, "requests": 256, "errors": 0, "wall_s": 96.72901539099985, "agg_tok_s": 677.521628180429, "out_tokens": 65536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.01988592741824, "ttft_p50_ms": 128.09367762383772, "ttft_p95_m
+done qwen27b-nvfp4.default
+14:56:58 qwen27b-nvfp4.hold
+{"concurrency": 64, "requests": 256, "errors": 0, "wall_s": 97.30821778999962, "agg_tok_s": 673.4888531350242, "out_tokens": 65536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.52291314028609, "ttft_p50_ms": 126.94298523274483, "ttft_p95_
+done qwen27b-nvfp4.hold
+15:01:56 qwen27b-w4a16.default
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 44.198162085995136, "agg_tok_s": 370.69414714851956, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.29893435886181, "ttft_p50_ms": 268.9666146870877, "ttft_p95_
+done qwen27b-w4a16.default
+15:06:01 qwen27b-w4a16.hold
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 43.96600109100109, "agg_tok_s": 372.651585166645, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.08994206822708, "ttft_p50_ms": 273.77743315082625, "ttft_p95_ms
+done qwen27b-w4a16.hold
+15:10:02 qwen27b-q4_k_m.default
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 55.322139541996876, "agg_tok_s": 296.1562972010936, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 31.97470495404497, "ttft_p50_ms": 352.188150434813, "ttft_p95_ms
+done qwen27b-q4_k_m.default
+15:13:06 qwen27b-q4_k_m.hold
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 55.152620990993455, "agg_tok_s": 297.06657100984455, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 31.842174535011523, "ttft_p50_ms": 363.9169487651088, "ttft_p95
+done qwen27b-q4_k_m.hold
+ALLDONE

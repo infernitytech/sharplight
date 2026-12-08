@@ -17,9 +17,56 @@ public sealed record DeviceInfo
     public string Vendor { get; init; } = "";
     /// <summary>Driver version string; empty when unknown.</summary>
     public string Driver { get; init; } = "";
-    /// <summary>Stable identifier across providers (e.g. PCI bus id / device UUID) so the same GPU
-    /// exposed by several providers (Vulkan + CUDA) can be recognized.</summary>
+    /// <summary>
+    /// Stable identifier of the physical device across providers, so the same GPU exposed by several providers (Vulkan + CUDA, Metal +
+    /// MoltenVK) is recognized (<see cref="PhysicalId"/>, <see cref="IsSamePhysicalDevice"/>); null when the provider has none. Canonical
+    /// format (#1754): the identifier's bytes as uppercase hexadecimal digits without separators, e.g. the 16-byte device UUID as 32 digits
+    /// (<c>0123456789ABCDEF0123456789ABCDEF</c>; NVIDIA's Vulkan <c>deviceUUID</c> and CUDA's <c>cuDeviceGetUuid</c> are the same bytes).
+    /// Providers emit this format; <see cref="NormalizeUuid"/> brings other spellings (dashed GUIDs, nvidia-smi's <c>GPU-</c> prefix,
+    /// lowercase) to it.
+    /// </summary>
     public string? Uuid { get; init; }
+
+    /// <summary>
+    /// The key of the physical device: the canonical <see cref="Uuid"/> (<see cref="NormalizeUuid"/>), else <c>provider:index</c>. Devices
+    /// of different providers with the same key are one physical device (one GPU, one memory) and count once. An all-zero UUID (some
+    /// Vulkan drivers and software renderers report <c>000…0</c>) is no identity and counts as none (#1825).
+    /// </summary>
+    public string PhysicalId => NormalizeUuid(Uuid) is { } uuid && !IsAllZero(uuid) ? uuid : $"{Provider}:{Index}";
+
+    private static bool IsAllZero(string uuid) => uuid.All(digit => digit == '0');
+
+    /// <summary>Whether <paramref name="other"/> is the same physical device (the same <see cref="PhysicalId"/>), possibly through another provider.</summary>
+    /// <param name="other">The other device.</param>
+    public bool IsSamePhysicalDevice(DeviceInfo other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return PhysicalId == other.PhysicalId;
+    }
+
+    /// <summary>
+    /// <paramref name="uuid"/> in the canonical <see cref="Uuid"/> format: without surrounding whitespace, braces, a <c>GPU-</c> prefix and
+    /// dashes, uppercase when what remains is hexadecimal; other identifiers (no hex digits only) are returned trimmed but otherwise
+    /// unchanged; null when null or blank.
+    /// </summary>
+    /// <param name="uuid">The identifier, e.g. <c>01234567-89ab-cdef-0123-456789abcdef</c> or <c>GPU-01234567-...</c>.</param>
+    public static string? NormalizeUuid(string? uuid)
+    {
+        if (string.IsNullOrWhiteSpace(uuid))
+        {
+            return null;
+        }
+
+        string text = uuid.Trim();
+        string hex = text.Trim('{', '}');
+        if (hex.StartsWith("GPU-", StringComparison.OrdinalIgnoreCase))
+        {
+            hex = hex[4..];
+        }
+
+        hex = hex.Replace("-", "", StringComparison.Ordinal);
+        return hex.Length > 0 && hex.All(char.IsAsciiHexDigit) ? hex.ToUpperInvariant() : text;
+    }
     /// <summary>
     /// Optional hardware/driver features detected on this device, using provider-neutral names from
     /// <see cref="DeviceFeatures"/>. Providers only use a feature when it is detected AND not disabled
@@ -60,6 +107,22 @@ public sealed record DeviceInfo
     /// system its headroom and which has no library workspaces (#1297).
     /// </summary>
     public long PlacementReserveBytes { get; init; }
+
+    /// <summary>
+    /// Work a model can run either on the host or as a small graph on its devices — speech recognizers' log-mel front end
+    /// (<see cref="Tasks.AudioFeatureExtraction.Auto"/>), the folding trunk of protein structure predictors — takes the graph when this is
+    /// the model's first device. Providers set it where such graphs are measured faster than the host's tuned code (#817 CUDA, #1170 Metal,
+    /// #1546 discrete Vulkan GPUs); integrated, virtual and CPU devices leave it false. Core decides by this flag, never by provider name.
+    /// </summary>
+    public bool PrefersGraphFrontEnds { get; init; }
+
+    /// <summary>
+    /// The device runs in another process, usually on another machine, with hardware of its own (a provider whose devices are remote
+    /// segment hosts, such as Sharplight Server's segment workers): the stages of a pipeline placed over it and other devices execute
+    /// concurrently, and only boundary values travel between them. Schedulers use it to decide how many decode micro-batches overlap;
+    /// placement treats the device like any other. False for every in-process provider.
+    /// </summary>
+    public bool IsRemote { get; init; }
 
     /// <summary>
     /// <see cref="ConcurrentWorkgroups"/> of a device with <paramref name="computeUnits"/> compute units (SMs, CUs) that keep

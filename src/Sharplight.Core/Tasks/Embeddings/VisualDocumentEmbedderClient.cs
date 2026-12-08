@@ -9,7 +9,7 @@ namespace Sharplight.Embeddings;
 /// <summary>
 /// The built-in <see cref="IVisualDocumentEmbedder"/> (and MaxSim <see cref="ITextReranker"/> over texts): the model's vision encoder turns a page
 /// image into embedding rows, its <see cref="IMultimodalArchitecture"/> lays them out in the model's image prompt, and the per-token
-/// <see cref="WellKnown.EmbedGraph"/> (with media inputs) embeds every row. The vision encoder is compiled at the first image.
+/// <see cref="WellKnown.EmbedGraph"/> (with media inputs) embeds every row. The vision encoder is compiled at the first image, or at load when the client is prepared (<see cref="PrepareAsync"/>).
 /// </summary>
 internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, ITextReranker
 {
@@ -76,7 +76,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal);
         var o = model.Options;
         return VisionEncoder.Create(model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), model.Artifacts.For, multimodal, o.CompileMatrixPrecision(),
-            model.CancellationToken);
+            model.CancellationToken, model.BufferPool);
     }
 
     public TaskClientMetadata Metadata { get; }
@@ -94,6 +94,28 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
     public ITokenizer Tokenizer => _tokenizer;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Embeds one grey page image and one short query (#1522): the vision encoder is compiled and run at load (otherwise at the first image) and the embed
+    /// graph runs once. The page is the model's fixed image size, or 448 x 448 for models that keep the aspect ratio within pixel bounds (the vision
+    /// encoder is compiled once for the whole image-size range). A page too large for one batch (a small <see cref="TaskLoadOptions.MaxBatchTokens"/>)
+    /// is skipped: requests of that size fail too, the load does not.
+    /// </remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        int side = VisionParameters.Of(_model.Definition)?.ImageSize is > 0 and var size ? size : 448;
+        try
+        {
+            using var page = await EmbedImagesAsync([VisionWarmUp.Image(side, side)], cancellationToken).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+            // The page takes more rows than one batch holds (a small MaxBatchTokens): requests of that size fail too; the load does not.
+        }
+
+        using var query = await EmbedAsync(["warm-up"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>The tokens of a text: queries and text documents differ only in what follows them (the model's suffixes).</summary>
     internal int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
@@ -124,7 +146,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         cancellationToken.ThrowIfCancellationRequested();
         bool query = options?.InputType == EmbeddingInputType.Query;
         var seqs = texts.Select(t => new PackedSequence(Tokenize(t, query, options))).ToList();
-        return BackgroundCompute.RunAsync(_gate, () => Result(seqs, _runner.Run(seqs)), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Result(seqs), cancellationToken);
     }
 
     public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default)
@@ -147,39 +169,52 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         var counts = new List<int>(images.Count);
         var batch = new List<PackedSequence>();
         int rows = 0;
-        foreach (var image in images)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var preprocessed = _vision.Preprocess(image);
-            var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
-            var prompt = _multimodal.Assemble(context, _imagePrompt, [preprocessed], 0);
-            if (prompt.Length > _runner.MaxBatchTokens)
+            foreach (var image in images)
             {
-                throw new ArgumentException($"The image takes {prompt.Length} rows; at most {_runner.MaxBatchTokens} fit one batch (MaxBatchTokens).", nameof(images));
+                cancellationToken.ThrowIfCancellationRequested();
+                var preprocessed = _vision.Preprocess(image);
+                var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+                var prompt = _multimodal.Assemble(context, _imagePrompt, [preprocessed], 0);
+                if (prompt.Length > _runner.MaxBatchTokens)
+                {
+                    throw new ArgumentException($"The image takes {prompt.Length} rows; at most {_runner.MaxBatchTokens} fit one batch (MaxBatchTokens).", nameof(images));
+                }
+
+                // One pass per batch of whole images, so only one batch's image rows are held at a time.
+                if (rows + prompt.Length > _runner.MaxBatchTokens)
+                {
+                    Flush();
+                }
+
+                var tokens = new int[prompt.Length];
+                for (int r = 0; r < tokens.Length; r++)
+                {
+                    tokens[r] = prompt.ImageIndex[r] >= 0 ? _imageToken : prompt.Tokens[r];
+                }
+
+                batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.EncodeToArray(preprocessed), prompt.ImageRow)));
+                rows += tokens.Length;
             }
 
-            // One pass per batch of whole images, so only one batch's image rows are held at a time.
-            if (rows + prompt.Length > _runner.MaxBatchTokens)
+            Flush();
+        }
+        catch
+        {
+            foreach (var embedding in embeddings)
             {
-                Flush();
+                embedding.Dispose();
             }
 
-            var tokens = new int[prompt.Length];
-            for (int r = 0; r < tokens.Length; r++)
-            {
-                tokens[r] = prompt.ImageIndex[r] >= 0 ? _imageToken : prompt.Tokens[r];
-            }
-
-            batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.Encode(preprocessed), prompt.ImageRow)));
-            rows += tokens.Length;
+            throw;
         }
 
-        Flush();
         return new MultiVectorEmbeddingResult(embeddings, counts);
 
         void Flush()
         {
-            var result = Result(batch, _runner.Run(batch));
+            var result = Result(batch);
             embeddings.AddRange(result.Embeddings);
             counts.AddRange(result.TokenCounts);
             batch.Clear();
@@ -191,8 +226,34 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
     private int? LookupToken(string text)
         => _tokenizer.TokenId(text) ?? (_tokenizer.Encode(text, addSpecial: false) is [var id] ? id : null);
 
-    private MultiVectorEmbeddingResult Result(IReadOnlyList<PackedSequence> seqs, float[][] rows)
-        => new([.. rows.Select((r, i) => new MultiVectorEmbedding(r, Dimensions, seqs[i].Tokens))], [.. seqs.Select(s => s.Tokens.Length)]);
+    // Runs seqs into one pooled block (each pass reads its rows straight into it) and hands out one pooled owner per embedding.
+    private MultiVectorEmbeddingResult Result(IReadOnlyList<PackedSequence> seqs)
+    {
+        var pool = _model.BufferPool;
+        var embeddings = new List<MultiVectorEmbedding>(seqs.Count);
+        try
+        {
+            using var block = _runner.Run(seqs, pool);
+            int offset = 0;
+            foreach (var seq in seqs)
+            {
+                int n = _runner.OutputLength(seq);
+                embeddings.Add(new MultiVectorEmbedding(pool.RentCopy<float>(block.Span.Slice(offset, n)), Dimensions, seq.Tokens));
+                offset += n;
+            }
+        }
+        catch
+        {
+            foreach (var embedding in embeddings)
+            {
+                embedding.Dispose();
+            }
+
+            throw;
+        }
+
+        return new MultiVectorEmbeddingResult(embeddings, [.. seqs.Select(s => s.Tokens.Length)]);
+    }
 
     /// <summary>
     /// MaxSim reranking of text documents: <see cref="TextRerankingResult.Logits"/> are the MaxSim scores, <see cref="TextRerankingResult.Scores"/> the same
@@ -207,7 +268,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         List<PackedSequence> seqs = [new(Tokenize(query, query: true, o)), .. documents.Select(d => new PackedSequence(Tokenize(d, query: false, o)))];
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var all = Result(seqs, _runner.Run(seqs));
+            using var all = Result(seqs);
             var q = all.Embeddings[0];
             var logits = all.Embeddings.Skip(1).Select(d => LateInteraction.MaxSim(q, d)).ToArray();
             return new TextRerankingResult([.. logits.Select(l => l / Math.Max(1, q.Count))], logits, [.. all.TokenCounts.Skip(1).Select(c => c + all.TokenCounts[0])]);

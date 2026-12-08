@@ -88,6 +88,9 @@ public sealed class TaskModel : IDisposable
     /// <summary>The options the model was loaded with; also used for every compilation.</summary>
     public TaskLoadOptions Options { get; }
 
+    /// <summary>The pool the model's clients rent their <see cref="PooledBuffer{T}"/> results from: <see cref="TaskLoadOptions.BufferPool"/> or <see cref="Sharplight.BufferPool.Shared"/>.</summary>
+    public BufferPool BufferPool => Options.BufferPool ?? BufferPool.Shared;
+
     /// <summary>
     /// The precompiled-artifact routing every compilation of this model consults and records into. <see cref="CompilationArtifacts.Export"/>
     /// gives the artifact sets recorded so far, e.g. to store with <c>PackageTools.AddArtifacts</c> so later loads skip kernel compilation.
@@ -484,8 +487,46 @@ public sealed class TaskModel : IDisposable
         return WithRequestToken(cancellationToken, token => CompileOnDevices(graph, symbolBounds, maxTokens, contextLength, Options.ReducedPrecision, token));
     }
 
+    /// <summary>
+    /// Compiles a graph that reads and writes the states of <paramref name="owner"/> (the same <see cref="StateDefinition"/> objects) instead of holding
+    /// its own (<see cref="CompileOptions.StateScope"/>; e.g. a graph that loads a prompt cache into a flow graph's device caches, #1575). Dispose it
+    /// before the owner. Null when the owner's segments are not all on one device (the states would not be the owner's).
+    /// </summary>
+    /// <param name="graph">The graph.</param>
+    /// <param name="owner">The compiled model whose states the graph uses.</param>
+    /// <param name="symbolBounds">Upper bounds of the graph's symbols, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels the compilation.</param>
+    internal CompiledModel? CompileSharingStates(ComputeGraph graph, CompiledModel owner, IReadOnlyDictionary<string, long>? symbolBounds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (owner.StateScope is null || SingleDevice(owner) is not { } device)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var compiled = WithRequestToken(cancellationToken,
+            token => CompileOnDevices(graph, symbolBounds, null, null, Options.ReducedPrecision, token, owner.StateScope));
+        if (SingleDevice(compiled) != device)
+        {
+            compiled.Dispose();
+            return null;
+        }
+
+        return compiled;
+    }
+
+    /// <summary>The one device all segments of a compiled model run on (none streamed), else null.</summary>
+    /// <param name="compiled">The compiled model.</param>
+    internal static IComputeDevice? SingleDevice(CompiledModel compiled)
+    {
+        var devices = compiled.Plan.Segments.Select(s => compiled.Plan.Slots[s.DeviceSlot].Device).Distinct().ToList();
+        return devices.Count == 1 && compiled.Plan.StreamedSegments.Count == 0 ? devices[0] : null;
+    }
+
     private CompiledModel CompileOnDevices(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
-        bool allowReducedPrecision, CancellationToken cancellationToken)
+        bool allowReducedPrecision, CancellationToken cancellationToken, object? stateScope = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -522,12 +563,14 @@ public sealed class TaskModel : IDisposable
                 TimingLog = Options.CompileTimingLog(),
                 WeightWarmup = Options.EffectiveWeightWarmup(),
                 ExactSingleRowActivations = Options.ExactSingleRowActivations,
+                Performance = Options.Performance,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,
                 Progress = Statistics,
                 CancellationToken = cancellationToken,
                 SharedWeights = SharedWeights,
                 DiskExperts = DiskExperts,
+                StateScope = stateScope,
             },
         };
         var compiled = CompiledModel.Compile(graph, placement);

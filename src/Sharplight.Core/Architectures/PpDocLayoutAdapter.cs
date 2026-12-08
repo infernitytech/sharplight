@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// The shared hyper-parameters are the RT-DETR ones (<see cref="RtDetrAdapter"/>); further: <c>prototype_count</c>, <c>mask.channels</c> ("64,64"), <c>pointer.head_size</c>
 /// and the backbone tables <c>backbone.stage_*</c> (comma lists, see <see cref="HgNetV2Options"/>). Weights: the RT-DETR names for the encoder, decoder and heads, with
 /// <c>enc_box_head</c> and <c>enc_score_head</c> also the decoder's refinement and class heads; <c>backbone.*</c> per <see cref="HgNetV2Backbone"/>;
-/// <c>mask_head.scale.{s}.{k}</c>, <c>mask_head.out</c>, <c>mask_lateral</c>, <c>mask_out.base</c>, <c>mask_out.proj</c> (convolutions with folded norms, the last with
+/// <c>mask_head.scale.{s}.{k}</c>, <c>mask_head.out</c>, <c>mask_lateral</c>, <c>mask_out.base</c>, <c>mask_out.proj</c> (convolutions with batch norms, the last with
 /// a plain bias); <c>decoder_norm</c>, <c>mask_query.{0,1,2}</c>, <c>decoder.order_head.{i}</c>, <c>decoder.global_pointer</c>.
 /// </remarks>
 internal sealed class PpDocLayoutAdapter : IModelAdapter
@@ -175,7 +175,7 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
         {
             var b = _b;
             var (_, valid) = Anchors(shapes);
-            var memory = b.Mul(source, b.Constant("valid_mask", DataType.F32, new Shape(total, 1), Bytes(valid)));
+            var memory = b.Mul(source, b.Constant("valid_mask", new Shape(total, 1), valid));
             var outputMemory = LayerNorm(b.Linear(memory, "enc_output.linear.weight", "enc_output.linear.bias"), "enc_output.norm");
             var scores = b.Linear(outputMemory, "enc_score_head.weight", "enc_score_head.bias");
             int queries = _src.Arch<int>("query_count");
@@ -220,8 +220,8 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
                 }
             }
 
-            var order = b.Add(b.Mul(pointer, b.Constant("order_upper", DataType.F32, new Shape(queries, queries), Bytes(upper))),
-                b.Constant("order_lower", DataType.F32, new Shape(queries, queries), Bytes(lower)));
+            var order = b.Add(b.Mul(pointer, b.Constant("order_upper", new Shape(queries, queries), upper)),
+                b.Constant("order_lower", new Shape(queries, queries), lower));
             b.Output("order_logits", order);
             b.Output("mask_embeddings", Mlp(outQuery, "mask_query.", 3));
             b.Output("mask_features", featureRows);
@@ -245,7 +245,7 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
 
             var mask = b.Binary("Greater", maskLogits, b.Constant("zero", DataType.F32, new Shape(1), new byte[4]));
             Value Max(Value v) => b.Emit1("Reduce", [v], Attributes.From(("mode", "max"), ("axes", new long[] { 1 }), ("keepdims", true)));
-            Value Row(string name, float[] values) => b.Constant(name, DataType.F32, new Shape(1, cells), Bytes(values));
+            Value Row(string name, float[] values) => b.Constant(name, new Shape(1, cells), values);
             var xMax = b.Scale(Max(b.Mul(mask, Row("mask_x", xs))), 1f, 1f);
             var yMax = b.Scale(Max(b.Mul(mask, Row("mask_y", ys))), 1f, 1f);
             var xMin = b.Scale(Max(b.Mul(mask, Row("mask_x_inverse", [.. xs.Select(x => side - x)]))), -1f, side);

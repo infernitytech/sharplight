@@ -89,7 +89,7 @@ internal sealed class LagunaHfMapping : HfMoeFamilyMapping
             return false;
         }
 
-        collector.Add(HfTransforms.ToF32(w, layerPrefix + "mlp.router_bias", new Shape(w.Shape.Elements())));
+        collector.Add(WeightValues.ToF32(w, layerPrefix + "mlp.router_bias", new Shape(w.Shape.Elements())));
         return true;
     }
 

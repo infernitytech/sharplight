@@ -14,6 +14,7 @@
     <!-- The graph builder and weight helpers of the GPU kernel suite. -->
     <Compile Include="../Sharplight.Vulkan.Tests/TG.cs" Link="Shared/TG.cs" />
     <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
+    <Compile Include="../Shared/DerivedWeightUploadCheck.cs" Link="Shared/DerivedWeightUploadCheck.cs" />
     <Compile Include="../Sharplight.Vulkan.Tests/Rnd.cs" Link="Shared/Rnd.cs" />
     <Compile Include="../Sharplight.Vulkan.Tests/MemoryStore.cs" Link="Shared/MemoryStore.cs" />
   </ItemGroup>

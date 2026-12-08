@@ -7,7 +7,6 @@ using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -174,7 +173,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             int upto = final ? audio.Length : Math.Min(audio.Length, (int)((hidden.Count - StreamHoldbackRows) * (audio.Length / (double)hidden.Count)));
             if (upto > emitted)
             {
-                emit(new AudioBuffer(audio[emitted..upto], SampleRate));
+                emit(AudioBuffer.CopyOf(audio.AsSpan(emitted..upto), SampleRate, 1, _model.BufferPool));
                 emitted = upto;
             }
         }
@@ -228,11 +227,11 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             var target = prompt.AsSpan((conditionRows + i) * _width, _width);
             tables.TextEmbedding(textTokens[i]).CopyTo(target);
-            Add(target, tables.TextPosition(i));
+            DenseMath.AddInPlace(target, tables.TextPosition(i));
         }
 
         AudioRow(tables, _startAudio, 0).CopyTo(prompt, (rows - 1) * _width);
-        var logits = Process(session, prompt, rows);
+        var logits = SpeechSessionRows.Process(session, prompt, rows);
         var hidden = new List<float[]> { session.LastHidden[^_width..].ToArray() };
         var sampler = new Sampler(sampling with { RepetitionPenalty = 1f });
         var history = new HashSet<int> { 1, _startAudio };
@@ -249,7 +248,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
 
             codes.Add(code);
-            logits = Process(session, AudioRow(tables, code, i + 1), 1);
+            logits = SpeechSessionRows.Process(session, AudioRow(tables, code, i + 1), 1);
             hidden.Add(session.LastHidden[^_width..].ToArray());
             onStep?.Invoke(hidden);
         }
@@ -406,44 +405,41 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         text = options.NormalizedText(text);
         var voice = VoiceFor(options, cancellationToken);
         var sampling = options.SamplingOr(_defaultSampling);
-        var samples = new List<float>();
+        var parts = new List<float[]>();
+        int total = 0;
         foreach (string sentence in XttsTextSplitter.Split(text, MaxSentenceLength))
         {
             var (_, latents) = Generate(TextTokens(sentence, options?.Language), voice, sampling, cancellationToken);
-            samples.AddRange(Decode(latents, voice, cancellationToken));
+            var part = Decode(latents, voice, cancellationToken);
+            parts.Add(part);
+            total += part.Length;
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
-    }
-
-    private float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        var prompt = new MultimodalPrompt
+        var samples = AudioBuffer.RentSamples(_model.BufferPool, total);
+        try
         {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
-            PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
-        };
-        return session.Process(prompt, [rows]);
+            int offset = 0;
+            foreach (var part in parts)
+            {
+                part.CopyTo(samples.Span[offset..]);
+                offset += part.Length;
+            }
+
+            return new AudioBuffer(samples, SampleRate);
+        }
+        catch
+        {
+            samples.Dispose();
+            throw;
+        }
     }
 
     private float[] AudioRow(Tables tables, int code, int position)
     {
         var row = new float[_width];
         tables.AudioEmbedding(code).CopyTo(row);
-        Add(row, tables.AudioPosition(position));
+        DenseMath.AddInPlace(row, tables.AudioPosition(position));
         return row;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     private static void ApplyRepetitionPenalty(float[] logits, HashSet<int> history, float penalty)
@@ -471,10 +467,10 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The GPT's input tables, read once on the host.</summary>
     private sealed class Tables(ModelDefinition definition)
     {
-        private readonly float[] _text = WeightConversions.ReadFloats(definition.Weights["gpt.text_embedding.weight"]);
-        private readonly float[] _textPositions = WeightConversions.ReadFloats(definition.Weights["gpt.text_pos_embedding.emb.weight"]);
-        private readonly float[] _audio = WeightConversions.ReadFloats(definition.Weights["token_embedding.weight"]);
-        private readonly float[] _audioPositions = WeightConversions.ReadFloats(definition.Weights["gpt.mel_pos_embedding.emb.weight"]);
+        private readonly float[] _text = WeightValues.ReadFloats(definition.Weights["gpt.text_embedding.weight"]);
+        private readonly float[] _textPositions = WeightValues.ReadFloats(definition.Weights["gpt.text_pos_embedding.emb.weight"]);
+        private readonly float[] _audio = WeightValues.ReadFloats(definition.Weights["token_embedding.weight"]);
+        private readonly float[] _audioPositions = WeightValues.ReadFloats(definition.Weights["gpt.mel_pos_embedding.emb.weight"]);
         private readonly int _width = (int)definition.Weights["token_embedding.weight"].Shape[1].Fixed;
 
         public ReadOnlySpan<float> TextEmbedding(int token) => _text.AsSpan(token * _width, _width);

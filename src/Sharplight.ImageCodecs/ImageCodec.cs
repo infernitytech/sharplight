@@ -18,11 +18,12 @@ public static class ImageCodec
     /// </param>
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
     /// <exception cref="ImageTooLargeException">The header declares more than <paramref name="maxPixels"/> pixels.</exception>
+    /// <returns>The image; it owns its (pooled) pixels, so dispose it.</returns>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
     public static RgbImage Decode(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         var image = DecodeSamples(data, ImagePixelFormat.Rgb, maxPixels);
-        return new RgbImage(image.Width, image.Height, image.Pixels);
+        return new RgbImage(image.Width, image.Height, image.TakePixels());
     }
 
     /// <summary>Decodes an image file to 8-bit RGB and returns its transparency as a separate plane.</summary>
@@ -43,7 +44,7 @@ public static class ImageCodec
         {
             var (width, height, rgb, plane) = StbImageDecoder.DecodeWithAlpha(data, maxPixels);
             alpha = plane;
-            return new RgbImage(width, height, rgb);
+            return new RgbImage(width, height, PooledBuffer<byte>.FromArray(rgb));
         }
 
         alpha = null;
@@ -144,7 +145,8 @@ public static class ImageCodec
         }
 
         long pixels = (long)image.Width * image.Height;
-        var result = new byte[pixels * 3];
+        var buffer = BufferPool.Shared.Rent<byte>(checked((int)(pixels * 3)));
+        var result = buffer.Span;
         var source = image.Pixels.Span;
         for (long p = 0; p < pixels; p++)
         {
@@ -160,12 +162,13 @@ public static class ImageCodec
                 b = source[(int)((p * image.Channels) + 2)];
             }
 
-            result[p * 3] = bgr ? b : r;
-            result[(p * 3) + 1] = g;
-            result[(p * 3) + 2] = bgr ? r : b;
+            result[(int)(p * 3)] = bgr ? b : r;
+            result[(int)((p * 3) + 1)] = g;
+            result[(int)((p * 3) + 2)] = bgr ? r : b;
         }
 
-        return new DecodedImage(image.Width, image.Height, 3, result);
+        image.Owner?.Dispose();
+        return new DecodedImage(image.Width, image.Height, 3, buffer);
     }
 
     /// <summary>Gray pixels; color is converted with ITU-R 601-2 luma in Pillow's fixed point (<c>convert("L")</c>).</summary>
@@ -177,15 +180,17 @@ public static class ImageCodec
         }
 
         long pixels = (long)image.Width * image.Height;
-        var result = new byte[pixels];
+        var buffer = BufferPool.Shared.Rent<byte>(checked((int)pixels));
+        var result = buffer.Span;
         var source = image.Pixels.Span;
         for (long p = 0; p < pixels; p++)
         {
             long at = p * image.Channels;
-            result[p] = (byte)(((source[(int)at] * 19595) + (source[(int)(at + 1)] * 38470) + (source[(int)(at + 2)] * 7471) + 0x8000) >> 16);
+            result[(int)p] = (byte)(((source[(int)at] * 19595) + (source[(int)(at + 1)] * 38470) + (source[(int)(at + 2)] * 7471) + 0x8000) >> 16);
         }
 
-        return new DecodedImage(image.Width, image.Height, 1, result);
+        image.Owner?.Dispose();
+        return new DecodedImage(image.Width, image.Height, 1, buffer);
     }
 
     /// <summary>Names well-known formats nothing here decodes.</summary>

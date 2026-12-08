@@ -73,7 +73,7 @@ public class Qwen25OmniSpeechConversationTests
         using var thinker = LoadThinker(slot, model);
         Assert.True(Qwen25OmniChatSpeech.Speaks(thinker.Definition));
         using var llm = new LlmModel(thinker, leaveOpen: true);
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
         var service = new ModelService(engine);
         var captured = new TaskCompletionSource<ChatAnswerRows>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var answer = new ChatSpokenAnswer("Chelsie", 24000, new Dictionary<string, object?>(), [], (rows, _) =>
@@ -197,7 +197,7 @@ public class Qwen25OmniSpeechConversationTests
         var paired = loader.Importers.FindPairedModels(Folder("3b"));
         using var thinker = LoadThinker(slot, "3b");
         using var llm = new LlmModel(thinker, leaveOpen: true);
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
         using var speech = new Qwen25OmniChatSpeech(thinker.Definition, token => (TtsModels.Load(slot, paired[Vision.AuxiliaryRoles.SpeechGenerator]),
             TtsModels.Load(slot, paired[Vision.AuxiliaryRoles.SpeechDecoder])), CancellationToken.None)
         {

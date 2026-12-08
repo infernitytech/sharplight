@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using Sharplight.Tensors;
@@ -7,7 +8,7 @@ namespace Sharplight.Cpu.Tests;
 
 /// <summary>
 /// The Arm64 fused integer dots (<see cref="IntDot.FusedDotSdot{TOps}"/>, #302; Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS #328) on every sdot form the host can run (<c>sdot</c> and the
-/// <c>neon</c> widening form on Arm64, the SSSE3 emulation on x86) against the scalar dot of the decoded rows: the integer sums are exact,
+/// <c>neon</c> widening form on Arm64, the SSSE3 emulation and the SSE2 pair-dot form of the generic 128-bit tier on x86, #2124) against the scalar dot of the decoded rows: the integer sums are exact,
 /// only the float order differs; every form gives the same bits, and the two-row dots each row's one-row result.
 /// </summary>
 public unsafe class IntDotSdotTests
@@ -30,6 +31,11 @@ public unsafe class IntDotSdotTests
         if (Ssse3.IsSupported)
         {
             yield return ["ssse3"];
+        }
+
+        if (IntDotSdotV128.IsSupported)
+        {
+            yield return ["v128"];
         }
     }
 
@@ -175,6 +181,43 @@ public unsafe class IntDotSdotTests
                     Assert.Equal(Q5Row((string)form[0], format, true, next, row.Q8, k), second);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="IntDotSdotV128"/>'s lanes are <c>sdot</c>'s (sums of four byte products) on random and extreme bytes (-128 weights,
+    /// ±127 activations), and its portable pair dot gives the intrinsic's int32 lanes while a product fits int16 (#2124).
+    /// </summary>
+    [Fact]
+    public void V128LanesAreSdotLanes()
+    {
+        var rng = new Random(2124);
+        var w = new sbyte[16];
+        var q = new sbyte[16];
+        for (int n = 0; n < 2000; n++)
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                w[i] = n % 4 == 0 ? (sbyte)-128 : (sbyte)rng.Next(-128, 128);
+                q[i] = n % 4 == 1 ? (sbyte)(rng.Next(2) == 0 ? -127 : 127) : (sbyte)rng.Next(-127, 128);
+            }
+
+            var acc = Vector128.Create(n, -n, 7, int.MaxValue / 2);
+            var lanes = IntDotSdotV128.Dot(acc, Vector128.Create(w), Vector128.Create(q));
+            for (int j = 0; j < 4; j++)
+            {
+                int expected = acc[j];
+                for (int i = 4 * j; i < 4 * j + 4; i++)
+                {
+                    expected += w[i] * q[i];
+                }
+
+                Assert.Equal(expected, lanes[j]);
+            }
+
+            var a = Vector128.Create((short)(byte)w[0], (byte)w[1], (byte)w[2], (byte)w[3], (byte)w[4], (byte)w[5], (byte)w[6], (byte)w[7]);
+            var b = Vector128.Create((short)q[8], q[9], q[10], q[11], q[12], q[13], q[14], q[15]);
+            Assert.Equal(IntDotSdotV128.PairDot(a, b), IntDotSdotV128.PairDotPortable(a, b));
         }
     }
 
@@ -414,6 +457,7 @@ public unsafe class IntDotSdotTests
     {
         "neondot" => IntDot.FusedDotSdot<IntDotSdotNeon>(f, w, x, k),
         "neon" => IntDot.FusedDotSdot<IntDotSdotWidenNeon>(f, w, x, k),
+        "v128" => IntDot.FusedDotSdot<IntDotSdotV128>(f, w, x, k),
         _ => IntDot.FusedDotSdot<IntDotSdotSsse3>(f, w, x, k),
     };
 
@@ -423,12 +467,16 @@ public unsafe class IntDotSdotTests
         (WeightFormat.Q5_1, "neondot", false) => IntDot.DotQ5_1Sdot<IntDotSdotNeon, Q5SpreadCompare>(w, x, k),
         (WeightFormat.Q5_1, "neon", true) => IntDot.DotQ5_1Sdot<IntDotSdotWidenNeon, Q5SpreadTable>(w, x, k),
         (WeightFormat.Q5_1, "neon", false) => IntDot.DotQ5_1Sdot<IntDotSdotWidenNeon, Q5SpreadCompare>(w, x, k),
+        (WeightFormat.Q5_1, "v128", true) => IntDot.DotQ5_1Sdot<IntDotSdotV128, Q5SpreadTable>(w, x, k),
+        (WeightFormat.Q5_1, "v128", false) => IntDot.DotQ5_1Sdot<IntDotSdotV128, Q5SpreadCompare>(w, x, k),
         (WeightFormat.Q5_1, _, true) => IntDot.DotQ5_1Sdot<IntDotSdotSsse3, Q5SpreadTable>(w, x, k),
         (WeightFormat.Q5_1, _, false) => IntDot.DotQ5_1Sdot<IntDotSdotSsse3, Q5SpreadCompare>(w, x, k),
         (_, "neondot", true) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadTable>(w, x, k),
         (_, "neondot", false) => IntDot.DotQ5_0Sdot<IntDotSdotNeon, Q5SpreadCompare>(w, x, k),
         (_, "neon", true) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadTable>(w, x, k),
         (_, "neon", false) => IntDot.DotQ5_0Sdot<IntDotSdotWidenNeon, Q5SpreadCompare>(w, x, k),
+        (_, "v128", true) => IntDot.DotQ5_0Sdot<IntDotSdotV128, Q5SpreadTable>(w, x, k),
+        (_, "v128", false) => IntDot.DotQ5_0Sdot<IntDotSdotV128, Q5SpreadCompare>(w, x, k),
         (_, _, true) => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadTable>(w, x, k),
         _ => IntDot.DotQ5_0Sdot<IntDotSdotSsse3, Q5SpreadCompare>(w, x, k),
     };
@@ -442,6 +490,9 @@ public unsafe class IntDotSdotTests
                 break;
             case "neon":
                 IntDot.FusedDot2Sdot<IntDotSdotWidenNeon>(f, w0, w1, x, k, out r0, out r1);
+                break;
+            case "v128":
+                IntDot.FusedDot2Sdot<IntDotSdotV128>(f, w0, w1, x, k, out r0, out r1);
                 break;
             default:
                 IntDot.FusedDot2Sdot<IntDotSdotSsse3>(f, w0, w1, x, k, out r0, out r1);

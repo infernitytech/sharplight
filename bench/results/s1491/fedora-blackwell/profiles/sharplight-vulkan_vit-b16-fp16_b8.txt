@@ -1,0 +1,25 @@
+median 4.957 ms (3 profiled runs below)
+GPU time 15.61 ms
+     2.750 ms  17.6%     36x  min     72.7 us  matmul [3072→768] f16 split-k gemm_cm2 T=8,1576
+     2.659 ms  17.0%     36x  min     71.1 us  matmul [768→3072] f16 split-k gemm_cm2 T=8,1576
+     2.482 ms  15.9%     36x  min     60.9 us  matmul [768→2304] f16 split-k gemm_cm2 T=8,1576
+     2.027 ms  13.0%    144x  min      8.2 us  matmul split-k reduce splitk_reduce T=8,1576
+     1.130 ms   7.2%     36x  min     29.7 us  attention fe T=8,1576
+     1.026 ms   6.6%     36x  min     28.1 us  matmul [768→768] f16 split-k gemm_cm2 T=8,1576
+     0.557 ms   3.6%     75x  min      6.1 us  layernorm layernorm_wg T=8,1576
+     0.516 ms   3.3%     36x  min     14.3 us  attention combine combine T=8,1576
+     0.490 ms   3.1%     36x  min     12.3 us  fused[Add,Div,Erf,Add,Mul,Mul] main T=8,1576
+     0.484 ms   3.1%     72x  min      6.1 us  fused[Add,Add] main T=8,1576
+     0.457 ms   2.9%     45x  min      2.0 us  fused[Add] main T=8,1576
+     0.221 ms   1.4%     36x  min      6.1 us  matmul [768→2304] f16 x→ranged f16 to_f16_ranged T=8,1576
+     0.221 ms   1.4%     36x  min      6.1 us  matmul [768→3072] f16 x→ranged f16 to_f16_ranged T=8,1576
+     0.216 ms   1.4%     36x  min      6.0 us  matmul [768→768] f16 x→ranged f16 to_f16_ranged T=8,1576
+     0.147 ms   0.9%     36x  min      3.4 us  fused[Add,Div,Erf,Add,Mul,Mul] range f16_range_fixup T=8,1576
+     0.106 ms   0.7%      3x  min     34.8 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm gemm conv_cm T=8,1576
+     0.043 ms   0.3%      3x  min     14.3 us  concat main T=8,1576
+     0.021 ms   0.1%      3x  min      5.8 us  fused[Narrow] main T=8,1576
+     0.018 ms   0.1%      3x  min      6.1 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm reduce conv_splitk_reduce T=8,1576
+     0.018 ms   0.1%      3x  min      6.1 us  matmul [768→1000] f16 skinny gemm_sk T=8,1576
+     0.012 ms   0.1%      3x  min      4.1 us  matmul [768→1000] f16 x→ranged f16 to_f16_ranged T=8,1576
+     0.006 ms   0.0%      3x  min      2.0 us  fill main T=8,1576
+

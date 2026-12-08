@@ -65,7 +65,7 @@ public static class SharplightServiceCollectionExtensions
 
         /// <summary>
         /// Adds the importers of every format the Sharplight package ships: GGUF, Hugging Face (safetensors and PyTorch shards), super-resolution
-        /// (RRDBNet <c>.pth</c>), TripoSR, ONNX, whisper.cpp, diffusers, the text-to-speech and audio formats (Kokoro, ACE-Step, Stable Audio,
+        /// (RRDBNet <c>.pth</c>), TripoSR, Evo 2, ONNX, whisper.cpp, diffusers, the text-to-speech and audio formats (Kokoro, ACE-Step, Stable Audio,
         /// Chatterbox, VoxCPM, F5-TTS, XTTS, CosyVoice, SNAC, Silero VAD), Ultralytics, SeedVR2 and <c>.slm</c> packages. Only importers:
         /// the architectures that build the opened models come from <c>services.AddSharplightArchitectures()</c>. Idempotent.
         /// </summary>
@@ -77,6 +77,7 @@ public static class SharplightServiceCollectionExtensions
                 .AddHuggingFaceImporter()
                 .AddSuperResolutionImporter()
                 .AddTripoSrImporter()
+                .AddEvo2Importer()
                 .AddOnnxImporter()
                 .AddWhisperCppImporter()
                 .AddKokoroImporter()

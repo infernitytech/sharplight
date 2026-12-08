@@ -39,16 +39,16 @@ internal sealed class ConvNextClassifierAdapter : IModelAdapter
 
         var b = new GraphBuilder(WellKnown.ImageEncodeGraph, src.Weight);
         var input = b.Input("patches", InputRole.Media, DataType.F32, new Shape(1, 3L * size * size));
-        var map = Conv(b, b.Reshape(input, 1, 3, size, size), "stem.conv", 4, 0, 1);
+        var map = b.Conv2dModule(b.Reshape(input, 1, 3, size, size), "stem.conv", 4, 0, 1);
         int h = size / 4;
-        var x = TowerBlocks.LayerNorm(b, ToRows(b, map, hidden[0], h * h), "stem.norm", eps);
+        var x = b.LayerNormModule(ToRows(b, map, hidden[0], h * h), "stem.norm", eps);
         for (int s = 0; s < depths.Length; s++)
         {
             int c = hidden[s];
             if (s > 0)
             {
-                var normed = TowerBlocks.LayerNorm(b, x, $"stages.{s}.down.norm", eps);
-                map = Conv(b, ToMap(b, normed, hidden[s - 1], h, h), $"stages.{s}.down.conv", 2, 0, 1);
+                var normed = b.LayerNormModule(x, $"stages.{s}.down.norm", eps);
+                map = b.Conv2dModule(ToMap(b, normed, hidden[s - 1], h, h), $"stages.{s}.down.conv", 2, 0, 1);
                 h /= 2;
                 x = ToRows(b, map, c, h * h);
             }
@@ -56,8 +56,8 @@ internal sealed class ConvNextClassifierAdapter : IModelAdapter
             for (int j = 0; j < depths[s]; j++)
             {
                 string p = $"stages.{s}.blocks.{j}.";
-                var dw = Conv(b, ToMap(b, x, c, h, h), p + "dw", 1, 3, c);
-                var y = TowerBlocks.LayerNorm(b, ToRows(b, dw, c, h * h), p + "norm", eps);
+                var dw = b.Conv2dModule(ToMap(b, x, c, h, h), p + "dw", 1, 3, c);
+                var y = b.LayerNormModule(ToRows(b, dw, c, h * h), p + "norm", eps);
                 y = b.Linear(b.Unary("Gelu", b.Linear(y, p + "pw1.weight", p + "pw1.bias")), p + "pw2.weight", p + "pw2.bias");
                 if (b.HasWeight(p + "gamma.weight"))
                 {
@@ -71,7 +71,7 @@ internal sealed class ConvNextClassifierAdapter : IModelAdapter
         int last = hidden[^1];
         var pooled = b.Reshape(b.Emit1("Pool", [ToMap(b, x, last, h, h)], Attributes.From(("mode", "avg"), ("kernel", new long[] { h, h }), ("strides", new long[] { h, h }))), 1, last);
         b.Output(WellKnown.PooledOutput, pooled);
-        var head = TowerBlocks.LayerNorm(b, pooled, "head.norm", eps);
+        var head = b.LayerNormModule(pooled, "head.norm", eps);
         b.Output(WellKnown.LogitsOutput, b.Linear(head, "classifier.weight", "classifier.bias"));
 
         var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
@@ -120,8 +120,4 @@ internal sealed class ConvNextClassifierAdapter : IModelAdapter
 
     private static Value ToMap(GraphBuilder b, Value rows, int channels, int h, int w)
         => b.Reshape(b.Contiguous(b.Permute(rows, 1, 0)), 1, channels, h, w);
-
-    private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad, int groups)
-        => b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
 }

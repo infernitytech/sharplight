@@ -53,7 +53,35 @@ Steps: worktree of its own at `$SHARPLIGHT_SCRATCH/nightly/<class>/src` on `orig
 suite through `tools/xunit-run.py` with a result XML → compare with `state.json` (the last commit each suite ran on, each test's status). A
 test that fails now and passed before (or is new) is a new failure. For each one, the script binary-searches the first-parent merges
 between that suite's last run and now, building the suite and running only the new failures (`-method`) per probe, at most
-`--max-probes` 8. The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
+`--max-probes` 8. The first probe runs the new failures alone at the night's own commit (#1637): a test that passes there failed only in
+the full run (memory pressure on the host, an interaction between tests) and is not bisected — before #1637 the bad end was assumed
+to fail, so a bisect whose probes all passed blamed the newest merge (the OOM night of 2026-12-05 on fedora-ws filed ~25
+"fails on main since f87183507" issues for a merge that touched only CUDA kernels). Those tests become **one** draft per suite and
+night, priority medium: "N tests of <suite> failed only in the full run on <host> (pass in isolation at <commit>)", with the distinct
+messages and their counts, the suites of the run without results, and "memory pressure" when the messages are out-of-memory errors
+(`InsufficientMemoryException`, "has no room") or a suite was killed (exit 137). They are not recorded as failing in `state.json`, so a
+failure the next night is probed again. A probe without a result XML counts as unknown (like an unbuildable commit), not as a pass.
+
+Shared GPU (#1686): the GPU classes on NVIDIA record the night's GPU occupancy (`tools/nightly/gpu_occupancy.py`) before and every 30 s
+during each suite and each probe: `nvidia-smi` used / total memory and the compute apps on the run's GPUs (those in
+`CUDA_VISIBLE_DEVICES`, else all) outside the run's own process tree ("foreign"); in the sample before a suite or probe, used memory no
+compute app accounts for (a Vulkan client nvidia-smi lists as a graphics app) counts as foreign too. report.md gets a GPU column (used
+before / total, foreign peak) and a list per suite and probe with the largest foreign processes; a regular draft names its suite's
+occupancy. The placement planner sizes models against *free* VRAM, so a test failing with a GPU placement OOM
+(`InsufficientMemoryException`, "Model does not fit", "has no room", `DeviceOutOfMemoryException` / Vulkan / CUDA out-of-device-memory) while foreign processes held more
+than `--foreign-vram-percent` (10; `SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT`) of the GPU says nothing about the merges: when its probe
+at the night's commit fails that way, it is not bisected and joins the suite's memory-pressure draft ("N tests of <suite> failed with
+GPU placement OOMs on a shared GPU on <host> (other processes held P % of VRAM)", search `<suite> on a shared GPU`; mixed with tests
+that passed alone it keeps the #1637 title), with the occupancy of the suite's run and probes, and is not recorded as failing. A
+placement OOM of the full run on a shared GPU whose probe at head passed (#2159) joins that draft too: it is the same shared-GPU case, not
+an interaction between tests (a test the probe reproduced keeps its bisect result). Such a
+failure at a probe inside the range counts as unknown. A placement OOM at the night's commit on an idle GPU is a real regression and is
+bisected as before; with `--no-bisect`, the full run's occupancy decides. Before each suite and probe the run waits for foreign
+processes to drop under the threshold, at most `--gpu-wait` minutes per run in total (30; `SHARPLIGHT_NIGHTLY_GPU_WAIT`, 0 = never),
+so the probe at the night's commit is the "retry when idle" where the GPU frees up in time. In a container the GPU's processes have
+other PIDs than the run's, so its own processes would count as foreign: there the occupancy overstates (only the cuda class runs
+there, see below).
+The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
 `new-failures.json` (one issue draft per new failure: title, body with the message, the first bad merge and its issue number, a
 reproduce command) and the result XMLs. A test that already failed on the suite's first run has no baseline. It goes into the report
 and is not filed.
@@ -175,6 +203,42 @@ in a comment there if the draft adds a new first bad merge); else `create_issue`
 (`--note "..."` when nothing was filed, e.g. a flaky duplicate). `--list` shows every unfiled file without claiming, `--json` is
 machine-readable. Tests of the nightly scripts (no GPU, no .NET, a folder as the store): `python3 tools/nightly/test_nightly.py`.
 
+Triage hint (#1660 / #1664 / #1668 / #1670 / #1673 / #1676 / #1677 / #1678 / #1679): an `InsufficientMemoryException` "Model does not fit: needs
+N GiB … no fallback device" for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that
+night (the placement planner sizes against free VRAM), not a regression of the blamed merge. Since #1686 the runner files those as one
+"on a shared GPU" memory-pressure draft per suite instead of blaming a merge; such a draft (or an older per-test issue) needs no GPU
+session unless its occupancy list shows the GPU idle (foreign peak under 10 %). For a per-test issue with a placement OOM, first read
+"GPU during the suite" in its body / the GPU column of the run's report.md: a high foreign peak means close it as flaky after a look
+at the merge's diff; a low one means rerun the reproduce command on an idle GPU. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room"
+(a tiny-random model, #1673) is the same: no free VRAM at all.
+A `DeviceOutOfMemoryException` "out of memory allocating N MiB … ErrorOutOfDeviceMemory" whose heap line shows a budget far below the
+card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 MiB") is the same — the budget is what other processes left.
+Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
+same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
+Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); since #1686 the runner records that.
+#2158 (9031898e6dc8, 2026-12-07, the first night the real video models ran there): BatchBench of an agent session held 14.4 / 19.3 GiB of
+the RTX 5090's 31.8 GiB during ImageGeneration's suite and probe, so LTX-Video 0.9.5 (needs 17.74 GiB) and HunyuanVideo did not fit, and in the
+probe neither did Wan 2.1 / 2.2 — the same shared-GPU case. The draft named only LTX because `results()` keyed failures by `type.method`
+and a theory's last failed case overwrote the others; since #2158 the cases of a theory share one entry (all names, every case counted
+in the report; the message is a case's non-OOM failure if there is one, so a shared-GPU OOM never hides a real failure of another case).
+#2159 (9031898e6dc8, 2026-12-07): BatchBench held 27.7 of the RTX 5090's 31.8 GiB (87 %) during TextToSpeech's suite, so MiniCPM-o
+Token2Wav, Moshi 7B and Qwen2.5-Omni 3B Token2Wav hit placement / cuMemAlloc OOMs; the probe at head (the GPU free again, 2.6 GiB peak) passed
+all six. Until #2159 a passing probe always gave the "failed only in the full run" draft (pointing at leaks and test parallelism); now
+such placement OOMs on a shared GPU file as "on a shared GPU".
+#2160 (same night, same BatchBench at 27.7 / 31.8 GiB): Sharplight.Vision.Tests' MiniCPM-o audio chat (2 cases) and Pi0Fast GPU tests
+(3; "group 'input'" / "group 'layers.N'" has no room) passed in the probe at head (0.7 GiB foreign) — the shared-GPU case again, filed before
+#2159 merged; with #2159 such a night files them under "on a shared GPU".
+#2161 (same night, BatchBench at 29.8 / 31.8 GiB, 94 %): 5 Vulkan.Tests parents (AttentionInputBf16Tests / DeltaOutputBf16Tests
+`*OnlyPrefillStepsChange`) failed with `FileNotFoundException` on their child runs' output files. The child test processes could not create a
+CUDA context ("No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"), so they skipped, still reported
+`Failed: 0`, and the parents read files nobody wrote (reproduced on an RTX 4090 filled to 250 MiB free after the parent opened its device).
+Since #2161 every Vulkan.Tests child run goes through `ChildTestRun.Run`, which fails the parent with the child's reason when the child
+could not open the device, and `: out of memory (2)` (any CUDA driver call's out-of-memory text) counts as a placement OOM, so such a night
+files under "on a shared GPU".
+#1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
+its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
+~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.
+
 Where it runs:
 
 - **fedora-ws, `cpu`, daily at 02:00** (+ up to 15 min random delay), installed by #1078.
@@ -190,12 +254,118 @@ Where it runs:
   | Vision | 23.3 | Families | 7.3 | Speech | 2.5 |
   | Vulkan (code tests) | 20.5 | Embeddings | 4.2 | TimeSeries | 1.4 |
   | Studio | 11.1 | Serving | 1.1 | Metal (code tests) | 0.6 |
-  | Import.HuggingFace | 0.5 | Distributed, Extensions.AI, Import.Onnx | 0.4 each | the other 14 | ≤ 0.2 each |
+  | Import.HuggingFace | 0.5 | Extensions.AI, Import.Onnx | 0.4 each | the other 14 | ≤ 0.2 each |
 
   - Its 8 failures (11 cases) are on the board: #1103 (StorageWriters / OpenCodeTool), #1008 (compatible-models table), #1097 (live Whisper latency under load), #1128 (FIEMAP on btrfs), #1070 (MiniCPM mmproj ×4), #1129 (Pixtral-12B CPU placement).
   - About 2,350 cases skip because their assets aren't in fedora-ws's `~/models` (#1130): all of `audio-models`, most tiny image-generation references, several TTS checkpoints. The GPU rows skip as well, by design (GPUs hidden).
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
+
+  **Provisioning `~/models` for the cpu class (#1130, 2026-12-04; follow-up #1539).** Took about 120 GB, mostly anonymous Hub
+  downloads at ~11 MB/s: the stored HF token is expired, so set `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`; `HF_HUB_DISABLE_XET=1` if xet
+  stalls. Use `snapshot_download(..., local_dir=<~/models path>, allow_patterns=[...])`.
+  Effect in CPU-only re-runs (GPUs hidden):
+
+  | suite | before (pass / skip) | after (pass / fail / skip) |
+  |---|---|---|
+  | Audio | 6 / 37 | 43 / 0 / 0 |
+  | AudioModels | 5 / 140 | 70 / 5 / 70 |
+  | TextToSpeech | 50 / 337 | 175 / 0 / 232 |
+  | ImageGeneration | 91 / 675 | 271 / 3 / 492 |
+  | Speech | 115 / 442 (2 failed) | 254 / 1 / 312 |
+  | Embeddings | 62 / 161 | 149 / 0 / 158 |
+  | Families | 447 / 1297 | 544 / 0 / 1272 |
+  | Import.HuggingFace | 304 / 276 | 439 / 0 / 205 |
+  | Serving | 761 / 42 | 946 / 0 / 42 |
+  | TimeSeries | 33 / 51 | 59 / 0 / 25 |
+
+  Most of the remaining skips are Vulkan / CUDA / Metal rows, the gated repos and the checkpoints over ~8 GB.
+  - Artifact store first: `mgent artifact ls models/`, then `tar tzf` before extracting, because the tarballs don't share one
+    layout. Extract with `--skip-old-files`. The tiny image-generation sets (issue-18, 721, 765, 784, 841, 842), tiny speech / TTS sets
+    (961, 1028, 1043, 930, 1042, 737, 739, 821), the audio references (`refs/audio-models-refs-issue-17` and 862-865, 732) and the tiny
+    dspark / zaya1 / exl3 / quant sets all come from there.
+  - Generators, run on CPU (`CUDA_VISIBLE_DEVICES=`) from `~/venvs/diffusers-cuda`, which needed `peft gguf torchvision` added:
+    - `tools/make-tiny-{wan,chroma,krea2,qwen-image,qwen-image21,qwen-image-edit,ltx,mochi,hunyuan-video,lora,lycoris,cogvideox-extras}.py`
+      take the real tokenizer / processor folders, downloaded alone (e.g. `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` `tokenizer/*`).
+    - `make-tiny-stable-audio.py` needs a t5-base tokenizer saved with `model_max_length=512`.
+    - `make-tiny-stable-audio-3.py` reads `--tokenizer <stable-audio-3-small-music-base>/t5gemma-b-b-ul2`, because the Google repo is gated.
+    - Audio references: `tools/audio-reference/*.py`.
+    - Moirai references: a `~/venvs/uni2ts` venv. moirai-moe-1.0-R-base takes about 2 h, and MoiraiTests runs 25-38 min.
+  - Extra venvs that reference tools need: `~/venvs/{qwen3tts,chatterbox,xtts,f5tts,tts-voxcpm,uni2ts,quant}`. Run reference
+    tools with `python -I` from `/`: a stray `/tmp/dis.py` shadows the stdlib.
+  - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair is chaotic in the
+    calibration text, and the files behind the original fixture exist on no machine. #1539 re-baselined their fixture entries for a pair made
+    from a pinned calibration (artifact `models/quant-test-iq1-issue-1539.tar.gz`, with `imatrix-iq1.gguf` and `calibration-iq1.txt`).
+    Extracted on fedora-ws (#1650; `tar xzf <artifact> -C ~/models --skip-old-files`): both pass the CPU comparison. IQ1_M's CPU-vs-Vulkan
+    step gets the loose 0.3 bound (#1659: token 220 0.24 CPU / 0.13 Vulkan; llama.cpp's own CPU / CUDA / Vulkan give 0.023 / 0.017 / 0.49,
+    and its IQ1_M kernels match the CPU oracle at the model's shapes, so it is rounding chaos, not a kernel bug).
+  - Audio suite: `libsharplight_audio.so` is built locally and named by `SHARPLIGHT_AUDIO_LIBRARY` in `~/.config/sharplight/nightly.env`:
+    `ZIG=$(bash native/sharplight_audio/install-zig.sh /tmp/audio_zig | tail -1) SLA_OUT=/tmp/audio_native bash native/sharplight_audio/build.sh linux-x64`,
+    then copy it to `~/models/native-audio/`.
+  - Left out:
+    - Gated: stable-audio-open-1.0, cohere-transcribe-03-2026, gemma-2/3, pocket-tts (#739).
+    - Over ~8 GB: VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
+      ace-step15, ColPali / ColQwen, Wan 14B / FLUX-dev / SD3 real checkpoints. (Voxtral came in #1539.)
+    - No generator: kokoro-ref, snac-ref, orpheus-ref.
+    - No published references: Fun-CosyVoice3-0.5B (`cosyvoice3-ref`), so its checkpoint was not downloaded either.
+  - Added in a second pass: Qwen2.5-Omni-3B (12 GB) with the #869 / #870 / #1028 references from `refs/qwen25-omni-3b-*`,
+    rwkv-6-world-1b6 Q8_0 (`latestissue/rwkv-6-world-1b6-gguf`), raon1-mini-steer `reference_efforts.json` (#124 artifact),
+    bge-reranker-v2-m3 (HF + `gpustack` Q8_0 GGUF), opensearch-neural-sparse-encoding-multilingual-v1 and gliner-multitask-v1.0. Their
+    CPU cases pass (the five Qwen2.5-Omni classes: 43 passed, 8 GPU skips, 33 min in a 24 GB scope). The Embeddings references are in-repo fixtures, so for those suites the checkpoint alone is enough.
+  - Third pass (#1539, 2026-12-05). Artifacts: extract each into `~/models` with `--skip-old-files`.
+    - `models/tiny-quant-checkpoints-issue-1539.tar.gz` holds 54 `hf/quant/tiny/tiny-llama-*` folders, each with
+      `sharplight-reference/`: ct-*, awq-gemm/gemv(-fast), bnb-*, gptq-*, mlx-*, hqq-*, quark-*, quanto-*, autoround-*, eetq-int8, bf16.
+      - Made by `tests/Sharplight.Families.Tests/tools/mk_tiny_quantized{,_formats,_formats3}.py` and `hf_quant_reference_formats3.py` on CPU.
+      - Venvs: `~/venvs/quant` (amd-quark, hqq, optimum-quanto, mlx-cpu), plus `~/venvs/quant-llmc` for llmcompressor 0.15 / auto-round 0.17.
+      - awq-gemm / gemv needed the GPU.
+    - `models/families-tiny-random-issue-1539.tar.gz` holds the Families generators' output:
+      - gemma4-assistant (+ target), qwen3.5, glm-4.5, aion-instruct, bailing-moe-v2, bailing-hybrid / minimax GGUF names,
+        qwen3.8-flash-next-sparse (seed 8 reproduces the case ids), inkling GGUF (converter from `unslothai/llama.cpp` `inkling1-b12533`).
+      - GGUFs: gemma-embedding2 and t5encoder (transformers references), and llama-server b11177 references for the tiny embed GGUFs.
+      - Withheld: the neo-bert / llama-embed / modern-bert references miss on the 40-token input (#1649).
+      - `models/families-real-embed-issue-1539.tar.gz` holds ModernBERT-base, EuroBERT-210m and jina-embeddings-v2-small-en.
+      - Not made: mpt, hunyuan-v1-moe and mistral4 GGUFs.
+    - `models/tts-refs-issue-1539.tar.gz` holds `tts/omnivoice-ref` (venv `~/venvs/omnivoice`, omnivoice 0.2.1), `tts/f5tts-ref`
+      (f5-tts 1.2.0) and `tts/voxcpm2-ref/{zero,clone,ultimate}` (voxcpm 2.0.3, `tts/VoxCPM2` checked against the Hub sha256).
+      - `make_f5tts_reference.py` has to run from a copy without `tools/stubs/`, whose `datasets` stub shadows the real package.
+      - Held in `~/scratch/i1539/held` until their issues are fixed: `f5tts-ref` (#1643: F5 doesn't load since #1089) and
+        `voxcpm2-ref/clone` (#1644).
+    - Hub downloads, checked against the Hub's sha256:
+      - Studio: `vision/{depth-anything-v2-small, vit-base-patch16-224, detr-resnet-50, trocr-base-printed, rtdetr_r18vd,
+        sam2.1-hiera-tiny}`, each with a `sharplight-sample.png`.
+      - Speech: `hf/Voxtral-Mini-3B-2507`, `hf/Voxtral-Mini-4B-Realtime-2602` (HF-format weights, without `consolidated.safetensors`).
+      - Import.Onnx: the survey and zoo models (`bench/onnx/download_models.py` names), with onnxruntime 1.32 CPU references from
+        `bench/onnx/make_survey_refs.py`, `scripts/make_zoo_refs.py` and `make_zoo_synth.py` / `make_dynamic_synth.py`.
+        - The ssd-12-int8 reference was held back until #1646 merged; made since with ORT 1.32 on fedora-ws (#1675), it passes on CPU and Vulkan.
+        - The `.work/onnx_ref` scripts don't exist anymore, and deit-tiny is gated.
+    - CPU-only re-runs (24 GB scope, pass / fail / skip):
+
+      | suite or classes | result |
+      |---|---|
+      | Import.HuggingFace | 501 / 0 / 144 (was 439 / 0 / 205) |
+      | Families | 605 / 3 / 1233 (was 544 / 0 / 1272); the 3 are the withheld #1649 references |
+      | Import.Onnx | 187 / 1 / 127; the 1 is ssd-12-int8 (#1646) |
+      | Studio | 1307 / 2 / 36; both failures are unrelated (#1647 flaky, the live feed's smallest model) |
+      | Speech Voxtral classes | 28 / 0 / 26 (GPU rows) |
+      | TextToSpeech OmniVoice / F5 / VoxCPM2 | 20 / 4 / 14; the 4 are #1643 / #1644 |
+
+    - Peak RSS: TextToSpeech's three classes 43 GB (file-backed weight pages; the 24 GB scope held), Voxtral classes 19.4 GB,
+      Families 12.3 GB, Studio 18.5 GB.
+  - Downloads: `huggingface_hub` and single-stream curl stalled at well under 1 MB/s here. Parallel 16 MB range requests against
+    `https://huggingface.co/<repo>/resolve/main/<file>`, 16 at a time with a retry on slow chunks, reached the line rate.
+    - SD 1.5 single files: the Hub ran at 1-2 MB/s.
+  - Memory: these suites now load multi-GB models. Peak RSS per test class on fedora-ws: MusicGenTests 20.8 GB, MoshiTests 22.5,
+    Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2. With the default parallelism a whole run passed 24 GB and the kernel OOM-killed
+    it. So run.py has AudioModels and TextToSpeech in `BIG_SUITES` (24 GB scope) and in `SERIAL_SUITES` (`-maxThreads 1`).
+    Speech joined `SERIAL_SUITES` after the 2026-12-05 night (#1633): with the default parallelism its classes peaked at 24.2 GB RSS
+    on 2026-12-04 (passed in 3 min) and were OOM-killed in the scope the next night (exit 137 after 1:09, no result XML, the GigaAM
+    loads failing with "has no room" at 24.0 GB first).
+    The fedora-blackwell `vulkan` night at 5c6d6c03e (#1682: exit 137 after 2:05, peak 24.69 GB, no result XML) predates that change
+    (f256a499a is not in 5c6d6c03e). Serial, on main 13405ca28 under the 24G scope on an RTX 4090 (Vulkan):
+    635 tests, 0 failed, 73 skipped, 42 min, peak RSS 20.2 GB. Its Parakeet Vulkan OOMs ("out of memory allocating 16.0 MiB") were
+    the shared GPU (#1686).
+    Vision joined after the same night (#1634): 24.05 GB RSS on 2026-12-04 (passed, 29:45, about the summed test time: its CPU cases each
+    use every core, so the parallel classes saved nothing), then OOM-killed after 11:43 at 24.02 GB on 2026-12-05 during MiniCpmVVisionTests.
 
 - **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
   #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`

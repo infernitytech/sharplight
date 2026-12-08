@@ -56,6 +56,26 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1522): compiles the graph of the default tile window (<see cref="ImageUpscalingOptions.DefaultTileSize"/> plus twice
+    /// <see cref="ImageUpscalingOptions.DefaultTilePadding"/>, rounded to the network's multiple), which every image larger than one tile runs through with the
+    /// default options, and runs nothing: one window costs about as much as the compile from filled caches saves. Images that fit one tile, and other tile
+    /// sizes, compile their own size on their first request (the last two sizes are kept).
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        int side = RoundUp(ImageUpscalingOptions.DefaultTileSize + (2 * ImageUpscalingOptions.DefaultTilePadding), _multiple);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.Run(() =>
+        {
+            lock (_gate)
+            {
+                Compiled(side, side, cancellationToken);
+            }
+        }, cancellationToken);
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -254,10 +274,11 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         return result;
     }
 
-    private static RgbImage ToImage(float[] planes, int width, int height)
+    private RgbImage ToImage(float[] planes, int width, int height)
     {
         int count = width * height;
-        var rgb = new byte[3 * count];
+        var buffer = _model.BufferPool.Rent<byte>(3 * count);
+        var rgb = buffer.Span;
         for (int i = 0; i < count; i++)
         {
             for (int c = 0; c < 3; c++)
@@ -266,6 +287,6 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             }
         }
 
-        return new RgbImage(width, height, rgb);
+        return new RgbImage(width, height, buffer);
     }
 }

@@ -13,6 +13,9 @@ internal sealed class MetalDeviceProperties
     /// <summary><see cref="DeviceInfo.ConcurrentWorkgroups"/> of the Apple GPUs (sized like integrated GPUs, see docs/macos.md).</summary>
     private const int SmallDeviceWorkgroups = 64;
 
+    /// <summary>Capability (and device profile property) holding <see cref="GpuCores"/>.</summary>
+    public const string GpuCoresCapability = "gpu_cores";
+
     /// <summary>
     /// <see cref="DeviceInfo.PreferredPrefillRows"/> of the Apple GPUs on unified memory (#1262): the rows per pass where prefill per token
     /// peaks, so the automatic rows per pass do not take activations from the RAM the system shares for no gain. Apple M6, 2048-token prompt
@@ -56,6 +59,12 @@ internal sealed class MetalDeviceProperties
     public ulong RegistryId { get; private init; }
 
     public bool UnifiedMemory { get; private init; }
+
+    /// <summary>
+    /// GPU cores (the <c>gpu-core-count</c> of the device's IORegistry entry; Metal itself does not report it), 0 when unknown. Sizes the
+    /// key ranges of the decode attention (<see cref="Sharplight.Shaders.Lowering.LoweringOptions.GpuCores"/>).
+    /// </summary>
+    public int GpuCores { get; private init; }
 
     /// <summary>Memory the GPU should use at most without hurting performance (<c>recommendedMaxWorkingSetSize</c>).</summary>
     public long WorkingSetBytes { get; private init; }
@@ -145,13 +154,15 @@ internal sealed class MetalDeviceProperties
         }
 
         var threads = ObjCRuntime.SendSize(device, Selectors.MaxThreadsPerThreadgroup);
+        ulong registryId = ObjCRuntime.SendUInt64(device, Selectors.RegistryId);
         bool metal4 = Supports(device, MetalConstants.FamilyMetal4);
         return new MetalDeviceProperties
         {
             Handle = device,
             Name = Foundation.ToManaged(ObjCRuntime.Send(device, Selectors.Name)),
             Architecture = QueryArchitecture(device),
-            RegistryId = ObjCRuntime.SendUInt64(device, Selectors.RegistryId),
+            RegistryId = registryId,
+            GpuCores = GpuCoresOf(registryId),
             UnifiedMemory = ObjCRuntime.SendBool(device, Selectors.HasUnifiedMemory) != 0,
             WorkingSetBytes = (long)ObjCRuntime.SendUInt64(device, Selectors.RecommendedMaxWorkingSetSize),
             MaxBufferBytes = (long)ObjCRuntime.SendUInt64(device, Selectors.MaxBufferLength),
@@ -167,6 +178,10 @@ internal sealed class MetalDeviceProperties
             MissingFeatures = missing,
         };
     }
+
+    /// <summary>The <c>gpu-core-count</c> of the IORegistry entry <paramref name="registryId"/>, or 0 when it has none.</summary>
+    private static int GpuCoresOf(ulong registryId)
+        => IOKit.RegistryNumber(registryId, "gpu-core-count") is long cores && cores is > 0 and <= int.MaxValue ? (int)cores : 0;
 
     /// <summary><c>device.architecture.name</c>, or null before macOS 14 (or when it is empty).</summary>
     private static string? QueryArchitecture(nint device)
@@ -232,14 +247,17 @@ internal sealed class MetalDeviceProperties
         TotalMemory = WorkingSetBytes,
         Vendor = "Apple",
         Driver = KnownOsVersion ?? OsVersionWithBuild(),
-        Uuid = RegistryId.ToString("x16", CultureInfo.InvariantCulture),
+        Uuid = RegistryId.ToString("X16", CultureInfo.InvariantCulture),
         Features = Features(),
+        // #1170 (benchmarks/1170.md): graph front ends are 4-7.5x faster than the host on M6 (FFT Dft of #1022).
+        PrefersGraphFrontEnds = true,
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
         PreferredPrefillRows = PreferredPrefillRowsOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
         PlacementReserveBytes = PlacementReserveBytesOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
         Capabilities = new Dictionary<string, string>
         {
             ["apple_family"] = AppleFamily.ToString(CultureInfo.InvariantCulture),
+            [GpuCoresCapability] = GpuCores.ToString(CultureInfo.InvariantCulture),
             ["metal3"] = Metal3.ToString(),
             ["metal4"] = Metal4.ToString(),
             ["tensor_ops"] = TensorOps.ToString(),

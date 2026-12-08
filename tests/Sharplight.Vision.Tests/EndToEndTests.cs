@@ -183,7 +183,7 @@ public class EndToEndTests
         var images = new[] { vision.Preprocess(Env.Shapes()) };
         var mm = vision.Multimodal!.Assemble(new MultimodalContext(vision.Definition, t => Single(model, t)), tokens, images, 0);
         Assert.Equal(rows, mm.Length);
-        var logits = session.Process(mm, images.Select(vision.Encode).ToList());
+        var logits = session.Process(mm, images.Select(vision.EncodeToArray).ToList());
         var top = Enumerable.Range(0, logits.Length).OrderByDescending(i => logits[i]).Take(5).ToArray();
         Console.Error.WriteLine($"  top {string.Join(", ", top.Select(i => $"{i}:{logits[i]:F4}"))}");
         Assert.Equal(expectedTop, top);
@@ -238,6 +238,24 @@ public class EndToEndTests
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Gguf27, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.Mmproj27)), cancellationToken: TestContext.Current.CancellationToken));
+        AssertShapes(Describe(model, Env.Shapes()));
+    }
+
+    /// <summary>
+    /// Opt-in (SHARPLIGHT_TEST_LARGE=1): Qwen4-35B-A3B Q4_K_M (33 GB, qwen4exp) with ggml-org's Q8_0 mmproj on the Vulkan device, the CPU taking
+    /// the layers that do not fit (#1402). The answer starts with the same sentence as llama-server b13001's ("This image features two simple, bold
+    /// geometric shapes set against a plain white background"), both reading the image as 100 rows.
+    /// </summary>
+    [Fact]
+    public void Gguf_qwen4_35b_a3b_with_mmproj_on_vulkan_describes_the_image()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_LARGE") is not null, "set SHARPLIGHT_TEST_LARGE=1 to run the Qwen4-35B-A3B end-to-end test");
+        Assert.SkipUnless(File.Exists(Env.GgufQwen4) && File.Exists(Env.MmprojQwen4), "Qwen4-35B-A3B GGUF or mmproj not available");
+        var slot = Env.Vulkan();
+        Assert.SkipUnless(slot is not null, "no Vulkan device");
+        var options = Options(Env.GgufQwen4, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojQwen4));
+        options.Fallback = Env.Cpu();
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options, cancellationToken: TestContext.Current.CancellationToken));
         AssertShapes(Describe(model, Env.Shapes()));
     }
 

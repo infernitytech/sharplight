@@ -12,6 +12,13 @@
 #define SG 32
 #endif
 
+// SL_UNIFORM(x): x, a value every invocation of the workgroup computes alike (row table / run table loads) that guards a return or
+// bounds a loop before a barrier. The identity here; on WGSL (wgsl_ptr.slang, #2146) a round trip through workgroupUniformLoad, so
+// Tint's uniformity analysis accepts the barrier. Call it in uniform control flow only.
+#ifndef SL_UNIFORM
+#define SL_UNIFORM(x) (x)
+#endif
+
 // CUDA C++ (SL_TARGET_CUDA): wave operations run over the lanes active when they execute (__activemask(), the semantics of
 // subgroup operations on SPIR-V and MSL). Without this Slang's CUDA backend tracks the active mask through every branch and
 // loop iteration of a kernel that has a wave operation (a __ballot_sync per branch), which made the decode attention 3.5x slower
@@ -27,6 +34,9 @@
 #define WaveActiveAnyTrue(c) WaveMaskAnyTrue(WaveGetConvergedMask(), c)
 #define WaveIsFirstLane() WaveMaskIsFirstLane(WaveGetConvergedMask())
 #define WavePrefixSum(v) WaveMaskPrefixSum(WaveGetConvergedMask(), v)
+// A warp has 32 lanes on every CUDA GPU. Slang emits warpSize, which NVVM does not fold: `256 / lanes` and `tid / lanes` of the
+// workgroup reductions became integer divisions and their loops over the per-warp partials runtime-bounded ones (#1711).
+#define WaveGetLaneCount() 32u
 
 // exp as the hardware approximation (__expf: ex2.approx after a scale), the precision SPIR-V's Exp has on NVIDIA's Vulkan driver
 // (GLSL.std.450 allows 3 + 2|x| ULP); Slang's CUDA output otherwise calls the correctly rounded expf (the prefill attention fe:
@@ -40,6 +50,60 @@ float3 cu_fast_exp(float3 x) { return float3(cu_fast_exp(x.x), cu_fast_exp(x.y),
 float4 cu_fast_exp(float4 x) { return float4(cu_fast_exp(x.x), cu_fast_exp(x.y), cu_fast_exp(x.z), cu_fast_exp(x.w)); }
 half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
 #define exp(x) cu_fast_exp(x)
+#endif
+
+// Float sums / maxima over a subgroup for the workgroup reductions of the row kernels (rows.slang, RowNormKernelSource), and the
+// subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active mask at run time and loop over the
+// shuffle offsets; with every lane active (the row kernels reduce in uniform control flow) the shuffles here are unrolled, in the
+// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711).
+#if SL_TARGET_CUDA
+#define SL_WAVE_PRELUDE R"(
+#ifndef SL_WAVE_PRELUDE_H
+#define SL_WAVE_PRELUDE_H
+__device__ __forceinline__ float sl_wave_sum_f(float v)
+{
+    const unsigned m = __activemask();
+    if (m != 0xffffffffu) return _waveSum(m, v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+__device__ __forceinline__ float sl_wave_max_f(float v)
+{
+    const unsigned m = __activemask();
+    if (m != 0xffffffffu) return _waveMax(m, v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
+    return v;
+}
+__device__ __forceinline__ bool sl_wave_first()
+{
+    unsigned l;
+#ifdef SL_HIP
+    l = __lane_id() & 31u; // the lane of the logical 32-lane warp (two per wavefront on wave64; HIP prelude)
+#else
+    asm("mov.u32 %0, %%laneid;" : "=r"(l));
+#endif
+    return (int)l == __ffs(__activemask()) - 1;
+}
+#endif
+)"
+float wave_sum_f(float v)
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_sum_f($0)"; }
+}
+float wave_max_f(float v)
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_max_f($0)"; }
+}
+bool wave_first_lane()
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_first()"; }
+}
+#else
+float wave_sum_f(float v) { return WaveActiveSum(v); }
+float wave_max_f(float v) { return WaveActiveMax(v); }
+bool wave_first_lane() { return WaveIsFirstLane(); }
 #endif
 
 // Runtime scalar slot of the KV offset (n_past) in the `rt` buffer (uint array).
@@ -252,7 +316,9 @@ void load8_q8_0r(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v
 {
     uint8_t* r = base + rowBytes * row;
     float d = h2f(*(uint16_t*)(r + (g >> 2) * 2));
-    uint2 q = *(uint2*)(r + rowBytes / 17 + uint64_t(g) * 8);
+    // K % 64 == 0 keeps the quants 4-byte aligned; 8-byte aligned only where the row bytes (17 K / 16) are a multiple of 8 (K % 128 == 0).
+    uint8_t* qp = r + rowBytes / 17 + uint64_t(g) * 8;
+    uint2 q = (rowBytes & 7) == 0 ? *(uint2*)qp : uint2(*(uint*)qp, *(uint*)(qp + 4));
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
@@ -680,10 +746,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
-// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128, each group (128 rowBytes; rowBytes = 36 or 40
-// bytes per 64 values as in NVFP4 / NVFP4_GS) [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
-// [NVFP4P_GS: 128 rows' f32 second-level scales][unused], the layout of the FP4 activation rows (quantize_fp4.cu). Each 16-value
-// sub-block's 8 code bytes hold value i in the low nibble of byte i and i + 8 in the high one. `table` is the start of the matrix.
+// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128 (rowBytes = 36 or 40 bytes per 64 values as in
+// NVFP4 / NVFP4_GS, the type's row size), each group [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
+// [NVFP4P_GS: 128 rows' f32 second-level scales], the layout of the FP4 activation rows (quantize_fp4.cu): 128 rowBytes for NVFP4P,
+// 128 (K/2 + K/16 + 4) for NVFP4P_GS (not 128 rowBytes, #1269). Each 16-value sub-block's 8 code bytes hold value i in the low nibble of
+// byte i and i + 8 in the high one. `table` is the start of the matrix.
 #if WFMT == FMT_NVFP4P_GS
 #define NVFP4P_BLOCK 40
 #else
@@ -691,7 +758,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 #endif
 uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
 {
+#if WFMT == FMT_NVFP4P_GS
+    return uint64_t(table) + uint64_t(row >> 7) * 128 * (rowBytes / NVFP4P_BLOCK * 36 + 4);
+#else
     return uint64_t(table) + uint64_t(row >> 7) * 128 * rowBytes;
+#endif
 }
 
 // The row's code bytes (16-byte aligned).
@@ -727,7 +798,8 @@ float nvfp4p_g(uint8_t* table, uint64_t rowBytes, uint row)
 // On Metal (SL_METAL_COHERENT, #934), plain device accesses and threadgroup_barrier(mem_device) only order memory within a threadgroup:
 // MSL 3.2's coherent(device) accesses and device-scope fences (atomic_thread_fence, thread_scope_device) hand data across threadgroups.
 // XWG_FENCE is the device-scope fence of a hand-off (publish before counting an arrival, acquire after the last one).
-// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232).
+// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232);
+// the fused split-K gemm_sg stores its partials with scalar XWG_STORE (#1436).
 #ifndef SL_METAL_COHERENT
 #define SL_METAL_COHERENT 0
 #endif
@@ -771,7 +843,8 @@ void xwg_fence_metal()
 
 // 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
 // own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
-// SL_A16_ATT (attention K / V loads). Set by the lowering (MV, MQ, SK for E4M3, on Blackwell, #517) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,...
+// SL_A16_ATT (attention K / V loads); stores too: SL_A16_CV (activation conversions), SL_A16_CH (chunked.slang's P planes), below (#627).
+// Set by the lowering (MV, MQ, CV, CH, SK for E4M3 on Blackwell; #517, #626, #627) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,...
 // (SPIR-V and Metal compiles only; CUDA C++ reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the
 // plain `*(T*)p` of before. A declared alignment that does not hold gives wrong results on NVIDIA's Vulkan driver. That CUDA reads the
 // expression as a vector is no proof: the lowering may keep the misaligned shapes from CUDA only (LoweringOptions.AlignedVectorAccess: the
@@ -811,6 +884,27 @@ void xwg_fence_metal()
 #define MQ_U4(p) (*(uint4*)(p))
 #define MQ_U4A(p, align) (*(uint4*)(p))
 #define MQ_F4(p) (*(float4*)(p))
+#endif
+// SL_A16_CV (#627): the f32 -> f16 / split-f16 activation conversions (data.slang to_f16, to_f16_ranged and moe.slang's ranged
+// moe_gather_x16 through f16_range_row.slang, f16_range_fixup, split_rows, split_rows_narrow, split_blocks, split_strided; the plain
+// moe_gather_x16): their 16-byte stores of 8 f16 values (CV_ST16), their f32 loads of 8 values (CV_F4) and the f16 reloads (CV_U4).
+// The lowering (AlignConversion) sets it only where both hold: x f32 at a byte offset % 16 == 0 with X_STRIDE % 4 == 0, the copy at
+// a byte offset % 16 == 0 with K % 8 == 0 (its rows are 2 K, 4 K + 16 or 2 K + SPLIT_BLOCK_SCALE_BYTES bytes, all multiples of 16).
+#if defined(SL_A16_CV) && SL_A16_CV
+#define CV_ST16(p, v) STORE16A((uint4*)(p), v)
+#define CV_F4(p) LOAD16AF(p)
+#define CV_U4(p) LOAD16A(p)
+#else
+#define CV_ST16(p, v) (*(uint4*)(p) = (v))
+#define CV_F4(p) (*(float4*)(p))
+#define CV_U4(p) (*(uint4*)(p))
+#endif
+// SL_A16_CH (#627): chunked.slang's 8-byte stores of four f16 P values (delta_chunk_prep): tp_off is a multiple of 64 halves and
+// the column a multiple of 4, in tp planes at a 256-byte-aligned offset of the delta-chunk scratch, so 8 bytes are certain.
+#if defined(SL_A16_CH) && SL_A16_CH
+#define CH_ST8(p, v) storeAligned<8>((uint2*)(p), v)
+#else
+#define CH_ST8(p, v) (*(uint2*)(p) = (v))
 #endif
 #if defined(SL_A16_ATT) && SL_A16_ATT
 #define ATT_U4(p) LOAD16A(p)
@@ -1147,6 +1241,20 @@ uint split_h2(float a, float b, out uint lo)
     float hb = asfloat((asuint(b) + 0x1000u) & 0xFFFFE000u);
     lo = f32tof16(a - ha) | (f32tof16(b - hb) << 16);
     return f32tof16(ha) | (f32tof16(hb) << 16);
+}
+
+// 16 raw f32 values (a, b: values 0-7, c, d: values 8-15) times s as packed hi parts (h0: values 0-7, h1: 8-15) and lo parts (l0, l1),
+// rounded as split_h2 and the host's SplitScaleTable.Split round (gemm_cm2's W_F32 staging, #1823).
+void split16_f32(uint4 a, uint4 b, uint4 c, uint4 d, float s, out uint4 h0, out uint4 h1, out uint4 l0, out uint4 l1)
+{
+    h0.x = split_h2(asfloat(a.x) * s, asfloat(a.y) * s, l0.x);
+    h0.y = split_h2(asfloat(a.z) * s, asfloat(a.w) * s, l0.y);
+    h0.z = split_h2(asfloat(b.x) * s, asfloat(b.y) * s, l0.z);
+    h0.w = split_h2(asfloat(b.z) * s, asfloat(b.w) * s, l0.w);
+    h1.x = split_h2(asfloat(c.x) * s, asfloat(c.y) * s, l1.x);
+    h1.y = split_h2(asfloat(c.z) * s, asfloat(c.w) * s, l1.y);
+    h1.z = split_h2(asfloat(d.x) * s, asfloat(d.y) * s, l1.z);
+    h1.w = split_h2(asfloat(d.z) * s, asfloat(d.w) * s, l1.w);
 }
 
 // One value as its f16 hi part (returned) and lo part, rounded as split_h2 rounds each of its two.

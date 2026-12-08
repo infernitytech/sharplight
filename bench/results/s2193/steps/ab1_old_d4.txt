@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 35.7 | 902 / 0 | 22.15 / 22.20, 22.11; mean 22.25 ± 0.19 |
+--- profile batch 4 (greedy)
+GPU time 448.02 ms
+   169.863 ms  37.9%   1280x  min    125.7 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    83.139 ms  18.6%   1280x  min     62.3 us  matmul [17408→5120] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    39.175 ms   8.7%    960x  min     38.9 us  matmul [5120→10240] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    31.937 ms   7.1%   1280x  min     23.9 us  matmul [6144→5120] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    31.063 ms   6.9%    960x  min     31.0 us  matmul [5120→6144] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    17.247 ms   3.8%     20x  min    830.5 us  matmul [5120→248320] q8_0r int-dot mmvq T=4,U=4,R=4,empty_runs=0|2,3
+    17.080 ms   3.8%    320x  min     51.7 us  matmul [5120→12288] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+    14.040 ms   3.1%    960x  min     13.1 us  delta_rule delta_rule T=4,U=4,R=4,empty_runs=0|2,3
+     9.847 ms   2.2%   2560x  min      2.9 us  fused[Add]+RmsNorm main T=4,U=4,R=4,empty_runs=0|2,3
+     8.241 ms   1.8%    640x  min     11.7 us  matmul [5120→1024] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4,empty_runs=0|2,3
+     5.791 ms   1.3%   1280x  min      3.9 us  matmul [17408→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4,empty_runs=0|2,3
+     5.009 ms   1.1%    960x  min      4.2 us  matmul [5120→96] f16 matvec_sk T=4,U=4,R=4,empty_runs=0|2,3
+     2.761 ms   0.6%    960x  min      2.2 us  conv1d conv1d T=4,U=4,R=4,empty_runs=0|2,3
+     2.739 ms   0.6%   1280x  min      1.6 us  matmul [6144→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4,empty_runs=0|2,3
+
+profile scale: profiled 22.40 ms GPU per step (mean of 20; min 22.11); unprofiled before 22.11 min / 22.15 median (20 steps), after 21.53 min / 21.66 median (5 steps): profile / unprofiled 1.012 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

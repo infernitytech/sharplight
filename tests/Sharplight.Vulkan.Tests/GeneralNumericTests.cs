@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -20,6 +21,72 @@ public sealed class GeneralNumericTests
             var x = tg.InF("x", TG.T, 6, 5, 4);
             tg.B.Output("y", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", mode), ("axes", axes), ("keepdims", keep))));
             Diff.Check("Reduce." + mode, tg.B.Build(), new Step(2, 0, (x, Rnd.F(240, 1, mode == "prod" ? 1.2f : 3f))), atol: 1e-4, rtol: 1e-4, what: $"axes {string.Join(",", axes)}");
+        }
+    }
+
+    /// <summary>
+    /// Max / min of few outputs over many values (#1716: the whole-tensor reductions of DynamicQuantizeLinear) run as partial reductions on
+    /// many workgroups and a second pass: exactly the CPU's values, for every row count of a symbolic batch (fewer values than one
+    /// workgroup's share too) and for a kept axis between reduced ones.
+    /// </summary>
+    [Theory]
+    [InlineData("max", false)]
+    [InlineData("min", false)]
+    [InlineData("max", true)]
+    [InlineData("min", true)]
+    public void ReduceMaxMinOfManyValues(string mode, bool keptAxis)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, 2, 1024);
+        long[] axes = keptAxis ? [0, 2] : [0, 1, 2];
+        tg.B.Output("y", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", mode), ("axes", axes), ("keepdims", true))));
+        var g = tg.B.Build();
+        foreach (long t in new long[] { 300, 3, 37 })
+        {
+            var data = Rnd.F(t * 2 * 1024, (int)t, 5f);
+            data[(t * 2 * 1024) - 1] = mode == "max" ? 9f : -9f;   // the extreme in the last workgroup's share
+            IEnumerable<string>? labels = null;
+            Diff.Check($"Reduce.{mode}.split", g, [new Step(t, 0, (x, data))], atol: 0, rtol: 0, maxTokens: 512, what: $"T={t} kept axis {keptAxis}",
+                inspect: m => labels = ConvChannelsLastTests.LaunchLabels(m.Segments[0]));
+            if (labels is not null && FeatureToggles.ReadBool("SHARPLIGHT_SPLIT_REDUCE") is not false)
+            {
+                Assert.Contains(labels, l => l.StartsWith($"reduce-{mode}-split", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    /// <summary>
+    /// A Reduce max and a Reduce min of the same tensor over the same axes (DynamicQuantizeLinear's pair, #1726): one split pass computes both,
+    /// bit-identical to the CPU.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReduceMaxAndMinOfOneTensor(bool keptAxis)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, 2, 1024);
+        long[] axes = keptAxis ? [0, 2] : [0, 1, 2];
+        tg.B.Output("hi", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", "max"), ("axes", axes), ("keepdims", true))));
+        tg.B.Output("lo", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", "min"), ("axes", axes), ("keepdims", false))));
+        var g = tg.B.Build();
+        foreach (long t in new long[] { 300, 3, 37 })
+        {
+            long n = t * 2 * 1024;
+            var data = Rnd.F(n, (int)t, 5f);
+            data[n - 1] = 9f;   // the extremes in the last workgroup's share and in the middle
+            data[n / 2] = -9f;
+            IEnumerable<string>? labels = null;
+            Diff.Check("Reduce.minmax.split", g, [new Step(t, 0, (x, data))], atol: 0, rtol: 0, maxTokens: 512, what: $"T={t} kept axis {keptAxis}",
+                inspect: m => labels = ConvChannelsLastTests.LaunchLabels(m.Segments[0]));
+            if (labels is not null && FeatureToggles.ReadBool("SHARPLIGHT_SPLIT_REDUCE") is not false
+                && FeatureToggles.ReadBool("SHARPLIGHT_MINMAX_REDUCE") is not false)
+            {
+                Assert.Contains(labels, l => l.StartsWith("reduce-minmax-split", StringComparison.Ordinal));
+                Assert.DoesNotContain(labels, l => l.StartsWith("reduce-max", StringComparison.Ordinal) || l.StartsWith("reduce-min-", StringComparison.Ordinal));
+            }
         }
     }
 

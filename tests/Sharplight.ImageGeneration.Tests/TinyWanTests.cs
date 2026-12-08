@@ -287,7 +287,7 @@ public sealed class TinyWanTests
         foreach (var image in last is null ? [start] : new[] { start, last })
         {
             states.AddRange(GraphRunner.Run(model, ModelComponentRoles.VisionEncoder, VideoDiffusionGraphs.ImageEncode, VideoDiffusionGraphs.ImageHidden, 0,
-                (VideoDiffusionGraphs.Image, processor.Process(image).Patchify(component.ConfigValue(DiffusionConfigKeys.PatchSize, 14)))));
+                (VideoDiffusionGraphs.Image, processor.Process(image).Patchify(component.ConfigValue(DiffusionConfigKeys.PatchSize, 14)).ToArray())));
         }
 
         var (imageMax, imageRms) = Env.Compare([.. states], Tensor(variant, "image_hidden"));

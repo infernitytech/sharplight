@@ -56,7 +56,7 @@ internal static partial class CpuOpSupport
 
         if (!(IsKvCacheType(ins[1].Type) || IsQuantizedKvCache(ins[1])) || !(IsKvCacheType(ins[2].Type) || IsQuantizedKvCache(ins[2])))
         {
-            return OpSupport.No($"KV cache type {ins[1].Type}/{ins[2].Type} is not supported by the CPU provider (f32, f16, q8_0, q4_0, f8e4m3_b32)");
+            return OpSupport.No($"KV cache type {ins[1].Type}/{ins[2].Type} is not supported by the CPU provider (f32, f16, q8_0, q4_0, f8e4m3_b32, f8e4m3)");
         }
 
         bool compressed = node.Attributes.Has("compression");
@@ -135,34 +135,38 @@ internal static partial class CpuOpSupport
 
         if (DisentangledAttention.Index(node) is not null && !DisentangledBiasOk(node))
         {
-            return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without the batched form");
+            return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention");
         }
 
         if (DisentangledAttention.LeadingInputs(node) > 3)
         {
-            bool isMask = ins[3].Type == DataType.F32 && ins[3].Rank is 1 or 2;
-            bool isSpans = ins[3].Type == DataType.I32 && ins[3].Rank == 2 && ins[3].Shape[1] == 2;
+            bool isMask = ins[3].Type == DataType.F32 && (ins[3].Rank is 1 or 2 || BatchedAttention.HasHeadMask(node));
+            bool isSpans = ins[3].Type == DataType.I32 && ins[3].Rank == 2 && (ins[3].Shape[1] == 2 || PrefixSpans.Has(node));
             if (!isMask && !isSpans)
             {
-                return OpSupport.No("Attention fourth input must be an f32 [T, S] or [S] mask or i32 [T, 2] spans");
+                return OpSupport.No("Attention fourth input must be an f32 [T, S] or [S] mask (batched: also [T, L] or [Hq, R, L]) or i32 [T, 2] / [T, 4] spans");
+            }
+
+            if (PrefixSpans.Invalid(node) is { } why)
+            {
+                return OpSupport.No(why);
             }
         }
 
         if (BatchedAttention.SequenceRows(node) > 0 && !BatchedAttention.IsValid(node))
         {
-            return OpSupport.No("Batched Attention needs sequence_keys > 0 and no spans, causal mask, window or position bias");
+            return OpSupport.No("Batched Attention needs sequence_keys > 0 and no spans, causal mask, window or ALiBi (a disentangled bias: as many key as query rows per sequence)");
         }
 
         return OpSupport.Yes;
     }
 
-    /// <summary>Whether the disentangled bias of an Attention node is f32 [T, Hq, 2W] beside a self-attention outside the batched form.</summary>
+    /// <summary>Whether the disentangled bias of an Attention node is f32 [T, Hq, 2W] beside a self-attention (the batched form: see <see cref="BatchedAttention.IsValid"/>).</summary>
     private static bool DisentangledBiasOk(Node node)
     {
         var bias = node.Inputs[^1];
         return DisentangledAttention.LeadingInputs(node) >= 3 && bias.Type == DataType.F32 && bias.Rank == 3 && bias.Shape[1] == node.Inputs[0].Shape[1]
-               && bias.Shape[2] is { IsSymbolic: false } w && w.Fixed % 2 == 0 && node.Inputs[0].Shape[0] == node.Inputs[1].Shape[0]
-               && BatchedAttention.SequenceRows(node) == 0;
+               && bias.Shape[2] is { IsSymbolic: false } w && w.Fixed % 2 == 0 && node.Inputs[0].Shape[0] == node.Inputs[1].Shape[0];
     }
 
     private static OpSupport CheckCausalConv1d(Node node)
@@ -200,6 +204,22 @@ internal static partial class CpuOpSupport
         return F32Like(ins[2]) && F32Like(ins[3]) && F32Like(ins[6])
             ? OpSupport.Yes
             : OpSupport.No("SelectiveScan dt_bias/A/D must be f32-convertible");
+    }
+
+    private static OpSupport CheckModalScan(Node node)
+    {
+        var ins = node.Inputs;
+        if (ins[0].Type != DataType.F32 || ins[3].Type != DataType.F32)
+        {
+            return OpSupport.No("ModalScan needs an f32 x and an f32 state");
+        }
+
+        if (ins.Length > 4 && ins[4].Type != DataType.I32)
+        {
+            return OpSupport.No("ModalScan sequence runs must be i32");
+        }
+
+        return F32Like(ins[1]) && F32Like(ins[2]) ? OpSupport.Yes : OpSupport.No("ModalScan poles / residues must be f32-convertible");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

@@ -108,6 +108,15 @@ internal sealed class SpeechTokenProtocol
     /// </summary>
     public string? DefaultLanguage { get; }
 
+    /// <summary>
+    /// True when the model translates into English: a start / language / task prompt or a template task slot (-3) with <see cref="TranslateId"/>
+    /// (Whisper, canary-1b), or a template without a task slot whose target-language slot (-2) can name English (canary-1b-v2, canary-1b-flash).
+    /// A template without either (Cohere Transcribe) only transcribes.
+    /// </summary>
+    public bool CanTranslate => PromptTemplate is { } template
+        ? template.Contains(-3) ? TranslateId is not null : template.Contains(-2) && _languageIds.ContainsKey("en")
+        : TranslateId is not null;
+
     /// <summary>True when the prompt carries a language token.</summary>
     public bool IsMultilingual => LanguageIds.Length > 0;
 
@@ -140,6 +149,11 @@ internal sealed class SpeechTokenProtocol
     /// <exception cref="NotSupportedException">Translation was asked of a model without a translate token.</exception>
     public List<int> StartSequence(int? language, bool translate, bool timestamps)
     {
+        if (translate && !CanTranslate)
+        {
+            throw new NotSupportedException("The model cannot translate (it has no translate task token).");
+        }
+
         if (PromptTemplate is { } template)
         {
             int source = language ?? throw new InvalidOperationException("The speech prompt needs a language.");

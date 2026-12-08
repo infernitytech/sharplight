@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Video;
@@ -18,6 +19,7 @@ namespace Sharplight.Vision.Tests;
 /// an image + audio turn, and the video cases of <see cref="Chat_with_video_matches_transformers"/>. The real 3B release (<c>SHARPLIGHT_QWEN25_OMNI_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-3B</c>) with
 /// <c>sharplight-reference/</c> (artifact <c>refs/qwen25-omni-3b-refs-issue-869.tar.gz</c>) and the 7B release (#965;
 /// <c>SHARPLIGHT_QWEN25_OMNI_7B_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-7B</c>, artifact <c>refs/qwen25-omni-7b-refs-issue-965.tar.gz</c>).
+/// The audio cases also run on the GPU under test (<c>gpu: true</c>, <see cref="Env.Vulkan"/>: <c>SHARPLIGHT_TEST_PROVIDER=vulkan|cuda|metal</c>, #963).
 /// </summary>
 public class Qwen25OmniAudioChatTests
 {
@@ -36,20 +38,30 @@ public class Qwen25OmniAudioChatTests
     };
 
     [Theory]
-    [InlineData("tiny", "audio")]
-    [InlineData("tiny", "long")]
-    [InlineData("tiny", "short")]
-    [InlineData("tiny", "image_audio")]
-    [InlineData("3B", "jfk")]
-    [InlineData("3B", "jfk_long")]
-    [InlineData("7B", "jfk")]
-    [InlineData("7B", "jfk_long")]
-    public async Task Chat_with_audio_matches_transformers(string size, string name)
+    [InlineData("tiny", "audio", false)]
+    [InlineData("tiny", "audio", true)]
+    [InlineData("tiny", "long", false)]
+    [InlineData("tiny", "long", true)]
+    [InlineData("tiny", "short", false)]
+    [InlineData("tiny", "short", true)]
+    [InlineData("tiny", "image_audio", false)]
+    [InlineData("tiny", "image_audio", true)]
+    [InlineData("3B", "jfk", false)]
+    [InlineData("3B", "jfk", true)]
+    [InlineData("3B", "jfk_long", false)]
+    [InlineData("3B", "jfk_long", true)]
+    [InlineData("7B", "jfk", false)]
+    [InlineData("7B", "jfk", true)]
+    [InlineData("7B", "jfk_long", false)]
+    [InlineData("7B", "jfk_long", true)]
+    public async Task Chat_with_audio_matches_transformers(string size, string name, bool gpu)
     {
         bool real = size != "tiny";
         var (dir, refs) = Paths(size);
         string json = Path.Combine(refs, name + ".json");
         Assert.SkipUnless(File.Exists(json) && File.Exists(Path.Combine(dir, "config.json")), $"Qwen2.5-Omni {size} checkpoint or reference '{name}' not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no GPU under test");
         var ct = TestContext.Current.CancellationToken;
         var reference = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
         int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
@@ -58,11 +70,11 @@ public class Qwen25OmniAudioChatTests
         var generated = Ints(reference.GetProperty("generated_ids"));
         string? imageFile = reference.GetProperty("image").ValueKind == JsonValueKind.String ? reference.GetProperty("image").GetString() : null;
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.SupportsAudio);
         using var audio = model.CreateAudioPrompts();
         using var images = imageFile is null ? null : new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
         var wav = File.ReadAllBytes(Path.Combine(refs, name + ".wav"));
         var parts = new List<ChatPart> { ChatPart.FromText(reference.GetProperty("question").GetString()!) };
@@ -134,9 +146,11 @@ public class Qwen25OmniAudioChatTests
         }
 
         double relRms = Math.Sqrt(err / norm);
-        Console.Error.WriteLine($"Qwen2.5-Omni {size} {name}: audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
-        Assert.True(relRms < (real ? 2e-4 : 1e-5), $"audio rows relative RMS {relRms}");
+        Console.Error.WriteLine($"Qwen2.5-Omni {size} {name} ({(gpu ? "GPU" : "CPU")}): audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
+        // GPU (Metal, M6, #963): the 3B's bf16 weights run f16 GEMMs, 1.6e-3 / 1.7e-3 (CPU 2.3e-5 / 4.2e-5); the tiny f32 checkpoint 3.3e-7 as on the CPU.
+        Assert.True(relRms < (real ? (gpu ? 5e-3 : 2e-4) : (gpu ? 1e-4 : 1e-5)), $"audio rows relative RMS {relRms}");
 
+        // Top-5 log-probabilities on Metal: 3B 8.3e-3 / 8.0e-3 (CPU 7.0e-3 / 7.1e-3), tiny up to 2.6e-4 (CPU 2.4e-4) — the CPU bounds hold.
         await CheckGreedyAsync(engine, model, request, reference, real, ct);
     }
 
@@ -148,7 +162,7 @@ public class Qwen25OmniAudioChatTests
     /// <param name="real">A released checkpoint (wider near-tie and log-probability bounds) rather than a tiny one.</param>
     /// <param name="ct">Cancels the generation.</param>
     /// <param name="logprobTolerance">The top-5 log-probability bound; null: 0.05 for real checkpoints, 2e-3 for tiny ones.</param>
-    internal static async Task CheckGreedyAsync(InferenceEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct,
+    internal static async Task CheckGreedyAsync(IGenerationEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct,
         double? logprobTolerance = null)
     {
         int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
@@ -221,11 +235,11 @@ public class Qwen25OmniAudioChatTests
         using var audio = model.CreateAudioPrompts();
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
         Assert.True(images.Encoder.Parameters.TakesAudioInVideo);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
         Assert.True(service.SupportsAudioInVideo);
         // The processor's resize (torchvision's antialiased bicubic on uint8 frames, fixed-point weights): ours against its frames, recovered from its
-        // patches. The shared image resize computes in float, so upscaled frames differ by a level or two in about 1 % of the bytes.
+        // patches. VisionParameters.VideoResizeArithmetic (torchvision, #1846) reproduces it bit for bit.
         int resizedWidth = v.GetProperty("resized_width").GetInt32();
         int resizedHeight = v.GetProperty("resized_height").GetInt32();
         var original = Frames(Path.Combine(refs, name + ".video.rgb"), frameCount, width, height);
@@ -238,7 +252,7 @@ public class Qwen25OmniAudioChatTests
         for (int f = 0; f < frameCount; f++)
         {
             var ours = VisionPreprocessor.Resize(original[f].Rgb.ToArray(), width, height, resizedWidth, resizedHeight, p.ResizeFilter,
-                p.ResizePassOrder == VisionParameters.PillowResizePassOrder);
+                p.VideoResizeReference);
             var theirs = resized[f].Rgb.Span;
             for (int i = 0; i < ours.Length; i++)
             {
@@ -250,7 +264,8 @@ public class Qwen25OmniAudioChatTests
 
         double share = differing / (double)(frameCount * resizedWidth * resizedHeight * 3);
         Console.Error.WriteLine($"Qwen2.5-Omni tiny {name}: resized frames differ in {share:P2} of the bytes, by at most {largest}");
-        Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
+        // torchvision's uint8 arithmetic (#1846): the frames match bit for bit.
+        Assert.True(largest == 0, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
         var video = new VideoClip(resized, v.GetProperty("fps").GetDouble())

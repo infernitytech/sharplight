@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -8,7 +9,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -133,13 +133,13 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         var audio = await BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = new List<float>();
+            using var samples = new PooledBufferWriter<float>(_model.BufferPool);
             foreach (var frame in GenerateFrames(text, options, cancellationToken))
             {
-                samples.AddRange(frame.Audio);
+                samples.Write(frame.Audio);
             }
 
-            return new AudioBuffer(samples.ToArray(), SampleRate);
+            return new AudioBuffer(samples.DetachBuffer(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
@@ -154,22 +154,21 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var pending = new List<float>();
+            using var pending = new PooledBufferWriter<float>(_model.BufferPool);
             using var generation = GenerateFrames(text, options, cancellationToken).GetEnumerator();
             int frames = 0;
             while (await Task.Run(generation.MoveNext, cancellationToken).ConfigureAwait(false))
             {
-                pending.AddRange(generation.Current.Audio);
+                pending.Write(generation.Current.Audio);
                 if (++frames % StreamFrames == 0)
                 {
-                    yield return new AudioBuffer(pending.ToArray(), SampleRate);
-                    pending.Clear();
+                    yield return new AudioBuffer(pending.DetachBuffer(), SampleRate);
                 }
             }
 
-            if (pending.Count > 0)
+            if (pending.WrittenCount > 0)
             {
-                yield return new AudioBuffer(pending.ToArray(), SampleRate);
+                yield return new AudioBuffer(pending.DetachBuffer(), SampleRate);
             }
         }
         finally
@@ -320,7 +319,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        var logits = Process(positive, rows, tokens.Length);
+        var logits = SpeechSessionRows.Process(positive, rows, tokens.Length);
         var hidden = positive.LastHidden[^h..].ToArray();
         float[]? inputRow = null;
         bool negativeStarted = false;
@@ -347,7 +346,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
             else if (token == _audioToken)
             {
-                Process(negative, inputRow ?? tables.TokenRow(_audioBos), 1);
+                SpeechSessionRows.Process(negative, inputRow ?? tables.TokenRow(_audioBos), 1);
                 negativeStarted = true;
                 negativeHidden = negative.LastHidden[^h..].ToArray();
                 latent = Diffuse(solver, hidden, negativeHidden, steps, guidance, forcing?.Noise is { } given && frame < given.Count ? given[frame] : noise.Next(_latent), cancellationToken);
@@ -369,7 +368,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 frame++;
             }
 
-            logits = Process(positive, next, 1);
+            logits = SpeechSessionRows.Process(positive, next, 1);
             hidden = positive.LastHidden[^h..].ToArray();
             inputRow = next;
         }
@@ -383,7 +382,8 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] EncodeVoice(AudioBuffer recording, VibeVoiceNoise noise, CancellationToken cancellationToken, bool sample = true)
     {
         var tables = _tables.Value;
-        var samples = VibeVoiceLoudness.Normalize(recording.ConvertTo(SampleRate, 1).Samples.ToArray(), _normalizeDbfs);
+        using var converted = recording.ConvertTo(SampleRate, 1);
+        var samples = VibeVoiceLoudness.Normalize(converted.Samples.ToArray(), _normalizeDbfs);
         int frames = (samples.Length + _hop - 1) / _hop;
         int block = VibeVoiceAdapter.EncodeFrames;
         var encoder = _encoder ??= new TokenizerStream(_model.CompileComponent(VibeVoiceAdapter.AcousticEncoderRole, VibeVoiceAdapter.AcousticEncodeGraph, null, cancellationToken: cancellationToken), VibeVoiceAdapter.AcousticPrefix);
@@ -626,21 +626,6 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         return session;
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        int first = session.RopePosition;
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(first, count)],
-            PositionAxes = 1,
-            NextPosition = first + count,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -701,14 +686,14 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             _embedding = definition.Weights["token_embedding.weight"];
             _hidden = hidden;
-            LatentScale = WeightConversions.ReadFloats(definition.Weights["vibevoice.latent_scale"])[0];
-            LatentBias = WeightConversions.ReadFloats(definition.Weights["vibevoice.latent_bias"])[0];
+            LatentScale = WeightValues.ReadFloats(definition.Weights["vibevoice.latent_scale"])[0];
+            LatentBias = WeightValues.ReadFloats(definition.Weights["vibevoice.latent_bias"])[0];
         }
 
         public float LatentScale { get; }
 
         public float LatentBias { get; }
 
-        public float[] TokenRow(int token) => WeightConversions.ReadFloats(_embedding, (long)token * _hidden, _hidden);
+        public float[] TokenRow(int token) => WeightValues.ReadFloats(_embedding, (long)token * _hidden, _hidden);
     }
 }

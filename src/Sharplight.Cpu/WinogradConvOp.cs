@@ -467,11 +467,11 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                     float* c = m + g * ldm + (p - p0) * _nb;
                     if (CpuIsa.Use512)
                     {
-                        ChannelsLastConvOp.Kernel8x32(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
+                        ChannelsLastConvOp.Kernel8x32<NoClip>(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
                     }
                     else
                     {
-                        ChannelsLastConvOp.Kernel6x16(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
+                        ChannelsLastConvOp.Kernel6x16<NoClip>(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
                     }
                 }
             }
@@ -597,6 +597,19 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                         // Added after the activation, read at the addend's own pixel stride (#310).
                         TL.Store(TL.Add(TL.Load(yp), TL.Load(shortcut + (pixel + j) * shortcutStride + o0 + c)), yp);
                     }
+                }
+            }
+        }
+
+        if (_epilogue?.Tail is not null)
+        {
+            // The fake-quantization tail (#1923) over the tile's channels [o0, o0 + cols) of each pixel, still in cache (no shortcut then).
+            for (int i = 0; i < rows; i++)
+            {
+                long pixel = (n * _ho + th * 4 + i) * _wo + tw * 4;
+                for (int j = 0; j < wcols; j++)
+                {
+                    _epilogue.ApplyTail(y + (pixel + j) * _ldy + o0, (pixel + j) * _o + o0, cols);
                 }
             }
         }

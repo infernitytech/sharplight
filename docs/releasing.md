@@ -18,8 +18,8 @@
 | `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
 | `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (stages them for `prerelease.yml`, which pushes them: [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); never from `main` or a pull request. `main` is not packed here (since #891); its nuget.org prereleases come from `prerelease.yml` |
 | `prerelease.yml` | after every `CI` run on `main`; after every `C API` / `Packages` run on `main` / `release/**` (nuget.org relay); daily 03:17 UTC (fallback only); manual | after a successful `main` push run: packs that run's commit with the native libraries the run built and publishes it to the GitHub Packages feed; the first such run once nuget.org has no alpha from the last 20 h also publishes it to nuget.org as `0.X.0-alpha.<height>` (trusted publishing, environment `nuget`; #1261). Manually from `main` with *publish-nuget-org*: the newest green `main` commit to nuget.org at once. A manual run without the box is a dry run ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml`. The only workflow that logs in to nuget.org: it also pushes what `c-api.yml` and `packages.yml` stage (job `nuget-org-relay`, #1386) |
-| `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
-| `c-api.yml` | same (not for documentation-only changes); daily 03:47 UTC (fallback); manual | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (through `prerelease.yml`, [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); `main` push: `Sharplight.Native` to the GitHub Packages prerelease feed. Daily nuget.org alpha (#1265): the first green `main` push run once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.X.0-alpha.<height>` for `prerelease.yml` to push; the 03:47 UTC schedule (fallback) and manual runs with *nuget-org-prerelease* build nothing and repack the newest green `main` push run's archives ([Prerelease feed](#prerelease-feed)). Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
+| `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/v2/verified-models.json` and its legacy copy for hosts before #1902 as `catalog/verified-models.json` (docs/verified-catalog.md "Host features") |
+| `c-api.yml` | same (not for documentation-only changes); daily 03:47 UTC (fallback); manual | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (through `prerelease.yml`, [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); `main` push: `Sharplight.Native` to the GitHub Packages prerelease feed. Daily nuget.org alpha (#1265): the first green `main` push run once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.X.0-alpha.<height>` for `prerelease.yml` to push; the 03:47 UTC schedule (fallback) and manual runs with *nuget-org-prerelease* build nothing and repack the newest green `main` push run's archives ([Prerelease feed](#prerelease-feed)). Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget`. npm (#2119): every run packs the Node.js packages `sharplight` and `@sharplight/native-<os>-<cpu>` (job `npm`, a dry run); `release/**` pushes publish them (job `npm-publish`, [npm](#npm)). Rust (#2106): every build job runs the crates' `cargo test` against its package, job `rust` checks fmt / clippy / bindgen and packs the crates (`cargo package`); `release/**` pushes publish `sharplight-sys` and `sharplight` (job `crates-publish`, [crates.io](#cratesio)) |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
 
 ## Release procedure
@@ -58,6 +58,10 @@ Before step 1, check the version's readiness gates: the 0.6 ones are in [release
 3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org (`Sharplight.Native`, the
    C API, from `c-api.yml`), the GitHub release `v0.1.N` has the Studio installers and the C API archives (`sharplight-c-0.1.N-<rid>.*`) (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
    else to do. Check the Actions run, then the GitHub release and `releases.<rid>-stable.json` at the update URL.
+   **Check npm** (#2119): `npm view sharplight@X.Y.N` and `npm view @sharplight/native-linux-x64@X.Y.N` (and the other four platforms)
+   must exist; a failed `npm-publish` job is re-run from the Actions page (it skips what npm has already).
+   **Check crates.io** (#2106, once `CARGO_REGISTRY_TOKEN` is set): `cargo info sharplight@X.Y.N` and `cargo info sharplight-sys@X.Y.N`
+   must exist; a failed `crates-publish` job is re-run (it skips what crates.io has already).
    **Check nuget.org** (#1395): `tools/nuget-org-packages.sh verify X.Y.N` must list every package as `ok` — all libraries of
    `src/` (but `Sharplight.Cuda.Blas`), `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. All of them are pushed by
    `prerelease.yml`'s `nuget-org-relay` after the release branch's green `Packages` and `C API` runs (see
@@ -85,7 +89,10 @@ packages and changed defaults).
   included. Packages added since the baseline are not compared. `-p:SharplightApiCompat=false` turns the check off for a local
   pack.
 - **Listed breaks**: `api/suppressions/<PackageId>.xml` holds the breaks accepted since the baseline (ApiCompat suppression format).
-  A break that is not in it fails `dotnet pack`, so the `pack` job of `packages.yml` fails on every pull request that adds one.
+  A break that is not in it fails `dotnet pack`, so the `pack` job of `packages.yml` fails on every pull request that adds one, and
+  `ci.yml`'s step "Package validation" fails the push run of `main` for board branches (merged without a pull request; #1834: an
+  unlisted break otherwise first fails `prerelease.yml`'s pack and stops the nuget.org alphas). Workers run `tools/api-compat/suppress.sh`
+  (about a minute) whenever they change a public member of a baseline package, a parameter with a default included.
 - **Described breaks**: `tools/api-compat/check.py` (CI step "API breaks are documented" in `ci.yml`) fails unless every suppressed
   type or member is named in migration.md and every baseline package is still built from `src/` or named there.
 
@@ -250,7 +257,9 @@ library under `src/` except `Sharplight.Native` (packed by `c-api.yml`) and `Sha
 plus `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. A new project under `src/` joins the set by itself. The
 release staging (`packages.yml` `publish`: `libraries`; `c-api.yml` `publish`: `native`) and the daily library alpha
 (`prerelease.yml` `publish-nuget-org`, before the login) run `tools/nuget-org-packages.sh check-staged <dir> <version> <set>` and
-fail when a package of the set is missing, so no version goes out incomplete. (The daily `Sharplight.Native` alpha is not checked:
+fail when a package of the set is missing, so no version goes out incomplete. The set comes from `src/*/*.csproj`, so these jobs'
+sparse checkouts take `/src/*/*.csproj` next to `/tools/` (#2250: with `tools/` alone every alpha failed at "Complete set"); without
+any project file the script stops with "no libraries found". (The daily `Sharplight.Native` alpha is not checked:
 runs before #1114 have no Android kernel compiler.) After a publication, `tools/nuget-org-packages.sh verify <version>` asks
 nuget.org for every package; the first alpha through `prerelease.yml`, `0.6.0-alpha.639` (2026-12-04), published all 38 libraries,
 including the first versions of `Sharplight.ImageCodecs` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new
@@ -309,6 +318,32 @@ the organization (Packages tab) or `dotnet package search Sharplight --source sh
     </sharplight-prerelease>
   </packageSourceCredentials>
   ```
+
+### npm
+
+The Node.js bindings (`bindings/node`, docs/node.md "Packages", #2119) go to npmjs.com as six packages: `sharplight` and the platform packages
+`@sharplight/native-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-win32-x64`, `-win32-arm64` (the C API package's `lib/` per runtime).
+`c-api.yml`'s build job builds each runtime's platform package next to its archive (`sharplight-native-<os>-<cpu>-<version>.tgz` in
+`c-api-<rid>`); job `npm` runs `bindings/node/tools/publish.sh --dry-run` on every run, and job `npm-publish` (environment `npm`,
+`release/**` pushes only, never forks) publishes: the platform packages first, then `sharplight` with them as optional dependencies of
+exactly that version. A version npm has already is skipped. Release versions get the dist-tag `latest`, prerelease versions (with `-`) `next`;
+`main` publishes nothing to npm (no nightly alphas). In Actions the packages carry provenance.
+
+Authentication: the repository secret `NPM_TOKEN` when it is set (a granular access token of the npm account that owns the npm
+organization `sharplight`, allowed to publish `sharplight` and `@sharplight/*`; needed for the first publication, which creates the
+packages), else npm's trusted publishing over OIDC (npm 11.5.1 or later; on npmjs.com each of the six packages gets a trusted publisher:
+repository `infernitytech/sharplight`, workflow `c-api.yml`, environment `npm`). Once all six have one, the secret can be deleted.
+
+### crates.io
+
+The Rust bindings (`bindings/rust`, docs/rust.md "CI and releases", #2106) go to crates.io as `sharplight-sys` (raw bindings) and
+`sharplight` (safe API, depends on exactly the same version of `sharplight-sys`). Neither contains the native library: it is loaded at run
+time from a C API package. `c-api.yml`'s job `rust` runs `bindings/rust/tools/publish.sh --dry-run` on every run (`cargo package`), and
+job `crates-publish` (`release/**` pushes only, never forks, after every runtime's crate tests) publishes `sharplight-sys`, then
+`sharplight`, at the release's `NuGetPackageVersion`. A version crates.io has already is skipped; `main` publishes nothing to crates.io.
+
+Authentication: the repository secret `CARGO_REGISTRY_TOKEN`, a crates.io API token (scopes publish-new and publish-update, limited to
+`sharplight*`) of the account that is to own the crates. Without the secret `crates-publish` succeeds with a notice and publishes nothing.
 
 ## Published-build smoke test
 

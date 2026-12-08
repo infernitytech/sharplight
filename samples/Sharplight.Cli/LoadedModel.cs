@@ -23,7 +23,7 @@ internal sealed class LoadedModel : IDisposable
 
     public LlmModel Model { get; }
 
-    /// <summary>The pipeline device slots (local devices, then segment workers).</summary>
+    /// <summary>The pipeline device slots (local devices).</summary>
     public IReadOnlyList<DeviceSlot> Devices => _devices;
 
     /// <summary>The CPU fallback slot (<c>--cpu-offload</c>), if any.</summary>

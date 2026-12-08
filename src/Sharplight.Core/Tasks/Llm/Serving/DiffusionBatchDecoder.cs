@@ -4,12 +4,12 @@ namespace Sharplight.Llm.Serving;
 
 /// <summary>
 /// The <see cref="IBatchDecoder"/> of a masked-diffusion model (<see cref="LlmModel.IsDiffusion"/>), from <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>.
-/// It holds no per-slot context: the <see cref="InferenceEngine"/> recognizes it and, instead of prefilling and sampling token by token,
+/// It holds no per-slot context: the <c>InferenceEngine</c> recognizes it and, instead of prefilling and sampling token by token,
 /// keeps a <see cref="DiffusionSequence"/> per running request and advances all of them one denoising step per scheduler step with
 /// <see cref="Denoise"/> (the model's bidirectional <see cref="Models.WellKnown.DenoiseGraph"/> over each whole sequence, packed into passes of
 /// at most <see cref="MaxBatchTokens"/> rows). <see cref="Step"/> is not used. Not thread-safe.
 /// </summary>
-internal sealed class DiffusionBatchDecoder : IBatchDecoder
+public sealed class DiffusionBatchDecoder : IBatchDecoder
 {
     private readonly PackedBatchRunner _runner;
 
@@ -67,7 +67,7 @@ internal sealed class DiffusionBatchDecoder : IBatchDecoder
     /// Runs one denoising pass over each sequence (prompt plus span, each at most <see cref="ContextLength"/> tokens) and returns, in input
     /// order, the logits of all rows of each (rows × <see cref="VocabSize"/> floats).
     /// </summary>
-    internal float[][] Denoise(IReadOnlyList<DiffusionSequence> sequences)
+    public float[][] Denoise(IReadOnlyList<DiffusionSequence> sequences)
     {
         var batch = new PackedSequence[sequences.Count];
         for (int i = 0; i < sequences.Count; i++)

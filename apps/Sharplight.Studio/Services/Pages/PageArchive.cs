@@ -37,8 +37,8 @@ internal sealed class PageArchive
     /// <param name="file">The file's name (one of <see cref="RunRecord.Files"/>).</param>
     public string PathOf(RunRecord record, string file) => Path.Combine(DirectoryOf(record), Path.GetFileName(file));
 
-    /// <summary>A new unique run id.</summary>
-    public static string NewId() => DateTime.Now.ToString("yyyyMMdd-HHmmss-", System.Globalization.CultureInfo.InvariantCulture) + Guid.NewGuid().ToString("N")[..6];
+    /// <summary>A new unique run id (48 random bits after the second, like <see cref="Gallery.ImageGalleryStore.NewId"/>, #2142).</summary>
+    public static string NewId() => DateTime.Now.ToString("yyyyMMdd-HHmmss-", System.Globalization.CultureInfo.InvariantCulture) + Guid.NewGuid().ToString("N")[..12];
 
     /// <summary>Adds a run at the top, writing its output files first.</summary>
     /// <param name="record">The run; its <see cref="RunRecord.Files"/> name the entries of <paramref name="files"/>.</param>

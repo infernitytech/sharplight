@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -90,7 +91,7 @@ internal sealed partial class HiggsAudioTokenizerHfMapping : IHfArchitectureMapp
             else
             {
                 var info = tensor.ToWeightInfo();
-                collector.Add(name.EndsWith(".alpha", StringComparison.Ordinal) ? HfTransforms.ToF32(info, name, new Shape(info.Shape[1].Fixed)) : HfTransforms.Plain(info, name));
+                collector.Add(name.EndsWith(".alpha", StringComparison.Ordinal) ? WeightValues.ToF32(info, name, new Shape(info.Shape[1].Fixed)) : WeightTransforms.Plain(info, name));
             }
         }
 

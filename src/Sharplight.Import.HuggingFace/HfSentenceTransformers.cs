@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -136,7 +137,7 @@ internal static class HfSentenceTransformers
             var st = SafetensorsFile.Open(file);
             owned.Add(st);
             var weight = st.Tensors.TryGetValue("weight", out var w) ? w : throw new InvalidDataException($"{file}: no 'weight' tensor.");
-            weights[WellKnown.SparseQueryWeight] = HfTransforms.Plain(weight.ToWeightInfo(), WellKnown.SparseQueryWeight);
+            weights[WellKnown.SparseQueryWeight] = WeightTransforms.Plain(weight.ToWeightInfo(), WellKnown.SparseQueryWeight);
         }
 
         return weights;
@@ -239,7 +240,7 @@ internal static class HfSentenceTransformers
             {
                 string parameter = name.EndsWith("weight", StringComparison.Ordinal) ? "weight" : name.EndsWith("bias", StringComparison.Ordinal) ? "bias"
                     : throw new NotSupportedException($"{path}: unexpected Dense tensor '{name}'.");
-                weights[$"embedding_projection.{index}.{parameter}"] = HfTransforms.Plain(tensor.ToWeightInfo(), $"embedding_projection.{index}.{parameter}");
+                weights[$"embedding_projection.{index}.{parameter}"] = WeightTransforms.Plain(tensor.ToWeightInfo(), $"embedding_projection.{index}.{parameter}");
             }
 
             index++;
@@ -328,8 +329,8 @@ internal static class HfSentenceTransformers
         }
 
         string? activationFunction = config.GetString("sbert_ce_default_activation_function");
-        var id2label = config.Get("id2label") is { ValueKind: JsonValueKind.Object } labelMap ? labelMap : (JsonElement?)null;
-        int labelCount = id2label is { } map ? map.EnumerateObject().Count() : config.GetInt("num_labels") ?? 1;
+        string[]? labels = HfIdLabels.ReadOrNull(config);
+        int labelCount = labels?.Length ?? config.GetInt("num_labels") ?? 1;
         md[CanonicalKeys.ClassifierActivation] = activationFunction switch
         {
             // transformers' text-classification pipeline: sigmoid for one label and for multi-label heads.
@@ -338,12 +339,9 @@ internal static class HfSentenceTransformers
             _ when activationFunction.EndsWith("Softmax", StringComparison.Ordinal) => "softmax",
             _ => "none",
         };
-        if (id2label is { } labels)
+        if (labels is not null)
         {
-            md[CanonicalKeys.ClassifierLabels] = labels.EnumerateObject()
-                .OrderBy(p => int.Parse(p.Name))
-                .Select(p => p.Value.GetString() ?? "")
-                .ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
     }
 

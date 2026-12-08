@@ -3,11 +3,19 @@
 Agent notes moved from CLAUDE.md (#1065). Rules that hold for every GPU provider: device order, row invariance (speculative decoding), split-K / split-f16, matrix precision, conv / concat / softmax / TopK lowering, recurrent-state precision, output arenas, token-id checks, the Slang session.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
+
 - Default devices (#407): `GetDevices()` keeps the driver's order (fedora-blackwell's Vulkan lists the RADV iGPU first), so never default to
   `GetDevices()[0]`: `DevicePreference.Order` / `Rank` puts discrete GPUs first. `DevicePool.Open(…, name)`, `SampleRuntime.GetDevice(provider, null)`,
   hosting's `gpu` / provider names / `auto` (`AutoPlacement`) and Studio's `DeviceCatalog` use it. Explicit indices, `provider:index` ids and
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
+
+- Transposing copies (#1950): `EmitCopy` sends a same-type dense copy of a view whose unit-stride axis is not the destination's innermost axis
+  (after dropping size-1 axes and merging axes both sides walk together) to `TryEmitTiledTranspose` — 32 x 32 tiles through shared memory,
+  launch `<name>-tiled`, from 64K elements, 2- / 4-byte elements, static shapes. The generic copy reads such views one sector per element
+  (ESMFold's [P, P, 128] permutes: 4.7 vs ~1.05 ms per launch at P = 1024). Copies whose innermost axis stays contiguous keep the generic
+  (batchable) copy. `SHARPLIGHT_TILED_TRANSPOSE=0` for A/B; `TiledTransposeTests`.
 
 - Unit order and arena (#1273): `GraphLowerer.Schedule` sorts units by dependency level so independent launches share a batch, which
   hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
@@ -16,6 +24,24 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (OneFormer DiNAT-L 640 px: 18 GB in level order vs 560 MiB, benchmarks §362). A reshape that is a copy (`LowerReshape`'s fallback) is scratch of its input's
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
+  Lowering assumes nothing about level order beyond that: code that emits a launch for several units at the last of them (multi-output
+  groups, `MultiGemmGroup`: their members' own launches skip the steps the merged launch serves) must keep those units together in the
+  final order — `GatherMultiGemmMembers` moves a group's later members behind its first (#1935: in graph order MusicGen stereo-medium's
+  first cross-attention k / v group spanned layers 0 and 1, and layer 0 read them before the merged launch wrote them).
+
+- Lowering cost (#1952, benchmarks/1952.md): a `GraphLowerer` question about "every node reading this value" must not scan `_seg.Nodes`
+  per value — on graphs of thousands of nodes (ESMFold's 48-block trunk: 8,016) that made lowering quadratic (seconds per compile). Use
+  `ReadersOfRoot(root)` (`GraphLowerer.ReaderIndex.cs`: node inputs by root in segment order, rebuilt when `_root` changes — bump
+  `_rootVersion` where `_root` is written) and keep per-unit lookups indexed (`LastUseMap.EndingAt`). Some older scans over `_seg.Nodes`
+  remain where they are not hot (attention / conv / bf16-plane planners). `FoldingTrunkLoweringBench` (Embeddings.Tests, explicit) times
+  the trunk's lowering on a compile-only CUDA profile without a GPU.
+
+- Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
+  (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
+  `RowsPerLead` (a ViT's 197 tokens per image). Variants are compiled when `Lib` / `Compile` is called, not when selected, so a new
+  launch family for a row range must check `RowsReach` before building its variants, and loops that collect tile / K-split configurations
+  must iterate the reachable counts (exact) instead of probing every integer (`NativeMmqVariants`, `EmitQuantizedGemm`, `Gemm2Variants`,
+  `EmitSplitKMatMul`). LLM rows (tokens, one per lead) reach every count up to the bound, so their variants stay.
 
 - `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
@@ -29,12 +55,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
   library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`;
   Vulkan has no such fallback: the split form at prompt-sized rows, f32 kernels for matvec rows / `SmallCoopGrid` / K not in 32-blocks (Z-Image F16 passes -28..-34 %, §222.1).
+  MoE models (#1445, benchmarks/1445.md): `Strict`'s f16-rounded inputs on 16-bit weights are harmless for dense models (KL ~5e-6 vs float32)
+  but change ~5 % of the top-k expert choices of a BF16 MoE model, whichever product's input is rounded (router, experts or dense
+  projections alike), so KL ends at ~1e-3; the f16 KV cache alone gives ~4e-4 (Full's residual). Float32-grade MoE runs need Full + an f32
+  KV cache (3.3x prefill: Full's expert products take `moe_gemm`'s f32 SIMT form). Bisect such gaps with `bench/results/s1445/sim_rounding.py`
+  (transformers in exact f32 on one GPU, f16 rounding per product group) before suspecting a kernel.
 
 - conv_cl inputs (#575, benchmarks §313): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
   form's `YS` + exponents) from its producer's store (conv_cl / conv_cm / conv_dw / pool / Resize, `ScaledOutputFor`), and concatenation parts
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
+- Time-major sequence convs on the matmul kernels: dense Conv1d as im2col + GEMM (#939 / #985 / #1045 / #1860 row bounds,
+  `Conv1dGemmRows`), pointwise SequenceConv2d as transposes around a GEMM (#1420), dense ConvTranspose1d of a constant kernel as a GEMM
+  into Z [T, O·K] through the host-transposed [O·K, C] kernel + the `convt1d-add` overlap-add (#1869, benchmarks/1869.md,
+  `ConvTranspose1dGemm`; `SHARPLIGHT_CONVT1D_GEMM=0`). The generated direct kernels stay for grouped / small ones only.
 - conv_cl tiles (#906, benchmarks/906.md): the plain form shrinks its tile while the grid stays under `TargetWorkgroups` (64 → 32
   pixels, then 2 → 1 subgroup rows) and takes 32-value K steps below a quarter of it, so K splits (the 64-value steps need K >= 512
   to split at all). The scaled form keeps its own rule (FragN / WarpsM whole). `SHARPLIGHT_CONV_CL_TILE` overrides both for sweeps
@@ -67,12 +102,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
-  benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
+  benchmarks §340; `DeltaChunkRowsForm`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
   4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`) on devices with `half_rate_f32_accumulation` (GeForce),
-  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §358).
-  `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
+  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §358). Where too few head-runs fill half of the units with four-warp blocks, the
+  key-split form takes over (`DCR_KSPLIT=2`, #1543, benchmarks/1543.md): two warps per 16 state rows, each with half of the key columns,
+  the partial S Kᵀ / S Qᵀ exchanged through shared memory (in the Q planes when they hold it), O split by output n block, U in both warps.
+  `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form; `SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT=0` never takes
+  the key split, `=2` always (with the forced warp count, else four). Changes to the chunk algebra or the plane layout of
   `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
-  of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a
+  of `ChunkedDeltaRuleTests` (fewer heads take the key split by default; `SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT=0` sends them to
+  `delta_chunk_state`, `=2` runs every case on the key split). Keep its fragment addresses at a lane base plus a
   compile-time offset (`DcrAddr`): per-fragment XOR-swizzled addresses stayed live and made it spill. Check registers / spills with
   `nvcc -arch=sm_89 -cubin -Xptxas -v` on the file with the lowering's macros prepended.
   A gated DeltaNet's token-parallel conv writes the rule's q / k planes itself (#1117, benchmarks §341; `PlanConvQkPlanes` finds a
@@ -81,8 +120,23 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   reads them (`QK_F32_ROWS`); `delta_chunk_qk` then runs only where the conv did not (rollback compiles, `SHARPLIGHT_CONV_QK_PLANES=0`).
   Both sum a head's squares per 32-value slice over the subgroup, then the slices in order: keep the two kernels' orders equal, the
   recurrent forms must stay bit-identical (`RecurrentFormInvarianceTests`).
+  Steps where no run can reach the chunked rule (`rows - runs + 1 < SHARPLIGHT_DELTA_CHUNK_MIN`, the rule's own test) take a
+  `conv1d_tokens` variant without the planes (#1910, benchmarks/1910.md: `QK_ARG` keeps the binding, 128-wide blocks over the batch only).
+  Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
+  `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
+  input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
+  Those register windows select each tap's carried value over the KS - 1 state rows (TOK x KS x (KS - 1) unrolled selects): filters
+  longer than 16 taps (Evo2's 128-tap HCL convs) take `CONV_STATE_LOADS` instead, a tap loop loading x or the run's state per tap
+  (#1955: Slang never finished the KS = 128 window form on CUDA or Vulkan). Keep compile cost in mind for any macro-sized unrolled loop.
+  Its plain form (not the planes form) also writes the new states (#1927, benchmarks/1927.md; `STATE_FUSED`, `SHARPLIGHT_CONV1D_STATE_FUSED=0`
+  off), so no `conv1d_state` launch: a run ending in its block at its last row from the row's window, the block's last run continuing past
+  it by its readers' block (three x loads with the inputs), a run whose first KS - 1 rows cross a block boundary by the second block to
+  reach the boundary's counter (`CONV_ARRIVALS` binding, zeroed `const:conv-arrivals`, one counter per boundary and 128-channel group).
+  Never read a run's old state outside its first KS - 1 rows' blocks, or write it before they have read it. A last-block loop over all
+  runs, or per-run state windows loaded up front, were slower than the second launch.
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
-  (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows), stores its
+  (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
+  f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its
   output as bf16 from `NormCopyPrefillMinRows` step rows on (`DeltaOutputBf16MinRows`, `O16_MIN`: `out_store` in state16.slang, the
   store in delta_chunk_rows.cu, a kernel variant per store form there, `O16_ALL`). The bf16 values live in the first half of the f32 tensor's bytes (element e = 16-bit word e), so no
   buffer, argument or hazard changes; the norm loads them under the same `p.rows` guard (`RowNormKernelSource.Bf16Inputs`,
@@ -97,8 +151,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TmaY16Min`), so in the merged [qkv | z] launch z stores bf16 and, under Reduced with a conv reader, qkv too. Both kernels
   store 8-byte words of 4 columns per lane (quad shuffles, in every lane before the per-row test), a 4-byte store per lane made the GEMM slower. Kernels that store
   bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
-  would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
+  would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K) must either
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
+  bf16 models (#1301, docs/benchmarks/1301.md): when the norm group feeds f16 GEMMs (an f16 copy, 10 mantissa bits; `NormGroupTakesBf16`) the
+  z plane is made only under `MatrixPrecision.Reduced` (`SHARPLIGHT_NORM_GATE_BF16=1` every precision, `=0` never), and only by
+  `EmitLibraryGemm` on the hand-written f16 GEMM (`GemmOutputBf16MinRows`, from `LibraryGemmMinRows`): gemm_f16_native.cu's
+  prompt tiles store it in one place for every form (tile by tile, stream-K, `H_TMA`, `MULTI` with per-member `Y16_MIN` / `_1` / `_2`, same quad
+  shuffle and 8-byte words as the FP8 kernels). cuBLASLt (no native f16 GEMM) never gets the plan. Since #1558 (docs/benchmarks/1558.md) the
+  f16 GEMM plans the conv-input and attention-input branches too (both Reduced-only by their own rules, so on bf16 models every CUDA LLM
+  with `rope_qkv` gets bf16 q / k / v under Reduced), including its bias epilogue from `NativeBiasGemmMinRows` (`H_BIAS` + `Y16_MIN`,
+  `GemmOutputBf16MinRows(p, min, bias, biasOutput)`: the plane is the Add's output; Qwen2 / gpt-oss q / k / v). The delta-rule output takes
+  `NormGroupTakesBf16` (f16-copy norm groups under Reduced, every provider) only with `SHARPLIGHT_DELTA_OUT_BF16=1`: it saved no step time
+  on the RTX 4090 (CUDA or Vulkan) and only raised the KL.
   The conv's v (#1248, benchmarks §372; `MatrixPrecision.Reduced` only, v feeds the recurrent state): a `GatedDeltaRule` (every form)
   whose v is a view chain of a `CausalConv1d` output read only by the rule's q / k / v first views (`PlanConvValueBf16`) gets v stored
   as bf16 by every conv kernel (`conv_store`: walk and `conv1d_tokens`) from `NormCopyPrefillMinRows` step rows on, and loaded so by
@@ -108,7 +172,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
   `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
   `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
-  The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
+  The conv input (#1305; `MatrixPrecision.Reduced`, and since #1914 every precision but Full when the writer is the CUDA FP8 GEMM): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
   value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
   the z gate: the CUDA FP8 GEMMs from 65 rows), dense word layout as the z gate (element (t, c) = word
   t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
@@ -116,7 +180,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
   `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
   merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
-  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
+  FP8 writers outside Reduced (#1914, docs/benchmarks/1914.md): `GemmOutputBf16MinRows(..., fp8: true)` (the two calls in
+  GraphLowerer.Fp8Gemm.cs) lets the conv-input and attention-input branches plan their planes under Strict / Fast too
+  (`Fp8OutputBf16Allowed`: not under Full, the reference setting): E4M3 activations x E4M3 weights already round more than bf16 does, and
+  vLLM's FP8 GEMMs write bf16. `SHARPLIGHT_FP8_OUT_BF16=0` restores the Reduced-only rule; `*Fp8OutsideReduced*` cases of
+  `AttentionInputBf16Tests` / `ConvInputBf16Tests`. Hybrid DeltaNet models move per-window NLL by ~1 % with any rounding change (KL
+  ~2e-2 against f32 for this as for #1247's z gate), so judge such changes by paired PPL over many windows (bench/s1329/paired.py).
+  NVFP4 writers (#1963, docs/benchmarks/1963.md): `EmitNativeFp4Gemm` calls `GemmOutputBf16MinRows(..., fp4: true)` for members without an
+  epilogue; it plans only the attention-input branch (no conv input, no norm group), by #1914's rule (`Fp4OutputBf16Allowed`,
+  `SHARPLIGHT_FP4_OUT_BF16=0` off), from the GEMM's first row (`NativeFp4MinRows`, 1: every step, so rows stay batch-invariant).
+  `NativeFp4Bf16Variants` gives the member's launch `Y_BF16` there; the q / k / v `MULTI` launch takes `Y_BF16` (each member in rows of
+  its own width) only when every member has the same `Y16Min`, otherwise it is not emitted and the members' own launches serve.
+  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` (FP8 writers: see #1914 above) unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
   matmul whose non-view readers are only `rope_qkv` launches (`_ropeQkv`: the absorbed q / k norm or rope, or the value cache write,
   reading a [T, heads, D] view as their x) and plain fused elementwise units (`_fusedUnitOf`, no norm / matmul / conv head; the gated
   attention's Sigmoid · Mul of the gate) stores bf16 from 65 rows (`AttentionInputBf16Readers`, a branch of `GemmOutputBf16MinRows`):
@@ -125,6 +200,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   against MinRows x the row's elements, words counted from the plane's start, so slices at an offset work; such launches are not
   batched). The plane lists its expected readers (`Bf16Plane.Readers`); `CheckBf16Planes` throws when one read it as f32 (e.g. a
   `rope_qkv` that fell back to separate launches). PPL on all 145 windows unchanged under Reduced and Strict. `AttentionInputBf16Tests`.
+  Query rows as f16 Q · scale (#1571, docs/benchmarks/1571.md; CUDA, every precision, bit-identical; `SHARPLIGHT_ROPE_Q16=0` off): not to
+  be confused with `Q16_MIN` (an *input* plane). `rope_qkv`'s warp form stores its query output as f16 words of `y * scale` (`Q_F16`,
+  `Q_SCALE_BITS` = the f32 bits of `(float)SCALE`) and `attn_prefill_native.cu`'s `FN_Q16` loads them in place of its own
+  `fn_pack(q * FN_SCALE)`. The steps are decided per launch, not by row count: `PlanQueryHalf` (at `LowerRopeQkv`; the query rows' only
+  reader is one CachedAttention) registers a `QueryHalfPlane`, and `AddQueryHalfVariants` (the attention's main launch, one slice) adds
+  `FN_Q16` twins of the native / tail variants and sets `Active(b)` = "this launch's first matching variant is a native one and the mixed
+  step's decode launch does not run". `rope_qkv`'s two f16 variants select on the same `Active`, so a step whose attention takes another
+  kernel (decode, `fa` / `fm`, mixed steps) keeps f32 rows. If the attention never takes it, `Active` stays null (no step). `Active` also
+  requires the lowering's `_launchCondition` at the time the variants are added (#1926): a lookahead attention lowers its plain launch under
+  "no lookahead rows" and the lookahead launch (f32 rows) under the opposite, so a step must never pick the f16 rows from the plain
+  launch's variants alone. Any new launch condition around an attention launch keeps this rule. `QueryHalfTests`.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;
@@ -133,6 +219,23 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (the GDN pre-norm: fp8 in-projection + 16-bit β / α) writes both the E4M3 rows and the f16 copy and drops its f32 rows when every reader
   takes its copy (`MixedPrefillReaders`, `SHARPLIGHT_NORM_MIXED_COPIES=0`; `MixedNormCopyTests`). Readers that switch to the int8 GEMMs at
   some row count do not mix.
+  Norm-written f16 copies of values the norm does not bound (#1147: pass-2 outputs other than `nrm`, e.g. the GDN output norm's
+  norm · silu(z)) are row-ranged and prefill-only: the norm stores them unscaled, raises the reader row's flag (`RangeFlags`) from 2^15
+  on and stores those values' f32 too; `f16_range_fixup` with `FIXUP_FROM_HALF` follows the norm. Read through a reshape (per-head norms
+  → output projection) they are laid out in the readers' rows (`_copyRowGroups`, `SHARPLIGHT_NORM_GROUPED_COPY`; `GroupedNormHalfCopyTests`).
+  Elementwise groups without a norm get the same copies (#1148, `ElementwiseRowCopies`): a fused group lowered as a launch of its own
+  (never a matmul's separate epilogue under `_launchCondition`, which skips the steps its GEMM serves) whose output fp8 / f16 tensor-core
+  GEMMs read at prefill sizes takes the row form, `EmitRowNormKernel` with `RowNormKernelSource.NoNorm` (no first pass, no `nrm`), and writes
+  the E4M3 rows / row-ranged f16 copy and skips its f32 rows like a norm (gated attention's attn · sigmoid(gate) → o projection; bf16-plane
+  inputs through `ElementwiseBf16Loads(..., rowLength)` → `CustomLoads`; `SHARPLIGHT_ELEMENTWISE_COPY=0`; `ElementwiseCopyTests`).
+  Norm-written q8_1 rows (`AddQ8CopyOutput`, `_q8Copies`): the int-dot matvecs' decode rows (up to `NormQ8CopyMaxRows` = 8) and, since #1778,
+  the int8 GEMMs' prompt rows from their first row count on (`NormQ8PrefillFrom` = the smallest `Int8GemmMinRows`, and above the CUDA
+  1024-thread wide norms' steps, as the FP4 rows: the copy cost 0.6 % at 40-row decode batches; `SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS`), so
+  the readers' quantize_q8_1 launches between both ranges remain; bytes equal quantize_q8_1's, `SHARPLIGHT_NORM_Q8_PREFILL=0` off. Where every reader takes
+  those rows from there, the norm skips the f32 rows (`ReadersUseNormQ8Copy`, `SHARPLIGHT_NORM_Q8_SKIP_ROWS=0` keeps them). Readers of the
+  q8_1 rows are kept in their own list (`_normQ8Readers`), not in `_copyReaders`: a reader covering the range through *another* copy of the same
+  value (e.g. a Q6_K product on its f16 copy, which converts the steps its copy is not written for from the f32 rows) must not count, or
+  the norm drops f32 rows that reader still converts (NaN logits on Qwen3.8-27B Q4_K_M, #1778). `NormQ8PromptCopyTests`.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
@@ -154,7 +257,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
   within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
   precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`, `SegmentedScanMatchesFloat64Reference`), not against the
-  oracle alone. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
+  oracle alone. On NVIDIA (RTX 4090, #1013) the expm1 form holds: GPU / CPU-oracle relative RMS against float64 is 1.00-1.05 on Vulkan and
+  1.00-1.003 on CUDA (bound 2x), and `ChunkedSsdTests` / `SsmTests` / `RecurrentFormInvarianceTests` / `RecurrentState16Tests` and the
+  Families SSM rollback / snapshot tests pass on both. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
   too and put the oracle 5x further from float64 than the CUDA segmented pass. Few-row matmul oracles likewise: the CPU's f32 GEMM (from 8 rows)
   is ~10x further from a float64 product than the CUDA int-dot matvec, so bound few-row comparisons by the outputs' RMS, not by atol alone.
 
@@ -164,11 +269,51 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a `split-k reduce` without its `split-k`.
   Since #791 the gemm_cm2 split also depends on the fill of the last 128-row tile (`Gemm2PartTile`: ≤ 96 rows after whole tiles take a 4x
   deeper split), so `NextSplitProbe` visits 128t + 96 and 128t + 127 too; a new split rule must keep its classes' largest row counts probed.
+  Since #1691 that deeper split only holds for batches of at most two whole tiles (`PartTileMaxWholeTiles`), and grids of a wave or more
+  count the reduction's cost (`SplitReduceWaveSteps`; not for f32 weights' split-f16 GEMM, where unsplit long K drifts in the MMA
+  accumulator). Both depend on the tile count and the last tile's fill only, which the probes visit.
+- 16-bit-weight products of fixed-batch encoders (#1691): ONNX activations [B, T, K] have `rowsPerLead` T, and the hand-written f16 GEMM reads
+  one row per lead, so `PlanMatMul` views static leading axes as one row axis (16-bit weights, from `NativeBiasGemmMinRows` rows); since #1717 a
+  symbolic leading axis too (dynamic-batch ONNX files: x's symbol becomes the expression `T*N`, Shape[0] its bound; launches select per binding,
+  `SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0` off). Code that reads `p.X.Symbol` must accept an expression (`Bindings` / `Bound` / `SymbolArg` do). Groups
+  folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
+  (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
+  without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off; on CUDA and MatrixMmaLayout Vulkan devices `MM_EPI_DIRECT` (#1745) applies scale + group on the
+  accumulator elements and keeps the cooperative-matrix stores, `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0` stages through shared memory instead), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
+  (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group must see unscaled rows. No fold where no launch at prompt sizes
+  would apply the group (`SmallMatrixWithoutEpilogue`, #1757): the group's own launch then writes f32 rows where the unfolded group writes
+  only the next GEMM's f16 copy, 4-10 % slower end to end.
+  Producer-written f16 copies in encoders (#1708): the workgroup LayerNorm writes the row-ranged f16 copy its f16 GEMM readers take (rows.slang
+  `LN_F16` / `LN_F16_RS`, complete with scale words since the norm holds the whole row; `LayerNormHalfCopy`, `SHARPLIGHT_LAYERNORM_HALF_COPY=0`
+  off), and the `H_EPI1` store / unsplit gemm_cm2 MM_EPI store writes the down projection's copy (`H_EPI_F16` / `MM_EPI_F16`, unscaled + range
+  flags + `f16_range_fixup` FIXUP_FROM_HALF; mode 2 drops the f32 rows except the values whose f16 reaches 2^15; `EpilogueHalfCopy`,
+  `SHARPLIGHT_EPILOGUE_HALF_COPY=0` off). `QuantizedActivations` shares a producer's copy also with `PlanMatMul`'s flattened [B·T, K] view
+  (`FlattenedRowsOf`), which is a new TensorRef, not `Ref(source)`. Kernel variants of one launch that must agree bit for bit (layernorm_wg's
+  LN_SPLIT 0 / 1 / 2) need explicit `fma`: NVIDIA Vulkan contracted `r * w + b` differently with the extra copy stores.
+  #1748 adds the two remaining encoder conversions: `fe`'s register-softmax epilogue writes the o projection's **plain** f16 input (`O_H16`,
+  `PlanAttentionHalfOutput`, through `AttentionSplitStore` like #1712's split rows; static row counts, single f16 products): every output value
+  is a convex combination of the V values fe holds as f16, so it lies in f16's range — `ProducerHalfCopy(..., bounded: true)` registers it
+  without range scales, flags or fixup. And `splitk_reduce` applying the group writes the copy at the split row counts (`MM_EPI_F16`, one
+  2-byte store per value + flags; `ReduceHalfStore`, `SplitReduceWritesHalfCopy`: the plain reduction only, not the fused split-K / slice sums /
+  decode GEMMs), followed by its own fixup. Switches: `SHARPLIGHT_ATTN_O_F16_COPY=0`, `SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0`.
+  A producer copy's row predicate must leave out the row counts other launches of the same matmul serve (#1917): the skinny GEMM
+  (`gemm_sk`, up to 16 rows), the hand-written K-quant GEMM, Metal's two-tile few-row MMA and the int8 / fp8 / fp4 GEMMs from `belowFrom`
+  write no copy, so `EmitMatMulLaunches(..., elsewhere)` passes those rows to `EmitHalfActivationMatMul`. Before, the split-row copy claimed
+  DeBERTa-v3-large's 12-row up projection (1024 → 4096 on gemm_sk), and the down projection read stale f16 rows (GLiNER large models wrong
+  on CUDA and Vulkan; `EncoderEpilogueGemmTests.SkinnyRowsMlpBlockMatchesCpu`).
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
   `GemmPartTileTests` compares a part-filled batch with the 256-row batch (same tile, same split). Single-product f16 form only (no
-  split-f16, expert, dual or 8x8-fragment forms); the multi-output GEMM keeps its own split and plain kernel.
+  split-f16, expert, dual or 8x8-fragment forms); the multi-output GEMM keeps its own split and plain kernel. CUDA only (#1761: slower than
+  the plain kernel on NVIDIA Vulkan).
+
+- Split-f16 weights (#1823, benchmarks/1823.md): gemm_cm2's three-product form on f32 weights reads the f32 weights and splits them while
+  staging (`W_F32`, `split16_f32`, bit-identical to `SplitScaleTable.Split`); `SplitWeights(..., onLoad: true)` derives only the row scales
+  (`:split-scale`). Before, the host-split hi / lo copy (as large as the f32 weights) was uploaded beside the f32 weights the matvec rows
+  read: every f32 checkpoint took 2x its size. Fast precision (`:scaled-f16`, half the bytes), GEMM_FRAG8, gemm_sg (GEMM_TM 2), conv_cm and
+  split bmms keep host / per-call copies. `SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0` restores the host copy for A/B.
 
 - Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
@@ -182,8 +327,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `X_BLOCKS` (per-step scales, staged with the x tile); other row counts run `split_blocks`. `SHARPLIGHT_GEMM_SPLIT_COPY=0` off.
   Both address accumulator elements as `acc[i][j][e]` (cuda_mma.slang's element order, which `CuAccF` and NVIDIA's CoopMat share); on SPIR-V
   gemm_cm2 verifies that order once per workgroup through the A tile (`ACC_PROBE`) and stores NaN where it differs.
-  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
-  each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
+  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`); `SHARPLIGHT_GEMM_SCALED_COPY=0`
+  off for fast only. Since #1719 (benchmarks/1719.md) that reader runs on one reference scale per row (`XB_ROW_REF`: the largest of the row's
+  block scales, read once per tile with 16-byte loads) and multiplies each staged 8-value item by its block scale over the reference (f16, a
+  power of two <= 1), so the MMAs accumulate straight into the accumulators and the store multiplies the reference back in: the per-row
+  form's precision and nearly its speed. The per-block accumulation (`XB_ACC_ADD`: each block summed from zero, one multiply-add per accumulator
+  element and block) stays for the three-product reader and as `SHARPLIGHT_XBLOCKS_ROW_REF=0`. Loading the scales once per 4 blocks and
+  shuffling them across the row's lanes was 10-20 % slower (conditional loads in FETCH).
+  Split-f16 token tiles (#1747, benchmarks/1747.md): gemm_cm2's split-f16 form takes 64-token tiles at every row count for weights of up to
+  16M values (`SplitHalfTile64MaxWeights`; encoders), except the three-product `X_BLOCKS` reader (`MatMulPlan.WideSplitTiles`, decided in
+  `PlanMatMul` from `_splitCopies`, so the plan's splits and its launches agree), which keeps the earlier rule (64 up to 256 rows on grids of
+  < 160 128-token workgroups). The 128-token split tile runs one 8-warp workgroup per SM. `SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS` /
+  `_MAX_ROWS` / `_MAX_WORKGROUPS` override the thresholds (A/B).
   Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
@@ -281,6 +436,77 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   +20-35 %; smoke tests pass. So it stays off. To re-measure (new Slang / driver): `bench/results/s1137/spirv-opt.patch` + `run.sh`.
   Turning it on would need the optimization level in the kernel cache key (`SlangCompiler` key / `CompilerId`), the versioned file name in
   every package, and the package exclusion removed.
+- Batch invariance across sequences (#1453, `CompileOptions.BatchInvariant` / `LlmLoadOptions.BatchInvariant`, toggle `SHARPLIGHT_BATCH_INVARIANT`):
+  a serving step's per-step form choices make one sequence's logits depend on the others in the step. Covered: causal multi-sequence
+  attention takes its form per run (`PerRunAttention`: the mixed pair at every step, runs < `MixedFlashMinRunRows` on split-K decoding with
+  `DEC_INVARIANT_ROWS` = the step's rows, so key ranges follow a row's own keys, merged by `decode_combine` with `MIX_RUN`; longer runs on
+  `attn_prefill_native.cu`), CUDA native flash only (the generated flash kernels' causal key ranges would share the scratch); the split
+  partials of all rows take `PerRunDecodeScratchBytes` (the split cap follows the step rows). Always on: the 256-thread row norm of rows that
+  also take 1024-thread workgroups sums in the wide order (`RowNormKernelSource.ReductionLanes`; `SHARPLIGHT_NORM_INVARIANT=0` off).
+  Dense matmuls of 16-bit / Q8_0 / K-quant weights (#1471, `BatchInvariantMatMul`, CUDA): `MatMulPlan.BatchInvariant` = gemm_cm2 on the f16
+  copy from one row (`GemmMinRows` 1; no matvec / int-dot / skinny / int8 GEMM / library / native f16 or K-quant decode GEMM / multi-output
+  group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
+  rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
+  K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant in every compile since #1110 where the FP4 MMA serves (Blackwell);
+  without it (Ada) only in batch-invariant compiles (gemm_cm2; plain ones switch from the int-dot matvec to a GEMM at 9 rows, #1635).
+  Larger batches of such plans sum the same split in one workgroup (#1484, `MatMulPlan.SliceMinRows`, `BatchInvariantSliceRows`): gemm_cm2
+  with `GEMM_SLICES` S zeroes its accumulators per K slice (split-K's KS, same GBK), adds each slice into an f32 running total in slice order
+  (= `splitk_reduce`'s `((0 + p0) + p1) + ...`) and stores `MM_STORE(total * X_RS inverse)` as the reduction does — no partial scratch, no
+  reduce launch, bit-identical (`BatchInvariantSliceTests`). Rule: from the rows whose 32-row tile grid covers half a wave (S <= 4) / a
+  wave (S > 4), 48-row tiles once their grid fills a wave; 64-row tiles measured slower, 128-row (4 x 4 fragments per warp) spills.
+  Keep the slice form's GBK equal to the split launch's (both 64: `GemmBlockK` 64, K % 64 == 0) or KS and so the arithmetic differ.
+  Gate / up pairs (#1584, `LowerBatchInvariantDualMatMul`, `SHARPLIGHT_BATCH_INVARIANT_DUAL=0` off): the dual gemm_cm2 with the group as `epi2`
+  — split-K dual (`DUAL` + `SPLITK`: w's partials, then w2's, as two [S][T][N] sets) + `splitk_reduce_dual` below `BatchInvariantDualSliceRows`
+  (the single rule on 2 N columns), `DUAL` + `GEMM_SLICES` above, `DUAL_STAGED` when S = 1; X_RS inverse on both sums before `epi2`.
+  Bit-identical to two products + the group's launch (`BatchInvariantDualTests`); falls back to those when the plans differ (split, format).
+  Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
+  row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
+  `gemm_fp8_native.cu` and the tiles of `gemm_fp8_tma.cu` sum an output alike, so tile height / width, tensor copies, dual and multi-output
+  agree bit for bit: in the block-scaled UE8M0 mode (`Fp8BlockScaled`, kept under the option since #1507) every block-scaled MMA into one
+  running accumulator, then the weight rows' mantissa factors (#1339) after the K loop (`gemm_fp8_native.cu` `F8N_BLOCK_SCALED` via
+  `NativeFp8BlockScaledTiles`, only under the option; `gemm_fp8_tma.cu`'s 128- and 256-row `F8N_WIDE` tiles; `BatchInvariantFp8BlockScaledTests`),
+  without it (plain mode) a K block's MMAs into a fresh accumulator, then one fma by the two scales. Off under the option:
+  `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), bf16 output / delta / conv-v stores that start at a row count
+  (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
+  decode on gemm_cm2 (`BatchInvariantMatMul`). Kept under the option since #1648: the residual add in the prompt tiles' store (#1149
+  `UseResidualFp8Gemm`, `F8N_RES`: one `__fadd_rn` of the same product, the norm's add for the decode rows; split products add it to the
+  slices' total, also in `gemm_fp8_native.cu`, which allows `F8N_RES` with `F8N_SLICES`). Kept since #1697: the dual pair's E4M3 store (`Fp8StoreMinRows`, `QOUT`) and norm-written
+  E4M3 copies (`AddFp8CopyOutput`): both code the f32 values the f32 form would store with quantize_fp8's arithmetic (`f8n_qscale` /
+  `f8n_e4m3` = `e4m3_group_scale` / `e4m3_code`; a group maximum does not depend on its reduction order, a power-of-two scale's inverse is
+  exact), so the prompt rows' copies equal the decode rows' quantize_fp8 bit for bit (`BatchInvariantFp8CopiesTests`; the store from
+  1,536 rows under the option, `BatchInvariantFp8StoreMinRows`: its 128-output tile pairs lose at 512-768 rows, benchmarks/1697.md;
+  `SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0` / `SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0` turn them off under the option). Keep any new
+  in-producer E4M3 coding on those helpers' exact arithmetic. Plain compiles (#1779) run the store only at the steps whose tile-pair
+  walk takes no costly extra wave (`Fp8StoreServes`: 2 · ceil(P / S) vs ceil(2 P / S) f32-unit waves, P = ceil(rows / 128) · N / 128,
+  or 12+ f32 waves), a set that is not one row range: producer-written E4M3 copies carry a `Written` predicate (`_fp8Copies`), the
+  readers quantize the other steps (`Fp8StoreWaveRuleCodeTests` checks the two cover complementary steps).
+  Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
+  counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
+  row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block
+  adds the partials in slice order, arrival counters from `SplitArrivals`), above that every tile form with `F8N_SLICES` (fresh
+  accumulators per slice, `__fadd_rn` into a running total): bit-identical (`BatchInvariantFp8SplitTests`). Split launches above 16 rows
+  and splits sized per product alone made steps slower (benchmarks/1508.md). At most `BatchInvariantFp8MaxSplit` (4) slices (#1640: on 170 / 188 SMs the two-wave target took o 8 / down 6, slower than 4 / 4). Split products' 128-row prompt tiles run `gemm_fp8_tma.cu` with `F8N_SLICES` (#1640, `NativeFp8TmaSlices`: only with the copy warpgroup `F8N_WG`, the total's 64 extra floats spill the 168-register 9-warp form; also the q / k / v multi-output form, `MultiGemmTallPart.KSplit`; never the 256-row `F8N_WIDE` tiles), else `gemm_fp8_native.cu`'s. Block-scaled split products: each slice from a fresh accumulator, the factors on the total (`F8N_KS`: in the fix-up).
+  Dual gate / up pairs (no split) up to `NativeFp8DeepMaxRows` (16) rows: the 32-row decode tile with a deeper cp.async ring
+  (`NativeFp8DeepStages`, 4; one block per SM; #1638). Stage counts and tile shapes change only how K blocks are copied, never the sums. The
+  tiles copy no activation rows past the batch (an MMA's output rows depend only on their own A rows; those outputs are never stored).
+  The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
+  `s += v * v` differently in the 1024- and 256-thread kernels (`fma(v0, v0, v1 * v1)` vs `fma(v1, v1, v0 * v0)`), last-bit apart — any
+  sum that must agree across kernel variants needs explicit fma, not source-level equality.
+  Run lengths (#1473): flash attention is per row independent of the query tile and the chunk start, so only the 16-row switch matters;
+  the engine reads `IBatchDecoder.MinPromptRunRows` (16 with the option) and keeps every prompt chunk at least that long and leaving
+  none or at least that many rows (`InferenceEngine.WholeRunChunk`; a prompt waits for a step with room instead), reuses / attaches at
+  most up to that many rows before the prompt's end (`ComputedPromptRows`), and raises the latency-bound floor to two runs. A reused row
+  must also have been computed in the form the new prompt computes it alone (KV depends on it): `WithAttentionForm` adds a prefix-cache
+  key over the split-K rows (decode rows from the prompt's end; a short prompt's rows from 0) to `EngineSequence.Content`, so block hashes
+  and slot reuse (`SameContentUntil`) keep flash and split-K rows apart (a short prompt never reuses a long one's rows, the next chat turn
+  reuses the earlier prompt but not its answer). Split-K decoding is run-length invariant (`ShortPrompt_DoesNotDependOnItsRuns`), so short
+  prompts may be cut anywhere. Replays of preempted contexts (#1530, `ReplayRunChunk`): the prompt part of a long prompt replays in
+  whole runs that end at the prompt's end (never across it), the decoded rows (and a short prompt's) in runs of at most 15 rows (split-K);
+  a replay attaches cached blocks only up to a whole run before the prompt's end
+  (`ReplayBlockLimit`). Bit-identical logprobs after 16 preemptions: `Generation_DoesNotDependOnPreemption` (were 7e-4 .. 0.3 apart).
+  Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16, Qwen3-8B-FP8
+  up to 40 sequences = 2,040-row prompt steps; engine chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits`,
+  `Generation_DoesNotDependOnPreemption` and `ShortPrompt_DoesNotDependOnItsRuns`, also Qwen3-8B-FP8, Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
@@ -311,7 +537,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (#616, §377: PCI ids 2680-28FF, row-invariant 2-4-row steps -3 to -13 %); RADV and Hopper stay off (unchecked). Timing it with BatchBench needs
   `SHARPLIGHT_ROW_INVARIANT_STEPS=0` since #794 (`bench/results/s616/run.sh`), or its non-speculative steps take the plain kernels.
   Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %),
-  and on Blackwell with ≤ 128 SMs for f16 / bf16 too (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120);
+  and for f16 / bf16 on Blackwell with ≤ 128 SMs' rows on any SM count (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120;
+  #619 benchmarks/619.md: RTX PRO 6000 188 SMs, -3 to -7 % at 2-4 rows, the 14B's 3-4 rows level to -1 %);
+  plain Vulkan compiles on Blackwell (`subgroup_sum_tree` + `aligned_skinny_loads`) put FP8 up to 3 rows there, pairs and any K included (#617, benchmarks/617.md: 2 / 3 rows -8-9 / -4-9 %);
   `SHARPLIGHT_FP8_MATVEC_ROWS=0` / `SHARPLIGHT_HALF_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
@@ -342,3 +570,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A new lowering that holds launch state across segments' buffers must keep `Merge`'s mapping (weights / constants / states by identity, inputs / outputs / scratch by name). Choices a multi-sequence or row-invariant compile makes for larger steps must
   match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
   since a shared copy forms multi-output GEMMs, which round differently from separate launches.
+- Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
+  weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
+  type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.
+- `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
+  64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
+  `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
+  values took ~270 µs on one workgroup. A max and a min of the same value over the same axes (DynamicQuantizeLinear's pair) are one
+  lowering unit (#1726, `FoldMinMaxReduces`: the earlier unit absorbs the later one): when they split, `reduce_minmax` reads x once into
+  both partial rows and a second `reduce_minmax` (MM_PAIR) writes both outputs (`SHARPLIGHT_MINMAX_REDUCE=0` off).

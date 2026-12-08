@@ -1,0 +1,35 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 52.9 | 858 / 0 | 43.04 / 43.85, 42.89; mean 43.78 ± 0.40 |
+--- profile batch 64 (greedy)
+GPU time 825.82 ms
+   229.415 ms  27.8%    960x  min    227.6 us  delta_rule delta_rule T=64,U=64,R=64,empty_runs=0|2,3
+   191.182 ms  23.2%   1280x  min    130.7 us  matmul2 [5120→17408]x2 q4z_g32 fused[Silu,Mul] native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+   115.847 ms  14.0%   1280x  min     72.5 us  matmul [17408→5120] q4z_g32 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    87.533 ms  10.6%    880x  min     81.5 us  matmul [5120→10240+6144] q4z_g32 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    44.191 ms   5.4%   1260x  min     30.3 us  matmul [6144→5120] q4z_g32 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    28.739 ms   3.5%    320x  min     73.6 us  matmul [5120→12288+1024+1024] q4z_g32 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    23.979 ms   2.9%     20x  min   1133.1 us  matmul [5120→248320] q8_0r mmq gemm_mmq T=64,U=64,R=64,empty_runs=0|2,3
+    18.581 ms   2.3%    320x  min     50.9 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    15.993 ms   1.9%   2560x  min      4.3 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+    12.334 ms   1.5%    960x  min      8.8 us  conv1d conv1d T=64,U=64,R=64,empty_runs=0|2,3
+    11.239 ms   1.4%    960x  min      8.9 us  matmul [5120→96] f16 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    10.177 ms   1.2%   1280x  min      6.0 us  matmul [17408→5120] q4z_g32 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+     6.501 ms   0.8%     80x  min     77.1 us  matmul [5120→10240] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     6.119 ms   0.7%    960x  min      5.3 us  RmsNorm+fused[Silu,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     4.073 ms   0.5%    960x  min      2.5 us  matmul split-k reduce splitk_reduce T=64,U=64,R=64,empty_runs=0|2,3
+     3.870 ms   0.5%    960x  min      2.5 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=64,U=64,R=64,empty_runs=0|2,3
+     3.869 ms   0.5%    960x  min      2.3 us  RmsNorm+fused[Silu,Mul] range f16_range_fixup T=64,U=64,R=64,empty_runs=0|2,3
+     3.761 ms   0.5%     80x  min     37.0 us  matmul [5120→6144] q4z_g32 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+     2.678 ms   0.3%    320x  min      6.2 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     1.488 ms   0.2%    320x  min      3.6 us  fused[Sigmoid,Mul] main T=64,U=64,R=64,empty_runs=0|2,3
+     1.391 ms   0.2%     20x  min     58.3 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     1.298 ms   0.2%    320x  min      2.6 us  fused[Sigmoid,Mul] range f16_range_fixup T=64,U=64,R=64,empty_runs=0|2,3
+     1.086 ms   0.1%     20x  min     53.4 us  matmul [6144→5120] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+     0.256 ms   0.0%     40x  min      4.1 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.125 ms   0.0%     20x  min      3.8 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.091 ms   0.0%     20x  min      3.3 us  matmul [5120→248320] q8_0r x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+

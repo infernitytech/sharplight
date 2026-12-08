@@ -1,0 +1,26 @@
+median 16.105 ms (3 profiled runs below)
+GPU time 46.04 ms
+     8.122 ms  17.6%     72x  min    110.5 us  matmul [4096→1024] f32 split-k gemm_cm2 N=8,257*N=2056|
+     6.248 ms  13.6%     72x  min     85.2 us  matmul [1024→4096] f16 split-k gemm_cm2 N=8,257*N=2056|
+     5.775 ms  12.5%    144x  min     31.1 us  matmul split-k reduce splitk_reduce N=8,257*N=2056|
+     5.513 ms  12.0%     72x  min     74.6 us  matmul [1024→3072] f16 split-k gemm_cm2 N=8,257*N=2056|
+     3.534 ms   7.7%     72x  min     45.9 us  attention fe N=8,257*N=2056|
+     2.996 ms   6.5%     72x  min     40.5 us  fused[Add,Div,Erf,Add,Mul,Mul] main N=8,257*N=2056|
+     2.937 ms   6.4%     72x  min     38.9 us  attention combine combine N=8,257*N=2056|
+     2.438 ms   5.3%     72x  min     32.5 us  matmul [1024→1024] f32 split-k gemm_cm2 N=8,257*N=2056|
+     2.407 ms   5.2%     75x  min     12.3 us  fused[Add] main N=8,257*N=2056|
+     2.005 ms   4.4%    144x  min     12.5 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=8,257*N=2056|
+     1.257 ms   2.7%    147x  min      7.7 us  layernorm layernorm_wg N=8,257*N=2056|
+     0.950 ms   2.1%     72x  min     12.0 us  matmul [4096→1024] f32 x→scaled f16 split_rows N=8,257*N=2056|
+     0.437 ms   0.9%     72x  min      4.6 us  matmul [1024→3072] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.433 ms   0.9%     72x  min      4.6 us  matmul [1024→1024] f32 x→scaled f16 split_rows N=8,257*N=2056|
+     0.410 ms   0.9%     72x  min      4.3 us  matmul [1024→4096] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.196 ms   0.4%      3x  min     63.1 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm gemm conv_cm N=8,257*N=2056|
+     0.102 ms   0.2%      3x  min     30.7 us  bmm [37x37x16] bmm N=8,257*N=2056|
+     0.082 ms   0.2%      6x  min      5.3 us  concat main N=8,257*N=2056|
+     0.077 ms   0.2%      3x  min     24.2 us  bmm [16x37x16] bmm N=8,257*N=2056|
+     0.050 ms   0.1%      3x  min      8.3 us  fused[Narrow] main N=8,257*N=2056|
+     0.046 ms   0.1%      3x  min     12.3 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm reduce conv_splitk_reduce N=8,257*N=2056|
+     0.016 ms   0.0%      3x  min      3.8 us  batch[fused[Add] fused[Narrow]] main N=8,257*N=2056|
+     0.010 ms   0.0%      3x  min      2.2 us  fill main N=8,257*N=2056|
+

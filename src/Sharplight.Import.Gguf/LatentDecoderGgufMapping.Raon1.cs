@@ -113,6 +113,10 @@ internal sealed partial class LatentDecoderGgufMapping
         }
 
         return WeightInfo.Derived(w.Name, DataType.F32, new Shape(w.Shape.Elements()),
-            () => System.Runtime.InteropServices.MemoryMarshal.AsBytes(GgmlBlockDecoder.Decode(w.Type, w.ReadAll()).AsSpan()).ToArray());
+            () =>
+            {
+                using var pooled = w.ReadPooled();
+                return System.Runtime.InteropServices.MemoryMarshal.AsBytes(BlockDecoder.Decode(w.Type, pooled.Span).AsSpan()).ToArray();
+            });
     }
 }

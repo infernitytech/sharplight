@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -100,7 +101,7 @@ internal sealed class Sam2HfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (rawName, tensor) in tensors)
         {
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             if (s_ignored.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
             {
                 continue;
@@ -115,11 +116,11 @@ internal sealed class Sam2HfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (s_dense.Any(d => name.EndsWith(d, StringComparison.Ordinal)))
             {
-                collector.Add(HfTransforms.ToF32(info, name));
+                collector.Add(WeightValues.ToF32(info, name));
             }
             else
             {
-                collector.Add(info.Shape.Rank <= 1 ? HfTransforms.Plain(info, name) : info.As(name));
+                collector.Add(info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, name) : info.As(name));
             }
         }
 

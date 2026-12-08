@@ -12,6 +12,19 @@ internal static class PlaneResampling
     public static float[] Bilinear(float[] source, int sourceWidth, int sourceHeight, int width, int height)
     {
         var result = new float[width * height];
+        Bilinear(source, sourceWidth, sourceHeight, width, height, result);
+        return result;
+    }
+
+    /// <summary><see cref="Bilinear(float[], int, int, int, int)"/> into <paramref name="result"/> (<c>width · height</c> values).</summary>
+    /// <param name="source">The map, row-major.</param>
+    /// <param name="sourceWidth">Its width.</param>
+    /// <param name="sourceHeight">Its height.</param>
+    /// <param name="width">The target width.</param>
+    /// <param name="height">The target height.</param>
+    /// <param name="result">Receives the resized map.</param>
+    public static void Bilinear(ReadOnlySpan<float> source, int sourceWidth, int sourceHeight, int width, int height, Span<float> result)
+    {
         float sx = (float)sourceWidth / width;
         float sy = (float)sourceHeight / height;
         for (int y = 0; y < height; y++)
@@ -31,7 +44,5 @@ internal static class PlaneResampling
                 result[y * width + x] = top * (1 - wy) + bottom * wy;
             }
         }
-
-        return result;
     }
 }

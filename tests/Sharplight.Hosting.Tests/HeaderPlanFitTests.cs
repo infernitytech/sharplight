@@ -160,7 +160,8 @@ public sealed class HeaderPlanFitTests : IDisposable
         if (kind == HostedModelKind.Chat)
         {
             Assert.True(FromBytes("f32", null).Footprint.StateBytes > FromBytes("f16", null).Footprint.StateBytes);
-            Assert.True(FromBytes("f16", 8192).Footprint.StateBytes > FromBytes("f16", 4096).Footprint.StateBytes);
+            // The sequential engine plans one session of the context length: the KV pool size (KvCacheTokens) is the batching engine's (#1946).
+            Assert.Equal(FromBytes("f16", 4096).Footprint.StateBytes, FromBytes("f16", 8192).Footprint.StateBytes);
         }
     }
 

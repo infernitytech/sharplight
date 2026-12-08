@@ -240,7 +240,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
         _codec.Run(parameters);
         var samples = new float[frames * _frameSamples];
         _codec.GetOutput<float>(SnacGraph.AudioOutput, samples);
-        return new AudioBuffer(samples[(context * _frameSamples)..], SampleRate);
+        return AudioBuffer.CopyOf(samples.AsSpan(context * _frameSamples), SampleRate, 1, _model.BufferPool);
     }
 
     private Value Input(string name) => _codec!.Graph.Inputs.First(i => i.Name == name);

@@ -1,0 +1,19 @@
+median 3.226 ms (3 profiled runs below)
+GPU time 9.85 ms
+     2.013 ms  20.4%     36x  min     54.7 us  matmul [3072→768] f32 split-k gemm_cm2 T=8,1576
+     1.910 ms  19.4%     36x  min     52.1 us  matmul [768→3072] f32 fused[Add,Gelu] →block-split gemm_cm2 T=8,1576
+     1.555 ms  15.8%     36x  min     42.7 us  matmul [768→2304] f32 split-k gemm_cm2 T=8,1576
+     1.105 ms  11.2%     36x  min     30.7 us  attention fe T=8,1576
+     0.604 ms   6.1%     75x  min      6.1 us  layernorm layernorm_wg T=8,1576
+     0.590 ms   6.0%     36x  min     16.4 us  matmul split-k reduce fused[Add] splitk_reduce T=8,1576
+     0.589 ms   6.0%     72x  min      7.8 us  matmul split-k reduce fused[Add,Add] splitk_reduce T=8,1576
+     0.582 ms   5.9%     36x  min     15.2 us  matmul [768→768] f32 split-k gemm_cm2 T=8,1576
+     0.447 ms   4.5%     36x  min     12.3 us  attention combine combine T=8,1576
+     0.216 ms   2.2%     36x  min      6.0 us  matmul [768→768] f32 x→scaled f16 split_rows T=8,1576
+     0.111 ms   1.1%      3x  min     36.7 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm gemm conv_cm T=8,1576
+     0.043 ms   0.4%      3x  min     14.3 us  concat main T=8,1576
+     0.033 ms   0.3%      9x  min      2.0 us  fused[Add] main T=8,1576
+     0.031 ms   0.3%      3x  min     10.2 us  matmul [768→1000] f32 matvec T=8,1576
+     0.018 ms   0.2%      3x  min      6.1 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm reduce conv_splitk_reduce T=8,1576
+     0.006 ms   0.1%      3x  min      2.0 us  fill main T=8,1576
+

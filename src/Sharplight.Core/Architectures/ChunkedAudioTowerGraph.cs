@@ -60,7 +60,7 @@ internal static class ChunkedAudioTowerGraph
             long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed, kf = w.Shape[2].Fixed, kt = w.Shape[3].Fixed;
             yield return WeightInfo.Derived(KernelName(i), DataType.F32, new Shape(o, c, kt, kf), () =>
             {
-                var source = WeightConversions.ReadFloats(w);
+                var source = WeightValues.ReadFloats(w);
                 var result = new float[source.Length];
                 for (long oc = 0; oc < o * c; oc++)
                 {
@@ -114,7 +114,7 @@ internal static class ChunkedAudioTowerGraph
         }
 
         x = AudioTowerLayers.Build(b, x, p, spans);
-        x = TowerBlocks.LayerNorm(b, x, P + "output_norm", p.Eps);
+        x = b.LayerNormModule(x, P + "output_norm", p.Eps);
         x = b.Linear(x, P + "projector.1.weight", P + "projector.1.bias", "audio.projector1");
         x = TowerBlocks.Activation(b, x, p.Activation);
         x = b.Linear(x, P + "projector.2.weight", P + "projector.2.bias", EmbeddingsOutput);

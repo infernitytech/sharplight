@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Sharplight;
 using Sharplight.Hosting;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Serving.Hosting;
@@ -45,8 +47,12 @@ public static class HostingServiceCollectionExtensions
                 options.Configure(configure);
             }
 
+            // The pool of hosted models, audio encoders and per-request buffers (#1517); an application's own registration wins.
+            services.TryAddSingleton<BufferPool>(provider => provider.GetRequiredService<IOptions<SharplightHostingOptions>>().Value.ClearBuffersOnReturn
+                ? new ArrayBufferPool { ClearOnReturn = true }
+                : BufferPool.Shared);
+            services.TryAddSingleton<IGenerationEngineFactory>(SequentialEngineFactory.Default);
             services.TryAddSingleton<DeviceInventory>();
-            services.AddSharplightRemoteSegments();
             services.TryAddSingleton<IModelPlacementPolicy, DefaultModelPlacementPolicy>();
             services.TryAddSingleton<ModelHostManager>();
             services.TryAddSingleton<IModelHostManager>(provider => provider.GetRequiredService<ModelHostManager>());

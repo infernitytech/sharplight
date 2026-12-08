@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Llm;
@@ -227,14 +226,14 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var samples = new List<float>();
+        using var chunks = new AudioParts();
         await foreach (var chunk in SynthesizeStreamingAsync(text, options, cancellationToken).ConfigureAwait(false))
         {
-            samples.AddRange(chunk.Samples.Span);
+            chunks.Add(chunk);
         }
 
         string? voice = options?.Voice?.ToString() ?? DefaultVoice;
-        return new SpeechSynthesisResult(new AudioBuffer(samples.ToArray(), SampleRate), voice);
+        return new SpeechSynthesisResult(chunks.ToBuffer(SampleRate, _model.BufferPool), voice);
     }
 
     /// <inheritdoc/>
@@ -292,14 +291,14 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
                         int ready = generation.AudioFrames;
                         if (ready - decoded >= StreamFrames)
                         {
-                            emit(new AudioBuffer(generation.Decode(decoded, ready), SampleRate));
+                            emit(AudioBuffer.CopyOf(generation.Decode(decoded, ready), SampleRate, 1, _model.BufferPool));
                             decoded = ready;
                         }
                     }
 
                     if (generation.AudioFrames > decoded)
                     {
-                        emit(new AudioBuffer(generation.Decode(decoded, generation.AudioFrames), SampleRate));
+                        emit(AudioBuffer.CopyOf(generation.Decode(decoded, generation.AudioFrames), SampleRate, 1, _model.BufferPool));
                     }
                 }
             }
@@ -345,7 +344,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 }
             }
 
-            AddTo(row, index < 0 ? Weight(p + "padding") : Project(Weight(p + "proj.weight"), Row(p + "embed.weight", index)));
+            DenseMath.AddInPlace(row, index < 0 ? Weight(p + "padding") : Project(Weight(p + "proj.weight"), Row(p + "embed.weight", index)));
         }
 
         return row;
@@ -469,7 +468,8 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new NotSupportedException("This Kyutai TTS model takes voice embeddings, not audio prefixes.");
         }
 
-        var mono = recording.ConvertTo(SampleRate, 1).Samples;
+        using var monoAudio = recording.ConvertTo(SampleRate, 1);
+        var mono = monoAudio.Samples;
         int frames = (mono.Length + FrameSamples - 1) / FrameSamples;
         if (frames <= PrefixDroppedFrames || frames - PrefixDroppedFrames > MaxPrefixFrames)
         {
@@ -584,13 +584,13 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
     }
 
-    private float[] Weight(string name) => WeightConversions.ReadFloats(_model.Definition.Weights[name], 0, _model.Definition.Weights[name].Shape.Elements());
+    private float[] Weight(string name) => WeightValues.ReadFloats(_model.Definition.Weights[name], 0, _model.Definition.Weights[name].Shape.Elements());
 
     private float[] Row(string name, int row)
     {
         var w = _model.Definition.Weights[name];
         int width = (int)w.Shape[1].Fixed;
-        return WeightConversions.ReadFloats(w, (long)row * width, width);
+        return WeightValues.ReadFloats(w, (long)row * width, width);
     }
 
     // y = W x for a [out, in] weight.
@@ -600,36 +600,10 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var y = new float[weight.Length / width];
         for (int o = 0; o < y.Length; o++)
         {
-            y[o] = Dot(weight.AsSpan(o * width, width), x);
+            y[o] = DenseMath.Dot(weight.AsSpan(o * width, width), x);
         }
 
         return y;
-    }
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float result = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            result += a[i] * b[i];
-        }
-
-        return result;
-    }
-
-    private static void AddTo(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     private CompiledModel Temporal() => _temporal ??= _model.CompileComponent(MoshiAdapter.TextModelRole, MoshiTtsGraph.StepGraph);
@@ -987,14 +961,6 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return token;
         }
 
-        private static void AddTo(Span<float> target, ReadOnlySpan<float> values)
-        {
-            for (int i = 0; i < target.Length; i++)
-            {
-                target[i] += values[i];
-            }
-        }
-
         // One temporal step of a branch (its own compiled graph and KV cache).
         private void Temporal(CompiledModel graph, int t, int[] input, float[] sum, float[]? voice, float[] hiddenOut, float[] logitsOut)
         {
@@ -1006,7 +972,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             {
                 if (input[1 + q] != MoshiTtsMachine.Zero)
                 {
-                    AddTo(row, tables.AudioRow(q, input[1 + q]));
+                    DenseMath.AddInPlace(row, tables.AudioRow(q, input[1 + q]));
                 }
             }
 
@@ -1027,7 +993,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 }
                 else
                 {
-                    AddTo(row, tables.TextRow(text));
+                    DenseMath.AddInPlace(row, tables.TextRow(text));
                 }
             }
 

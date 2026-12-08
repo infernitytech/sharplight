@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Sharplight.Audio;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.F5Tts;
@@ -19,8 +19,8 @@ namespace Sharplight.Import.F5Tts;
 /// <remarks>Register with <c>services.AddF5TtsImporter()</c> so that the <see cref="ModelLoader"/> opens F5-TTS checkpoints, or call <see cref="Open"/>.</remarks>
 internal sealed class F5TtsImporter : IModelImporter
 {
-    /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "f5-tts";
+    /// <summary>The canonical architecture id (<c>f5tts</c>, the adapter's; the format id is <c>f5-tts</c>).</summary>
+    public const string Architecture = Sharplight.Architectures.F5Parameters.Architecture;
 
     /// <summary>The attachment holding the character vocabulary.</summary>
     public const string CharactersAttachment = "tokenizer/characters.json";
@@ -45,62 +45,55 @@ internal sealed class F5TtsImporter : IModelImporter
     public ModelSource Open(string path)
     {
         string checkpoint = Checkpoint(path) ?? throw new InvalidDataException($"{path}: no F5-TTS model_*.safetensors found.");
-        var file = SafetensorsFile.Open(checkpoint);
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(SafetensorsFile.Open(checkpoint));
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (name, tensor) in file.Tensors)
         {
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            foreach (var (name, tensor) in file.Tensors)
+            if (!name.StartsWith(Prefix, StringComparison.Ordinal) || tensor.Type is null || name.EndsWith("rotary_embed.inv_freq", StringComparison.Ordinal))
             {
-                if (!name.StartsWith(Prefix, StringComparison.Ordinal) || tensor.Type is null || name.EndsWith("rotary_embed.inv_freq", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                string canonical = "f5." + name[Prefix.Length..];
-                weights[canonical] = tensor.ToWeightInfo().As(canonical);
+                continue;
             }
 
-            var characters = File.ReadAllLines(Path.Combine(path, "vocab.txt"), Encoding.UTF8);
-            long dim = weights["f5.proj_out.weight"].Shape[1].Fixed;
-            int mels = (int)weights["f5.proj_out.weight"].Shape[0].Fixed;
-            const string A = Architecture + ".";
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = Architecture,
-                [CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)),
-                [A + "dim"] = (int)dim,
-                [A + "depth"] = Count(weights, "f5.transformer_blocks."),
-                [A + "heads"] = (int)(dim / 64),
-                [A + "text_dim"] = (int)weights["f5.text_embed.text_embed.weight"].Shape[1].Fixed,
-                [A + "text_blocks"] = Count(weights, "f5.text_embed.text_blocks."),
-                [A + "mel_bins"] = mels,
-                [A + "time_channels"] = (int)weights["f5.time_embed.time_mlp.0.weight"].Shape[1].Fixed,
-                [A + "audio.sample_rate"] = SampleRate,
-                [A + "audio.fft_size"] = FftSize,
-                [A + "audio.hop_length"] = HopLength,
-                [A + "audio.mel_bins"] = mels,
-            };
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
-            {
-                [CharactersAttachment] = new MemoryWeightSource(JsonSerializer.SerializeToUtf8Bytes(characters, F5TtsJsonContext.Default.StringArray)),
-                ["feature-extractor/mel-filters"] = new MemoryWeightSource(() => MemoryMarshal.AsBytes(HtkMelFilters(mels, FftSize, SampleRate).AsSpan()).ToArray()),
-            };
-            return new ModelSource
-            {
-                Format = "f5-tts",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = [file],
-                Path = path,
-            };
+            string canonical = "f5." + name[Prefix.Length..];
+            weights[canonical] = tensor.ToWeightInfo().As(canonical);
         }
-        catch
+
+        var characters = File.ReadAllLines(Path.Combine(path, "vocab.txt"), Encoding.UTF8);
+        long dim = weights["f5.proj_out.weight"].Shape[1].Fixed;
+        int mels = (int)weights["f5.proj_out.weight"].Shape[0].Fixed;
+        const string A = Architecture + ".";
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            file.Dispose();
-            throw;
-        }
+            [CanonicalKeys.Architecture] = Architecture,
+            [CanonicalKeys.Name] = ModelSource.NameFromPath(path),
+            [A + "dim"] = (int)dim,
+            [A + "depth"] = Count(weights, "f5.transformer_blocks."),
+            [A + "heads"] = (int)(dim / 64),
+            [A + "text_dim"] = (int)weights["f5.text_embed.text_embed.weight"].Shape[1].Fixed,
+            [A + "text_blocks"] = Count(weights, "f5.text_embed.text_blocks."),
+            [A + "mel_bins"] = mels,
+            [A + "time_channels"] = (int)weights["f5.time_embed.time_mlp.0.weight"].Shape[1].Fixed,
+            [A + "audio.sample_rate"] = SampleRate,
+            [A + "audio.fft_size"] = FftSize,
+            [A + "audio.hop_length"] = HopLength,
+            [A + "audio.mel_bins"] = mels,
+        };
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
+        {
+            [CharactersAttachment] = new MemoryWeightSource(JsonSerializer.SerializeToUtf8Bytes(characters, F5TtsJsonContext.Default.StringArray)),
+            ["feature-extractor/mel-filters"] = new MemoryWeightSource(() => MemoryMarshal.AsBytes(HtkMelFilters(mels, FftSize, SampleRate).AsSpan()).ToArray()),
+        };
+        return new ModelSource
+        {
+            Format = "f5-tts",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     /// <summary>torchaudio's mel filter bank with <c>mel_scale="htk"</c> and no normalization: f32 [mels, n_fft / 2 + 1].</summary>

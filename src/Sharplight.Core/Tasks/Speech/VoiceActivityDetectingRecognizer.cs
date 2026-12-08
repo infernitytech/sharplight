@@ -23,6 +23,9 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
     /// <inheritdoc/>
     public bool CanDetectLanguage => inner.CanDetectLanguage;
 
+    /// <inheritdoc/>
+    public bool CanTranslate => inner.CanTranslate;
+
     /// <inheritdoc />
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
@@ -69,7 +72,12 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
         => inner.TranscribeLiveAsync(audio, options, cancellationToken);
 
     /// <inheritdoc />
-    public Task PrepareAsync(CancellationToken cancellationToken = default) => inner.PrepareAsync(cancellationToken);
+    /// <remarks>Prepares the inner recognizer, then the detector (its requests run through both; #1468).</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        await inner.PrepareAsync(cancellationToken).ConfigureAwait(false);
+        await detector.PrepareAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     public void Dispose() => inner.Dispose();

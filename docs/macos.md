@@ -774,7 +774,7 @@ Sharplight's own long-lived processes therefore start with `MallocSpaceEfficient
   takes it from packaging/macos/Info.plist, and `pack-studio.sh` copies it from there into the Info.plist `vpk bundle` writes. Run directly
   (`Contents/MacOS/sharplight-studio`, `dotnet run`), the window process sets it and replaces itself with itself (`execv`: same process id
   and arguments) before anything else starts. `--smoke` runs as started.
-- **The `sharplight` CLI**: `serve`, `run` (the chat REPL) and `segment-worker` relaunch themselves the same way. One-shot runs (a prompt,
+- **The `sharplight` CLI**: `serve` and `run` (the chat REPL) relaunch themselves the same way. One-shot runs (a prompt,
   `--bench`, `list`, ...) keep the default allocator: the process exits anyway, and its kernel compilation is 10-18 % faster.
 
 Setting `MallocSpaceEfficient` or `MallocLargeCache` to any value yourself, `MallocSpaceEfficient=0` included, keeps the process as it was
@@ -1665,6 +1665,24 @@ whichever is smaller (#758); `CompiledModel` splits larger weights into row piec
   `SHARPLIGHT_LIMIT_MAX_ALLOCATION=67108864` against no limit: Qwen3-0.6B Q8_0 (token embeddings split, 677 → 696 nodes) and Q4_K_M
   (wrapped runs of 63.9-66.9 MB) give the same 128 ids. MoE: `tiny-random-inkling2-wide-f32.gguf` (expert banks 384 KiB) with a 256 KiB
   limit (`--ctx 128 --batch 2`) and a 128 KiB limit (`--ctx 64 --batch 1`) gives the unlimited run's 32 ids.
+
+### Speculative decoding: row-invariant and plain forms (#1034)
+
+> Speculative decoding itself (n-gram and draft-head speculators) is a Sharplight Server feature since #1947; the open engine does not speculate. This section records the measurements made on the earlier open engine. The row-invariant lowering it describes stays in the open compiler.
+
+#794 compiles a speculative target decoder (`CompileOptions.RowInvariantRows`) twice and merges the row-invariant and the plain lowering
+into one program. Verification steps (`WellKnown.RowInvariantStepSymbol` 1) run the row-invariant launches; everything else (0) runs the
+plain ones. Metal uses the same lowering. Checked on the Mac mini (Apple M6), with no code changes needed:
+
+- Kernel suite with `SHARPLIGHT_TEST_PROVIDER=metal`: `RowInvarianceTests` + `PlainMatvecRowsTests` 539 / 539 pass (223 s). This includes
+  `Check`'s 2-8-row steps bound to `row_invariant=0` against a plain compile.
+- `VerificationRowInvarianceTests` (Families; it now honors `SHARPLIGHT_TEST_PROVIDER=metal`, as `SpeculativeRowInvarianceTests` does):
+  the 14 Qwen3-0.6B Q8_0 / Q4_K_M cases are bit-identical to the session. That covers the 516-token prompt at `MaxBatchTokens` 512 with
+  k = 3, the 520-token one with k = 7, and the 3- / 6-token prompts. With `SHARPLIGHT_ROW_INVARIANT_STEPS=0` exactly those 5 fail, by 0.0009-0.28.
+- Greedy n-gram speculation (k = 3, Qwen3-0.6B Q4_K_M and Q8_0, prompts of 52, 516 and 3 tokens, 96 tokens each) gives the same text as
+  plain decoding. With `=0`, Q8_0's 3-token prompt gives a different text.
+- Load cost (benchmarks/1034.md): a 4-slot k = 3 decoder for Qwen3-0.6B Q4_K_M takes 0.41 → 0.46 s at its first creation (warm binary
+  archive) and 0.09 → 0.14-0.16 s at later creations. Kernels go from 122 to 159. Device memory is unchanged: no plain-only weights, same arena.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

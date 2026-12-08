@@ -8,7 +8,8 @@ internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// FP4 activation rows (<see cref="ActivationCode.Fp4"/>) of root values written by the launch that produced them (a row norm, see
-    /// <see cref="AddFp4CopyOutput"/>; the dual FP4 GEMM's store, see <see cref="EmitDualFp4Gemm"/>) for steps of MinRows rows or more:
+    /// <see cref="AddFp4CopyOutput"/>; the dual FP4 GEMM's store, see <see cref="EmitDualFp4Gemm"/>; the prompt attention, see
+    /// <see cref="PlanAttentionFp4"/>) for steps of MinRows rows or more:
     /// the copy, the row length K and MinRows. Smaller steps quantize separately into the same rows (<see cref="QuantizedActivations"/>).
     /// </summary>
     private readonly Dictionary<Value, (TensorRef Copy, long K, long MinRows)> _fp4Copies = [];
@@ -18,6 +19,15 @@ internal sealed partial class GraphLowerer
     /// dual FP4 GEMM's per-item rows, read by expert products whose x has several rows per token).
     /// </summary>
     private readonly HashSet<Value> _fp4ItemCopies = [];
+
+    /// <summary>
+    /// Root values whose FP4 activation rows are coded as the dual FP4 GEMM's row store codes them (<c>F4_QOUT</c>: each 16-value group against
+    /// its exact scale, then <c>fp4_rescale</c>) at every step: the store's own steps and, through <c>quantize_fp4</c>'s <c>Q4N_EXACT</c> form,
+    /// every other step and reader (#1476). So a row's codes, and every later value of the row, do not depend on the step's row count
+    /// (#1110's batch invariance) while the store writes the rows of the larger steps. The prompt attention's FP4 output (<c>FN_F4OUT</c>,
+    /// <see cref="PlanAttentionFp4"/>) codes in the same arithmetic and adds its output here too (#1900).
+    /// </summary>
+    private readonly HashSet<Value> _fp4ExactRoots = [];
 
     /// <summary>
     /// Adds an output of FP4 activation rows (the FP4 GEMM's x, see <see cref="RowNormKernelSource.Fp4Output"/>) for the first pass-2 value
@@ -94,14 +104,15 @@ internal sealed partial class GraphLowerer
     /// <c>fp4_rescale</c>) instead of f32 rows that <c>quantize_fp4</c> converts (#1126). long.MaxValue when that does not apply: a reader is
     /// not the FP4 GEMM, the value is a segment output, n is no multiple of 256, or the store is off. Only the 128-column tiles (above 64
     /// rows) store FP4 rows: there one warp holds a whole 16-value scale group of each of its rows.
-    /// Off by default since #1110 (<c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=65</c> turns it on): the store codes each group against its exact
-    /// scale before the row's global scale is known, <c>quantize_fp4</c> against the rounded E4M3 scale, so the down projection's FP4 rows
-    /// (and every later value of the row) differed between steps above and below 65 rows — a request's prompt alone and batched with
-    /// others' gave different products. The store saved ~1 % of a 2,048-row prompt step (benchmarks §352).
+    /// The store codes each group against its exact scale before the row's global scale is known, <c>quantize_fp4</c> against the rounded
+    /// E4M3 scale: #1110 turned the store off, since the down projection's FP4 rows (and every later value of the row) differed between
+    /// steps above and below 65 rows. Since #1476 every other step codes such a value's rows as the store does (<see cref="_fp4ExactRoots"/>,
+    /// <c>Q4N_EXACT</c>), so the store is on again from 65 rows (<c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c> moves the start, 0 turns it and the
+    /// exact coding off): +1-3 % on Qwen3.8-27B-NVFP4 prompts (docs/benchmarks/1476.md).
     /// </summary>
     private long Fp4StoreMinRows(Value? output, TensorRef y, long n)
     {
-        long min = DiagnosticSwitches.Fp4StoreMinRows ?? 0;
+        long min = DiagnosticSwitches.Fp4StoreMinRows ?? Fp4StoreFirstRows;
         if (min <= 0 || output is null || n % 256 != 0 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || RootOf(output) != output
             || _fp4Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output) || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp4)
         {

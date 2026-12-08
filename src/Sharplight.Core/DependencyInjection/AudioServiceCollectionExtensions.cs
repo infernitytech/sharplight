@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sharplight;
 using Sharplight.Audio;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -17,8 +18,8 @@ public static class AudioServiceCollectionExtensions
         public IServiceCollection AddWavAudioCodecs()
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.TryAddSingleton<IAudioFileDecoder, WavAudioFileDecoder>();
-            services.TryAddSingleton<IAudioFileEncoder, WavAudioFileEncoder>();
+            services.TryAddSingleton<IAudioFileDecoder>(provider => new WavAudioFileDecoder(provider.GetService<BufferPool>()));
+            services.TryAddSingleton<IAudioFileEncoder>(provider => new WavAudioFileEncoder(provider.GetService<BufferPool>()));
             return services;
         }
     }

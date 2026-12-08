@@ -62,7 +62,7 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, Value> _root = [];
 
     /// <summary>Root → index of the last unit using it.</summary>
-    private readonly Dictionary<Value, int> _lastUse = [];
+    private readonly LastUseMap _lastUse = new();
 
     /// <summary>Root → indices of the units producing or reading it (ascending; for <see cref="ActivationAllocator.Settled"/>).</summary>
     private readonly Dictionary<Value, List<int>> _accessors = [];
@@ -168,6 +168,8 @@ internal sealed partial class GraphLowerer
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
+        PlanInt8ConvInputs(units);
+        PlanPoolHeads(units);
         PlanScaledConcatTargets(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)
@@ -176,8 +178,14 @@ internal sealed partial class GraphLowerer
             units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
+        // Multi-output groups emit their launches after their last member: no reader of a member may come between (#1935).
+        units = GatherMultiGemmMembers(units);
+
+        PlanConvPools(units);
+        PlanInt8Residuals(units);
         ComputeLiveness(units);
         ExtendChannelsLastSources();
+        ExtendInt8Residuals();
         ExtendConvConcatParts();
         ExtendScaledConcatTargets();
         PlanSharedConcatBuffers(units);
@@ -272,12 +280,9 @@ internal sealed partial class GraphLowerer
                 NoteMatMulLowered(lowered);
             }
 
-            foreach (var (root, lastUse) in _lastUse)
+            foreach (var root in _lastUse.EndingAt(index))
             {
-                if (lastUse == index)
-                {
-                    deferred.Add((root, unit.Level));
-                }
+                deferred.Add((root, unit.Level));
             }
         }
 
@@ -445,25 +450,60 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.ConvHead is { } conv)
         {
-            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            var codes = unit.ConvCodes;
+            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes), unit.PoolTail is { } tail ? ConvPoolOf(tail, conv) ?? throw new InvalidOperationException($"conv {conv.Output.Name}: the planned pool no longer applies.") : null);
+            FreeTemps();
+        }
+        else if (unit is { MatMulHead: not null, NormTail: not null })
+        {
+            LowerResidualMatMul(unit);
             FreeTemps();
         }
         else if (unit.MatMulHead is { } matmulHead)
         {
+            // A product sliced into column members (#1710): the int8 MMA GEMM may store the members' groups (NativeMmqEpilogueSource).
+            _slicedHead = unit.SlicedEpilogues is null ? null : unit;
             LowerMatMulEpilogue(matmulHead, new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            _slicedHead = null;
             FreeTemps();
         }
         else if (unit.Fused is not null)
         {
-            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve.
+            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve, a column member
+            // of a sliced product (#1710) only for those whose int8 MMA GEMM did not store it.
             var outer = _launchCondition;
             if (_halvesServed.Remove(unit, out var served))
             {
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && !served(b);
             }
 
-            LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);
+            // An attention output's codes run only for the batches whose attention did not write their q8_1 rows (#1715).
+            if (AttentionCodesServed(unit) is { } codesServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !codesServed(b);
+            }
+
+            // A gated attention output runs only for the batches whose attention did not write the product (#1480).
+            var gate = AttentionGateServed(unit);
+            if (gate?.Served is { } gateServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !gateServed(b);
+            }
+
+            LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead, poolHead: unit.PoolHead);
+            if (_slicedMemberCopies.TryGetValue(unit, out var kvCopy))
+            {
+                // A column member whose f16 K / V copy the product's store writes (#1940): converted where this group ran instead.
+                EmitKvHalfConversion(kvCopy, unit.Fused, _ => true);
+            }
+
             _launchCondition = outer;
+            if (gate is not null)
+            {
+                EmitAttentionGateCodes(gate);
+            }
         }
         else if (unit.Halves is { } halves && unit.Node!.Op.Name == "MatMulId")
         {
@@ -614,11 +654,21 @@ internal sealed partial class GraphLowerer
         });
     }
 
-    /// <summary>Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide loads, same byte size).</summary>
+    /// <summary>
+    /// K divisor from which Q8_0 weights take <see cref="WeightRepack.Q8_0Split"/>: 64 keeps the row bytes (17 K / 16) and the scale part
+    /// (K / 16) multiples of 4, so the quants are 4-byte aligned (8 / 16 from K % 128 / 256; the kernels read them by <c>Q8R_ALIGN</c>).
+    /// So gpt-oss's q8_0 LM head [2880 → 201088] reaches the int8 GEMMs (#1449; at K % 128 only it stayed in the 34-byte blocks).
+    /// </summary>
+    private const long Q8_0SplitMinK = 64;
+
+    /// <summary>
+    /// Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide
+    /// loads; the same byte size except <see cref="WeightRepack.Nvfp4GsPlanar"/>, see <see cref="WeightRepacker.RepackedBytes"/>).
+    /// </summary>
     private void ChooseRepack(Value v, BufferDecl wb)
     {
         var w = wb.Weight ?? v.Weight!;
-        if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % 128 == 0)
+        if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % Q8_0SplitMinK == 0)
         {
             wb.Repack = WeightRepack.Q8_0Split;
             wb.RepackRowElements = w.Shape[-1].Fixed;
@@ -672,6 +722,8 @@ internal sealed partial class GraphLowerer
                     if (!_opt.Compile.StreamWeights)
                     {
                         ChooseRepack(v, wb);
+                        // The device layout's size (smaller than the stored bytes for Nvfp4GsPlanar, #1269).
+                        wb.Bytes = WeightRepacker.RepackedBytes(wb.Repack, wb.RepackRowElements, wb.Bytes);
                     }
                 }
 
@@ -804,7 +856,8 @@ internal sealed partial class GraphLowerer
 
     private Dictionary<string, string> Macros(params (string, object)[] items)
     {
-        var d = new Dictionary<string, string>(StringComparer.Ordinal) { ["SG"] = _opt.SubgroupSize.ToString(CultureInfo.InvariantCulture) };
+        // Sized for the items: the callers' macro sets have dozens of entries, and growing them was a measurable part of lowering (#1952).
+        var d = new Dictionary<string, string>(items.Length + 2, StringComparer.Ordinal) { ["SG"] = _opt.SubgroupSize.ToString(CultureInfo.InvariantCulture) };
         if (Fp8BlockScaled)
         {
             // Power-of-two scales of every E4M3 activation row (e4m3.slang), which the block-scaled FP8 GEMM needs.

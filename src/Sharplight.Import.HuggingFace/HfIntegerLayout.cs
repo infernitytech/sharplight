@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
@@ -47,6 +48,12 @@ internal sealed class HfIntegerLayout
     /// Marlin). 4- and 8-bit weights then carry <c>WeightInfo.SymmetricZero</c> (#1314).
     /// </summary>
     public bool SymmetricZero { get; init; }
+
+    /// <summary>
+    /// Whether every zero point <see cref="DecodeRow"/> produces is an integer code (GPTQ, AWQ, compressed-tensors, Marlin: stored as
+    /// integers; not HQQ's float zero points). The weight then carries <c>WeightInfo.IntegerZero</c> (#1387).
+    /// </summary>
+    public bool IntegerZero { get; init; }
 
     /// <summary>
     /// Whether the third value <see cref="DecodeRow"/> produces per group is an additive bias instead of a zero point, value =

@@ -15,17 +15,22 @@ internal static class Mask2FormerPostProcessing
     /// <param name="MaskLogits">[Q, MaskHeight, MaskWidth].</param>
     /// <param name="MaskWidth">Width of the mask logits.</param>
     /// <param name="MaskHeight">Height of the mask logits.</param>
-    /// <param name="InputSize">The side of the model input the masks are first resampled to.</param>
-    /// <param name="Direct">OneFormer: the masks go from their own (square) resolution to the target size, without the resample to the input size.</param>
+    /// <param name="InputSize">The side of the square the masks are first resampled to (Mask2Former: the square input size, transformers' 384).</param>
+    /// <param name="Direct">OneFormer: the masks go from their own resolution (not square for an aspect-preserving input, #1863) to the target size, without
+    /// the resample to the input size.</param>
     public sealed record QueryOutputs(int Queries, int Classes, float[] ClassLogits, float[] MaskLogits, int MaskWidth, int MaskHeight, int InputSize, bool Direct = false)
     {
-        /// <summary>The side of the square maps that are resampled to the target size: the input size, or the mask resolution for <see cref="Direct"/>.</summary>
-        public int SourceSide => Direct ? MaskWidth : InputSize;
+        /// <summary>The width of the maps that are resampled to the target size: the input size, or the mask width for <see cref="Direct"/>.</summary>
+        public int SourceWidth => Direct ? MaskWidth : InputSize;
+
+        /// <summary>The height of the maps that are resampled to the target size: the input size, or the mask height for <see cref="Direct"/>.</summary>
+        public int SourceHeight => Direct ? MaskHeight : InputSize;
     }
 
     /// <summary><c>post_process_instance_segmentation</c> with the image size as target size, best score first.</summary>
-    public static ObjectDetectionResult Instances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
+    public static ObjectDetectionResult Instances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names, BufferPool? pool = null)
     {
+        pool ??= BufferPool.Shared;
         int k = o.Classes;
         var probs = new float[o.Queries * k];
         for (int q = 0; q < o.Queries; q++)
@@ -81,7 +86,9 @@ internal static class Mask2FormerPostProcessing
             }
 
             // The mask at the image size (nearest), its box; transformers drops masks that are empty there.
-            var pixels = new bool[width * height];
+            var mask = pool.Rent<bool>(width * height);
+            var pixels = mask.Span;
+            pixels.Clear();
             int x1 = int.MaxValue, y1 = int.MaxValue, x2 = -1, y2 = -1;
             for (int y = 0; y < height; y++)
             {
@@ -99,19 +106,29 @@ internal static class Mask2FormerPostProcessing
                 }
             }
 
+            if (x2 < 0 || !options.IncludeMasks)
+            {
+                mask.Dispose();
+            }
+
             if (x2 < 0)
             {
                 continue;
             }
 
             var box = new BoundingBox(x1, y1, x2 + 1, y2 + 1);
-            objects.Add(new DetectedObject(label, NameOf(names, label), score, box, options.IncludeMasks ? new SegmentMask(width, height, pixels, score) : null));
+            objects.Add(new DetectedObject(label, NameOf(names, label), score, box, options.IncludeMasks ? new SegmentMask(width, height, mask, score) : null));
         }
 
         objects.Sort((a, b) => b.Score.CompareTo(a.Score));
         int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
         if (maxDetections > 0 && objects.Count > maxDetections)
         {
+            foreach (var dropped in objects.Skip(maxDetections))
+            {
+                dropped.Mask?.Dispose();
+            }
+
             objects.RemoveRange(maxDetections, objects.Count - maxDetections);
         }
 
@@ -119,8 +136,9 @@ internal static class Mask2FormerPostProcessing
     }
 
     /// <summary><c>post_process_panoptic_segmentation</c> with a target size of <paramref name="width"/> x <paramref name="height"/>.</summary>
-    public static PanopticSegmentationResult Panoptic(QueryOutputs o, int width, int height, PanopticSegmentationOptions options, IReadOnlyList<string> names)
+    public static PanopticSegmentationResult Panoptic(QueryOutputs o, int width, int height, PanopticSegmentationOptions options, IReadOnlyList<string> names, BufferPool? pool = null)
     {
+        pool ??= BufferPool.Shared;
         int k = o.Classes;
 
         // remove_low_and_no_objects: the queries whose best class (null class included) is real and scores above the threshold.
@@ -155,8 +173,8 @@ internal static class Mask2FormerPostProcessing
             probs[j] = up;
         });
 
-        var (ids, segments) = ComputeSegments(probs, o.SourceSide, [.. kept.Select(e => (e.Label, e.Score))], width, height, options.MaskThreshold ?? PanopticSegmentationOptions.DefaultMaskThreshold,
-            options.OverlapThreshold ?? PanopticSegmentationOptions.DefaultOverlapThreshold, options.FuseClasses, names);
+        var (ids, segments) = ComputeSegments(probs, o.SourceWidth, o.SourceHeight, [.. kept.Select(e => (e.Label, e.Score))], width, height, options.MaskThreshold ?? PanopticSegmentationOptions.DefaultMaskThreshold,
+            options.OverlapThreshold ?? PanopticSegmentationOptions.DefaultOverlapThreshold, options.FuseClasses, names, pool);
         return new PanopticSegmentationResult(width, height, ids, segments, names);
     }
 
@@ -165,8 +183,9 @@ internal static class Mask2FormerPostProcessing
     /// above <see cref="ObjectDetectionOptions.ScoreThreshold"/>, turned into non-overlapping segments by <c>compute_segments</c> over the mask logits (mask
     /// threshold 0.5, overlap 0.8, nothing fused); each segment is an instance with its class probability as score, its mask and the box around it.
     /// </summary>
-    public static ObjectDetectionResult OneFormerInstances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names)
+    public static ObjectDetectionResult OneFormerInstances(QueryOutputs o, int width, int height, ObjectDetectionOptions options, IReadOnlyList<string> names, BufferPool? pool = null)
     {
+        pool ??= BufferPool.Shared;
         int k = o.Classes;
         var probs = new float[o.Queries * k];
         for (int q = 0; q < o.Queries; q++)
@@ -191,13 +210,15 @@ internal static class Mask2FormerPostProcessing
 
         // The mask logits (not probabilities) are what transformers passes to compute_segments here.
         var maps = order.Select(i => logits[i / k]).ToArray();
-        var (ids, segments) = ComputeSegments(maps, o.SourceSide, [.. order.Select(i => (i % k, probs[i]))], width, height, 0.5f, 0.8f, [], names);
+        var (ids, segments) = ComputeSegments(maps, o.SourceWidth, o.SourceHeight, [.. order.Select(i => (i % k, probs[i]))], width, height, 0.5f, 0.8f, [], names, pool);
+        using var idOwner = ids;
+        var idMap = ids.Span;
         var boxes = segments.ToDictionary(s => s.Id, _ => (X1: int.MaxValue, Y1: int.MaxValue, X2: -1, Y2: -1));
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
-                int id = ids[y * width + x];
+                int id = idMap[y * width + x];
                 if (id != 0)
                 {
                     var b = boxes[id];
@@ -213,13 +234,14 @@ internal static class Mask2FormerPostProcessing
             SegmentMask? mask = null;
             if (options.IncludeMasks)
             {
-                var pixels = new bool[width * height];
+                var owner = pool.Rent<bool>(width * height);
+                var pixels = owner.Span;
                 for (int i = 0; i < pixels.Length; i++)
                 {
-                    pixels[i] = ids[i] == segment.Id;
+                    pixels[i] = idMap[i] == segment.Id;
                 }
 
-                mask = new SegmentMask(width, height, pixels, segment.Score);
+                mask = new SegmentMask(width, height, owner, segment.Score);
             }
 
             objects.Add(new DetectedObject(segment.ClassIndex, segment.Label, segment.Score, new BoundingBox(b.X1, b.Y1, b.X2 + 1, b.Y2 + 1), mask));
@@ -229,31 +251,40 @@ internal static class Mask2FormerPostProcessing
         int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
         if (maxDetections > 0 && objects.Count > maxDetections)
         {
+            foreach (var dropped in objects.Skip(maxDetections))
+            {
+                dropped.Mask?.Dispose();
+            }
+
             objects.RemoveRange(maxDetections, objects.Count - maxDetections);
         }
 
         return new ObjectDetectionResult(objects);
     }
 
-    // compute_segments: the maps [side x side] resampled bilinearly to the target size, times the entry's score; every pixel goes to the entry with the highest
+    // compute_segments: the maps [sourceHeight x sourceWidth] resampled bilinearly to the target size, times the entry's score; every pixel goes to the entry with the highest
     // product. Computed row by row (the target-size maps of all entries would not fit for large images). Returns the segment id per pixel and the segments.
-    private static (int[] Ids, List<PanopticSegment> Segments) ComputeSegments(float[][] maps, int side, (int Label, float Score)[] kept, int width, int height,
-        float maskThreshold, float overlapThreshold, IReadOnlyCollection<int> fuseClasses, IReadOnlyList<string> names)
+    private static (PooledBuffer<int> Ids, List<PanopticSegment> Segments) ComputeSegments(float[][] maps, int sourceWidth, int sourceHeight, (int Label, float Score)[] kept, int width, int height,
+        float maskThreshold, float overlapThreshold, IReadOnlyCollection<int> fuseClasses, IReadOnlyList<string> names, BufferPool pool)
     {
-        var ids = new int[width * height];
+        var idOwner = pool.Rent<int>(width * height);
         if (kept.Length == 0)
         {
-            return (ids, []);
+            idOwner.Span.Clear();
+            return (idOwner, []);
         }
 
-        var (x0, x1, wx) = BilinearTaps(side, width);
-        var (y0, y1, wy) = BilinearTaps(side, height);
-        var winner = new int[width * height];
+        var ids = idOwner.Span;
+
+        var (x0, x1, wx) = BilinearTaps(sourceWidth, width);
+        var (y0, y1, wy) = BilinearTaps(sourceHeight, height);
+        using var winnerOwner = pool.Rent<int>(width * height);
+        var winner = MemoryArrays.Indexable(winnerOwner.Memory);
         var original = new long[kept.Length];
         Parallel.For(0, height, () => new long[kept.Length], (y, _, counts) =>
         {
-            int r0 = y0[y] * side;
-            int r1 = y1[y] * side;
+            int r0 = y0[y] * sourceWidth;
+            int r1 = y1[y] * sourceWidth;
             float fy = wy[y];
             for (int x = 0; x < width; x++)
             {
@@ -293,7 +324,7 @@ internal static class Mask2FormerPostProcessing
         });
 
         var won = new long[kept.Length];
-        foreach (int j in winner)
+        foreach (int j in winnerOwner.Span)
         {
             won[j]++;
         }
@@ -334,14 +365,14 @@ internal static class Mask2FormerPostProcessing
             }
         }
 
-        return (ids, [.. entries.Select(e => new PanopticSegment(e.Id, e.Label, NameOf(names, e.Label), e.Score, e.Fused, areas.GetValueOrDefault(e.Id)))]);
+        return (idOwner, [.. entries.Select(e => new PanopticSegment(e.Id, e.Label, NameOf(names, e.Label), e.Score, e.Fused, areas.GetValueOrDefault(e.Id)))]);
     }
 
     private static string NameOf(IReadOnlyList<string> names, int label) => label < names.Count ? names[label] : $"class {label}";
 
     private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
 
-    // A query's mask logits as the square map compute_segments resamples: at the input size, or as they are for OneFormer.
+    // A query's mask logits as the map compute_segments resamples: at the input size, or as they are for OneFormer.
     private static float[] SourceMap(QueryOutputs o, int query)
     {
         int plane = o.MaskWidth * o.MaskHeight;

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Tasks;
 using Sharplight.Templating;
 
@@ -58,15 +59,15 @@ public class PaliGemmaVisionTests
         string bos = model.Tokenizer.AddBos ? "" : model.Tokenizer.TokenString(model.Tokenizer.BosId!.Value)!;
         string prompt = new ChatTemplate(model.ChatTemplate!, bos, "").Render(
             [new ChatMessage("user", Parts: [ChatContentPart.Image(), ChatContentPart.FromText(r.GetProperty("prompt").GetString()!)])], addGenerationPrompt: true);
-        var session = BatchedMultimodalTests.SessionGreedy(model, vision, prompt, image, greedy.Length);
+        var session = MultimodalRequests.SessionGreedy(model, vision, prompt, image, greedy.Length);
         string text = model.Tokenizer.Decode(session);
         Console.Error.WriteLine($"{checkpoint} {task} ({(gpu ? "Vulkan" : "CPU")}): {text}");
         Assert.Equal(greedy, session);
 
         using var images = new ImagePrompts(vision, model.Tokenizer);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 2, mediaInput: true), model.Tokenizer);
-        var request = BatchedMultimodalTests.Request(model, images, prompt, image, greedy.Length);
-        var batched = await BatchedMultimodalTests.Run(engine, [request], TestContext.Current.CancellationToken);
-        Assert.Equal(greedy, batched[0].Ids);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
+        var request = MultimodalRequests.Request(model, images, prompt, image, greedy.Length);
+        var served = await MultimodalRequests.Run(engine, [request], TestContext.Current.CancellationToken);
+        Assert.Equal(greedy, served[0].Ids);
     }
 }

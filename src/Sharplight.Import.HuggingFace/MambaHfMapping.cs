@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -65,15 +66,15 @@ internal sealed partial class MambaHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "backbone.embeddings.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "backbone.norm_f.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? true))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -86,26 +87,26 @@ internal sealed partial class MambaHfMapping : IHfArchitectureMapping
     {
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
         switch (suffix)
         {
             case "mixer.A_log":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));   // A = -exp(A_log), stays [inner, N]
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));   // A = -exp(A_log), stays [inner, N]
                 return true;
             case "mixer.D":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.d"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.d"));
                 return true;
             case "mixer.dt_proj.bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.dt_bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.dt_bias"));
                 return true;
             case "mixer.conv1d.bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.conv1d.bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.conv1d.bias"));
                 return true;
             case "mixer.conv1d.weight":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
                 return true;
             default:
                 return false;

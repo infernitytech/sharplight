@@ -40,17 +40,21 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ReadOnlyMemory<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
+    public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => Probabilities(audio.ConvertTo(SampleRate, 1).Samples.AsArray(), cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            return Probabilities(mono.Samples.Span, cancellationToken);
+        }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
-        var probabilities = await GetProbabilitiesAsync(audio, cancellationToken).ConfigureAwait(false);
+        using var probabilities = await GetProbabilitiesAsync(audio, cancellationToken).ConfigureAwait(false);
         long total = (long)Math.Round(audio.FrameCount * (double)SampleRate / audio.SampleRate);
         var segments = SpeechSegmentation.FromProbabilities(probabilities.Span, FrameSamples, SampleRate, total, options);
         if (audio.SampleRate == SampleRate)
@@ -74,10 +78,25 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         _gate.Dispose();
     }
 
-    private float[] Probabilities(float[] samples, CancellationToken cancellationToken)
+    private PooledBuffer<float> Probabilities(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
     {
         int frames = (samples.Length + FrameSamples - 1) / FrameSamples;
-        var probabilities = new float[frames];
+        var result = _model.BufferPool.Rent<float>(frames);
+        try
+        {
+            Probabilities(samples, result.Span, cancellationToken);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    private void Probabilities(ReadOnlySpan<float> samples, Span<float> probabilities, CancellationToken cancellationToken)
+    {
+        int frames = probabilities.Length;
         var state = new float[_stateLength];
         var window = new float[_context + FrameSamples];
         var output = new float[1];
@@ -96,7 +115,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
             }
 
             int count = Math.Min(FrameSamples, samples.Length - start);
-            Array.Copy(samples, start, window, _context, count);
+            samples.Slice(start, count).CopyTo(window.AsSpan(_context));
             Array.Clear(window, _context + count, FrameSamples - count);
             _compiled.SetInput<float>(_audio, window);
             _compiled.SetInput<float>(_state, state);
@@ -105,7 +124,5 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
             _compiled.GetOutput<float>(VoiceActivityGraphs.StateOutput, state);
             probabilities[i] = output[0];
         }
-
-        return probabilities;
     }
 }

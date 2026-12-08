@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
@@ -45,7 +46,7 @@ public sealed class QuantizedHeadTests : IDisposable
         var head = result[headName];
         Assert.Equal(DataType.Q8_0, head.Type);
         Assert.Equal(new Shape(Rows, Columns), head.Shape);
-        byte[] bytes = head.ReadAll();
+        byte[] bytes = head.ReadArray();
         for (int i = 0; i < values.Length; i++)
         {
             int o = i / 32 * 34;
@@ -124,6 +125,8 @@ public sealed class QuantizedHeadTests : IDisposable
         using var file = SafetensorsFile.Open(path);
         var layout = Assert.Single(HfCompressedIntLayouts.Find(settings.RootElement, file.Tensors, []));
         Assert.Equal(expected, layout.SymmetricZero);
+        // Integer zero points either way (#1387: the CUDA int8 GEMM folds them into signed codes).
+        Assert.True(layout.IntegerZero);
         Assert.Equal(DataType.Q4Z_G32, HfIntegerWeights.TargetType(layout));
     }
 

@@ -40,7 +40,7 @@
                         ToolTip.Tip="Compares the stored sets with this machine's devices: used, stale (another driver or OS build, kernel ABI or compiler) or for another device." />
               </StackPanel>
               <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Classes="section" Text="ON THIS MACHINE" />
+                <TextBlock Classes="section" Text="On this machine" />
                 <TextBlock Classes="caption" Text="{Binding CheckStatus}" TextWrapping="Wrap"
                            IsVisible="{Binding CheckStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
@@ -100,7 +100,7 @@
                   </StackPanel>
                   <StackPanel Spacing="4" IsVisible="{Binding HasDeviceStatuses}">
                     <Border Classes="divider" Margin="0,2" />
-                    <TextBlock Classes="section" Text="ON THIS MACHINE" />
+                    <TextBlock Classes="section" Text="On this machine" />
                     <ItemsControl ItemsSource="{Binding DeviceStatuses}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="ivm:ArtifactSetStatusRow">
@@ -116,7 +116,7 @@
                     </ItemsControl>
                   </StackPanel>
                   <Border Classes="divider" Margin="0,2" />
-                  <TextBlock Classes="section" Text="BUILT FOR" />
+                  <TextBlock Classes="section" Text="Built for" />
                   <ItemsControl ItemsSource="{Binding Descriptor}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>

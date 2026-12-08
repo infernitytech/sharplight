@@ -320,7 +320,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         }
 
         progress?.Report(1.0);
-        return new Mesh3D(positions, indices).WithNormals();
+        return new Mesh3D(positions, indices).WithNormals(_model.BufferPool);
     }
 
     private void Predict(float[] latents, float sigma, float[] context, float[] velocity, float? guidance, CancellationToken cancellationToken)

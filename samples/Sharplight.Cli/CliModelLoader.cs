@@ -23,9 +23,7 @@ internal static class CliModelLoader
             deviceOptions.DisabledFeatures.Add(feature);
         }
 
-        var slots = settings.Workers.Count > 0
-            ? RemoteStages.Place(settings.RemoteOnly ? [] : [provider.OpenDevice(deviceInfo, deviceOptions)], settings.Workers, settings.SplitWeights, settings.GpuMemoryLimitBytes)
-            : settings.GpuCount > 1
+        var slots = settings.GpuCount > 1
             ? OpenGpus(provider, runtime.DeviceIndex, settings, deviceOptions)
             : settings.SplitWeights
                 .Select(weight => new DeviceSlot
@@ -48,12 +46,14 @@ internal static class CliModelLoader
         var loadOptions = new LlmLoadOptions
         {
             ModelPath = modelPath,
-            Auxiliary = Auxiliary(settings.MmprojPath, settings.DraftPath, settings.AudioTowerPath),
+            Auxiliary = Auxiliary(settings.MmprojPath, settings.AudioTowerPath),
             ImageTokens = settings.ImageTokens,
             Devices = slots,
             Fallback = fallback,
             Experts = Experts(runtime),
             MatrixPrecision = runtime.MatrixPrecision ?? default,
+            BatchInvariant = runtime.BatchInvariant ?? false,
+            Performance = runtime.Performance(),
             Adapter = { PackageGraphs = runtime.PackageGraphs ?? default },
             SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
@@ -123,17 +123,12 @@ internal static class CliModelLoader
         })];
     }
 
-    private static Dictionary<string, string> Auxiliary(string? mmproj, string? draft, string? audioTower)
+    private static Dictionary<string, string> Auxiliary(string? mmproj, string? audioTower)
     {
         var auxiliary = new Dictionary<string, string>(StringComparer.Ordinal);
         if (mmproj is not null)
         {
             auxiliary[AuxiliaryRoles.Mmproj] = mmproj;
-        }
-
-        if (draft is not null)
-        {
-            auxiliary[AuxiliaryRoles.Draft] = draft;
         }
 
         if (audioTower is not null)

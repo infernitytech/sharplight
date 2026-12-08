@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -8,7 +9,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face PP-OCRv5 text-line recognizers (<c>pp_ocrv5_mobile_rec</c> on PP-LCNetV3, <c>pp_ocrv5_server_rec</c> on HGNetV2; #725) → canonical
 /// <c>pp_ocr_rec</c> (documented on <see cref="PpOcrAdapter"/>), weights under <c>rec.</c>, the character list from <c>preprocessor_config.json</c>.
-/// Convolutions are stored with their batch norms folded; the SVTR blocks keep transformers' tensors.
+/// Convolutions are stored with their batch norms as per-channel scales and shifts (folded by the graph optimizer, #1552); the SVTR blocks keep transformers' tensors.
 /// PP-OCRv6 (#859): <c>pp_ocrv6_small_rec</c> (also the medium release) and <c>pp_ocrv6_tiny_rec</c> on PP-LCNetV4 (<c>backbone</c> <c>pp_lcnet_v4</c>), with
 /// the lighter SVTR neck (<c>head</c> <c>svtr_v6</c>) or the tiny convolution head (<c>head</c> <c>conv</c>); their processor resizes without antialiasing and
 /// feeds BGR, so the first stem convolution's input channels are reversed (the mean and standard deviation are the same per channel).
@@ -110,7 +111,7 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
             {
                 // The tiny head's Conv1d + BatchNorm1d pairs (conv1 with norm1, conv2 with norm2) as 1 x k convolutions.
                 string part = tiny.Groups[1].Value;
-                weights.FoldConv("head." + part, "head.norm" + part[^1], "rec.head." + part, asConv2d: true);
+                weights.ConvNorm("head." + part, "head.norm" + part[^1], "rec.head." + part, asConv2d: true);
                 continue;
             }
 
@@ -123,7 +124,7 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
             if (Regex.Match(name, @"^head\.encoder\.conv_block\.(\d+)\.convolution\.weight$") is { Success: true } conv)
             {
                 string path = $"head.encoder.conv_block.{conv.Groups[1].Value}";
-                weights.FoldConv(path + ".convolution", path + ".normalization", $"rec.svtr.conv.{conv.Groups[1].Value}");
+                weights.ConvNorm(path + ".convolution", path + ".normalization", $"rec.svtr.conv.{conv.Groups[1].Value}");
             }
             else if (Regex.Match(name, @"^head\.encoder\.svtr_block\.(\d+)\.(.+)\.(weight|bias)$") is { Success: true } block
                      && s_svtrModules.TryGetValue(block.Groups[2].Value, out var module))

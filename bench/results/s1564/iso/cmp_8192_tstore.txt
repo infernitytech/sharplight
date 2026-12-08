@@ -1,0 +1,9 @@
+# F4_TSTORE (2 x 1 KB staging per warp, 3 stages) vs base, NVFP4_GS, sustained / best us
+1 o base b7e6346c 223.2 223.3
+1 o ts b7e6346c 222.5 221.2
+1 dn base a4ef11a9 668.6 606.2
+1 dn ts a4ef11a9 666.9 604.2
+1 qkv base 1cc36f8f 334.3 317.5
+1 qkv ts 1cc36f8f 337.0 313.4
+1 gu base f91a902c 1301.4 1169.4
+1 gu ts f91a902c 1331.8 1198.1

@@ -45,10 +45,27 @@ public static class CanonicalKeys
     /// The KV cache quantization a checkpoint declares (string; absent when it declares none): <c>fp8</c> for an 8-bit float (E4M3) cache
     /// (NVIDIA ModelOpt <c>kv_cache_quant_algo: FP8</c>, compressed-tensors <c>kv_cache_scheme</c> with <c>num_bits 8</c> and <c>type float</c>),
     /// the checkpoint's own token for anything else. When the load does not set a KV cache type
-    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3_b32</c> (#1023); the checkpoint's static
-    /// per-tensor k / v scales are not used (the blocks carry their own scales).
+    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3</c> (vLLM's FP8 cache: one E4M3 code
+    /// per value, #1956) when <see cref="KvCacheUnitScales"/> is true or the per-layer scales are recorded (<see cref="KvCacheKeyScales"/>,
+    /// #1975), else as <c>f8e4m3_b32</c> (#1023; blocks with their own scales).
     /// </summary>
     public const string KvCacheQuantization = "general.kv_cache_quantization";
+
+    /// <summary>
+    /// With <see cref="KvCacheQuantization"/> <c>fp8</c> (bool): true when the checkpoint's static per-tensor k / v cache scales are all 1 or
+    /// absent, so its declared cache is plain E4M3 codes of the values (<c>f8e4m3</c>, #1956). Absent in packages converted before #1956.
+    /// </summary>
+    public const string KvCacheUnitScales = "general.kv_cache_unit_scales";
+
+    /// <summary>
+    /// With <see cref="KvCacheQuantization"/> <c>fp8</c> and calibrated scales (f32[], #1975): the checkpoint's static per-tensor key cache
+    /// scale of each layer (index = layer, 1 where a layer has none; per-head scales as their maximum, #1979), which an <c>f8e4m3</c> cache divides the keys by
+    /// (<see cref="StateDefinition.KvScale"/>). Absent when the scales are all 1 (<see cref="KvCacheUnitScales"/>) or unusable.
+    /// </summary>
+    public const string KvCacheKeyScales = "general.kv_cache_k_scales";
+
+    /// <summary>The value cache counterpart of <see cref="KvCacheKeyScales"/> (f32[], #1975).</summary>
+    public const string KvCacheValueScales = "general.kv_cache_v_scales";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";
@@ -71,6 +88,12 @@ public static class CanonicalKeys
     /// which llama.cpp ignores for byte-level BPE GGUFs.
     /// </summary>
     public const string TokenizerByteLevelPrefixSpace = "tokenizer.byte_level_prefix_space";
+    /// <summary>
+    /// BPE ("gpt2"): what a character without a vocabulary entry becomes (string): absent = nothing (dropped, as llama.cpp does with byte-level
+    /// vocabularies, which cover every byte), "unk" = the unknown token (<see cref="TokenizerUnkId"/>) per character, "fused_unk" = one unknown token per
+    /// run of such characters — tokenizers' character-level BPE with an <c>unk_token</c> (and <c>fuse_unk</c>), e.g. DNABERT-2.
+    /// </summary>
+    public const string TokenizerBpeUnknown = "tokenizer.bpe.unknown";
     /// <summary>
     /// Where SentencePiece-style tokenizers put the space prefix (string): absent = before the text and after every special token, even
     /// when the fragment already starts with a space (llama.cpp, legacy SentencePiece); "first" = only before a fragment at the start of
@@ -129,6 +152,28 @@ public static class CanonicalKeys
     public const string TokenizerSeparatorId = "tokenizer.separator_token_id";
     /// <summary>Classifier token id (BERT [CLS], RoBERTa &lt;s&gt;).</summary>
     public const string TokenizerClassifierId = "tokenizer.classifier_token_id";
+    /// <summary>
+    /// The residue alphabet of a biological sequence model (string: "protein", "dna" or "rna"); set by importers of protein / DNA language models
+    /// (ESM-2), whose bidirectional encoders then get <see cref="WellKnown.PredictMaskedGraph"/> and serve <c>Sharplight.Bio.IBioSequenceModel</c>.
+    /// </summary>
+    public const string BioSequenceAlphabet = "bio.alphabet";
+    /// <summary>
+    /// The k of a biological sequence model that reads overlapping k-mers (int, DNABERT: 3-6): <c>Sharplight.Bio.IBioSequenceModel</c> writes a
+    /// sequence given as plain letters as its overlapping k-mers separated by spaces before tokenizing it.
+    /// </summary>
+    public const string BioSequenceKmer = "bio.kmer";
+    /// <summary>
+    /// Prefix of a protein structure predictor's folding hyper-parameters (ESMFold, <c>Sharplight.Bio.IProteinStructurePredictor</c>): <c>recycles</c>,
+    /// <c>blocks</c>, <c>sequence_head_width</c>, <c>pairwise_head_width</c>, <c>position_bins</c>, <c>cls_token</c>, <c>eos_token</c> and the structure
+    /// module's <c>structure.blocks</c>, <c>.ipa_dim</c>, <c>.heads</c>, <c>.qk_points</c>, <c>.v_points</c>, <c>.resnet_blocks</c>,
+    /// <c>.transition_layers</c>, <c>.translation_scale</c>, <c>.epsilon</c>, <c>.inf</c> (ints / floats; missing keys take esmfold_v1's values).
+    /// </summary>
+    public const string BioFoldingPrefix = "bio.folding.";
+    /// <summary>
+    /// The language model token of every residue type of a protein structure predictor (int[21]: AlphaFold's residue order ARNDCQEGHILKMFPSTWYV,
+    /// then the unknown residue X).
+    /// </summary>
+    public const string BioFoldingResidueTokens = "bio.folding.residue_tokens";
     /// <summary>Mask token id (masked language models).</summary>
     public const string TokenizerMaskId = "tokenizer.mask_token_id";
     /// <summary>
@@ -138,6 +183,10 @@ public static class CanonicalKeys
     public const string TokenizerPairStyle = "tokenizer.pair_style";
     /// <summary>WordPiece / text normalization: lowercase the input (bool).</summary>
     public const string TokenizerLowercase = "tokenizer.lowercase";
+    /// <summary>Greedy-match tokenizers: upper-case the text before matching (bool; Caduceus' character tokenizer).</summary>
+    public const string TokenizerUppercase = "tokenizer.uppercase";
+    /// <summary>Greedy-match tokenizers: every unmatched character becomes an unknown token of its own instead of one per unmatched run (bool).</summary>
+    public const string TokenizerUnknownPerCharacter = "tokenizer.unknown_per_character";
     /// <summary>WordPiece / text normalization: strip accents (bool; defaults to the lowercase setting like BERT).</summary>
     public const string TokenizerStripAccents = "tokenizer.strip_accents";
 
@@ -293,7 +342,7 @@ public static class CanonicalKeys
     public const string RecognitionTasks = "recognition.tasks";
     /// <summary>Rows a sequence classification head reads (string): "cls" (the first row, default) or "mean" (the average of the rows).</summary>
     public const string ClassifierPooling = "classifier.pooling";
-    /// <summary>Activation after the dense layer of a sequence classification head (<c>classifier.pre</c>): "gelu", "gelu_tanh", "relu", "silu" (string).</summary>
+    /// <summary>Activation after the dense layer of a sequence classification head (<c>classifier.pre</c>): "gelu", "gelu_tanh", "relu", "silu", "tanh" (string).</summary>
     public const string ClassifierHeadActivation = "classifier.head_activation";
     /// <summary>Activation applied to classifier logits to get a score: "sigmoid", "softmax", "none" (string).</summary>
     public const string ClassifierActivation = "classifier.activation";

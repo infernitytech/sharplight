@@ -46,7 +46,7 @@ public sealed class ChatOwnVoiceTests
     {
         var d = new FakeBatchDecoder(1) { HiddenSize = Width };
         d.Script("hello");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var sink = new RecordingSink();
         var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
             .CompleteAsync(TestContext.Current.CancellationToken);
@@ -73,7 +73,7 @@ public sealed class ChatOwnVoiceTests
     {
         var d = new FakeBatchDecoder(1) { HiddenSize = Width };
         d.Script("ok");
-        using (var e = new InferenceEngine(d, new FakeTokenizer()))
+        using (var e = T.Sequential(d))
         {
             var sink = new RecordingSink { IncludesPrompt = true };
             await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink, BypassPrefixCache = true },
@@ -111,10 +111,39 @@ public sealed class ChatOwnVoiceTests
         }
     }
 
+    /// <summary>
+    /// #1978: the serving model's <see cref="ModelServiceOptions.SpokenFirstAudioHold"/> (hosting <c>spokenFirstAudioHold</c>) reaches the spoken answers it
+    /// starts; an answer's own <see cref="ChatSpokenAnswer.FirstAudioHold"/> wins over it.
+    /// </summary>
+    [Fact]
+    public async Task The_models_first_audio_hold_reaches_its_spoken_answers()
+    {
+        var voice = new FakeChatSpeechOutput();
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions
+        {
+            ModelName = "fake-model", DefaultMaxTokens = 256, SpeechOutput = voice, SpokenFirstAudioHold = TimeSpan.FromMilliseconds(250),
+        });
+        h.Decoder.HiddenSize = Width;
+        foreach (var (own, expected) in new (TimeSpan?, TimeSpan)[] { (null, TimeSpan.FromMilliseconds(250)), (TimeSpan.Zero, TimeSpan.Zero) })
+        {
+            h.Decoder.Script("Yes.");
+            using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+            answer.FirstAudioHold = own;
+            Assert.Equal(own ?? TimeSpan.FromSeconds(1), answer.FirstAudioHoldInEffect);   // before a model starts it: its own, else the built-in 1 s
+            var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer, Sampling = SamplingOptions.Greedy };
+            await h.Model.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            await foreach (var _ in answer.ReadAudioAsync(TestContext.Current.CancellationToken))
+            {
+            }
+
+            Assert.Equal(expected, answer.FirstAudioHoldInEffect);
+        }
+    }
+
     [Fact]
     public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
     {
-        using var e = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+        using var e = T.Sequential(new FakeBatchDecoder(1));
         var ex = Assert.Throws<EngineException>(() => e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), HiddenStates = new RecordingSink() }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
     }

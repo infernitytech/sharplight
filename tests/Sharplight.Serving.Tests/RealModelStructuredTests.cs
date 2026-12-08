@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
@@ -73,7 +74,7 @@ public class RealModelStructuredTests
         second.FillAllowed(mask);
         log.WriteLine($"string in array {inArray:F2} ms, string in a new request {sw.Elapsed.TotalMilliseconds:F2} ms");
 
-        using var engine = new InferenceEngine(new SessionBatchDecoder(model.CreateSession()), model.Tokenizer);
+        using var engine = new SequentialEngine([new SessionBatchDecoder(model.CreateSession())], model.Tokenizer, new ChatModelOptions());
         var svc = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
         sw.Restart();
         var r = await svc.Submit(new ChatRequest

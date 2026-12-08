@@ -1,0 +1,8 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [],
+ "ok": false,
+ "error": "ConnectError: All connection attempts failed"
+}

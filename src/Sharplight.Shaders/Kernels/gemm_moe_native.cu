@@ -136,6 +136,26 @@ struct NmParams
     nm_u32 T;
 };
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void nm_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((nm_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void nm_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((nm_u32)live) : "memory");
+}
+
+// One 32-bit word.
+static __device__ __forceinline__ void nm_stw1(void* a, nm_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((nm_u32)live) : "memory");
+}
+
 static __device__ __forceinline__ void nm_cp16(nm_u32 dst, const void* src)
 {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
@@ -664,11 +684,11 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
+            // Rows past the routing tile and columns past N compute with the tile's last row / the last column pair and store nothing:
+            // predicated stores, no per-lane branch around the accumulator reads (nm_st2, #1636).
             nm_u32 t = wm * NM_TM + i * 16 + g + h * 8;
-            if (t >= tileRows)
-            {
-                continue;
-            }
+            const bool live = t < tileRows;
+            t = live ? t : tileRows - 1;
 
             nm_u32 item = p.scratch[1 + 3 * MAXTILES + rowOff + t];
 #ifdef NM_Y16
@@ -692,11 +712,9 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 #pragma unroll
             for (int j = 0; j < NM_FN; j += 2)
             {
-                nm_u32 n = n0 + (wn * NM_TN) / 2 + (j / 2) * 8 + c4 * 2;
-                if (n >= N)
-                {
-                    continue;
-                }
+                const nm_u32 nl = n0 + (wn * NM_TN) / 2 + (j / 2) * 8 + c4 * 2;
+                const bool on = live && nl < N;
+                const nm_u32 n = nl < N ? nl : N - 2;
 
                 float v0 = NM_EPI2(acc[i][j][h * 2] * inv, acc[i][j + 1][h * 2] * inv, expert, n);
                 float v1 = NM_EPI2(acc[i][j][h * 2 + 1] * inv, acc[i][j + 1][h * 2 + 1] * inv, expert, n + 1);
@@ -704,26 +722,22 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
                 nm_u32 h0 = nm_f2h(v0), h1 = nm_f2h(v1);
 #ifdef NM_Y16_RS
                 // Values the ranged row must scale: an infinity marks each, its f32 value goes to y, the row's word flags it.
-                if (fabsf(v0) >= 32768.0f || fabsf(v1) >= 32768.0f)
-                {
-                    h0 = fabsf(v0) >= 32768.0f ? 0x7C00u : h0;
-                    h1 = fabsf(v1) >= 32768.0f ? 0x7C00u : h1;
-                    *(float2*)(yr + n) = make_float2(v0, v1);
-                    *(nm_u32*)(p.y16 + NM_Y16_RS + (nm_u64)(rowOff + t) * 4) = 1u;
-                }
+                const bool ranged = fabsf(v0) >= 32768.0f || fabsf(v1) >= 32768.0f;
+                h0 = fabsf(v0) >= 32768.0f ? 0x7C00u : h0;
+                h1 = fabsf(v1) >= 32768.0f ? 0x7C00u : h1;
+                nm_st2(yr + n, v0, v1, on && ranged);
+                nm_stw1(p.y16 + NM_Y16_RS + (nm_u64)(rowOff + t) * 4, 1u, on && ranged);
 #endif
-                *(nm_u32*)(hr + (nm_u64)n * 2) = h0 | (h1 << 16);
+                nm_stw1(hr + (nm_u64)n * 2, h0 | (h1 << 16), on);
                 continue;
 #endif
 #else
 #pragma unroll
             for (int j = 0; j < NM_FN; j++)
             {
-                nm_u32 n = n0 + wn * NM_TN + j * 8 + c4 * 2;
-                if (n >= N)
-                {
-                    continue;
-                }
+                const nm_u32 nl = n0 + wn * NM_TN + j * 8 + c4 * 2;
+                const bool on = live && nl < N;
+                const nm_u32 n = nl < N ? nl : N - 2;
 
 #ifdef NM_EPI1
                 float v0 = NM_EPI1(acc[i][j][h * 2] * inv, expert, n, item / S, item % S);
@@ -732,7 +746,7 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
                 float v0 = acc[i][j][h * 2] * inv, v1 = acc[i][j][h * 2 + 1] * inv;
 #endif
 #endif
-                *(float2*)(yr + n) = make_float2(v0, v1);
+                nm_st2(yr + n, v0, v1, on);
             }
         }
     }

@@ -6,7 +6,7 @@ namespace Sharplight.Native;
 /// <summary>
 /// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard(byte**, Action, bool)"/>: no exception leaves the library.
 /// </summary>
-internal static unsafe class Exports
+internal static unsafe partial class Exports
 {
     [UnmanagedCallersOnly(EntryPoint = "sharplight_abi_version", CallConvs = [typeof(CallConvCdecl)])]
     public static uint AbiVersion() => NativeVersion.Abi;
@@ -228,6 +228,18 @@ internal static unsafe class Exports
         return Guard(error, statistics, "statistics", () => OnModel(model, (e, m) => *statistics = (nint)NativeResults.LoadStatistics(e.LoadStatistics(m))));
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_get_task_info", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelGetTaskInfo(nint model, nint* info, byte** error)
+    {
+        return Guard(error, info, "info", () => OnModel(model, (e, m) => *info = (nint)e.OnLoaded(m, clients =>
+        {
+            var task = m.Options.Task ?? "chat";
+            var client = clients is null ? null : NativeTaskInfo.Client(clients, task)
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, $"The model has no {task} client.");
+            return (nint)NativeTaskInfo.Create(task, client);
+        })));
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_destroy", CallConvs = [typeof(CallConvCdecl)])]
     public static int ModelDestroy(nint model, byte** error)
     {
@@ -263,10 +275,29 @@ internal static unsafe class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(request);
-            var chat = NativeChat.Build(read, warmUp: false);
+            var chat = NativeChat.Build(read, *(uint*)request, warmUp: false);
             var sink = read.OnText == null ? null : new TextSink(read.OnText, read.UserData);
+            var spoken = NativeChat.SpokenAnswer(read);
             var cancellation = Cancellation(read.Cancellation);
-            OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.Run(service, chat, sink, token)));
+            OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) =>
+            {
+                if (spoken is not { } speak)
+                {
+                    return NativeChat.Run(service, chat, sink, token);
+                }
+
+                // The answer in the model's own voice (#1500): its audio comes through on_audio while the text streams.
+                var answer = NativeChat.BeginAnswer(service, speak.Voice, token);
+                try
+                {
+                    return NativeChat.Run(service, chat with { Speech = answer }, sink, token,
+                        (delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void>)speak.OnAudio, read.UserData);
+                }
+                finally
+                {
+                    answer.Dispose();
+                }
+            }));
         });
     }
 
@@ -276,7 +307,7 @@ internal static unsafe class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(prefix);
-            var chat = NativeChat.Build(read, warmUp: true);
+            var chat = NativeChat.Build(read, *(uint*)prefix, warmUp: true);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.WarmUp(service, chat, token)));
         });
@@ -332,13 +363,63 @@ internal static unsafe class Exports
         });
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_speech_conversation_start", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SpeechConversationStart(nint model, void* options, nint* conversation, byte** error)
+    {
+        return Guard(error, conversation, "conversation", () =>
+        {
+            if (options == null)
+            {
+                throw NativeApiException.InvalidArgument("The speech conversation options are NULL.");
+            }
+
+            var read = ReadSized<NativeConversationOptions>(options, *(uint*)options, "sharplight_speech_conversation_options");
+            var settings = ConversationOptions(read);
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) =>
+            {
+                var started = e.StartConversation(m, settings, cancellation, read.OnText, read.OnAudio, read.UserData);
+                var handle = NativeHandles.SpeechConversations.Add(started);
+                e.TrackConversation(handle);
+                *conversation = handle;
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_speech_conversation_push", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SpeechConversationPush(nint conversation, float* samples, nuint frames, uint sampleRate, uint channels, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            var copy = ReadAudio(samples, frames, sampleRate, channels);
+            NativeHandles.SpeechConversations.Use(conversation, c => c.Push(copy, (int)sampleRate, (int)channels));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_speech_conversation_finish", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SpeechConversationFinish(nint conversation, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (conversation == 0)
+            {
+                return;
+            }
+
+            // Out of the table first: later calls with the handle fail, and the engine no longer ends it.
+            var removed = NativeHandles.SpeechConversations.Remove(conversation);
+            NativeHandles.Engines.TryGet(removed.Engine)?.ForgetConversation(conversation);
+            removed.Finish();
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_transcribe", CallConvs = [typeof(CallConvCdecl)])]
     public static int ModelTranscribe(nint model, float* samples, nuint frames, uint sampleRate, uint channels, void* options, nint* result, byte** error)
     {
         return Guard(error, result, "result", () =>
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var audio = ReadAudio(samples, frames, sampleRate, channels);
+            using var audio = ReadAudioPooled(samples, frames, sampleRate, channels);
             if (audio.Length == 0)
             {
                 throw NativeApiException.InvalidArgument("frames is 0: there is no recording to transcribe.");
@@ -361,7 +442,7 @@ internal static unsafe class Exports
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) =>
             {
-                var (transcription, wait) = e.Transcribe(m, new Audio.AudioBuffer(audio, (int)sampleRate, (int)channels), speech, cancellation);
+                var (transcription, wait) = e.Transcribe(m, new Audio.AudioBuffer(audio.Memory, (int)sampleRate, (int)channels), speech, cancellation);
                 *result = (nint)NativeTranscriptionWriter.Write(transcription, wait, System.Diagnostics.Stopwatch.GetElapsedTime(started));
             });
         });
@@ -410,8 +491,19 @@ internal static unsafe class Exports
     /// <summary>The flags <c>SHARPLIGHT_TRANSCRIBE_*</c>.</summary>
     private const uint TranscribeFlags = TranscribeTranslate;
 
-    /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push, a whole recording).</summary>
-    private static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+    /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push the engine keeps after the call).</summary>
+    internal static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+        => CheckAudio(samples, frames, sampleRate, channels).ToArray();
+
+    /// <summary>
+    /// Checks and copies a whole recording of a one-shot call into a buffer of <see cref="NativeBuffers.Pool"/> (#1518); the call disposes it once
+    /// its result is written (nothing of the engine keeps the input afterwards).
+    /// </summary>
+    internal static PooledBuffer<float> ReadAudioPooled(float* samples, nuint frames, uint sampleRate, uint channels)
+        => NativeBuffers.Pool.RentCopy(CheckAudio(samples, frames, sampleRate, channels));
+
+    /// <summary>Checks <paramref name="frames"/> frames of interleaved samples; returns a view of the host's memory.</summary>
+    private static ReadOnlySpan<float> CheckAudio(float* samples, nuint frames, uint sampleRate, uint channels)
     {
         if (sampleRate is < MinSampleRate or > MaxSampleRate)
         {
@@ -433,7 +525,81 @@ internal static unsafe class Exports
             throw NativeApiException.InvalidArgument("samples is NULL.");
         }
 
-        return new ReadOnlySpan<float>(samples, (int)frames * (int)channels).ToArray();
+        return new ReadOnlySpan<float>(samples, (int)frames * (int)channels);
+    }
+
+    /// <summary>Flags <c>SHARPLIGHT_CONVERSATION_*</c> (#1500).</summary>
+    private const uint ConversationSeed = 1;
+    private const uint ConversationSampled = 2;
+    private const uint ConversationNoListenAfter = 4;
+    private const uint ConversationFlags = ConversationSeed | ConversationSampled | ConversationNoListenAfter;
+
+    /// <summary>The longest <c>listen_after_ms</c> (10 min).</summary>
+    private const uint MaxListenAfterMs = 600_000;
+
+    /// <summary>Reads <c>sharplight_speech_conversation_options</c> into conversation options; every value is checked here.</summary>
+    private static Speech.SpeechConversationOptions ConversationOptions(NativeConversationOptions read)
+    {
+        if ((read.Flags & ~ConversationFlags) != 0)
+        {
+            throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
+        }
+
+        if (read.OnText == null && read.OnAudio == null)
+        {
+            throw NativeApiException.InvalidArgument("options.on_text and options.on_audio are both NULL: the conversation's reply would go nowhere.");
+        }
+
+        if (read.ListenAfterMs > MaxListenAfterMs || ((read.Flags & ConversationNoListenAfter) != 0 && read.ListenAfterMs != 0))
+        {
+            throw NativeApiException.InvalidArgument(read.ListenAfterMs > MaxListenAfterMs
+                ? $"options.listen_after_ms {read.ListenAfterMs} is more than {MaxListenAfterMs}."
+                : "options.listen_after_ms is set together with SHARPLIGHT_CONVERSATION_NO_LISTEN_AFTER.");
+        }
+
+        if (read.ChunkFrames > 1000)
+        {
+            throw NativeApiException.InvalidArgument($"options.chunk_frames {read.ChunkFrames} is more than 1000.");
+        }
+
+        long? seed = (read.Flags & ConversationSeed) != 0 ? unchecked((long)read.Seed) : null;
+        bool sampling = (read.Flags & ConversationSampled) != 0;
+        if (!sampling && (read.AudioTemperature != 0 || read.AudioTopK != 0 || read.AudioTopP != 0 || read.TextTemperature != 0 || read.TextTopK != 0
+            || read.TextTopP != 0))
+        {
+            throw NativeApiException.InvalidArgument("options.audio_* / text_* sampling fields are set without SHARPLIGHT_CONVERSATION_SAMPLING.");
+        }
+
+        var voice = Utf8.Read(read.Voice, "options.voice");
+        var defaults = new Speech.SpeechConversationOptions();
+        return new Speech.SpeechConversationOptions
+        {
+            AudioSampling = sampling
+                ? ConversationSampling(read.AudioTemperature, read.AudioTopK, read.AudioTopP, seed, "audio")
+                : new Llm.SamplingOptions { Seed = seed },
+            TextSampling = sampling
+                ? ConversationSampling(read.TextTemperature, read.TextTopK, read.TextTopP, seed, "text")
+                : new Llm.SamplingOptions(),
+            ListenAfter = (read.Flags & ConversationNoListenAfter) != 0 ? TimeSpan.Zero
+                : read.ListenAfterMs > 0 ? TimeSpan.FromMilliseconds(read.ListenAfterMs) : defaults.ListenAfter,
+            ChunkFrames = read.ChunkFrames > 0 ? (int)read.ChunkFrames : defaults.ChunkFrames,
+            Voice = string.IsNullOrWhiteSpace(voice) ? null : voice,
+        };
+    }
+
+    private static Llm.SamplingOptions ConversationSampling(float temperature, int topK, float topP, long? seed, string name)
+    {
+        if (!(temperature >= 0) || float.IsInfinity(temperature))
+        {
+            throw NativeApiException.InvalidArgument($"options.{name}_temperature {temperature} is not valid (0 = greedy).");
+        }
+
+        if (topK < 0 || !(topP is >= 0 and <= 1))
+        {
+            throw NativeApiException.InvalidArgument($"options.{name}_top_k {topK} / {name}_top_p {topP} is not valid.");
+        }
+
+        return new Llm.SamplingOptions { Temperature = temperature, TopK = topK, TopP = topP > 0 ? topP : 1f, Seed = seed };
     }
 
     /// <summary>The flags <c>SHARPLIGHT_LIVE_*</c>.</summary>
@@ -646,18 +812,21 @@ internal static unsafe class Exports
         }
 
         var task = Utf8.Read(read.Task, "options.task");
+        // Every task kind of the runtime (#1485): "chat" (or NULL) is a language model, the others are task models of their kind, hosted as the
+        // server hosts them (embedding kinds as embedding models, reranking as a reranker).
         var kind = task switch
         {
             null or "chat" => Llm.Serving.Hosting.HostedModelKind.Chat,
-            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.HostedModelKind.TaskModel,
-            _ => throw NativeApiException.InvalidArgument($"options.task '{task}' is not a task of the C API (\"chat\", \"{Models.ModelKinds.SpeechRecognition}\")."),
+            _ when Hosting.Loaders.TaskKindClients.Handles(task) => Hosting.Loaders.TaskKindClients.HostedKind(task),
+            _ => throw NativeApiException.InvalidArgument(
+                $"options.task '{task}' is not a task of the C API (\"chat\", {string.Join(", ", Hosting.Loaders.TaskKindClients.ClientTypes.Keys.Order(StringComparer.Ordinal).Select(name => $"\"{name}\""))})."),
         };
 
         return new Hosting.HostedModelOptions
         {
             Name = "model",
             Kind = kind,
-            Task = kind == Llm.Serving.Hosting.HostedModelKind.TaskModel ? task : null,
+            Task = kind == Llm.Serving.Hosting.HostedModelKind.Chat ? null : task,
             Path = Path.GetFullPath(path),
             Device = Utf8.Read(read.Device, "options.device"),
             ContextLength = read.ContextLength > 0 ? read.ContextLength : null,

@@ -7,7 +7,7 @@ namespace Sharplight.Graph;
 /// The embedding gathers read their table unchecked on every provider (out of bounds on a GPU can lose the context of other models in
 /// the process), so callers validate ids once per request with <see cref="Check"/> instead of the kernels clamping per row.
 /// </summary>
-internal static class TokenEmbeddingRows
+public static class TokenEmbeddingRows
 {
     /// <summary>
     /// The smallest row count of the weight tables gathered by <paramref name="graph"/>'s token-id input (directly or through reshapes);

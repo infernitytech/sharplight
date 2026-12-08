@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face PP-DocLayoutV3 (<c>pp_doclayout_v3</c>: PPDocLayoutV3ForObjectDetection with an HGNetV2 backbone) → canonical <c>pp_doclayout_v3</c> (documented on
-/// <c>PpDocLayoutAdapter</c>). Every convolution with a batch norm is stored folded as <c>name.weight</c> and <c>name.bias</c>; the encoder, decoder and head
+/// <c>PpDocLayoutAdapter</c>). Every convolution with a batch norm is stored as <c>name.weight</c> and <c>name.norm.scale</c> / <c>name.norm.shift</c> (folded at load); the encoder, decoder and head
 /// tensors keep the RT-DETR names (<see cref="RtDetrHfMapping"/>). The decoder's class and box refinement heads are tied to <c>enc_score_head</c> and <c>enc_bbox_head</c>
 /// (the checkpoint stores only those). The graph runs on a fixed square input (the processor's size, 800 px).
 /// </summary>
@@ -99,7 +100,7 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
             AddStageTable(md, a + "backbone.stem_channels", backbone, "stem_channels");
         }
 
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -140,15 +141,11 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
                 {
                     // A plain convolution with a bias (the prototype projection).
                     collector.Add(info.As(conv.Canonical + ".weight"));
-                    collector.Add(HfTransforms.Plain(tensors[rawName.Replace(".weight", ".bias", StringComparison.Ordinal)].ToWeightInfo(), conv.Canonical + ".bias"));
+                    collector.Add(WeightTransforms.Plain(tensors[rawName.Replace(".weight", ".bias", StringComparison.Ordinal)].ToWeightInfo(), conv.Canonical + ".bias"));
                     continue;
                 }
 
-                SafetensorsTensor Norm(string suffix) => tensors[conv.Norm + suffix];
-                var (w, b) = HfBatchNormFolding.Fold(info, Norm(".weight").ToWeightInfo(), Norm(".bias").ToWeightInfo(),
-                    Norm(".running_mean").ToWeightInfo(), Norm(".running_var").ToWeightInfo(), eps, conv.Canonical);
-                collector.Add(w);
-                collector.Add(b);
+                HfConvBatchNorm.Add(collector, conv.Canonical, info, null, p => tensors[conv.Norm + "." + p].ToWeightInfo(), eps);
                 continue;
             }
 
@@ -163,18 +160,18 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
         return collector.Weights;
     }
 
-    // Batch norm tensors (consumed by the folding): every ".normalization." / ".norm." sibling of a convolution and the norms of the projection sequences.
+    // Batch norm tensors (mapped with their convolution): every ".normalization." / ".norm." sibling of a convolution and the norms of the projection sequences.
     private static bool IsBatchNorm(string name)
         => name.Contains(".normalization.", StringComparison.Ordinal) || BatchNormInSequence().IsMatch(name) || EncoderNorm().IsMatch(name);
 
-    // A convolution weight, the name of its batch norm and the canonical name of the folded convolution.
+    // A convolution weight, the name of its batch norm and the canonical name of the convolution.
     private static (string Norm, string Canonical)? ConvName(string name)
     {
         string norm = name.Replace(".convolution.weight", ".normalization", StringComparison.Ordinal);
@@ -277,16 +274,6 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
         }
 
         return name.StartsWith("model.enc_score_head.", StringComparison.Ordinal) ? name["model.".Length..] : null;
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^model\.(?:encoder\.encoder\.(\d+)|decoder)\.layers\.(\d+)\.(.+)\.(weight|bias)$")]

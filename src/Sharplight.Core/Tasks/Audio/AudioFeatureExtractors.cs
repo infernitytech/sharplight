@@ -38,8 +38,8 @@ internal static class AudioFeatureExtractors
         return component.ConfigValue("type", "") switch
         {
             LogMelSpectrogram.Type => LogMel(model, component, extraction),
-            WaveformFeatures.Type => new WaveformFeatures(component),
-            KaldiFilterBank.Type => new KaldiFilterBank(component),
+            WaveformFeatures.Type => new WaveformFeatures(component, model.BufferPool),
+            KaldiFilterBank.Type => new KaldiFilterBank(component, model.BufferPool),
             var other => throw new NotSupportedException(
                 $"Audio feature extractor type '{other}' is not supported (supported: {LogMelSpectrogram.Type}, {WaveformFeatures.Type}, {KaldiFilterBank.Type})."),
         };
@@ -50,7 +50,8 @@ internal static class AudioFeatureExtractors
         var host = new LogMelSpectrogram(
             component,
             model.ReadAttachment(component.Role, ModelComponentAttachments.MelFilters),
-            component.Attachments.ContainsKey(ModelComponentAttachments.Window) ? model.ReadAttachment(component.Role, ModelComponentAttachments.Window) : default);
+            component.Attachments.ContainsKey(ModelComponentAttachments.Window) ? model.ReadAttachment(component.Role, ModelComponentAttachments.Window) : default,
+            model.BufferPool);
         return extraction == AudioFeatureExtraction.Graph ? new GraphLogMelSpectrogram(model, host) : host;
     }
 }

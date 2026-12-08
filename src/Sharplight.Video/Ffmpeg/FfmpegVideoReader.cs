@@ -16,10 +16,17 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
     private SwsContext* _scale;
     private (int Width, int Height, AVPixelFormat Format, AVColorSpace Space, AVColorRange Range) _scaleSource;
 
+    // Frames per chunk while ReadAudio collects the whole track.
+    private const int ChunkFrames = 1 << 16;
+
+    private readonly BufferPool _pool;
+
     /// <param name="path">The file.</param>
+    /// <param name="pool">The pool of the decoded frames' pixels (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
     /// <exception cref="InvalidDataException">The file cannot be opened or has no streams.</exception>
-    public FfmpegVideoReader(string path)
+    public FfmpegVideoReader(string path, BufferPool? pool = null)
     {
+        _pool = pool ?? BufferPool.Shared;
         if (!File.Exists(path))
         {
             throw new FileNotFoundException("The video file does not exist.", path);
@@ -88,7 +95,7 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
 
         int[]? picks = Picks(options);
         int limit = Math.Min(options.MaxFrames ?? int.MaxValue, picks?.Length ?? int.MaxValue);
-        var sequencer = new FrameSequencer(options.FramesPerSecond, start, limit, emit);
+        var sequencer = new FrameSequencer(options.FramesPerSecond, start, limit, emit, _pool);
         int source = 0;
         int nextPick = 0;
         double lastTime = start;
@@ -214,9 +221,56 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
     /// <returns>The audio, or <see langword="null"/> without an audio stream.</returns>
     public AudioBuffer? ReadAudio(int? sampleRate, CancellationToken cancellationToken)
     {
-        if (ffmpeg.av_find_best_stream(_format, AVMediaType.AVMEDIA_TYPE_AUDIO, -1, -1, null, 0) < 0)
+        // Exact-size chunks joined once at the end: the peak is twice the result, not a growing list's spare capacity plus its copy (#2163).
+        var chunks = new List<float[]>();
+        long length = 0;
+        int rate = 0;
+        int channels = 1;
+        ReadAudioChunks(
+            sampleRate,
+            ChunkFrames,
+            chunk =>
+            {
+                using (chunk)
+                {
+                    chunks.Add(chunk.Samples.ToArray());
+                    length += chunk.Samples.Length;
+                    rate = chunk.SampleRate;
+                    channels = chunk.Channels;
+                }
+            },
+            cancellationToken);
+        if (length == 0)
         {
             return null;
+        }
+
+        var samples = new float[checked((int)length)];
+        int offset = 0;
+        foreach (float[] chunk in chunks)
+        {
+            chunk.CopyTo(samples, offset);
+            offset += chunk.Length;
+        }
+
+        return new AudioBuffer(samples, rate, channels);
+    }
+
+    /// <summary>
+    /// Decodes the first audio stream to interleaved float samples and hands them to <paramref name="emit"/> in pooled chunks of
+    /// <paramref name="chunkFrames"/> frames (the last one shorter), so memory does not grow with the file's length. Nothing is emitted without an
+    /// audio stream.
+    /// </summary>
+    /// <param name="sampleRate">The output rate, or <see langword="null"/> for the source rate.</param>
+    /// <param name="chunkFrames">Frames per chunk.</param>
+    /// <param name="emit">Receives each chunk (on the calling thread) and owns it.</param>
+    /// <param name="cancellationToken">Checked between packets.</param>
+    public void ReadAudioChunks(int? sampleRate, int chunkFrames, Action<AudioBuffer> emit, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkFrames);
+        if (ffmpeg.av_find_best_stream(_format, AVMediaType.AVMEDIA_TYPE_AUDIO, -1, -1, null, 0) < 0)
+        {
+            return;
         }
 
         AVStream* stream = OpenDecoder(AVMediaType.AVMEDIA_TYPE_AUDIO);
@@ -225,7 +279,7 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
         AVChannelLayout layout = default;
         ffmpeg.av_channel_layout_default(&layout, channels);
         SwrContext* resampler = null;
-        var samples = new List<float>();
+        var chunker = new AudioChunker(_pool, rate, channels, chunkFrames, emit);
         try
         {
             FfmpegError.Check(ffmpeg.swr_alloc_set_opts2(&resampler, &layout, AVSampleFormat.AV_SAMPLE_FMT_FLT, rate, &_decoder->ch_layout, _decoder->sample_fmt, _decoder->sample_rate, 0, null), "set up the resampler");
@@ -255,7 +309,7 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
                 int received;
                 while ((received = ffmpeg.avcodec_receive_frame(_decoder, _frame)) >= 0)
                 {
-                    AppendConverted(resampler, _frame->extended_data, _frame->nb_samples, channels, samples);
+                    AppendConverted(resampler, _frame->extended_data, _frame->nb_samples, chunker);
                     ffmpeg.av_frame_unref(_frame);
                 }
 
@@ -265,15 +319,14 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
                 }
             }
 
-            AppendConverted(resampler, null, 0, channels, samples);
+            AppendConverted(resampler, null, 0, chunker);
+            chunker.Flush();
         }
         finally
         {
             ffmpeg.swr_free(&resampler);
             ffmpeg.av_channel_layout_uninit(&layout);
         }
-
-        return samples.Count == 0 ? null : new AudioBuffer(samples.ToArray(), rate, channels);
     }
 
     /// <inheritdoc />
@@ -341,8 +394,8 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
             }
 
             int matrix = Matrix(frame->colorspace, frame->height);
-            int_array4 sourceTable = Coefficients(matrix);
-            int_array4 targetTable = Coefficients(rgb ? ffmpeg.SWS_CS_DEFAULT : matrix);
+            int_array4 sourceTable = FfmpegColorspace.Coefficients(matrix);
+            int_array4 targetTable = FfmpegColorspace.Coefficients(rgb ? ffmpeg.SWS_CS_DEFAULT : matrix);
             int sourceRange = frame->color_range == AVColorRange.AVCOL_RANGE_JPEG ? 1 : 0;
             ffmpeg.sws_setColorspaceDetails(_scale, in sourceTable, sourceRange, in targetTable, rgb ? 1 : 0, 0, 1 << 16, 1 << 16);
             _scaleSource = source;
@@ -350,26 +403,27 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
 
         int chromaWidth = (width + 1) / 2;
         int chromaHeight = (height + 1) / 2;
-        byte[] data = rgb ? new byte[width * height * 3] : new byte[width * height + 2 * chromaWidth * chromaHeight];
-        fixed (byte* pixels = data)
+        // The pixels come from the pool: a consumer that disposes its frames hands the buffer back for a later frame (#1514).
+        var data = _pool.Rent<byte>(rgb ? width * height * 3 : width * height + 2 * chromaWidth * chromaHeight);
+        try
         {
-            byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
-            int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
-            FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
+            fixed (byte* pixels = data.Span)
+            {
+                byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
+                int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
+                FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
+            }
+        }
+        catch
+        {
+            data.Dispose();
+            throw;
         }
 
-        return new VideoFrame
-        {
-            Index = 0,
-            Timestamp = TimeSpan.Zero,
-            Width = width,
-            Height = height,
-            Format = options.Format,
-            Data = data,
-        };
+        return VideoFrame.Create(0, TimeSpan.Zero, width, height, options.Format, data);
     }
 
-    private static void AppendConverted(SwrContext* resampler, byte** input, int count, int channels, List<float> samples)
+    private static void AppendConverted(SwrContext* resampler, byte** input, int count, AudioChunker chunker)
     {
         int capacity = ffmpeg.swr_get_out_samples(resampler, count) + 32;
         if (capacity <= 0)
@@ -377,14 +431,13 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
             return;
         }
 
-        float[] buffer = new float[capacity * channels];
-        fixed (float* output = buffer)
+        fixed (float* output = chunker.Scratch(capacity))
         {
             byte* outputPlane = (byte*)output;
             int converted = ffmpeg.swr_convert(resampler, &outputPlane, capacity, input, count);
             if (converted > 0)
             {
-                samples.AddRange(buffer.AsSpan(0, converted * channels));
+                chunker.Append(converted);
             }
         }
     }
@@ -409,18 +462,6 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
         AVColorSpace.AVCOL_SPC_FCC => ffmpeg.SWS_CS_FCC,
         _ => height >= 720 ? ffmpeg.SWS_CS_ITU709 : ffmpeg.SWS_CS_ITU601,
     };
-
-    private static int_array4 Coefficients(int colorspace)
-    {
-        int* table = ffmpeg.sws_getCoefficients(colorspace);
-        var result = new int_array4();
-        for (uint i = 0; i < 4; i++)
-        {
-            result[i] = table[i];
-        }
-
-        return result;
-    }
 
     private static double FrameRateOf(AVStream* stream)
     {

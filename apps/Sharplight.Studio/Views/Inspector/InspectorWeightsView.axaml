@@ -65,7 +65,7 @@
         </Border>
         <Border Classes="card" IsVisible="{Binding SelectedWeight, Converter={x:Static ObjectConverters.IsNotNull}}">
           <StackPanel Spacing="6" DataContext="{Binding SelectedWeight}" x:DataType="ivm:WeightRow">
-            <TextBlock Classes="section" Text="SELECTED WEIGHT" />
+            <TextBlock Classes="section" Text="Selected weight" />
             <SelectableTextBlock Classes="mono" Text="{Binding Name}" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
               <TextBlock Classes="caption" Text="Stored type" />

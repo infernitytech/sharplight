@@ -552,6 +552,136 @@ public sealed class CudaCodeTests
         Assert.True(f16);
     }
 
+    /// <summary>
+    /// The dual f16 GEMM with tensor copies (<c>H_TMA</c>) at Gemma 4 26B-A4B's dense MLP (gate / up [2816 -> 2112] x 2 on BF16 weights,
+    /// GELU (tanh) · up, 512 rows) gives the same bits run after run while another model's launches share the SMs: two models on two
+    /// threads, each run compared with the model's first run. The kernel used to release a ring stage to the next tensor copy without the
+    /// proxy fence after its fragment loads, so where other kernels slowed the loads (the model's experts beside its dense MLP) a copy now
+    /// and then landed first and a warp multiplied the next K step's values: whole 16 x 32 output fragments wrong, prompt logits that
+    /// differed from run to run (#1438).
+    /// </summary>
+    [Fact]
+    public void NativeF16TensorCopiesRepeatBitForBitBesideOtherLaunches()
+    {
+        var (provider, info) = NativeF16TensorCopyDevice();
+        using var device = provider.OpenDevice(info);
+        const int Rows = 512;
+        const int K = 2816;
+        const int N = 2112;
+        // Dual products per run (one chain in the captured step), so that the two models' launches overlap often.
+        const int Products = 4;
+        const int Norms = 8;
+        var models = new (CompiledModel Model, float[] Expected)[2];
+        try
+        {
+            for (int m = 0; m < models.Length; m++)
+            {
+                var tg = new TG($"cuda-f16-tma-repeat-{m}");
+                var x = tg.InF("x", TG.T, K);
+                // An independent branch the step runs beside the dual products, as the expert branch's row norms beside the dense MLP:
+                // a chain of RMS norms (small blocks that share the SMs with the GEMM's persistent blocks).
+                var z = tg.InF("z", TG.T, K);
+                for (int p = 0; p < Products; p++)
+                {
+                    var gate = tg.B.MatMul(x, tg.RandW($"gate{m}.{p}", DataType.BF16, 0.05f, N, K));
+                    var up = tg.B.MatMul(x, tg.RandW($"up{m}.{p}", DataType.BF16, 0.05f, N, K));
+                    tg.B.Output("y" + p, tg.B.Mul(tg.B.Unary("GeluTanh", gate), up));
+                    for (int r = 0; r < Norms; r++)
+                    {
+                        z = tg.B.RmsNorm(tg.B.Scale(z, 1.5f, 0.25f), tg.RandW($"n{m}.{p}.{r}", DataType.F32, 1f, K), 1e-6f);
+                    }
+
+                    tg.B.Output("v" + p, z);
+                }
+
+                var graph = tg.B.Build();
+                var model = CompiledModel.Compile(graph, new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
+                    DeviceReserveBytes = 0,
+                });
+                var input = new float[Rows * K];
+                for (int i = 0; i < input.Length; i++)
+                {
+                    input[i] = MathF.Sin(i * (0.37f + 0.11f * m));
+                }
+
+                model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                model.SetInput(graph.Inputs[1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                models[m] = (model, RunOnce(model));
+            }
+
+            // The products ran on the hand-written GEMM (its profile label), not on a fallback.
+            var segments = models[0].Model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in segments)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
+            RunOnce(models[0].Model);
+            Assert.Contains(segments.SelectMany(s => s.ProfileData.Keys), l => l.Contains("gemm_f16_native", StringComparison.Ordinal));
+            foreach (var segment in segments)
+            {
+                segment.Profile = false;
+            }
+
+            var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var threads = models.Select((entry, m) => new Thread(() =>
+            {
+                try
+                {
+                    for (int run = 0; run < 200; run++)
+                    {
+                        var actual = RunOnce(entry.Model);
+                        int differing = actual.Where((v, i) => v != entry.Expected[i]).Count();
+                        if (differing > 0)
+                        {
+                            errors.Enqueue($"model {m}, run {run}: {differing} of {actual.Length} outputs differ from the model's first run");
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    errors.Enqueue($"model {m}: {e}");
+                }
+            })).ToArray();
+            foreach (var thread in threads)
+            {
+                thread.Start();
+            }
+
+            foreach (var thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            foreach (var entry in models)
+            {
+                entry.Model?.Dispose();
+            }
+        }
+
+        static float[] RunOnce(CompiledModel model)
+        {
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = Rows;
+            model.Run(parameters);
+            var output = new float[Products * Rows * N];
+            for (int p = 0; p < Products; p++)
+            {
+                model.GetOutput<float>("y" + p, output.AsSpan(p * Rows * N, Rows * N));
+            }
+
+            return output;
+        }
+    }
+
     private static (CudaProvider Provider, DeviceInfo Info) NativeF16TensorCopyDevice()
     {
         var provider = new CudaProvider();
@@ -647,6 +777,147 @@ public sealed class CudaCodeTests
         for (int i = 0; i < reference.Length; i++)
         {
             Assert.True(Math.Abs(reference[i] - actual[i]) <= tolerance * scale, $"y[{i}]: {actual[i]} vs the generated GEMM's {reference[i]}");
+        }
+    }
+
+    /// <summary>
+    /// Q4Z_G128 experts at prompt sizes on the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> MQN_MOE, #1455): hidden size 768,
+    /// expert size 512 (both multiples of 256), the fused gate / up halves with bias rows and the biased down product, and the separate
+    /// gate / up matrices without biases. 64 tokens: 32 items per expert on average (the int8 GEMM's first step size with 8 experts),
+    /// 300 / 1,000: several 128-row routing tiles for the low experts, partial tiles for the others. x and the gated products are
+    /// quantized to q8_1 rows (as the dense int8 GEMMs), hence the CPU tolerance of the f16 forms.
+    /// </summary>
+    [Theory]
+    [InlineData(64, false)]
+    [InlineData(300, false)]
+    [InlineData(1000, false)]
+    [InlineData(64, true)]
+    [InlineData(1000, true)]
+    public void NativeQ4zMoeInt8GemmMatchesTheCpu(int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        // The int8 form is the default where the int8 GEMM is preferred (GeForce Ada) and, for Q4Z_G128 experts, on GeForce Blackwell (#1581).
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe) && (info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred)
+            || (info.Features.Contains(DeviceFeatures.NativeGemmInt8) && info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation))),
+            "The GPU does not take the int8 MMA GEMM for Q4Z_G128 experts by default (GeForce Ada / Blackwell).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, DataType.Q4Z_G128, separate, 768, 512);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, DataType.Q4Z_G128, separate, 768, 512, launches);
+        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+            $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        // The gate / up launch stores the down projection's q8_1 rows (no quantize launch over its f32 rows).
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+    }
+
+    /// <summary>
+    /// K-quant (GGUF Q4_K / Q5_K) and Q4Z_G32 experts at prompt sizes on the expert-grouped int8 MMA GEMM (#1580): they have no
+    /// hand-written grouped f16 GEMM, so the int8 launches take over batches of gemm_cm2 (its 128-row routing tiles) from the first
+    /// count above the per-item matvec and the skinny GEMM (20 tokens: 10 items per expert). Q6_K (#1641) on its own raw ring, alone and
+    /// as the down projection after Q4_K gate / up ("Q4_K+Q6_K", as in GGUF Q4_K_M checkpoints). Shapes and tolerance as
+    /// <see cref="NativeQ4zMoeInt8GemmMatchesTheCpu"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("Q4_K", 20, false)]
+    [InlineData("Q4_K", 64, false)]
+    [InlineData("Q4_K", 1000, false)]
+    [InlineData("Q4_K", 300, true)]
+    [InlineData("Q5_K", 300, false)]
+    [InlineData("Q5_K", 1000, true)]
+    [InlineData("Q4Z_G32", 300, true)]
+    [InlineData("Q6_K", 300, false)]
+    [InlineData("Q4_K+Q6_K", 64, true)]
+    [InlineData("Q4_K+Q6_K", 1000, true)]
+    [InlineData("Q4_K+Q6_K", 300, false)]
+    public void NativeKQuantMoeInt8GemmMatchesTheCpu(string format, int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        // The int8 form is the default where the int8 GEMM is preferred (GeForce Ada) and on GeForce Blackwell (int8 GEMM, half-rate f32
+        // accumulation; #1684).
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred)
+            || (info.Features.Contains(DeviceFeatures.NativeGemmInt8) && info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation)),
+            "The GPU does not take the int8 MMA GEMM for K-quant experts by default (GeForce Ada / Blackwell).");
+        // "Q4_K+Q6_K": gate / up Q4_K, down Q6_K, as GGUF Q4_K_M MoE checkpoints keep half their down projections (#1641).
+        string[] formats = format.Split('+');
+        static DataType Parse(string f) => f switch { "Q4_K" => DataType.Q4_K, "Q5_K" => DataType.Q5_K, "Q6_K" => DataType.Q6_K, _ => DataType.Q4Z_G32 };
+        var type = Parse(formats[0]);
+        var downType = Parse(formats[^1]);
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512, downType: downType);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches, downType);
+        // The down projection's own format on the int8 GEMM (Q6_K: not gemm_cm2).
+        Assert.True(launches.Any(l => l.Contains($"[8x512→768] {downType.Name} ", StringComparison.Ordinal) && l.Contains("native mmq", StringComparison.Ordinal)),
+            string.Join(" | ", launches));
+        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+            $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        // One routing for the block: the separate up product (the dual gate / up launch's partner) tiles as the dual launch did, so
+        // neither it nor the down projection routes again (#1684).
+        Assert.True(launches.Count(l => l.StartsWith("moe-route", StringComparison.Ordinal)) == 1, string.Join(" | ", launches));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+    }
+
+    /// <summary>
+    /// Batched decode of K-quant experts (#1642, #1658): up to <c>IntDotBeforeInt8Items</c> (80 items but at most 1.25 per expert, at least
+    /// half the expert count) the per-item int-dot matvec serves the step, from the next item count the expert-grouped int8 MMA GEMM, never
+    /// the skinny GEMM's staged path (which took up to one item per expert before #1642). 4 slots: 64 experts at 20 tokens (80 items, the
+    /// matvec's last count) and 21 / 24 / 32 tokens (1.3 / 1.5 / 2 items per expert), 128 experts at 21 tokens (0.66 per expert); separate
+    /// gate / up and the fused gate_up halves.
+    /// </summary>
+    [Theory]
+    [InlineData("Q4_K", 20, true, 64, false)]
+    [InlineData("Q4_K", 21, true, 64, true)]
+    [InlineData("Q4_K", 24, false, 64, true)]
+    [InlineData("Q5_K", 32, true, 64, true)]
+    [InlineData("Q4_K+Q6_K", 21, true, 128, true)]
+    public void KQuantMoeDecodeAboveTheMatvecTakesTheInt8Gemm(string format, int tokens, bool separate, int experts, bool int8)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        string[] formats = format.Split('+');
+        static DataType Parse(string f) => f switch { "Q4_K" => DataType.Q4_K, "Q5_K" => DataType.Q5_K, _ => DataType.Q6_K };
+        var type = Parse(formats[0]);
+        var downType = Parse(formats[^1]);
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512, downType: downType, experts: experts);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches, downType, experts: experts);
+        if (int8)
+        {
+            Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+                $"the expert products did not run the int8 MMA GEMM: {string.Join(" | ", launches)}");
+        }
+        else
+        {
+            Assert.DoesNotContain(launches, l => l.Contains("native mmq", StringComparison.Ordinal));
+            Assert.True(launches.Count(l => l.Contains("int-dot", StringComparison.Ordinal)) >= 2,
+                $"the expert products did not run the per-item matvec: {string.Join(" | ", launches)}");
+        }
+
+        Assert.DoesNotContain(launches, l => l.Contains("skinny", StringComparison.Ordinal));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
         }
     }
 
@@ -917,18 +1188,55 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// Odd output widths (#1857): GLiNER's token-level scorer ends in a [2048 → 3] (+ bias) f16 product, whose rows of 3 floats the narrow
+    /// form's 8-byte pair stores cannot address ("misaligned address", device lost). Odd widths stay on gemm_cm2 at every batch size, and
+    /// the results match the CPU and the generated GEMM.
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 3, true)]
+    [InlineData(1000, 3, true)]
+    [InlineData(128, 5, false)]
+    [InlineData(48, 3, true)]
+    public void NativeF16GemmLeavesOddWidthsToTheGeneratedGemm(int rows, int width, bool bias)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        int[] widths = [width];
+        var expected = RunBiasProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, widths, maxTokens: 2048, bias: bias, k: 2048, weightType: DataType.F16);
+        var launches = new List<string>();
+        var actual = RunBiasProjections(provider.OpenDevice(info), rows, widths, maxTokens: 2048, bias: bias, launches: launches, k: 2048, weightType: DataType.F16);
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
+        var reference = RunBiasProjections(provider.OpenDevice(info, generated), rows, widths, maxTokens: 2048, bias: bias, k: 2048, weightType: DataType.F16);
+        Assert.DoesNotContain(launches, l => l.Contains(" native", StringComparison.Ordinal));
+        double scale = expected[0].Max(MathF.Abs);
+        for (int i = 0; i < expected[0].Length; i++)
+        {
+            Assert.True(Math.Abs(expected[0][i] - actual[0][i]) <= 2e-3 * scale, $"y[{i}]: {actual[0][i]} vs {expected[0][i]}");
+            Assert.True(Math.Abs(reference[0][i] - actual[0][i]) <= 1e-4 * scale, $"y[{i}]: {actual[0][i]} vs the generated GEMM's {reference[0][i]}");
+        }
+    }
+
+    /// <summary>
     /// The narrow form's accuracy (#1349) at the MoE router's shape (Qwen3-30B-A3B's [2048 → 128] f16 router at 1,024-2,048-row prompt
     /// steps), Qwen3.8's β / α [5120 → 96] and [1024 → 32]: x and W hold values that f16 (and bf16) represent exactly, so every product
     /// is exact and the GPU forms differ from the exact sums only by their f32 accumulation. The narrow form (K chunks of its tensor-core
     /// accumulator) and gemm_cm2's split-K (the generated GEMM) both stay within accumulation rounding of the double-precision sums, and
     /// the narrow form's rms error is at most split-K's. With <paramref name="normed"/> x comes from an RmsNorm (a row-ranged f16 copy on
     /// the producer side, rows past 2^15 scaled, as the router's input) and the two forms are compared against each other only.
+    /// [5120 → 96] runs at 2,560 rows (#1821): at 2,048 its 96 narrow blocks (80 K steps) tie with split-K's 128 tiles · 80 / SMs + 24 on
+    /// 170-188 SMs (RTX 5090 23.9 vs 24.3 µs), so the estimate picks split-K on the 188-SM RTX PRO 6000; at 2,560 rows split-K is
+    /// 124 / 99 / 92 steps on 128 / 170 / 188 SMs and the narrow form runs on all of them (RTX 5090 24.1 vs 25.2 µs).
     /// </summary>
     [Theory]
     [InlineData(2048, 2048, 128, false)]
     [InlineData(1024, 2048, 128, false)]
     [InlineData(2000, 2048, 128, false)]
-    [InlineData(2048, 5120, 96, false)]
+    [InlineData(2560, 5120, 96, false)]
     [InlineData(1024, 1024, 32, false)]
     [InlineData(2048, 2048, 128, true)]
     public void NativeF16NarrowRouterGemmMatchesExactSums(int rows, int K, int N, bool normed)
@@ -1046,7 +1354,7 @@ public sealed class CudaCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 2048, ContextLength = 2048 },
+                Compile = new CompileOptions { MaxTokens = Math.Max(rows, 2048), ContextLength = Math.Max(rows, 2048) },
                 DeviceReserveBytes = 0,
             });
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan(0, rows * k)));
@@ -1083,6 +1391,16 @@ public sealed class CudaCodeTests
     [InlineData("q6_k", 33, false)]
     [InlineData("q6_k", 64, false)]
     [InlineData("q6_k", 20, true)]
+    [InlineData("q4z_g128", 9, false)]
+    [InlineData("q4z_g128", 16, false)]
+    [InlineData("q4z_g128", 32, false)]
+    [InlineData("q4z_g128", 16, true)]
+    [InlineData("q4z_g128", 32, true)]
+    [InlineData("q4z_g32", 9, false)]
+    [InlineData("q4z_g32", 20, false)]
+    [InlineData("q4z_g32", 32, false)]
+    [InlineData("q4z_g32", 16, true)]
+    [InlineData("q4z_g32", 32, true)]
     public void NativeKQuantDecodeGemmMatchesTheCpu(string format, int rows, bool multi)
     {
         var provider = new CudaProvider();
@@ -1093,14 +1411,19 @@ public sealed class CudaCodeTests
 
         // K-quant projections with bias rows at decode sizes (9-64 rows: one or two token tiles, with a K split) on the hand-written
         // K-quant decode GEMM: K = 1280 (five superblocks; Q6_K rows of 1050 bytes, so its blocks start at any even byte) and 336
-        // outputs (a partial weight tile), or q / k / v of 256 + 128 + 80 outputs on its multi-output form.
-        var type = format switch { "q4_k" => DataType.Q4_K, "q5_k" => DataType.Q5_K, _ => DataType.Q6_K };
+        // outputs (a partial weight tile), or q / k / v of 256 + 128 + 80 outputs on its multi-output form. Q4Z_G128 (GPTQ / AWQ int4, #1448):
+        // rows of 680 bytes, so the 68-byte blocks start at any multiple of 4, with random integer zero points. Q4Z_G32 (AWQ / compressed-tensors
+        // int4, #1652): rows of 800 bytes, eight 20-byte blocks per K step. Both Q4Z formats up to 32 rows (Blackwell's int8 MMA GEMM takes
+        // them from 33, #1652 / #1943).
+        var type = DataType.Get(format);
         int[] widths = multi ? [256, 128, 80] : [336];
         // The CPU's integer dots quantize the activations to 8 bits below 32 rows: the reference dequantizes into f32 products instead.
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
         var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, widths);
-        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, type, widths);
+        var launches = new List<string>();
+        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, type, widths, launches);
+        Assert.Contains(launches, l => l.Contains("native kquant decode", StringComparison.Ordinal));
         var generated = new DeviceOptions();
         generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmKQuant);
         var reference = RunKQuantProjections(provider.OpenDevice(info, generated), rows, type, widths);
@@ -1144,10 +1467,9 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 96 rows on every SM count (from 65 up to 128 SMs; 129-192 rows in 64-row
-        // tiles there, #461).
+        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 65 rows on every SM count (96 above 128 SMs before #610).
         bool blackwellServes = info.Features.Contains(DeviceFeatures.NativeGemmInt8) && format is ("q4_k" or "q5_k" or "iq4_nl" or "iq4_xs" or "q4z_g32" or "q4z_g128")
-            && rows >= 96;
+            && rows >= 65;
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) || blackwellServes,
             "The GPU does not take the int8 MMA GEMM for this format and row count (GeForce Ada: all; Blackwell: Q4_K / Q5_K / IQ4 / Q4Z).");
         var type = DataType.Get(format);
@@ -1269,6 +1591,37 @@ public sealed class CudaCodeTests
     }
 
     [Theory]
+    [InlineData(64, 0, true)]
+    [InlineData(128, 0, false)]
+    [InlineData(256, 100, true)]
+    [InlineData(512, 0, false)]
+    [InlineData(128, 0, false, "f8e4m3_b32")]
+    public void NativeAttentionHalfPvSumsMatchF32Sums(int headSize, int window, bool sinks, string kvType = "f16")
+    {
+        var kv = DataType.Get(kvType);
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation), "The GPU runs f32-accumulating MMAs at full rate (no FN_PV16).");
+
+        // On GeForce cards attn_prefill_native.cu sums P · V in f16 chunks of 32 keys (FN_PV16, #1548); without the feature in f32. The two
+        // differ by the chunks' f16 rounding only: the f16-output class (docs/benchmarks/1548.md), far inside NativeAttentionMatchesTheCpu's bound.
+        var actual = RunCachedAttention(provider.OpenDevice(info), headSize, window, sinks, kv: kv);
+        var f32 = new DeviceOptions();
+        f32.DisabledFeatures.Add(DeviceFeatures.HalfRateF32Accumulation);
+        var reference = RunCachedAttention(provider.OpenDevice(info, f32), headSize, window, sinks, kv: kv);
+        int differ = 0;
+        for (int i = 0; i < reference.Length; i++)
+        {
+            Assert.True(Math.Abs(reference[i] - actual[i]) <= 2e-3 + 2e-3 * Math.Abs(reference[i]), $"o[{i}]: {actual[i]} vs the f32 sums' {reference[i]}");
+            differ += actual[i] != reference[i] ? 1 : 0;
+        }
+
+        Assert.True(differ > 0, "The f16 chunks changed no output: FN_PV16 did not run.");
+    }
+
+    [Theory]
     [InlineData(false, 32, 2048)]
     [InlineData(true, 32, 2048)]
     [InlineData(false, 40, 2048)]
@@ -1374,11 +1727,14 @@ public sealed class CudaCodeTests
     /// bias times the router weight, summed over the slots. Q4Z_G128 experts (<paramref name="type"/>): hidden size 640, expert size 384;
     /// <paramref name="separate"/>: silu(gate) · up of two expert matrices and the down product without biases (Qwen3-MoE).
     /// </summary>
-    private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false)
+    private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false, int hidden = 0, int expertSize = 0,
+        List<string>? launches = null, DataType? downType = null, int experts = 8)
     {
         var wt = type ?? DataType.MXFP4;
-        const int E = 8, S = 4;
-        int K = wt == DataType.MXFP4 ? 576 : 640, H = wt == DataType.MXFP4 ? 192 : 384;
+        var dt = downType ?? wt;
+        const int S = 4;
+        int E = experts;
+        int K = hidden > 0 ? hidden : wt == DataType.MXFP4 ? 576 : 640, H = expertSize > 0 ? expertSize : wt == DataType.MXFP4 ? 192 : 384;
         using (device)
         {
             var tg = new TG("cuda-native-moe");
@@ -1391,13 +1747,13 @@ public sealed class CudaCodeTests
             {
                 var gate = tg.B.Emit1("MatMulId", [x, tg.RandW("gate", wt, 0.1f, E, H, K), ids]);
                 var up = tg.B.Emit1("MatMulId", [x, tg.RandW("up", wt, 0.1f, E, H, K), ids]);
-                down = tg.B.Emit1("MatMulId", [tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("down", wt, 0.1f, E, K, H), ids]);
+                down = tg.B.Emit1("MatMulId", [tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("down", dt, 0.1f, E, K, H), ids]);
             }
             else
             {
                 var gateUp = tg.B.Add(tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", wt, 0.1f, E, 2 * H, K), ids]), Bias("gate_up_b", 2 * H));
                 var act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, H)), tg.B.Slice(gateUp, 2, H, H));
-                down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", wt, 0.1f, E, K, H), ids]), Bias("down_b", K));
+                down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", dt, 0.1f, E, K, H), ids]), Bias("down_b", K));
             }
 
             tg.B.Output("y", tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]));
@@ -1433,7 +1789,21 @@ public sealed class CudaCodeTests
             model.SetInput<float>(weights, gates);
             var parameters = new RunParameters();
             parameters.Symbols["T"] = tokens;
+            var cuda = model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in cuda)
+            {
+                segment.Profile = launches is not null;
+                segment.ResetProfile();
+            }
+
             model.Run(parameters);
+            foreach (var segment in cuda)
+            {
+                // One entry per launch (labels repeat, e.g. the routings of one block).
+                launches?.AddRange(segment.ProfileData.SelectMany(p => Enumerable.Repeat(p.Key, p.Value.Count)));
+                segment.Profile = false;
+            }
+
             var output = new float[tokens * K];
             model.GetOutput<float>("y", output);
             return output;
@@ -1581,18 +1951,19 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
-    /// y_o = x · W_oᵀ + b_o for bf16 weights [<paramref name="widths"/>[o], 2880] and f32 bias rows of the same activations (the
+    /// y_o = x · W_oᵀ + b_o for bf16 (or <paramref name="weightType"/>) weights [<paramref name="widths"/>[o], <paramref name="k"/>] and f32 bias rows of the same activations (the
     /// projections of <see cref="NativeF16DecodeGemmMatchesTheCpu"/>) on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true, List<string>? launches = null)
+    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true, List<string>? launches = null,
+        int k = 2880, DataType? weightType = null)
     {
         using (device)
         {
             var tg = new TG("cuda-f16-decode-gemm");
-            var x = tg.InF("x", TG.T, 2880);
+            var x = tg.InF("x", TG.T, k);
             for (int o = 0; o < widths.Length; o++)
             {
-                var y = tg.B.MatMul(x, tg.RandW("w" + o, DataType.BF16, 0.05f, widths[o], 2880));
+                var y = tg.B.MatMul(x, tg.RandW("w" + o, weightType ?? DataType.BF16, 0.05f, widths[o], k));
                 tg.B.Output("y" + o, bias ? tg.B.Add(y, tg.RandW("b" + o, DataType.F32, 0.5f, widths[o])) : y);
             }
 
@@ -1603,7 +1974,7 @@ public sealed class CudaCodeTests
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
                 DeviceReserveBytes = 0,
             });
-            var input = new float[rows * 2880];
+            var input = new float[rows * k];
             for (int i = 0; i < input.Length; i++)
             {
                 input[i] = (i % 7 - 3) * 0.25f;
@@ -1612,7 +1983,7 @@ public sealed class CudaCodeTests
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
             var parameters = new RunParameters();
             parameters.Symbols["T"] = rows;
-            var cuda = launches is null ? [] : model.Segments.OfType<CudaSegment>().ToArray();
+            CudaSegment[] cuda = launches is null ? [] : [.. model.Segments.OfType<CudaSegment>()];
             foreach (var segment in cuda)
             {
                 segment.Profile = true;
@@ -1650,6 +2021,8 @@ public sealed class CudaCodeTests
     [InlineData(8, "q4_k", false, 4096)]
     [InlineData(6, "q5_k", false, 4096)]
     [InlineData(7, "q6_k", true, 4096)]
+    [InlineData(16, "q4z_g128", false, 1000)]
+    [InlineData(32, "q4z_g128", false, 4096)]
     public void KQuantGatedProjectionMatchesTheCpu(int rows, string format, bool gelu, int n)
     {
         var provider = new CudaProvider();
@@ -1662,7 +2035,8 @@ public sealed class CudaCodeTests
         // 5-8 rows: on Ada the hand-written K-quant GEMM where it applies (#601), else the int-dot matvec (8-bit activations, #620;
         // SHARPLIGHT_CUDA_KQ_SKINNY=0 forces it), whose error the per-output bound does not allow for random activations. Those rows take
         // exactly representable activations under the same bound and random ones under a relative RMS bound, as KQuantDecodeGemmTests (#1063).
-        var type = format switch { "q4_k" => DataType.Q4_K, "q5_k" => DataType.Q5_K, _ => DataType.Q6_K };
+        // Q4Z_G128 (GPTQ / AWQ int4) takes the same dual form from 9 rows (#1448); on Blackwell the int8 GEMM serves it from 33 rows (#1943).
+        var type = DataType.Get(format);
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
         var random = new float[rows * 512];
@@ -1738,7 +2112,7 @@ public sealed class CudaCodeTests
     /// y_o = x · W_oᵀ + b_o for K-quant weights [<paramref name="widths"/>[o], 1280] of <paramref name="type"/> and f32 bias rows of the same
     /// activations on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunKQuantProjections(IComputeDevice device, int rows, DataType type, int[] widths)
+    private static float[][] RunKQuantProjections(IComputeDevice device, int rows, DataType type, int[] widths, List<string>? launches = null)
     {
         using (device)
         {
@@ -1766,7 +2140,20 @@ public sealed class CudaCodeTests
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
             var parameters = new RunParameters();
             parameters.Symbols["T"] = rows;
+            CudaSegment[] cuda = launches is null ? [] : [.. model.Segments.OfType<CudaSegment>()];
+            foreach (var segment in cuda)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
             model.Run(parameters);
+            foreach (var segment in cuda)
+            {
+                launches!.AddRange(segment.ProfileData.Keys);
+                segment.Profile = false;
+            }
+
             var outputs = new float[widths.Length][];
             for (int o = 0; o < widths.Length; o++)
             {

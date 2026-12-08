@@ -226,11 +226,16 @@ internal sealed class PpOcrAdapter : IModelAdapter
         => factor == 1 ? x : b.Emit1("Resize", [x], Attributes.From(("size", new long[] { x.Shape[2].Fixed * factor, x.Shape[3].Fixed * factor }),
             ("mode", mode), ("coord", "asymmetric"), ("nearest_mode", "floor")));
 
-    private static Value Transposed(GraphBuilder b, Value x, string name)
+    /// <summary>
+    /// The stride-k transposed convolution <c>{name}</c> (kernel k x k) with its optional bias and batch normalization
+    /// (<see cref="ConvNormalization.Normalize"/>).
+    /// </summary>
+    internal static Value Transposed(GraphBuilder b, Value x, string name)
     {
         var weight = b.Weight(name + ".weight");
         long k = weight.Shape[2].Fixed;
-        return b.Emit1("ConvTranspose", [x, weight, b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { k, k })));
+        Value[] inputs = b.TryWeight(name + ".bias") is { } bias ? [x, weight, bias] : [x, weight];
+        return ConvNormalization.Normalize(b, b.Emit1("ConvTranspose", inputs, Attributes.From(("strides", new long[] { k, k }))), name);
     }
 
     private sealed class DetectorBuilder(ModelSource src, int height, int width)
@@ -459,7 +464,7 @@ internal sealed class PpOcrAdapter : IModelAdapter
             return _b.Contiguous(_b.Permute(_b.Reshape(x, x.Shape[1].Fixed, x.Shape[3].Fixed), 1, 0));
         }
 
-        // The PP-OCRv6 tiny head (#859): depthwise 1 x 5 and 1 x 1 convolutions (batch norms folded) each with hard-swish, then fc1 and fc2 to the CTC logits
+        // The PP-OCRv6 tiny head (#859): depthwise 1 x 5 and 1 x 1 convolutions (with their batch norms) each with hard-swish, then fc1 and fc2 to the CTC logits
         // (transformers' final softmax is left to the client).
         private Value ConvHead(Value x)
         {
@@ -517,16 +522,16 @@ internal sealed class PpOcrAdapter : IModelAdapter
             for (int d = 0; d < depth; d++)
             {
                 string p = $"rec.svtr.blocks.{d}.";
-                var normed = TowerBlocks.LayerNorm(b, t, p + "norm1", eps);
+                var normed = b.LayerNormModule(t, p + "norm1", eps);
                 var qkv = b.Linear(normed, p + "qkv.weight", p + "qkv.bias");
                 Value Part(int i) => b.Reshape(b.Contiguous(b.Slice(qkv, 1, i * hidden, hidden)), rows, heads, headSize);
                 var attention = b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From(("scale", 1f / MathF.Sqrt(headSize)), ("causal", false)));
                 t = b.Add(t, b.Linear(b.Reshape(attention, rows, hidden), p + "proj.weight", p + "proj.bias"));
-                var mlp = TowerBlocks.Activation(b, b.Linear(TowerBlocks.LayerNorm(b, t, p + "norm2", eps), p + "fc1.weight", p + "fc1.bias"), act);
+                var mlp = TowerBlocks.Activation(b, b.Linear(b.LayerNormModule(t, p + "norm2", eps), p + "fc1.weight", p + "fc1.bias"), act);
                 t = b.Add(t, b.Linear(mlp, p + "fc2.weight", p + "fc2.bias"));
             }
 
-            return TowerBlocks.LayerNorm(b, t, "rec.svtr.norm", eps);
+            return b.LayerNormModule(t, "rec.svtr.norm", eps);
         }
 
     }

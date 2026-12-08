@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -82,10 +84,9 @@ internal static partial class HunyuanVlVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int patch = Int("patch_size");
-        int side = IntOr("max_image_size", 2048) / patch;
+        int side = vc.Int("max_image_size", 2048) / patch;
         float eps = vc.TryGetProperty("rms_norm_eps", out var e) && e.ValueKind == JsonValueKind.Number ? (float)e.GetDouble() : 1e-5f;
         string act = vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() ?? "gelu" : "gelu";
         string activation = act switch
@@ -102,8 +103,8 @@ internal static partial class HunyuanVlVisionHfMapping
         md[a + "activation"] = activation;
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
-        md[a + "spatial_merge_size"] = IntOr("spatial_merge_size", 2);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
+        md[a + "spatial_merge_size"] = vc.Int("spatial_merge_size", 2);
         md[a + "position_embedding_count"] = side * side;
         md[a + "position_embedding.interpolation"] = "bilinear_half_pixel";
         md[a + "rope.base"] = 0f;
@@ -114,8 +115,8 @@ internal static partial class HunyuanVlVisionHfMapping
         md[a + "merger.boundary"] = true;
         md[a + "image_positions"] = "sequential";
         md[a + "image_token"] = ImageToken;
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = 512L * 512;
         md[a + "max_pixels"] = 2048L * 2048;
         QwenVisionHfMapping.AddPreprocessorConfig(c, md, a);
@@ -132,20 +133,20 @@ internal static partial class HunyuanVlVisionHfMapping
             {
                 // The patch convolution kernel [hidden, C, p, p] flattened to the canonical [hidden, C·p·p].
                 var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-                return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+                return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
             }
             case "vit.embeddings.position_embedding.weight":
                 // Row 0 is the class token's, which the tower never uses.
-                return HfTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
+                return WeightTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
             case "vit.perceive.proj.0.weight":
                 // The m×m convolution kernel [out, C, m, m] as a linear map of the merged row (the window's patches in (row, column) order, C each).
-                return HfTransforms.Plain(w, "vision.merger.up.weight")
+                return WeightTransforms.Plain(w, "vision.merger.up.weight")
                     .TransposeRowBlocks("vision.merger.up.weight", w.Shape[1].Fixed, w.Shape[2].Fixed * w.Shape[3].Fixed);
             case "vit.perceive.proj.2.weight":
             {
                 // The 1×1 convolution kernel [out, in, 1, 1] is a linear map.
                 var linear = new Shape(w.Shape[0].Fixed, w.Shape[1].Fixed);
-                return HfTransforms.Plain(w, "vision.merger.down.weight").As("vision.merger.down.weight", linear);
+                return WeightTransforms.Plain(w, "vision.merger.down.weight").As("vision.merger.down.weight", linear);
             }
         }
 
@@ -162,9 +163,9 @@ internal static partial class HunyuanVlVisionHfMapping
     {
         foreach (var (from, to) in s_moduleNames)
         {
-            if (name.StartsWith(from, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(name, from, out string rest))
             {
-                return to + name[from.Length..];
+                return to + rest;
             }
         }
 
@@ -179,5 +180,5 @@ internal static partial class HunyuanVlVisionHfMapping
         .Replace("mlp.fc2.", "mlp.dense_4h_to_h.", StringComparison.Ordinal);
 
     /// <summary>Norm weights, biases and the projector's rows (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

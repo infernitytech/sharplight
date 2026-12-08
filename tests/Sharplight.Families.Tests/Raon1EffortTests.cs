@@ -12,8 +12,8 @@ namespace Sharplight.Families.Tests;
 /// Per-request reasoning effort of Raon-1 mini (#124): the steering vectors of the tiny checkpoint (<c>TINY_SEED=1 TINY_STEERING=1
 /// tools/mk_tiny_raon1.py</c>, layers 2 and 4, alphas low 1.0 / medium 0.7 / high 0.5 (default) / xhigh 0.2 / max 0, none = thinking off 0.1)
 /// scale by each request's effort. Greedy ids match KRAFTON's remote code (<c>tools/raon1_effort_reference.py</c>, which writes
-/// <c>reference_efforts.json</c>) at every effort, and requests with different efforts decoded together, or one after the other in one engine
-/// (where a prefix cache must not hand one effort's KV to another), equal single-sequence runs.
+/// <c>reference_efforts.json</c>) at every effort, one after the other through one engine (the open sequential engine, whose multi-turn reuse
+/// must not hand one effort's KV to another). Requests with different efforts decoded together are Sharplight Server's tests (#1947).
 /// </summary>
 public class Raon1EffortTests
 {
@@ -30,7 +30,7 @@ public class Raon1EffortTests
 
     [Theory]
     [MemberData(nameof(Providers))]
-    public async Task Efforts_match_the_remote_code_batched_and_alone(bool vulkan)
+    public async Task Efforts_match_the_remote_code(bool vulkan)
     {
         var reference = Reference();
         using var device = OpenDevice(vulkan);
@@ -44,18 +44,12 @@ public class Raon1EffortTests
         }
 
         var ct = TestContext.Current.CancellationToken;
-        // One after the other through one single-slot engine: every request finds the previous one's context in the slot.
-        var alone = await Generate(model, model.CreateBatchDecoder(slots: 1), reference.PromptIds, Efforts, ct);
-        // All together, twice through one engine (the second wave in reverse order, so cached blocks and slots meet other efforts).
-        using var batched = new InferenceEngine(model.CreateBatchDecoder(slots: Efforts.Length), model.Tokenizer, new EngineOptions());
-        var together = await Generate(batched, reference.PromptIds, Efforts, ct);
-        var again = await Generate(batched, reference.PromptIds, [.. Efforts.Reverse()], ct);
+        // One after the other through one engine: every request finds the previous one's context in the session.
+        using var engine = model.CreateEngine();
+        var alone = await Generate(engine, reference.PromptIds, Efforts, ct);
         for (int i = 0; i < Efforts.Length; i++)
         {
-            string effort = Efforts[i];
-            Assert.Equal(alone[i], together[i]);
-            Assert.Equal(alone[i], again[Efforts.Length - 1 - i]);
-            AssertMatchesReference(effort, reference.Efforts[effort], alone[i]);
+            AssertMatchesReference(Efforts[i], reference.Efforts[Efforts[i]], alone[i]);
         }
 
         Assert.Equal(alone[0], alone[Array.IndexOf(Efforts, "high")]);
@@ -100,7 +94,8 @@ public class Raon1EffortTests
             Assert.Equal(["none", "low", "medium", "high", "xhigh", "max"], model.ReasoningEfforts!.Names);
             Assert.Equal("high", model.ReasoningEfforts.Default);
             var ct = TestContext.Current.CancellationToken;
-            var ids = await Generate(model, model.CreateBatchDecoder(slots: 2), reference.PromptIds, ["low", "xhigh"], ct);
+            using var engine = model.CreateEngine();
+            var ids = await Generate(engine, reference.PromptIds, ["low", "xhigh"], ct);
             AssertMatchesReference("low", reference.Efforts["low"], ids[0]);
             AssertMatchesReference("xhigh", reference.Efforts["xhigh"], ids[1]);
         }
@@ -116,7 +111,7 @@ public class Raon1EffortTests
         Assert.SkipUnless(Directory.Exists(Model), $"{Model} not present");
         using var device = OpenDevice(vulkan: false);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 }, cancellationToken: TestContext.Current.CancellationToken));
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1), model.Tokenizer, new EngineOptions());
+        using var engine = model.CreateEngine();
         var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", e.Code);
         Assert.Contains("xhigh", e.Message, StringComparison.Ordinal);
@@ -138,31 +133,21 @@ public class Raon1EffortTests
         }
     }
 
-    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, int[] prompt, string[] efforts, CancellationToken ct)
+    /// <summary>Greedy ids of each effort's request, submitted one after the other.</summary>
+    private static async Task<int[][]> Generate(IGenerationEngine engine, int[] prompt, string[] efforts, CancellationToken ct)
     {
-        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
         var ids = new int[efforts.Length][];
         for (int i = 0; i < efforts.Length; i++)
         {
-            ids[i] = (await Generate(engine, prompt, [efforts[i]], ct))[0];
+            var r = await engine.Submit(new GenerationRequest
+            {
+                PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(efforts[i]),
+            }, ct).CompleteAsync(ct);
+            Assert.Null(r.Failure);
+            ids[i] = [.. r.Logprobs.Select(l => l.Id)];
         }
 
         return ids;
-    }
-
-    private static async Task<int[][]> Generate(InferenceEngine engine, int[] prompt, string[] efforts, CancellationToken ct)
-    {
-        var handles = efforts.Select(effort => engine.Submit(new GenerationRequest
-        {
-            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort),
-        }, ct)).ToList();
-        var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
-        foreach (var r in results)
-        {
-            Assert.Null(r.Failure);
-        }
-
-        return [.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())];
     }
 
     private sealed record EffortReference(int[] Ids, float[] Margins, float Alpha);

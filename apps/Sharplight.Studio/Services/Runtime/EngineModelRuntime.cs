@@ -476,6 +476,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.Devices = [.. slots];
         options.DisabledFeatures.UnionWith(disabled);
         options.MatrixPrecision = request.Settings.MatrixPrecision;
+        options.Performance = request.Settings.Performance ?? PerformanceOptions.Default;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
@@ -511,6 +512,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
+            Performance = settings.Performance ?? PerformanceOptions.Default,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             AudioFeatureExtraction = settings.AudioFeatureExtraction,
             WarmUp = settings.WarmUp,
@@ -537,6 +539,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
+            BatchInvariant = settings.BatchInvariant,
+            Performance = settings.Performance ?? PerformanceOptions.Default,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
@@ -548,17 +552,10 @@ internal sealed class EngineModelRuntime : IModelRuntime
         };
 
         var id = request.Id;
-        var defaults = new EngineOptions();
         var chat = new ChatModelOptions
         {
-            Slots = Math.Max(1, settings.Slots),
-            Engine = new EngineOptions
-            {
-                RequestFinished = finished => OnRequestFinished(id, device, finished),
-                KvAdmission = settings.KvAdmission ?? defaults.KvAdmission,
-            },
-            NgramDraftTokens = settings.NgramDraftTokens,
-            MtpDraftTokens = settings.MtpDraftTokens,
+            MaxConcurrentRequests = Math.Max(1, settings.Slots),
+            RequestFinished = finished => OnRequestFinished(id, device, finished),
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,

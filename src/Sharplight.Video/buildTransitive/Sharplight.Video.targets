@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    LGPL compliance for NuGet consumers (#2082). The package's runtimes/<rid>/native/ FFmpeg libraries reach every consumer's build and publish
+    output through NuGet's runtime assets, but its licenses/ffmpeg/ folder and THIRD-PARTY-NOTICES.md (the license texts and the source offer)
+    would stay in the package. These items copy them to licenses/ffmpeg/ of the output, as a project reference of Sharplight.Video does
+    (Studio). packaging/check-ffmpeg.sh checks both. SharplightCopyFfmpegLicenses=false leaves them out (only when the application ships the
+    texts some other way).
+  -->
+  <ItemGroup Condition="'$(SharplightCopyFfmpegLicenses)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)../licenses/ffmpeg/*" Link="licenses/ffmpeg/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          Pack="false" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../THIRD-PARTY-NOTICES.md" Link="licenses/ffmpeg/THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest"
+          Pack="false" Visible="false" />
+  </ItemGroup>
+</Project>

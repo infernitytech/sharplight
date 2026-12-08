@@ -58,6 +58,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// </summary>
     private CudaStagedCopier? _copier;
     /// <summary>
+    /// The device's host-gather kernel when an expert bank of this sparse segment could not be page-locked on a device that reads pageable
+    /// memory (<see cref="CudaDevice.HmmExpertCopies"/>; its <see cref="_registeredWeights"/> entry is empty): the bank's copies are reads of
+    /// the mapping by the GPU (#1432). Takes precedence over <see cref="_copier"/>.
+    /// </summary>
+    private CudaHostGather? _gather;
+    /// <summary>
     /// With <see cref="CompileOptions.SparseExpertSlots"/>: the expert-indexed weight banks, each holding that many experts (shared with the
     /// model's other sparse segments on the device), the host address of each expert's bytes (<see cref="WeightSourceMemory.PartPointer"/>:
     /// a contiguous mapped bank or a stack of per-expert row slices) and the bytes of one expert.
@@ -122,6 +128,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// holds the SMs (RTX PRO 4500 decode steps at 1 / 16 / 64 sequences, mean of two runs, benchmarks.md §58.3: every kernel early:
     /// Qwen3-8B-FP8 -0.3 / +1.5 / +1.9 %, gpt-oss-20b -1.5 / -1.2 / -0.9 %; after one-wave kernels: -0.2 / -1.0 / +0.9 % and
     /// -1.1 / +0.1 / 0 %; both one wave: -0.2 / -0.4 / -0.2 % and -0.7 / +0.2 / +0.1 %).
+    /// The exception (#1973) is a multi-wave kernel with an independent prologue (<see cref="CudaKernel.HasIndependentPrologue"/>) after a
+    /// one-wave kernel: the FP8 gate / up GEMM (tail-split, 428 blocks at 64 rows) after the one-row norm starts its weight loads early,
+    /// Qwen3-8B-FP8 decode at 64 x 1,792 0.06 ms per step faster on the RTX 5090, the other cells unchanged (benchmarks/1973.md). Measured
+    /// there without gain and so not done: a one-wave kernel after a multi-wave one (the quantize after the decode attention, the split-KV
+    /// combine: -0.03 ms at 64 rows, +0.04 ms for Qwen3-8B-AWQ at 16 x 4,096) and the decode attention as a dependent of <c>rope_qkv</c>
+    /// (+0.1-0.2 ms, also with a shared-memory carveout for <c>rope_qkv</c>). <c>SHARPLIGHT_CUDA_PDL_WAVES=0</c> turns the exception off.
     /// </summary>
     private bool _previousOneWave;
 
@@ -324,6 +336,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     }
 
     private double _lastGpuMs;
+    /// <summary>When the pending execution was submitted (<see cref="SleepWhileRunning"/>).</summary>
+    private long _submitted;
+    /// <summary>How long before an execution's predicted end <see cref="SleepWhileRunning"/> stops sleeping (ms).</summary>
+    private const double SleepWaitMarginMs = 2;
+    /// <summary>Executions predicted shorter than this (ms) are waited for by spinning alone (<see cref="SleepWhileRunning"/>).</summary>
+    private const double SleepWaitMinMs = 4;
     private SegmentRunTimings _lastRunTimings;
     private readonly object _completion = new();
     /// <summary>What the submitted, not yet waited for execution ran (for error messages); null when none is in flight.</summary>
@@ -340,7 +358,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <remarks>True unless every execution is profiled (<see cref="Profile"/>) or synchronized per launch.</remarks>
     public bool ExecutesAsynchronously => !Profile && !DiagnosticSwitches.SyncEachLaunch && _program.ProducedSymbols.Count == 0;
 
-    /// <summary>Per-launch GPU timing with events. Defaults to on with <c>SHARPLIGHT_CUDA_PROFILE=1</c>.</summary>
+    /// <summary>Per-launch GPU timing (launches back to back between timer stamps, #1721). Defaults to on with <c>SHARPLIGHT_CUDA_PROFILE=1</c>.</summary>
     public bool Profile { get; set; } = DiagnosticSwitches.Profile;
 
     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
@@ -354,6 +372,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
     /// <summary>The full labels of the program's launches, in program order (tests count launches the profile keys merge).</summary>
     internal IEnumerable<string> LaunchLabels => _program.Launches.Select(l => l.Name);
+
+    /// <summary>The kernel variants each launch chooses from, by label, in program order (tests check which forms were planned).</summary>
+    internal IEnumerable<(string Label, int Variants)> LaunchVariantCounts => _program.Launches.Select(l => (l.Name, l.Variants.Count));
 
     /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
     /// <param name="top">Rows to list.</param>
@@ -551,9 +572,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             }
         }
 
-        foreach (var (b, _, _) in _sparseWeights)
+        foreach (var (b, parts, expertBytes) in _sparseWeights)
         {
-            RegisterHostRange(b, staged: true);
+            RegisterHostRange(b, staged: true, parts, expertBytes);
         }
     }
 
@@ -573,13 +594,14 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// Page-locks the whole pages of the host range a weight stored as is reads from (<see cref="WeightSourceMemory.TryGetHostRange"/>: its
     /// mapped source, or the mapped bank a piece of rows of every expert was cut from, one registration with a holder per piece) and adds it to
     /// <see cref="_registeredWeights"/>; a range the budget or the driver refuses is copied from pageable memory. On a driver without read-only
-    /// registration (#1427) a sparse compilation (<paramref name="staged"/>) with <see cref="CudaDevice.StagedExpertCopies"/> still lists the
-    /// weight, with an empty range, and copies it through the device's staged copier, asynchronously all the same; otherwise the compilation
-    /// is dropped (see <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured
+    /// registration (#1427) a sparse compilation (<paramref name="staged"/>) still lists the weight, with an empty range, where the device
+    /// reads pageable memory (<see cref="CudaDevice.HmmExpertCopies"/>, #1432): its experts (<paramref name="parts"/>) are mapped for the
+    /// device here and copied by the device's host-gather kernel; else with <see cref="CudaDevice.StagedExpertCopies"/> through the device's
+    /// staged copier, asynchronously all the same; otherwise the compilation is dropped (see <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured
     /// faster for their prompt passes than the copier (Qwen3.6-35B-A3B with 22 streamed layers on the RTX 4090: ~530 against ~430 prompt
     /// tok/s; docs/benchmarks/1427.md).
     /// </summary>
-    private void RegisterHostRange(BufferDecl b, bool staged = false)
+    private void RegisterHostRange(BufferDecl b, bool staged = false, nint[]? parts = null, long expertBytes = 0)
     {
         const long Page = 4096;
         if (b.Weight?.Source is not { } weightSource || !WeightSourceMemory.TryGetHostRange(weightSource, out nint source, out long bytes))
@@ -594,17 +616,57 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         nint start = (source + (nint)(Page - 1)) & ~(nint)(Page - 1);
         nint end = (source + (nint)bytes) & ~(nint)(Page - 1);
-        if (end - start >= Page && _dev.TryRegisterHost((byte*)start, end - start))
+        bool overBudget = false;
+        if (end - start >= Page && _dev.TryRegisterHost((byte*)start, end - start, out overBudget))
         {
             _registeredWeights.Add((b, start, end - start));
             return;
         }
 
         _dev.ExplainNoReadOnlyRegister(DiagnosticSwitches.TimingLog(_options));
+        // Only what the driver refused for want of read-only registration: the mapped files. Anonymous memory the budget refused would
+        // migrate to the device on the prefetch.
+        if (staged && parts is not null && !overBudget && !_dev.ReadOnlyHostRegister && _dev.PageableMemoryAccess && _dev.HmmExpertCopies
+            && (_gather ??= _dev.HostGather()) is not null && MapExpertsForDevice(parts, expertBytes))
+        {
+            _registeredWeights.Add((b, 0, 0));
+            return;
+        }
+
         if (staged && _dev.StagedExpertCopies && (_copier ??= _dev.StagedCopier()) is not null)
         {
             _registeredWeights.Add((b, 0, 0));
         }
+    }
+
+    /// <summary>
+    /// Maps the experts of a bank (<paramref name="parts"/>, <paramref name="expertBytes"/> each; adjacent ones in one range) for the device
+    /// (<see cref="CudaDevice.MapForDevice"/>), so the host-gather kernel reads them without page faults; false when the driver refuses.
+    /// </summary>
+    private bool MapExpertsForDevice(nint[] parts, long expertBytes)
+    {
+        lock (_dev.StreamLock)
+        {
+            for (int e = 0; e < parts.Length; e++)
+            {
+                int run = 1;
+                while (e + run < parts.Length && parts[e + run] == parts[e] + (nint)(run * expertBytes))
+                {
+                    run++;
+                }
+
+                if (!_dev.MapForDevice(parts[e], run * expertBytes))
+                {
+                    return false;
+                }
+
+                e += run - 1;
+            }
+
+            _dev.Synchronize();
+        }
+
+        return true;
     }
 
     /// <summary>The page-locked host range of a weight (<see cref="_registeredWeights"/>), empty (0, 0) when it has none.</summary>
@@ -653,14 +715,25 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// Queues <see cref="_sparseCopies"/> on the upload stream: the page-locked ones in one batched call where the driver has it (a decode
     /// step's split pass copies 3 banks x ~4 experts; one call per copy cost ~4 µs of the host's critical path each), the others one by one.
     /// </summary>
-    private void SubmitSparseCopies()
+    /// <param name="hostGather">
+    /// Whether pageable copies may go to <see cref="_gather"/>: false for the expert cache's slots (<see cref="CopyDiskChunk"/>), anonymous
+    /// memory the GPU must not fault on (its pages would migrate).
+    /// </param>
+    private void SubmitSparseCopies(bool hostGather = true)
     {
+        var gather = hostGather ? _gather : null;
         int batched = 0;
         Span<ulong> destinations = stackalloc ulong[MaxBatchedCopies];
         Span<ulong> sources = stackalloc ulong[MaxBatchedCopies];
         Span<nuint> sizes = stackalloc nuint[MaxBatchedCopies];
         foreach (var (destination, source, bytes, locked) in _sparseCopies)
         {
+            if (!locked && gather is not null)
+            {
+                gather.Add(destination, (nint)source, (long)bytes);
+                continue;
+            }
+
             if (!locked && _copier is { } copier)
             {
                 copier.Add(destination, (nint)source, (long)bytes);
@@ -679,6 +752,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             batched++;
         }
 
+        gather?.Flush();
         _copier?.Flush();
         if (batched == 0)
         {
@@ -893,7 +967,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
             }
 
-            SubmitSparseCopies();
+            SubmitSparseCopies(hostGather: false);
             CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
         }
 
@@ -1094,7 +1168,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         var ct = _options.CancellationToken;
         if (weights.Count > 0)
         {
-            var materialized = WeightCopier.MaterializeInBackground(weights, ct);
+            var materialized = WeightMaterialization.Start(weights, ct);
             var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
             try
             {
@@ -1104,19 +1178,13 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 {
                     ct.ThrowIfCancellationRequested();
                     uploader.Upload(buffer, _alloc[buffer]);
+                    materialized.Uploaded(buffer);
                     progress.Add(buffer.Bytes);
                 }
             }
             finally
             {
-                try
-                {
-                    materialized.Wait(CancellationToken.None);
-                }
-                catch (AggregateException) when (ct.IsCancellationRequested)
-                {
-                    // The background reads stopped because of the cancellation.
-                }
+                materialized.Wait(ct);
             }
         }
 
@@ -1403,8 +1471,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             _graphs[key] = first with { Runs = first.Runs + 1 };
             CudaApi.Check(CudaApi.cuEventRecord(_end, _stream), "cuEventRecord");
             QueueDownloads(downloads);
-            _pendingTimed = true;
-            _pending = "the launches of segment " + Segment.Index;
+            MarkPending("the launches of segment " + Segment.Index);
         }
         else
         {
@@ -1442,7 +1509,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 continue;
             }
 
-            long bytes = Math.Min(UsedBytes(r, bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
+            long bytes = Math.Min(r.UsedBytes(bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
             long capacity = 0;
             byte* staged = bytes > 0 ? _staging.Get(value, r.MaxBytes, out capacity) : null;
             if (staged != null && bytes <= capacity)
@@ -1586,6 +1653,38 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         CopyForwardedInputs(bindings);
     }
 
+    /// <summary>Marks the execution just queued as pending: timed by <see cref="_start"/> / <see cref="_end"/>, submitted now.</summary>
+    private void MarkPending(string what)
+    {
+        _pendingTimed = true;
+        _submitted = Stopwatch.GetTimestamp();
+        _pending = what;
+    }
+
+    /// <summary>
+    /// Sleeps through most of a long execution instead of spinning in <c>cuStreamSynchronize</c> for all of it (#1653): until
+    /// <see cref="SleepWaitMarginMs"/> before the end the last execution's GPU time predicts, while the stream still runs, in 1 ms
+    /// sleeps; the synchronize then spins only for the rest. A thread that spins for a whole step uses up its CPU share, so on a host
+    /// whose CPUs other processes keep busy the kernel preempts it for a time slice (3-6 ms), often right when the GPU finished, and
+    /// the GPU waits for the next submission (gpt-oss-20b serving at 64 streams, RTX 4090, 2x CPU oversubscription: 2.4 of 13.3 ms per
+    /// step). A thread that slept most of the step runs at once when it wakes up. Executions predicted shorter than
+    /// <see cref="SleepWaitMinMs"/> spin as before (a sleep's granularity, ~1.1 ms, would cost more than it saves); a step shorter
+    /// than predicted is noticed by the next query, at most one sleep late. <c>SHARPLIGHT_CUDA_SLEEP_WAIT=0</c> spins always.
+    /// </summary>
+    private void SleepWhileRunning()
+    {
+        if (!DiagnosticSwitches.SleepWait || _lastGpuMs < SleepWaitMinMs)
+        {
+            return;
+        }
+
+        double sleepUntil = _lastGpuMs - SleepWaitMarginMs;
+        while (Stopwatch.GetElapsedTime(_submitted).TotalMilliseconds < sleepUntil && CudaApi.cuStreamQuery(_stream) == CudaApi.ErrorNotReady)
+        {
+            Thread.Sleep(1);
+        }
+    }
+
     /// <summary>
     /// Waits for the submitted execution, if any: checks it for errors and records its GPU time and the host's wait
     /// (<see cref="LastRunTimings"/>). Thread-safe (several threads may read outputs at once).
@@ -1606,6 +1705,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
             long start = Stopwatch.GetTimestamp();
             _dev.Enter();
+            SleepWhileRunning();
             Synchronize(what);
             double waitMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             float ms = 0;
@@ -1672,7 +1772,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 continue;
             }
 
-            long size = Math.Min(UsedBytes(r, bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
+            long size = Math.Min(r.UsedBytes(bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
             ulong source = f.Source.Pointer + (ulong)(r.ByteOffset + f.SourceOffset);
             ulong target = _alloc[r.Buffer].Pointer + (ulong)r.ByteOffset;
             if (size > 0 && source != target)
@@ -1680,18 +1780,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(target, source, (nuint)size, _stream), "cuMemcpyDtoDAsync");
             }
         }
-    }
-
-    /// <summary>Bytes of a tensor actually used under the given symbol bindings.</summary>
-    private static long UsedBytes(TensorRef r, Bindings b)
-    {
-        long elems = r.MaxElements;
-        if (r.Symbol is not null && r.Shape.Length > 0 && r.Shape[0] > 0)
-        {
-            elems = elems / r.Shape[0] * Math.Min(r.Shape[0], b[r.Symbol]);
-        }
-
-        return r.Type.ByteSize(elems);
     }
 
     private void CheckWithinCompiledBounds(Bindings bindings)
@@ -1775,8 +1863,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         // The graph records the timing events itself (event record nodes around its launches).
         CudaApi.Check(CudaApi.cuGraphLaunch(entry.Exec, _stream), "cuGraphLaunch");
         _replayed = true;
-        _pendingTimed = true;
-        _pending = "the graph of segment " + Segment.Index;
+        MarkPending("the graph of segment " + Segment.Index);
     }
 
     /// <summary>
@@ -1795,8 +1882,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         CudaApi.Check(CudaApi.cuEventRecord(_end, _stream), "cuEventRecord");
         QueueDownloads(downloads);
-        _pendingTimed = true;
-        _pending = what;
+        MarkPending(what);
     }
 
     /// <summary>
@@ -2401,7 +2487,8 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             long blocks = (long)launch.GridX * launch.GridY * launch.GridZ;
             bool oneWave = kernel.ResidentBlocks > 0 && blocks <= kernel.ResidentBlocks;
             int sms = _dev.Properties.Multiprocessors;
-            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && _previousOneWave && oneWave
+            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && _previousOneWave
+                             && (oneWave || (kernel.HasIndependentPrologue && DiagnosticSwitches.MultiWaveDependents))
                              && (kernel.HasIndependentPrologue || _previousBlocks + blocks <= sms
                                  || kernel.SharedPerBlock * ((blocks + sms - 1) / sms) <= Math.Max(_previousShared, DependentSharedFloor));
             _previousOneWave = oneWave;
@@ -2465,7 +2552,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
     }
 
-    /// <summary>Runs each launch between its own pair of events and accumulates its GPU time in <see cref="ProfileData"/>.</summary>
     /// <summary>
     /// The launch name as profiles show it: without the node name (its second word), with the kernel's entry point, so launches of
     /// the same kind add up as in the Vulkan provider's profile.
@@ -2476,14 +2562,40 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         return $"{parts[0]}{(parts.Length > 2 ? " " + string.Join(" ", parts[2..]) : "")} {entryPoint}";
     }
 
+    /// <summary>
+    /// Runs the recording once for the profile and accumulates each launch's GPU time in <see cref="ProfileData"/>: queued behind a stream
+    /// gate with a timer stamp between every two launches (<see cref="CudaQueuedProfile"/>, #1721), so the launches run back to back as in an
+    /// unprofiled execution (without the programmatic dependent launches and concurrent graph branches of one), or with <c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c> (or where the gate is unavailable) each between its own pair
+    /// of events with a wait after it (the profile before #1721: every launch then also pays launch latency and the idle device's ramp-up; also
+    /// with <c>SHARPLIGHT_CUDA_SYNC</c>, whose waits would never end on a held stream).
+    /// </summary>
     private void RunProfiled(CudaRecordedLaunch[] launches, string key)
     {
-        double total = 0;
-        foreach (var launch in launches)
+        if (!DiagnosticSwitches.ProfileIsolated && !_queuedProfileTried)
         {
-            double ms = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launch));
+            _queuedProfileTried = true;
+            _queuedProfile = CudaQueuedProfile.TryCreate(_dev, _stream);
+        }
+
+        var times = new double[launches.Length];
+        if (_queuedProfile is { } profile && !DiagnosticSwitches.ProfileIsolated && !DiagnosticSwitches.SyncEachLaunch)
+        {
+            RunQueued(launches, profile, times);
+        }
+        else
+        {
+            for (int i = 0; i < launches.Length; i++)
+            {
+                times[i] = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launches[i]));
+            }
+        }
+
+        double total = 0;
+        for (int i = 0; i < launches.Length; i++)
+        {
+            double ms = times[i];
             total += ms;
-            string name = $"{launch.ProfileName} {key}";
+            string name = $"{launches[i].ProfileName} {key}";
             ProfileData[name] = ProfileData.TryGetValue(name, out var entry)
                 ? (entry.Ms + ms, entry.Count + 1, Math.Min(entry.MinMs, ms))
                 : (ms, 1, ms);
@@ -2491,6 +2603,41 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         LastGpuMs = total;
     }
+
+    /// <summary>
+    /// The queued profile of <see cref="RunProfiled"/>: chunks of at most <see cref="CudaQueuedProfile.MaxLaunches"/> launches, each queued
+    /// on the held stream with a stamp kernel after every launch, then released and waited for. Launches stay plain (never programmatic
+    /// dependents: a dependent would start before the stamp after its predecessor) and in program order.
+    /// </summary>
+    private void RunQueued(CudaRecordedLaunch[] launches, CudaQueuedProfile profile, double[] times)
+    {
+        for (int begin = 0; begin < launches.Length; begin += CudaQueuedProfile.MaxLaunches)
+        {
+            int count = Math.Min(CudaQueuedProfile.MaxLaunches, launches.Length - begin);
+            profile.Hold(_stream);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    _previousOneWave = false;
+                    Launch(launches[begin + i]);
+                    profile.Stamp(_stream);
+                }
+            }
+            finally
+            {
+                profile.Release();
+            }
+
+            profile.Download(_stream);
+            Synchronize("the launches of segment " + Segment.Index);
+            profile.Elapsed(times.AsSpan(begin, count));
+        }
+    }
+
+    /// <summary>The gate and stamps of the queued profile (#1721), created at the first profiled run; null where the device has none.</summary>
+    private CudaQueuedProfile? _queuedProfile;
+    private bool _queuedProfileTried;
 
     /// <summary>Number of launches of a step with the given token count (all on one stream, so no barriers).</summary>
     /// <param name="tokens">Value of every symbol.</param>
@@ -2618,6 +2765,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
 
         _staging?.Dispose();
+        _queuedProfile?.Dispose();
 
         if (_start != 0)
         {

@@ -7,14 +7,14 @@ using Sharplight.Vision;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// Image prompts for the <see cref="InferenceEngine"/>: expands the image placeholders of a tokenized prompt into the rows the architecture
+/// Image prompts for the <c>InferenceEngine</c>: expands the image placeholders of a tokenized prompt into the rows the architecture
 /// defines (<see cref="IMultimodalArchitecture"/>), with each image as <see cref="GenerationRequest.PromptMedia"/> whose rows the engine encodes
 /// with this object's <see cref="VisionEncoder"/> right before the prompt chunk that needs them, the M-RoPE positions as
 /// <see cref="GenerationRequest.PromptPositions"/> and an explicit lookahead (PaliGemma's prefix) as <see cref="GenerationRequest.PromptLookahead"/>. The engine's decoder must take media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with
 /// media input). <see cref="WithImages"/> is thread-safe (preprocessing and hashing run on the caller's thread); the engine alone calls
 /// <see cref="Encode"/>.
 /// </summary>
-internal sealed class ImagePrompts : IMediaEncoder, IDisposable
+public sealed class ImagePrompts : IMediaEncoder, IDisposable
 {
     private readonly VisionEncoder _encoder;
     private readonly ITokenizer _tokenizer;
@@ -22,7 +22,7 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
     private readonly bool _ownsEncoder;
     // The last split video slice encoded (its parts may be encoded in separate prompt chunks); only the engine calls Encode.
     private PreprocessedImage? _lastImage;
-    private float[]? _lastRows;
+    private PooledBuffer<float>? _lastRows;   // rented from the encoder's pool, disposed once its last part is copied out
 
     /// <summary>Creates the prompt builder over a model's vision encoder.</summary>
     /// <param name="encoder">The vision encoder (<see cref="LlmModel.CreateVisionEncoder"/>).</param>
@@ -130,7 +130,7 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
                 throw new NotSupportedException("The architecture lays an image's rows out of order; the engine takes them in encoder order.");
             }
 
-            media.Add(new PromptMedia(start, new ImageMedia(this, pre, first, rows, whole ? hashes[image] : PartHash(hashes[image], first, rows))));
+            media.Add(new PromptMedia(start, new ImageMedia(this, pre, first, rows, whole ? hashes[image] : MediaContent.PartHash(hashes[image], first, rows))));
             placed[image] += rows;
         }
 
@@ -170,31 +170,40 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
 
             if (image.Whole)
             {
-                rows[i] = _encoder.Encode(image.Image);
+                // The engine keeps the rows (its media cache), so they are a fresh array rather than a pooled buffer and a copy.
+                rows[i] = _encoder.EncodeToArray(image.Image);
                 continue;
             }
 
             // A part of a split video slice: the slice is encoded once for its parts (they may come in separate prompt chunks).
             if (!ReferenceEquals(_lastImage, image.Image))
             {
+                ReleaseLastRows();
                 _lastRows = _encoder.Encode(image.Image);
                 _lastImage = image.Image;
             }
 
-            rows[i] = _lastRows.AsSpan(image.FirstRow * width, image.Rows * width).ToArray();
+            rows[i] = _lastRows!.Span.Slice(image.FirstRow * width, image.Rows * width).ToArray();
             if (image.FirstRow + image.Rows == image.Image.TokenCount)
             {
-                _lastImage = null;
-                _lastRows = null;
+                ReleaseLastRows();
             }
         }
 
         return rows;
     }
 
-    /// <summary>Disposes the vision encoder when owned.</summary>
+    private void ReleaseLastRows()
+    {
+        _lastRows?.Dispose();
+        _lastRows = null;
+        _lastImage = null;
+    }
+
+    /// <summary>Returns the rows of a split slice still held and disposes the vision encoder when owned.</summary>
     public void Dispose()
     {
+        ReleaseLastRows();
         if (_ownsEncoder)
         {
             _encoder.Dispose();
@@ -203,22 +212,8 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
 
     private int? LookupToken(string text)
     {
-        var ids = _tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
-        return ids.Length == 1 ? ids[0] : null;
-    }
-
-    /// <summary>The content hash of rows <paramref name="first"/> … of an image (the hash of a split video slice's part).</summary>
-    private static UInt128 PartHash(UInt128 image, int first, int rows)
-    {
-        using var sha = Sha256.Create();
-        Span<byte> header = stackalloc byte[24];
-        MemoryMarshal.Write(header, in image);
-        MemoryMarshal.Write(header[16..], in first);
-        MemoryMarshal.Write(header[20..], in rows);
-        sha.AppendData(header);
-        Span<byte> digest = stackalloc byte[32];
-        sha.GetHashAndReset(digest);
-        return MemoryMarshal.Read<UInt128>(digest);
+        using var ids = new PooledBufferWriter<int>(initialCapacity: 8);
+        return _tokenizer.Encode(text, ids, addSpecial: false, parseSpecial: true) == 1 ? ids.WrittenSpan[0] : null;
     }
 
     /// <summary>128 bits of SHA-256 of everything the encoder's output depends on: the preprocessed pixels, the grid and the output layout.</summary>

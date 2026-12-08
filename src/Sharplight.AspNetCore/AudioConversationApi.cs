@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
@@ -87,14 +86,9 @@ internal static class AudioConversationApi
         }
 
         var options = Options(name => form[name].FirstOrDefault(), streaming: false);
-        AudioBuffer audio;
-        await using (var stream = file.OpenReadStream())
-        {
-            var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer, http.RequestAborted);
-            audio = ServerAudioFiles.Decode(http, buffer);
-        }
+        AudioBuffer audio = await ServerBuffers.DecodeAudioAsync(http, file);
 
+        using var inputAudio = audio;
         var usage = SharplightRequestFeature.Of(http);
         usage?.AddInputAudio(audio.Duration);
         var (slot, lease) = await AcquireAsync(http, models, form["model"].FirstOrDefault());
@@ -105,16 +99,16 @@ internal static class AudioConversationApi
             result = await slot.Client.RespondAsync(audio, options, http.RequestAborted);
         }
 
+        using var output = result;
         usage?.AddOutputAudio(result.Audio.Duration);
 
-        byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
         if (format == "wav")
         {
-            http.Response.ContentType = "audio/wav";
-            http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
+            await ServerBuffers.WriteWavAsync(http, result.Audio);
             return;
         }
+
+        using var wav = ServerAudioFiles.Wav(http, result.Audio);
 
         var words = new JsonArray();
         foreach (var word in result.Words)
@@ -128,7 +122,7 @@ internal static class AudioConversationApi
             ["words"] = words,
             ["duration"] = result.Audio.Duration.TotalSeconds,
             ["sample_rate"] = result.Audio.SampleRate,
-            ["audio"] = Convert.ToBase64String(wav),
+            ["audio"] = Convert.ToBase64String(wav.Span),
         });
     }
 
@@ -146,6 +140,11 @@ internal static class AudioConversationApi
         var options = Options(Get, streaming: true);
         var inputFormat = Format(Get("input_audio_format"), "input_audio_format");
         var outputFormat = Format(Get("output_audio_format"), "output_audio_format");
+        if (outputFormat is PcmFormat.Mulaw or PcmFormat.Alaw)
+        {
+            throw ApiException.BadRequest("'output_audio_format' must be pcm16 (the default) or float32.", "output_audio_format");
+        }
+
         bool binaryAudio = Get("binary_audio") is { } binary && (bool.TryParse(binary, out bool b) ? b : throw ApiException.BadRequest("'binary_audio' must be true or false.", "binary_audio"));
         int? inputRate = Int(Get("input_sample_rate"), "input_sample_rate");
         if (inputRate is <= 0)
@@ -165,6 +164,7 @@ internal static class AudioConversationApi
             var session = new LiveConversation(socket, client, options, inputFormat, outputFormat, rate, binaryAudio, models.MaxConversationDuration, http.RequestAborted)
             {
                 Usage = SharplightRequestFeature.Of(http),
+                BufferPool = ServerBuffers.Pool(http),
                 AudioReportInterval = models.LiveAudioReportInterval,
             };
             await session.RunAsync(new JsonObject
@@ -293,7 +293,9 @@ internal static class AudioConversationApi
     {
         null or "" or "pcm16" => PcmFormat.Pcm16,
         "float32" => PcmFormat.Float32,
-        _ => throw ApiException.BadRequest($"'{param}' must be pcm16 (the default) or float32.", param),
+        "g711_ulaw" => PcmFormat.Mulaw,
+        "g711_alaw" => PcmFormat.Alaw,
+        _ => throw ApiException.BadRequest($"'{param}' must be pcm16 (the default), float32, g711_ulaw or g711_alaw.", param),
     };
 
     /// <summary>Little-endian mono PCM sample formats of the WebSocket.</summary>
@@ -304,29 +306,12 @@ internal static class AudioConversationApi
 
         /// <summary>32-bit floats in [-1, 1].</summary>
         Float32,
-    }
 
-    /// <summary>Encodes float samples (clamped to [-1, 1] for <see cref="PcmFormat.Pcm16"/>).</summary>
-    internal static byte[] Encode(ReadOnlySpan<float> samples, PcmFormat format)
-    {
-        if (format == PcmFormat.Float32)
-        {
-            var floats = new byte[samples.Length * 4];
-            for (int i = 0; i < samples.Length; i++)
-            {
-                BinaryPrimitives.WriteSingleLittleEndian(floats.AsSpan(4 * i), samples[i]);
-            }
+        /// <summary>G.711 mu-law bytes (telephony, usually 8 kHz; input only).</summary>
+        Mulaw,
 
-            return floats;
-        }
-
-        var bytes = new byte[samples.Length * 2];
-        for (int i = 0; i < samples.Length; i++)
-        {
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(2 * i), (short)Math.Clamp((int)MathF.Round(samples[i] * short.MaxValue), short.MinValue, short.MaxValue));
-        }
-
-        return bytes;
+        /// <summary>G.711 A-law bytes (telephony, usually 8 kHz; input only).</summary>
+        Alaw,
     }
 
     /// <summary>One live conversation over a WebSocket: the client's audio into <see cref="ISpeechConversation.RespondStreamingAsync"/>, the model's audio and words back as events.</summary>
@@ -340,15 +325,19 @@ internal static class AudioConversationApi
             var end = TimeSpan.Zero;
             await foreach (var update in client.RespondStreamingAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
             {
+                using var chunk = update;
                 Usage?.AddOutputAudio(update.Audio.Duration);
-                var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
-                if (binaryAudio)
+                using var mono = update.Audio.ToMono();
+                using (var audio = ServerBuffers.Pcm(BufferPool, mono.Samples.Span, outputFormat))
                 {
-                    await SendBinaryAsync(audio, cancellationToken);
-                }
-                else
-                {
-                    await SendAsync(new JsonObject { ["type"] = "response.audio.delta", ["delta"] = Convert.ToBase64String(audio), ["time"] = update.Time.TotalSeconds }, cancellationToken);
+                    if (binaryAudio)
+                    {
+                        await SendBinaryAsync(audio.Memory, cancellationToken);
+                    }
+                    else
+                    {
+                        await SendAsync(new JsonObject { ["type"] = "response.audio.delta", ["delta"] = Convert.ToBase64String(audio.Span), ["time"] = update.Time.TotalSeconds }, cancellationToken);
+                    }
                 }
 
                 foreach (var word in update.Words)

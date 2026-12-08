@@ -29,6 +29,8 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
     private readonly Dictionary<string, int> _tokenToId;
     private readonly Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> _tokenToIdSpan;
     private readonly byte[]?[] _tokenBytes;
+    private readonly int _unknownId = -1;   // characters without a vocabulary entry become this token (tokenizer.bpe.unknown), else are dropped
+    private readonly bool _fuseUnknown;
     private readonly int[] _initialSymbol = new int[256]; // byte -> symbol id (may be a virtual id >= VocabSize)
     private readonly MergeTable _merges;
     private readonly PreTokenizer _splitter;
@@ -90,6 +92,12 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         AddEos = data.AddEos ?? false;
 
         _merges = BuildMerges(data.Merges ?? []);
+        if (data.BpeUnknown is "unk" or "fused_unk" && TokenizerSetup.ValidId(data.UnkId, vocab) is int unknown)
+        {
+            _unknownId = unknown;
+            _fuseUnknown = data.BpeUnknown == "fused_unk";
+        }
+
         _specials = SpecialsLongestFirst();
         _lstrip = SpecialTokens.IdSet(data.LstripIds);
         _rstrip = SpecialTokens.IdSet(data.RstripIds);
@@ -213,15 +221,8 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
 
     public int? TokenId(string piece) => _tokenToId.TryGetValue(piece, out int id) ? id : null;
 
-    public byte[] TokenBytes(int id)
-    {
-        if ((uint)id >= (uint)_tokens.Length)
-        {
-            return [];
-        }
-
-        return _tokenBytes[id] ??= ComputeTokenBytes(id);
-    }
+    public ReadOnlySpan<byte> TokenBytes(int id)
+        => (uint)id >= (uint)_tokens.Length ? default : _tokenBytes[id] ??= ComputeTokenBytes(id);
 
     private byte[] ComputeTokenBytes(int id)
     {
@@ -261,17 +262,42 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
 
     public byte[] DecodeBytes(ReadOnlySpan<int> ids, bool skipSpecial = false)
     {
-        var ms = new MemoryStream(ids.Length * 4);
+        int length = 0;
         foreach (int id in ids)
         {
-            if (skipSpecial && IsSpecial(id))
-            {
-                continue;
-            }
-
-            ms.Write(TokenBytes(id));
+            length += skipSpecial && IsSpecial(id) ? 0 : TokenBytes(id).Length;
         }
-        return ms.ToArray();
+
+        var result = new byte[length];
+        int at = 0;
+        foreach (int id in ids)
+        {
+            if (!(skipSpecial && IsSpecial(id)))
+            {
+                var piece = TokenBytes(id);
+                piece.CopyTo(result.AsSpan(at));
+                at += piece.Length;
+            }
+        }
+
+        return result;
+    }
+
+    public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        int written = 0;
+        foreach (int id in ids)
+        {
+            if (!(skipSpecial && IsSpecial(id)))
+            {
+                var piece = TokenBytes(id);
+                destination.Write(piece);
+                written += piece.Length;
+            }
+        }
+
+        return written;
     }
 
     public string Decode(ReadOnlySpan<int> ids, bool skipSpecial = false)
@@ -285,6 +311,36 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
     {
         ArgumentNullException.ThrowIfNull(text);
         var output = new IntList(Math.Max(16, text.Length / 3 + 4));
+        try
+        {
+            EncodeInto(text, addSpecial, parseSpecial, ref output);
+            return output.ToArray();
+        }
+        finally
+        {
+            output.Dispose();
+        }
+    }
+
+    public int Encode(string text, IBufferWriter<int> destination, bool addSpecial = true, bool parseSpecial = true)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(destination);
+        var output = new IntList(Math.Max(16, text.Length / 3 + 4));
+        try
+        {
+            EncodeInto(text, addSpecial, parseSpecial, ref output);
+            destination.Write(output.AsSpan());
+            return output.Count;
+        }
+        finally
+        {
+            output.Dispose();
+        }
+    }
+
+    private void EncodeInto(string text, bool addSpecial, bool parseSpecial, ref IntList output)
+    {
         if (addSpecial && AddBos && BosId is int bos)
         {
             output.Add(bos);
@@ -324,8 +380,6 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         {
             output.Add(eos);
         }
-
-        return output.ToArray();
     }
 
     /// <summary>
@@ -519,12 +573,18 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         }
 
         var local = new IntList(8);
-        BpeWord(word, ref local);
-        var result = local.ToArray();
-        output.AddRange(result);
-        if (cacheable && _wordCache.Count < MaxCacheEntries)
+        try
         {
-            _wordCache.TryAdd(word.ToArray(), result);
+            BpeWord(word, ref local);
+            output.AddRange(local.AsSpan());
+            if (cacheable && _wordCache.Count < MaxCacheEntries)
+            {
+                _wordCache.TryAdd(word.ToArray(), local.ToArray());
+            }
+        }
+        finally
+        {
+            local.Dispose();
         }
     }
 
@@ -592,6 +652,11 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                         if (bid < vocab)
                         {
                             output.Add(bid);
+                        }
+                        else if (_unknownId >= 0 && (word[pos + k] & 0xC0) != 0x80
+                            && !(_fuseUnknown && output.Count > 0 && output.AsSpan()[^1] == _unknownId))
+                        {
+                            output.Add(_unknownId);   // one unknown token per character (UTF-8 lead byte), or per run when fused
                         }
                     }
                 }

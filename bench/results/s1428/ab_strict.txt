@@ -1,0 +1,12 @@
+N=4096 round=1 two_pass: best 523 ms = 7829.7 tok/s per run: prefill 7824.0 ± 3.9 
+N=4096 round=1 row_form: best 520 ms = 7876.8 tok/s per run: prefill 7838.3 ± 28.6 
+N=4096 round=2 two_pass: best 524 ms = 7811.8 tok/s per run: prefill 7785.8 ± 21.8 
+N=4096 round=2 row_form: best 524 ms = 7815.2 tok/s per run: prefill 7791.9 ± 22.0 
+N=4096 round=3 two_pass: best 526 ms = 7786.1 tok/s per run: prefill 7750.9 ± 33.3 
+N=4096 round=3 row_form: best 524 ms = 7816.5 tok/s per run: prefill 7779.4 ± 29.6 
+N=32768 round=1 two_pass: best 5110 ms = 6412.3 tok/s per run: prefill 6352.6 ± 48.4 
+N=32768 round=1 row_form: best 5129 ms = 6388.2 tok/s per run: prefill 6335.4 ± 48.7 
+N=32768 round=2 two_pass: best 5104 ms = 6420.6 tok/s per run: prefill 6360.3 ± 48.1 
+N=32768 round=2 row_form: best 5108 ms = 6414.7 tok/s per run: prefill 6354.3 ± 49.9 
+N=32768 round=3 two_pass: best 5133 ms = 6383.8 tok/s per run: prefill 6318.9 ± 52.0 
+N=32768 round=3 row_form: best 5127 ms = 6391.3 tok/s per run: prefill 6327.1 ± 50.9 

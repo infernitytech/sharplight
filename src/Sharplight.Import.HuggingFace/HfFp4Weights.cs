@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -106,13 +107,13 @@ internal static class HfFp4Weights
         if (tensors.TryGetValue(stem + ".weight_scale_2", out var multiplier))
         {
             consumed.Add(multiplier.Name);
-            return HfTransforms.DecodeF32(multiplier.ToWeightInfo());
+            return WeightValues.ReadFloats(multiplier.ToWeightInfo());
         }
 
         if (tensors.TryGetValue(stem + ".weight_global_scale", out var divisor))
         {
             consumed.Add(divisor.Name);
-            return [.. HfTransforms.DecodeF32(divisor.ToWeightInfo()).Select(v => 1f / v)];
+            return [.. WeightValues.ReadFloats(divisor.ToWeightInfo()).Select(v => 1f / v)];
         }
 
         // ModelOpt parameter groups (weight_scale_format "amax_denominator"): the factor of matrix e is amax[e] / outer_scale_denominator.
@@ -120,8 +121,8 @@ internal static class HfFp4Weights
         {
             consumed.Add(amax.Name);
             consumed.Add(denominator.Name);
-            float d = HfTransforms.DecodeF32(denominator.ToWeightInfo())[0];
-            return [.. HfTransforms.DecodeF32(amax.ToWeightInfo()).Select(v => v / d)];
+            float d = WeightValues.ReadFloats(denominator.ToWeightInfo())[0];
+            return [.. WeightValues.ReadFloats(amax.ToWeightInfo()).Select(v => v / d)];
         }
 
         return [1f];
@@ -147,9 +148,9 @@ internal static class HfFp4Weights
             {
                 for (long k = 0; k < columns; k++)
                 {
-                    float multiplier = HfFp8Codec.E4m3(scaleBase[row * (columns / 16) + k / 16]) * Global(row);
-                    float value = E2m1(Nibble(codeBase + row * (columns / 2), k)) * multiplier;
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], HfFp8Codec.ToBFloat16(value));
+                    float multiplier = Fp8Codec.E4m3(scaleBase[row * (columns / 16) + k / 16]) * Global(row);
+                    float value = Fp8Codec.E2m1(Nibble(codeBase + row * (columns / 2), k)) * multiplier;
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], BFloat16.FromFloat(value));
                 }
             });
         }
@@ -211,12 +212,6 @@ internal static class HfFp4Weights
     /// <summary>Code <paramref name="index"/> of a packed run: the low nibble of byte index/2 for even indices, the high one for odd.</summary>
     private static unsafe int Nibble(byte* run, long index) => (run[index >> 1] >> (int)((index & 1) * 4)) & 0xF;
 
-    private static float E2m1(int code)
-    {
-        float magnitude = (code & 7) switch { 0 => 0f, 1 => 0.5f, 2 => 1f, 3 => 1.5f, 4 => 2f, 5 => 3f, 6 => 4f, _ => 6f };
-        return (code & 8) != 0 ? -magnitude : magnitude;
-    }
-
     /// <summary>
     /// The E4M3 scale code of each original code once g is folded in (code(e4m3(c) * g)), when that is exact for all
     /// <paramref name="count"/> scales of the tensor: a single g that is a power of two and no scaled scale leaving the E4M3 values.
@@ -233,14 +228,14 @@ internal static class HfFp4Weights
         var exact = new Dictionary<float, byte>();
         for (int code = 0; code < 0x7F; code++)
         {
-            exact.TryAdd(HfFp8Codec.E4m3((byte)code), (byte)code);
+            exact.TryAdd(Fp8Codec.E4m3((byte)code), (byte)code);
         }
 
         var map = new byte[256];
         var valid = new bool[256];
         for (int code = 0; code < 0x7F; code++)
         {
-            if (exact.TryGetValue(HfFp8Codec.E4m3((byte)code) * g, out byte scaled))
+            if (exact.TryGetValue(Fp8Codec.E4m3((byte)code) * g, out byte scaled))
             {
                 map[code] = scaled;
                 valid[code] = true;

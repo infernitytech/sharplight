@@ -6,7 +6,7 @@ namespace Sharplight.Llm.Serving;
 /// Whether a graph reads its embeddings input only in the rows its embedding mask selects (#1336): then a step may upload just the embedding
 /// rows up to its last media row (none in a text-only step) and leave the rest of the input's device memory stale.
 /// </summary>
-internal static class MaskedEmbeddingRows
+public static class MaskedEmbeddingRows
 {
     /// <summary>
     /// True when every use of <paramref name="embeddings"/> runs through row-local ops (elementwise, slices along the width, norms over the

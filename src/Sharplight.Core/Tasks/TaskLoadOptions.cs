@@ -62,6 +62,12 @@ public class TaskLoadOptions
     /// </summary>
     public ExpertOptions Experts { get; set; } = new();
 
+    /// <summary>
+    /// The pool the model's clients rent the buffers of their <see cref="PooledBuffer{T}"/> results from (docs/api/buffers.md), or null (default)
+    /// for <see cref="Sharplight.BufferPool.Shared"/>. An object, not a setting: it is configured in code only (no hosting JSON / CLI / Studio switch).
+    /// </summary>
+    public BufferPool? BufferPool { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? DeviceReserveBytes { get; set; }
 
@@ -80,9 +86,9 @@ public class TaskLoadOptions
     public int ContextLength { get; set; }
 
     /// <summary>
-    /// Element type of the attention KV caches: f16, f32, or the block-quantized q8_0 (about half the memory of f16) / q4_0 (about a
-    /// quarter); caches whose rows per head are not whole 32-value blocks stay f16. Null (default): the model's, f16 or f8e4m3_b32 for a checkpoint
-    /// that declares an FP8 KV cache (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
+    /// Element type of the attention KV caches: f16, f32, the block-quantized q8_0 (about half the memory of f16) / f8e4m3_b32 / q4_0 (about a
+    /// quarter), or f8e4m3 (E4M3 codes without a scale, half of f16); caches whose rows per head are not whole 32-value blocks stay f16. Null
+    /// (default): the model's, f16, or for a checkpoint that declares an FP8 KV cache f8e4m3 (unit k / v scales) or f8e4m3_b32 (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
     /// the load fails when the package cannot be rebuilt (see <see cref="PackageGraphs"/>; f16 keeps a package's smaller caches unless
     /// <see cref="AdapterOptions.PackageGraphs"/> is <see cref="PackageGraphs.Rebuild"/>). The only home of the setting: loads pass it to the
     /// architecture adapter (<see cref="AdapterOptions.KvCacheType"/>).
@@ -147,7 +153,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
-    /// the graph when the first device is a CUDA or Metal GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// the graph when the first device reports <see cref="Runtime.DeviceInfo.PrefersGraphFrontEnds"/>, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
     /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
     /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
@@ -171,15 +177,13 @@ public class TaskLoadOptions
             return extraction;
         }
 
-        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; #1170
-        // (benchmarks/1170.md): on Metal (M6, FFT Dft of #1022) 4-7.5x faster than the host and faster than the CPU graph. On Vulkan
-        // (RTX 4090) it is 0.7-3.2x (§301.4, before the FFT), on the CPU the 30 s Whisper case loses.
+        // The providers report where the graph wins (DeviceInfo.PrefersGraphFrontEnds): on the CPU the 30 s Whisper case loses.
         var first = Devices.Count > 0 ? Devices[0].Device : null;
-        string? provider = first?.Info.Provider;
-        return string.Equals(provider, "cuda", StringComparison.OrdinalIgnoreCase) || string.Equals(provider, "metal", StringComparison.OrdinalIgnoreCase)
-            ? AudioFeatureExtraction.Graph
-            : AudioFeatureExtraction.Host;
+        return first is not null && TakesGraphByDefault(first.Info) ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
     }
+
+    /// <summary>Whether <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolves to the graph on a model whose first device is <paramref name="info"/>: the provider's <see cref="Runtime.DeviceInfo.PrefersGraphFrontEnds"/>.</summary>
+    internal static bool TakesGraphByDefault(Runtime.DeviceInfo info) => info.PrefersGraphFrontEnds;
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
     internal MatrixPrecision CompileMatrixPrecision() => ProcessOverrides.MatrixPrecision ?? MatrixPrecision;
@@ -232,6 +236,13 @@ public class TaskLoadOptions
     public bool? ExactSingleRowActivations { get; set; }
 
     /// <summary>
+    /// Overrides of the engine's performance defaults (<see cref="Runtime.PerformanceOptions"/>: bf16 residual stream, bf16 intermediate stores,
+    /// fused attention gate; #1966). Default: <see cref="Runtime.PerformanceOptions.Default"/>, every choice left to the engine's rules for the
+    /// <see cref="MatrixPrecision"/> and weight format. Set a property to true or false to force that choice for this load.
+    /// </summary>
+    public Runtime.PerformanceOptions Performance { get; set; } = Runtime.PerformanceOptions.Default;
+
+    /// <summary>
     /// How F32 matrices are stored (<see cref="Tasks.WeightStorage"/>): as stored (default), as F16, or as F16 when the first device is a GPU.
     /// </summary>
     public WeightStorage WeightStorage { get; set; }
@@ -279,8 +290,8 @@ public class TaskLoadOptions
     public bool WeightWarmup { get; set; } = true;
 
     /// <summary>
-    /// Prepare the clients created over the model as part of the load (default true; #1463): compile the graphs a request runs and run one
-    /// short silent request through them (<see cref="ITaskClient.PrepareAsync"/>), so the first request after loading runs at warm speed
+    /// Prepare the clients created over the model as part of the load (default true; #1463, #1468): compile the graphs a request runs and run one
+    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; a small grey image for vision clients, #1522; image and video generators and image upscalers only compile their graphs at the native / default tile size, #1474), so the first request after loading runs at warm speed
     /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
     /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
     /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns

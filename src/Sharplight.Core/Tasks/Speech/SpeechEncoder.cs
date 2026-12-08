@@ -20,8 +20,7 @@ internal sealed class SpeechEncoder : IDisposable
     private readonly Value? _positions;
     private readonly Value? _spans;
     private readonly Value? _prompt;
-    private readonly int _chunkRows;
-    private readonly int _leftChunks;
+    private readonly int _leftContext;
     private float[]? _promptValues;
     private readonly SpeechLanguagePrompt _languagePrompt;
     private int[] _promptMixture = [];
@@ -36,10 +35,14 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>Compiles the encoder component of <paramref name="model"/>.</summary>
     /// <param name="model">The loaded model.</param>
     /// <param name="output">The output to keep (<see cref="WellKnown.EncoderOutput"/>, or <see cref="WellKnown.LogitsOutput"/> of CTC models).</param>
+    /// <param name="graph">The encoder component's graph to run (<see langword="null"/>: its first, <see cref="WellKnown.EncodeGraph"/>).</param>
+    /// <param name="frameBound">The most frames a window may have (<see langword="null"/>: the component's bound).</param>
+    /// <param name="cancellationToken">Cancels the compilation.</param>
     /// <exception cref="NotSupportedException">The encoder input is not two-dimensional.</exception>
-    public SpeechEncoder(TaskModel model, string output)
+    public SpeechEncoder(TaskModel model, string output, string? graph = null, int? frameBound = null, CancellationToken cancellationToken = default)
     {
-        _encoder = model.CompileComponent(ModelComponentRoles.Encoder);
+        var bounds = frameBound is { } bound ? new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = bound } : null;
+        _encoder = model.CompileComponent(ModelComponentRoles.Encoder, graph, bounds, dimensions: null, cancellationToken);
         try
         {
             _output = output;
@@ -56,8 +59,9 @@ internal sealed class SpeechEncoder : IDisposable
             _positionRows = _positions?.Shape[0] ?? Dim.Of(0);
             var component = model.Description.Component(ModelComponentRoles.Encoder);
             _spans = _encoder.Graph.TryInput(InputRole.RowSpans);
-            _chunkRows = Math.Max(component.ConfigValue("chunkRows", 1), 1);
-            _leftChunks = component.ConfigValue("leftContext", 0) / _chunkRows;
+            ChunkChoices = ChunkChoicesOf(component);
+            ChunkRows = ChunkChoices[^1];
+            _leftContext = component.ConfigValue("leftContext", 0);
             _prompt = _encoder.Graph.Inputs.FirstOrDefault(v => v.Input!.Name == "prompt");
             PromptCount = _prompt is null ? 0 : (int)_prompt.Shape[1].Fixed;
             _languagePrompt = SpeechLanguagePrompt.From(component);
@@ -77,15 +81,38 @@ internal sealed class SpeechEncoder : IDisposable
         }
     }
 
+    /// <summary>The chunk sizes (rows, ascending) of the chunk-limited attention the model was trained with (one unless it has several lookaheads).</summary>
+    public IReadOnlyList<int> ChunkChoices { get; }
+
+    /// <summary>
+    /// Rows per attention chunk of the model's own chunk limits (encoders with an <see cref="InputRole.RowSpans"/> input whose model is chunk-limited): the
+    /// largest of <see cref="ChunkChoices"/> unless set, i.e. the longest lookahead, the offline setting of transcribe.cpp. Nemotron 3.5 ASR misses the last
+    /// word or period of recordings that end right after the speech at its 0.32 s streaming chunks, at 1.12 s it keeps them (#2252).
+    /// </summary>
+    public int ChunkRows { get; set; }
+
+    /// <summary>The chunk sizes (rows, ascending) of a chunk-limited encoder component: its <c>chunkChoices</c>, or its <c>chunkRows</c> alone.</summary>
+    /// <param name="component">The encoder component.</param>
+    public static int[] ChunkChoicesOf(ModelComponent component)
+    {
+        int own = Math.Max(component.ConfigValue("chunkRows", 1), 1);
+        var choices = new SortedSet<int> { own };
+        if (component.Config.TryGetValue("chunkChoices", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (var choice in value.EnumerateArray())
+            {
+                if (choice.GetInt32() > 0)
+                {
+                    choices.Add(choice.GetInt32());
+                }
+            }
+        }
+
+        return [.. choices];
+    }
+
     /// <summary>The size of the language prompt one-hot of the encoder (0 when it has no prompt).</summary>
     public int PromptCount { get; }
-
-    /// <summary>The language prompt index of the next windows (see <see cref="PromptCount"/>; the first slot of a mixture).</summary>
-    public int PromptIndex
-    {
-        get => _promptMixture.Length > 0 ? _promptMixture[0] : 0;
-        set => _promptMixture = [value];
-    }
 
     /// <summary>The prompt slots of the next windows: one, or the slots of a language mixture, which share the prompt vector equally.</summary>
     public IReadOnlyList<int> PromptSlots => _promptMixture;
@@ -150,9 +177,6 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>The output rows of the last window, row-major [<see cref="Rows"/>, <see cref="Width"/>].</summary>
     public ReadOnlySpan<float> Output => _encoded.AsSpan(0, Rows * Width);
 
-    /// <summary>The output rows of the last window as an array segment (valid until the next <see cref="Encode"/>).</summary>
-    public ArraySegment<float> OutputSegment => new(_encoded, 0, Rows * Width);
-
     /// <summary>The compiled encoder graph (diagnostics: <see cref="SpeechStageTiming"/>).</summary>
     internal CompiledModel Compiled => _encoder;
 
@@ -160,7 +184,17 @@ internal sealed class SpeechEncoder : IDisposable
     /// <param name="window">Channel-major features [<see cref="Channels"/>, frames].</param>
     /// <param name="frames">The window's frames: <see cref="MaxFrames"/> for fixed-window encoders, <see cref="MinFrames"/> to <see cref="MaxFrames"/> otherwise.</param>
     /// <exception cref="ArgumentOutOfRangeException">The frame count does not fit the encoder.</exception>
-    public void Encode(ReadOnlySpan<float> window, int frames)
+    public void Encode(ReadOnlySpan<float> window, int frames) => Encode(window, frames, default);
+
+    /// <summary>Encodes one window with the given attention limits.</summary>
+    /// <param name="window">Channel-major features [<see cref="Channels"/>, frames].</param>
+    /// <param name="frames">The window's frames (see <see cref="Encode(ReadOnlySpan{float}, int)"/>).</param>
+    /// <param name="spans">
+    /// The first key and key count of every output row's attention ([rows, 2]) for a graph with an <see cref="InputRole.RowSpans"/> input, or empty for the
+    /// model's own chunk limits.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">The frame count does not fit the encoder.</exception>
+    public void Encode(ReadOnlySpan<float> window, int frames, ReadOnlySpan<int> spans)
     {
         if (frames > MaxFrames || frames < MinFrames || (!VariableLength && frames != MaxFrames))
         {
@@ -186,7 +220,7 @@ internal sealed class SpeechEncoder : IDisposable
 
             if (_spans is not null)
             {
-                _encoder.SetInput<int>(_spans, ChunkSpans(Rows));
+                _encoder.SetInput<int>(_spans, spans.IsEmpty ? ChunkSpans(Rows) : spans);
             }
 
             if (_prompt is not null)
@@ -206,7 +240,9 @@ internal sealed class SpeechEncoder : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _encoder.Dispose();
 
-    private long RowsOf(int frames)
+    /// <summary>The output rows of a window of <paramref name="frames"/> frames.</summary>
+    /// <param name="frames">The window's frames.</param>
+    public long RowsOf(int frames)
         => _rows.IsSymbolic ? _rows.Resolve(new Dictionary<string, long> { [WellKnown.AudioFrameSymbol] = frames }) : _rows.Fixed;
 
     // Binary search for the shortest window with one row (the row count grows with the frame count).
@@ -234,11 +270,13 @@ internal sealed class SpeechEncoder : IDisposable
     private int[] ChunkSpans(int rows)
     {
         var spans = new int[2 * rows];
+        int size = ChunkRows;
+        int leftChunks = _leftContext / size;
         for (int i = 0; i < rows; i++)
         {
-            int chunk = i / _chunkRows;
-            int first = Math.Max(0, chunk - _leftChunks) * _chunkRows;
-            int last = Math.Min(rows, (chunk + 1) * _chunkRows);
+            int chunk = i / size;
+            int first = Math.Max(0, chunk - leftChunks) * size;
+            int last = Math.Min(rows, (chunk + 1) * size);
             spans[2 * i] = first;
             spans[(2 * i) + 1] = last - first;
         }

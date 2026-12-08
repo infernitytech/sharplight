@@ -438,6 +438,8 @@ internal static class OpenAiApi
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
             Logprobs = b.Bool("logprobs") ?? false, TopLogprobs = Math.Clamp(top, 0, 20),
             TemplateContext = kwargs,
+            // vLLM's extension (#2281): continue the trailing assistant message instead of opening a new turn (add_generation_prompt is implied off).
+            ContinueFinalMessage = b.Bool("continue_final_message") ?? false,
         };
     }
 
@@ -591,10 +593,11 @@ internal static class OpenAiApi
         {
             if (item is ChatAudioOutput.AudioChunk chunk)
             {
+                using var audioChunk = chunk.Audio;
                 spoke = true;
                 chunks.Delta(0, null, null, new JsonObject
                 {
-                    ["audio"] = new JsonObject { ["id"] = audioId, ["data"] = Convert.ToBase64String(AudioApi.Pcm16(chunk.Audio.Samples.Span)), ["sample_rate"] = chunk.Audio.SampleRate },
+                    ["audio"] = new JsonObject { ["id"] = audioId, ["data"] = ServerBuffers.Pcm16Base64(http, chunk.Audio.Samples.Span), ["sample_rate"] = chunk.Audio.SampleRate },
                 });
                 return true;
             }

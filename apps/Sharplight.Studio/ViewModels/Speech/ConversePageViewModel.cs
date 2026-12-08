@@ -551,9 +551,19 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
                         }
                     }
 
-                    reply.AddRange(update.Audio.ConvertTo(sampleRate, 1).Samples.Span);
+                    using (var mono = update.Audio.ConvertTo(sampleRate, 1))
+                    {
+                        reply.AddRange(mono.Samples.Span);
+                    }
+
                     words.AddRange(update.Words);
-                    playback.Writer.TryWrite(update.Audio);
+
+                    // The player disposes the chunk once played; a closed channel (playback stopped) leaves it to us.
+                    if (!playback.Writer.TryWrite(update.Audio))
+                    {
+                        update.Audio.Dispose();
+                    }
+
                     bool late = IsBehind(arrival - (replyOffset ?? TimeSpan.Zero), audioEnd, chunk > update.Audio.Duration ? chunk : update.Audio.Duration, out var lag);
                     if (lag > worstLag)
                     {
@@ -657,7 +667,9 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
         {
             // Turn-based: the reply follows silence as long as the clip; keep the reply alone.
             int lead = Math.Min(result.Audio.Samples.Length, (int)Math.Round(audio.Duration.TotalSeconds * result.Audio.SampleRate));
-            result = result with { Audio = new AudioBuffer(result.Audio.Samples[lead..].ToArray(), result.Audio.SampleRate) };
+            var whole = result;
+            result = result with { Audio = new AudioBuffer(whole.Audio.Samples[lead..].ToArray(), whole.Audio.SampleRate) };
+            whole.Dispose();
             metadata["reply"] = AudioFormat.Length(result.Audio.Duration);
             metadata["speed"] = $"{result.Audio.Duration.TotalSeconds / Math.Max(0.001, seconds):0.00}x real time";
         }
@@ -673,8 +685,15 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             }
         }
 
-        await FinishAsync(model, outcome, error, name, values, metadata, seconds, new Dictionary<string, string> { ["mode"] = "recording", ["file"] = name },
-            result?.Audio, audio, result?.Words ?? [], Task.CompletedTask, context).ConfigureAwait(false);
+        try
+        {
+            await FinishAsync(model, outcome, error, name, values, metadata, seconds, new Dictionary<string, string> { ["mode"] = "recording", ["file"] = name },
+                result?.Audio, audio, result?.Words ?? [], Task.CompletedTask, context).ConfigureAwait(false);
+        }
+        finally
+        {
+            result?.Dispose();
+        }
     }
 
     private async Task FinishAsync(ILoadedModel model, RunOutcome outcome, string? error, string title, Dictionary<string, string> values, Dictionary<string, string> metadata,
@@ -760,7 +779,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
 
     private static string Summary(IReadOnlyDictionary<string, string> metadata) => string.Join(" · ", metadata.Where(pair => pair.Key != "mode").Select(pair => $"{pair.Key}: {pair.Value}"));
 
-    private byte[] Wav(AudioBuffer audio) => Services.Encoder.Encode(audio);
+    private byte[] Wav(AudioBuffer audio) => Services.Encoder.EncodeToArray(audio);
 
     /// <summary>The model's text as one string (the pieces carry their own spaces).</summary>
     private static string Text(IReadOnlyList<SpeechConversationText> words) => string.Concat(words.Select(word => word.Text)).Trim();
@@ -776,13 +795,18 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     {
         await foreach (var buffer in buffers.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            var mono = buffer.Channels == 1 ? buffer : buffer.ToMono();
-            rate(mono.SampleRate);
-            heard.AddRange(mono.Samples.Span);
+            Copy(buffer, heard, rate);
             yield return buffer;
         }
 
         ended();
+    }
+
+    private static void Copy(AudioBuffer buffer, List<float> heard, Action<int> rate)
+    {
+        using var mono = buffer.ToMono();
+        rate(mono.SampleRate);
+        heard.AddRange(mono.Samples.Span);
     }
 
     /// <summary>Plays the model's audio back to back on one output stream while it arrives, when the player exists.</summary>

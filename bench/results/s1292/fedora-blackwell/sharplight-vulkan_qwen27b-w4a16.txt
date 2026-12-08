@@ -1,21 +1,21 @@
-# 26244d75d <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider vulkan --batch 2048 
-[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3380 MiB, 94.97 W, 2280 MHz, 14001 MHz, 78, P0
-[N=512] # 2968, (desktop process), 137 MiB
-[N=512] # 463511, (desktop process)
-[N=512] # loadavg: 2.60 2.49 2.74 2/2302 532529
-[N=512] prefill 512 tok: best 152 ms = 3368.3 tok/s | decode: best 73.47, median 72.92, mean 72.87 tok/s | GPU ms/step: best 13.52, median 13.61, wall best 13.61 | prefill median of 5: 156.0 ms = 3282.3 tok/s | per run: prefill 3302.3 ± 39.8 tok/s of 5, decode 72.87 ± 0.07 tok/s of 3 (72.95, 72.84, 72.82)
-[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 26 %, 3379 MiB, 276.20 W, 2242 MHz, 14001 MHz, 67, P0
-[N=4096] # 2968, (desktop process), 137 MiB
-[N=4096] # 463511, (desktop process)
-[N=4096] # loadavg: 2.36 2.45 2.71 2/2251 532889
-[N=4096] prefill 4096 tok: best 1156 ms = 3542.1 tok/s | decode: best 72.60, median 71.81, mean 71.59 tok/s | GPU ms/step: best 13.69, median 13.82, wall best 13.77 | prefill median of 5: 1165.1 ms = 3515.7 tok/s | per run: prefill 3518.4 ± 16.6 tok/s of 5, decode 71.59 ± 0.29 tok/s of 3 (71.82, 71.70, 71.26)
-[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 10 %, 3380 MiB, 266.52 W, 2257 MHz, 14001 MHz, 71, P0
-[N=16384] # 2968, (desktop process), 137 MiB
-[N=16384] # 463511, (desktop process)
-[N=16384] # loadavg: 2.12 2.37 2.65 2/2286 533328
-[N=16384] prefill 16384 tok: best 5062 ms = 3236.5 tok/s | decode: best 68.99, median 67.72, mean 67.52 tok/s | GPU ms/step: best 14.39, median 14.66, wall best 14.50 | prefill median of 5: 5127.9 ms = 3195.1 tok/s | per run: prefill 3196.5 ± 31.9 tok/s of 5, decode 67.52 ± 0.14 tok/s of 3 (67.41, 67.68, 67.48)
-[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3380 MiB, 246.88 W, 2227 MHz, 14001 MHz, 82, P0
-[N=32768] # 2968, (desktop process), 137 MiB
-[N=32768] # 463511, (desktop process)
-[N=32768] # loadavg: 1.64 2.17 2.55 2/2294 533809
-[N=32768] prefill 32768 tok: best 11308 ms = 2897.7 tok/s | decode: best 65.61, median 64.09, mean 64.09 tok/s | GPU ms/step: best 15.12, median 15.50, wall best 15.24 | prefill median of 5: 11546.8 ms = 2837.8 tok/s | per run: prefill 2841.2 ± 40.2 tok/s of 5, decode 64.09 ± 0.02 tok/s of 3 (64.09, 64.07, 64.12)
+# 4c0ed42b2 <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider vulkan --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3727 MiB, 173.00 W, 2340 MHz, 14001 MHz, 82, P0
+[N=512] # 2968, /usr/bin/kwin_wayland, 125 MiB
+[N=512] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=512] # loadavg: 1.74 4.08 5.50 2/2829 1767035
+[N=512] prefill 512 tok: best 157 ms = 3261.7 tok/s | decode: best 77.33, median 76.91, mean 76.33 tok/s | GPU ms/step: best 12.83, median 12.88, wall best 12.93 | prefill median of 5: 157.0 ms = 3261.1 tok/s | per run: prefill 3250.3 ± 18.5 tok/s of 5, decode 76.33 ± 0.36 tok/s of 3 (76.09, 76.74, 76.17)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3728 MiB, 176.90 W, 2340 MHz, 14001 MHz, 68, P0
+[N=4096] # 2968, /usr/bin/kwin_wayland, 125 MiB
+[N=4096] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=4096] # loadavg: 2.95 3.94 5.31 2/2722 1767377
+[N=4096] prefill 4096 tok: best 1178 ms = 3476.9 tok/s | decode: best 76.56, median 75.95, mean 75.46 tok/s | GPU ms/step: best 12.93, median 13.05, wall best 13.06 | prefill median of 5: 1187.0 ms = 3450.9 tok/s | per run: prefill 3420.4 ± 91.4 tok/s of 5, decode 75.46 ± 0.33 tok/s of 3 (75.08, 75.63, 75.68)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3703 MiB, 180.54 W, 2340 MHz, 14001 MHz, 72, P0
+[N=16384] # 2968, /usr/bin/kwin_wayland, 125 MiB
+[N=16384] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=16384] # loadavg: 2.74 3.62 5.05 2/2711 1767696
+[N=16384] prefill 16384 tok: best 5159 ms = 3175.8 tok/s | decode: best 72.27, median 71.21, mean 70.35 tok/s | GPU ms/step: best 13.74, median 13.92, wall best 13.84 | prefill median of 5: 5296.3 ms = 3093.5 tok/s | per run: prefill 3106.3 ± 39.4 tok/s of 5, decode 70.36 ± 1.09 tok/s of 3 (69.11, 71.10, 70.89)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 5 %, 3727 MiB, 202.98 W, 2340 MHz, 14001 MHz, 82, P0
+[N=32768] # 2968, /usr/bin/kwin_wayland, 125 MiB
+[N=32768] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=32768] # loadavg: 1.99 3.05 4.65 4/2714 1768132
+[N=32768] prefill 32768 tok: best 11678 ms = 2805.9 tok/s | decode: best 67.92, median 62.65, mean 63.51 tok/s | GPU ms/step: best 14.61, median 15.79, wall best 14.72 | prefill median of 5: 12124.4 ms = 2702.6 tok/s | per run: prefill 2706.1 ± 65.1 tok/s of 5, decode 63.52 ± 0.52 tok/s of 3 (63.80, 62.91, 63.84)

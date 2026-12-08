@@ -1,6 +1,5 @@
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -11,12 +10,11 @@ namespace Sharplight.Families.Tests;
 /// <summary>
 /// Decode graphs that compute only the output rows in their last layers (#1317, <see cref="InputRole.PrunedRows"/>): a tiny Gemma 4 whose last two
 /// layers read the KV caches of earlier layers (the tiny random Gemma 4 GGUF with <c>gemma4.attention.shared_kv_layers</c> = 2, sliding window 8)
-/// gives the logits and greedy tokens of the graph built without pruning (<c>SHARPLIGHT_PRUNE_ROWS=0</c>), in sessions of several passes and in
-/// batched steps of several sequences mixing prompt chunks and decode rows (also when the batch decoder captures every row's hidden states, which
-/// computes every row). GPU cases as <see cref="WindowKvParityTests"/>.
+/// gives the logits and greedy tokens of the graph built without pruning (<c>SHARPLIGHT_PRUNE_ROWS=0</c>) in sessions of several passes (batched
+/// steps of several sequences are Sharplight Server's tests, #1947). GPU cases as <see cref="TestDevices.OpenDevice"/>.
 /// The multimodal graph prunes too (#1326; its mmproj next to the GGUF): image prompts, whose image rows see each other in the sliding-window
 /// layers (<see cref="InputRole.AttentionLookahead"/>, in the pruned layers <see cref="InputRole.PrunedAttentionLookahead"/>), give the unpruned
-/// logits in sessions and batched steps, also with every row computed (hidden states captured: the pruned rows then include image rows that
+/// logits in sessions, also with every row computed (hidden states captured: the pruned rows then include image rows that
 /// look ahead).
 /// </summary>
 public class PrunedRowsTests
@@ -31,7 +29,7 @@ public class PrunedRowsTests
     public void Session_PrunedPasses_GiveTheUnprunedLogits(bool gpu)
     {
         Assert.SkipUnless(File.Exists(Source), $"{Source} not present");
-        using var device = WindowKvParityTests.OpenDevice(gpu);
+        using var device = TestDevices.OpenDevice(gpu);
         using var model = Load(device);
         using var unpruned = Load(device, prune: false);
         var rng = new Random(3);
@@ -54,40 +52,6 @@ public class PrunedRowsTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task BatchDecoder_PrunedSteps_GiveTheUnprunedTokens(bool gpu)
-    {
-        Assert.SkipUnless(File.Exists(Source), $"{Source} not present");
-        var ct = TestContext.Current.CancellationToken;
-        var rng = new Random(5);
-        using var device = WindowKvParityTests.OpenDevice(gpu);
-        using var model = Load(device);
-        int vocab = Math.Min(1000, model.Tokenizer.VocabSize);
-        int[][] prompts = [.. new[] { 23, 9, 40, 5, 17 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, vocab)).ToArray())];
-
-        int[][] expected;
-        using (var unpruned = Load(device, prune: false))
-        using (var engine = new InferenceEngine(unpruned.CreateBatchDecoder(slots: 3), unpruned.Tokenizer, new EngineOptions { PrefixCache = false, PrefillChunk = 8 }))
-        {
-            expected = await Task.WhenAll(prompts.Select(p => Generate(engine, p, ct)));
-        }
-
-        // The decoder computing only the output rows, and the same decoder capturing every row's hidden states (every row in every layer).
-        foreach (bool capture in new[] { false, true })
-        {
-            var decoder = (MultiSequenceDecoder)model.CreateBatchDecoder(slots: 3);
-            decoder.CaptureHiddenStates = capture;
-            using var pruned = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { PrefixCache = false, PrefillChunk = 8 });
-            var actual = await Task.WhenAll(prompts.Select(p => Generate(pruned, p, ct)));
-            for (int i = 0; i < prompts.Length; i++)
-            {
-                Assert.Equal(expected[i], actual[i]);
-            }
-        }
-    }
-
-    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -95,7 +59,7 @@ public class PrunedRowsTests
     public void Session_ImagePrompt_GivesTheUnprunedLogits(bool gpu, bool captureHidden)
     {
         Assert.SkipUnless(File.Exists(Source) && File.Exists(Projector), $"{Source} or its mmproj not present");
-        using var device = WindowKvParityTests.OpenDevice(gpu);
+        using var device = TestDevices.OpenDevice(gpu);
         using var model = Load(device, projector: true);
         using var unpruned = Load(device, prune: false, projector: true);
         var (prompt, embeddings) = ImagePrompt(model);
@@ -121,66 +85,6 @@ public class PrunedRowsTests
             expected = (float[])all.Process([next]).Clone();
             actual = pruned.Process([next]);
             AssertClose(expected, actual, gpu);
-        }
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void BatchDecoder_ImagePrompt_GivesTheUnprunedLogits(bool gpu, bool captureHidden)
-    {
-        Assert.SkipUnless(File.Exists(Source) && File.Exists(Projector), $"{Source} or its mmproj not present");
-        using var device = WindowKvParityTests.OpenDevice(gpu);
-        using var model = Load(device, projector: true);
-        using var unpruned = Load(device, prune: false, projector: true);
-        var (prompt, embeddings) = ImagePrompt(model);
-        int imageStart = Array.IndexOf(prompt.ImageIndex, 0);
-        int imageRows = prompt.ImageIndex.Count(i => i == 0);
-        var other = model.Tokenizer.Encode("The capital of France is", addSpecial: true, parseSpecial: false);
-        var expected = Run(unpruned);
-        var actual = Run(model);
-        Assert.Equal(expected.Count, actual.Count);
-        for (int i = 0; i < expected.Count; i++)
-        {
-            AssertClose(expected[i], actual[i], gpu, argMax: !captureHidden || i != 2);
-        }
-
-        // Steps: the text before the image next to a text sequence, then the rest of the image prompt (image rows looking ahead) next to the text
-        // sequence's next row, then decode rows of both.
-        List<float[]> Run(LlmModel m)
-        {
-            using var decoder = (MultiSequenceDecoder)m.CreateBatchDecoder(slots: 2, mediaInput: true);
-            Assert.True(decoder.BidirectionalMediaRows);
-            decoder.CaptureHiddenStates = captureHidden;
-            int width = decoder.EmbeddingWidth;
-            var results = new List<float[]>();
-            int first = Math.Min(3, imageStart);
-            decoder.Step([new SequenceInput(0, prompt.Tokens.AsMemory(0, first), WantLogits: false), new SequenceInput(1, other.AsMemory(0, other.Length - 1), WantLogits: false)]);
-            var rest = new SequenceInput(0, prompt.Tokens.AsMemory(first))
-            {
-                Embeddings = [new EmbeddingRun(imageStart - first, embeddings.AsMemory(0, imageRows * width))],
-            };
-            var logits = decoder.Step([rest, new SequenceInput(1, new[] { other[^1] })]);
-            results.Add(logits[0].ToArray());
-            results.Add(logits[1].ToArray());
-            if (captureHidden)
-            {
-                // Every row computed: the image rows' hidden states depend on the rows they see ahead in the pruned layers.
-                results.Add(decoder.HiddenStates(0, prompt.Length - first).ToArray());
-            }
-
-            int[] next = [ArgMax(results[0]), ArgMax(results[1])];
-            for (int i = 0; i < 4; i++)
-            {
-                logits = decoder.Step([new SequenceInput(0, new[] { next[0] }), new SequenceInput(1, new[] { next[1] })]);
-                results.Add(logits[0].ToArray());
-                results.Add(logits[1].ToArray());
-                next = [ArgMax(results[^2]), ArgMax(results[^1])];
-            }
-
-            return results;
         }
     }
 
@@ -267,7 +171,7 @@ public class PrunedRowsTests
         }
 
         var image = vision.Preprocessor.Patchify(pixels, Width, Height);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var ids = model.Tokenizer.Encode("Look at this " + vision.Parameters.ImageToken + " and describe it", addSpecial: true, parseSpecial: true);
         Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
         var prompt = multimodal.Assemble(new MultimodalContext(model.Definition, t => Single(model, t)), ids, [image], 0);
@@ -278,16 +182,6 @@ public class PrunedRowsTests
     {
         var ids = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
         return ids.Length == 1 ? ids[0] : null;
-    }
-
-    private static async Task<int[]> Generate(InferenceEngine engine, int[] prompt, CancellationToken ct)
-    {
-        var r = await engine.Submit(new GenerationRequest
-        {
-            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
-        }, ct).CompleteAsync(ct);
-        Assert.Null(r.Failure);
-        return [.. r.Logprobs.Select(l => l.Id)];
     }
 
     private static void AssertClose(float[] expected, float[] actual, bool gpu, bool argMax = true)

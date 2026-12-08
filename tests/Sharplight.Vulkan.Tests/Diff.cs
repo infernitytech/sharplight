@@ -33,7 +33,7 @@ internal static class Diff
 
     private static CompiledModel Compile(IComputeDevice dev, ComputeGraph g, long maxTokens, long ctx, IReadOnlySet<string>? disabledFeatures = null,
         bool allowReducedPrecision = false, bool cpuFallback = false, long rowInvariantRows = 0, MatrixPrecision precision = MatrixPrecision.Strict,
-        MatMulKernelOptions? matMulKernels = null)
+        MatMulKernelOptions? matMulKernels = null, bool batchInvariant = false)
         => CompiledModel.Compile(g, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = dev }],
@@ -47,6 +47,7 @@ internal static class Diff
                 MatrixPrecision = allowReducedPrecision ? MatrixPrecision.Reduced : precision,
                 RowInvariantRows = rowInvariantRows,
                 MatMulKernels = matMulKernels,
+                BatchInvariant = batchInvariant,
             },
             DeviceReserveBytes = 0,
         });
@@ -106,13 +107,17 @@ internal static class Diff
     /// <summary>
     /// Runs all steps on the Vulkan device only (state persists across steps); per step, every f32 output concatenated.
     /// <paramref name="rowInvariantRows"/> sets <see cref="CompileOptions.RowInvariantRows"/>, <paramref name="allowReducedPrecision"/>
-    /// <see cref="CompileOptions.MatrixPrecision"/> <see cref="MatrixPrecision.Reduced"/> (else <paramref name="precision"/>).
+    /// <see cref="CompileOptions.MatrixPrecision"/> <see cref="MatrixPrecision.Reduced"/> (else <paramref name="precision"/>); <paramref name="inspect"/>
+    /// sees the compiled model before the first step; <paramref name="batchInvariant"/> sets <see cref="CompileOptions.BatchInvariant"/>.
     /// </summary>
     public static List<float[]> RunVulkan(ComputeGraph g, IReadOnlyList<Step> steps, long maxTokens = 64, long ctx = 64, IReadOnlySet<string>? disabledFeatures = null,
-        long rowInvariantRows = 0, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict)
+        long rowInvariantRows = 0, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict, Action<CompiledModel>? inspect = null,
+        bool batchInvariant = false)
     {
         Gpu.Require();
-        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, rowInvariantRows: rowInvariantRows, precision: precision);
+        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, rowInvariantRows: rowInvariantRows, precision: precision,
+            batchInvariant: batchInvariant);
+        inspect?.Invoke(vk);
         var results = new List<float[]>();
         foreach (var s in steps)
         {

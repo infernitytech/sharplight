@@ -44,9 +44,6 @@ internal sealed class ImageRequestFields : IDisposable
         return new ImageRequestFields(default, form, controls);
     }
 
-    /// <summary>Whether the request came as a form.</summary>
-    public bool IsForm => _form is not null;
-
     /// <summary>A text field, or <see langword="null"/> when absent (or empty in a form).</summary>
     public string? Str(string name)
         => _form is null ? _json.Str(name) : _form[name].FirstOrDefault() is { Length: > 0 } s ? s : null;
@@ -125,10 +122,11 @@ internal sealed class ImageRequestFields : IDisposable
 
             foreach (var file in _form.Files.GetFiles(name))
             {
+                // One exact array per upload (the image decoders take arrays), no growing MemoryStream and copy (#1517).
                 await using var stream = file.OpenReadStream();
-                var buffer = new MemoryStream();
-                await stream.CopyToAsync(buffer, cancellationToken);
-                images.Add(buffer.ToArray());
+                var bytes = new byte[file.Length];
+                await stream.ReadExactlyAsync(bytes, cancellationToken);
+                images.Add(bytes);
             }
 
             foreach (string? text in _form[name])

@@ -11,7 +11,7 @@ namespace Sharplight.Audio;
 /// framing, window, <see cref="StandardOps.Dft"/>, power (or magnitude), mel filter bank MatMul and the logarithm run in passes of
 /// <see cref="FramesPerPass"/> frames; the parts that need the whole recording run on the host afterwards
 /// (<see cref="LogMelSpectrogram.Finish"/>: Whisper's dynamic-range clamp against the recording's peak, the affine rescale, NeMo's
-/// per-channel normalization). Padding and pre-emphasis stay on the host too (one pass over the samples).
+/// per-channel normalization). Padding and pre-emphasis stay on the host too, written per pass straight into the pass's input.
 /// </summary>
 /// <remarks>
 /// The graph's input is the padded signal of one pass as rows of one hop, <c>[FramesPerPass + k − 1, hop]</c> with k = ⌈fftSize / hop⌉:
@@ -80,47 +80,67 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Each pass's input is written straight from <paramref name="samples"/> (<see cref="LogMelSpectrogram.PadSignal(ReadOnlySpan{float}, long, Span{float})"/>),
+    /// and the host work of one pass overlaps the device's run of the other: the next pass's input is written while the device runs
+    /// this one, and this pass's output is copied into the features while the device runs the next (#1651).
+    /// </remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
-        double[] signal = _settings.PaddedSignal(samples);
-        int frames = _settings.FrameCount(signal.Length);
+        int length = _settings.PaddedLength(samples.Length);
+        int frames = _settings.FrameCount(length);
         int channels = Channels;
         int hop = HopLength;
-        var values = new float[channels * frames];
-        lock (_lock)
+        var owner = _settings.Pool.Rent<float>(channels * frames);
+        try
         {
-            var compiled = Compiled;
-            int inputRows = FramesPerPass + _hopRows - 1;
-            _input ??= new float[inputRows * hop];
-            _output ??= new float[FramesPerPass * channels];
-            var input = compiled.Graph.Inputs.Single(v => v.Input!.Name == SignalInput);
-            for (int first = 0; first < frames; first += FramesPerPass)
+            var values = owner.Span;
+            lock (_lock)
             {
-                long start = (long)first * hop;
-                int available = (int)Math.Clamp(signal.Length - start, 0, _input.Length);
-                for (int i = 0; i < available; i++)
+                var compiled = Compiled;
+                _input ??= new float[(FramesPerPass + _hopRows - 1) * hop];
+                _output ??= new float[FramesPerPass * channels];
+                var input = compiled.Graph.Inputs.Single(v => v.Input!.Name == SignalInput);
+                if (frames > 0)
                 {
-                    _input[i] = (float)signal[start + i];
+                    _settings.PadSignal(samples, 0, _input);
+                    compiled.SetInput<float>(input, _input);
+                    compiled.Run(_run);
                 }
 
-                Array.Clear(_input, available, _input.Length - available);
-                compiled.SetInput<float>(input, _input);
-                compiled.Run(_run);
-                compiled.GetOutput<float>(MelOutput, _output);
-                int count = Math.Min(FramesPerPass, frames - first);
-                for (int f = 0; f < count; f++)
+                for (int first = 0; first < frames; first += FramesPerPass)
                 {
-                    var row = _output.AsSpan(f * channels, channels);
+                    int next = first + FramesPerPass;
+                    if (next < frames)
+                    {
+                        // While the device runs this pass (SetInput waits for it, so the next input goes in after GetOutput).
+                        _settings.PadSignal(samples, (long)next * hop, _input);
+                    }
+
+                    compiled.GetOutput<float>(MelOutput, _output);
+                    if (next < frames)
+                    {
+                        compiled.SetInput<float>(input, _input);
+                        compiled.Run(_run);
+                    }
+
+                    // The output is channel-major [channels, FramesPerPass]: one contiguous copy per channel.
+                    int count = Math.Min(FramesPerPass, frames - first);
                     for (int m = 0; m < channels; m++)
                     {
-                        values[((long)m * frames) + first + f] = row[m];
+                        _output.AsSpan(m * FramesPerPass, count).CopyTo(values.Slice((m * frames) + first, count));
                     }
                 }
             }
-        }
 
-        _settings.Finish(values, frames);
-        return new AudioFeatures(values, channels, frames);
+            _settings.Finish(values, frames);
+            return new AudioFeatures(owner, channels, frames);
+        }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Releases the compiled graph.</summary>
@@ -136,7 +156,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
 
     /// <summary>
     /// The graph of one pass: input <c>signal</c> f32 [<see cref="FramesPerPass"/> + k − 1, hop], output <c>mel</c> f32
-    /// [<see cref="FramesPerPass"/>, melBins] (the logarithm, or the mel energies with <c>logBase</c> none).
+    /// [melBins, <see cref="FramesPerPass"/>] (the logarithm, or the mel energies with <c>logBase</c> none).
     /// </summary>
     /// <param name="s">The extractor settings.</param>
     /// <param name="hopRows">k = ⌈fftSize / hop⌉.</param>
@@ -165,7 +185,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             window[i] = (float)s.Window[i];
         }
 
-        frames = b.Mul(frames, b.Constant("log_mel.window", DataType.F32, new Shape(fft), Bytes(window)));
+        frames = b.Mul(frames, b.Constant("log_mel.window", new Shape(fft), window));
         var spectrum = b.Emit1("Dft", [b.Reshape(frames, FramesPerPass, fft, 1)], Attributes.From(("length", (long)fft), ("out_bins", (long)bins)));
         var filters = s.Filters.ToArray();
         Value mel;
@@ -175,7 +195,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             var imaginary = b.Slice(spectrum, 2, 1, 1);
             var power = b.Reshape(b.Add(b.Mul(real, real), b.Mul(imaginary, imaginary)), FramesPerPass, bins);
             power = b.Unary("Sqrt", s.MagnitudeGuard != 0 ? b.Scale(power, 1f, (float)s.MagnitudeGuard) : power);
-            mel = b.MatMul(power, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, bins), Bytes(filters)));
+            mel = b.MatMul(power, b.Constant("log_mel.filters", new Shape(s.Channels, bins), filters));
         }
         else
         {
@@ -189,7 +209,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             }
 
             var squares = b.Reshape(b.Mul(spectrum, spectrum), FramesPerPass, 2 * bins);
-            mel = b.MatMul(squares, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, 2 * bins), Bytes(paired)));
+            mel = b.MatMul(squares, b.Constant("log_mel.filters", new Shape(s.Channels, 2 * bins), paired));
         }
 
         var (linear, log10, floor, guard) = s.Logarithm;
@@ -205,14 +225,8 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             }
         }
 
-        b.Output(MelOutput, mel);
+        // Channel-major, as the features are: the host copies rows instead of transposing (#1651).
+        b.Output(MelOutput, b.Contiguous(b.Permute(mel, 1, 0)));
         return b.Build();
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

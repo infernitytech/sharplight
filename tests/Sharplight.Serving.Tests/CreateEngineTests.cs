@@ -9,7 +9,7 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// <see cref="LlmModel.CreateEngine"/> (#1093): the public way to build an engine. It carries the model's chat template to a
-/// <see cref="ModelService"/>, and its n-gram speculation (<see cref="ChatModelOptions.NgramDraftTokens"/>) keeps greedy output token-identical.
+/// <see cref="ModelService"/>, and its independent sessions (<see cref="ChatModelOptions.MaxConcurrentRequests"/>) give the same greedy output as one.
 /// Real small model on the CPU; skipped when the file is absent.
 /// </summary>
 [Collection("RealModel")]
@@ -18,7 +18,7 @@ public class CreateEngineTests
     private static readonly string ModelPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf");
 
     [Fact]
-    public async Task CreateEngine_CarriesTheChatTemplate_AndNgramDraftsKeepGreedyOutput()
+    public async Task CreateEngine_CarriesTheChatTemplate_AndSessionsKeepGreedyOutput()
     {
         Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
         var cpu = TestHost.Providers.Discover().First(x => x.Provider.Name == "cpu").Provider;
@@ -28,9 +28,9 @@ public class CreateEngineTests
         var request = new GenerationRequest { PromptTokens = prompt, MaxTokens = 24, Sampling = SamplingOptions.Greedy, StopAtEog = false };
 
         string plain;
-        using (var engine = model.CreateEngine(new ChatModelOptions { Slots = 2 }))
+        using (var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 2 }))
         {
-            Assert.Equal(2, engine.SlotCount);
+            Assert.Equal(2, engine.MaxConcurrentRequests);
             var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
             Assert.True(service.HasChatTemplate);
             Assert.False(service.SupportsImages);
@@ -45,10 +45,10 @@ public class CreateEngineTests
             plain = (await engine.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text;
         }
 
-        using (var engine = model.CreateEngine(new ChatModelOptions { Slots = 2, NgramDraftTokens = 3 }))
+        using (var engine = model.CreateEngine(new ChatModelOptions()))
         {
-            var drafted = (await engine.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text;
-            Assert.Equal(plain, drafted);
+            var single = (await engine.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text;
+            Assert.Equal(plain, single);
         }
     }
 }

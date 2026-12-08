@@ -58,7 +58,7 @@ public sealed class OnnxGraphAdapter : IModelAdapter
     /// <inheritdoc />
     public IReadOnlyList<string> Architectures { get; } = [OnnxImporter.ArchitectureName];
 
-    ModelDefinition IModelAdapter.Build(ModelSourceSet sources, AdapterOptions options) => Build(sources.Primary, options.OptimizeGraphs);
+    ModelDefinition IModelAdapter.Build(ModelSourceSet sources, AdapterOptions options) => Build(sources.Primary, options.OptimizeGraphs, options.DisabledGraphPasses);
 
     /// <summary>
     /// Translates the model held by a source produced by <see cref="OnnxImporter"/> into a single-graph definition named
@@ -67,10 +67,14 @@ public sealed class OnnxGraphAdapter : IModelAdapter
     /// </summary>
     /// <param name="source">A source created by <see cref="OnnxImporter.Open"/>.</param>
     /// <param name="optimizeGraphs">Whether to run the graph optimization phase (it is also skipped when <c>SHARPLIGHT_NO_GRAPH_OPT=1</c>).</param>
+    /// <param name="disabledGraphPasses">
+    /// Passes of the phase to leave out (<see cref="GraphPasses"/>; e.g. <see cref="GraphPasses.AttentionFusion"/> keeps attention written out
+    /// with elementary ops, <see cref="GraphPasses.ProjectionMerge"/> keeps sibling projections separate), or <see langword="null"/>.
+    /// </param>
     /// <exception cref="InvalidOperationException">The source carries no parsed ONNX model.</exception>
     /// <exception cref="NotSupportedException">The graph uses an unsupported operator, dynamic dimension or data type.</exception>
     /// <exception cref="InvalidDataException">The graph is malformed (cycles, undefined values, ...).</exception>
-    public static ModelDefinition Build(ModelSource source, bool optimizeGraphs = true)
+    public static ModelDefinition Build(ModelSource source, bool optimizeGraphs = true, IEnumerable<string>? disabledGraphPasses = null)
     {
         var model = source.FormatData as OnnxModel ?? throw new InvalidOperationException("ModelSource has no parsed ONNX model (FormatData).");
         var translator = new OnnxTranslator(model);
@@ -87,6 +91,6 @@ public sealed class OnnxGraphAdapter : IModelAdapter
             SourceMetadata = source.Metadata,
             OwnedResources = source.OwnedResources,
         };
-        return GraphOptimizer.PrepareForLoad(definition, optimizeGraphs);
+        return GraphOptimizer.PrepareForLoad(definition, optimizeGraphs, disabledPasses: disabledGraphPasses);
     }
 }

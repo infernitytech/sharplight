@@ -7,7 +7,8 @@ namespace Sharplight.Shaders.Lowering;
 /// <summary>
 /// Weight matmuls on 8x8 subgroup matrices (<see cref="Runtime.DeviceFeatures.MatrixF16Small"/>, Metal simdgroup_matrix): the
 /// <c>gemm_sg</c> tile (128 tokens x 32 rows or 64 x 64, see <see cref="SmallMatrixTiles"/>), split over K when the grid would leave
-/// most of the GPU idle (partials into the split-K scratch, then <c>splitk_reduce</c>). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
+/// most of the GPU idle (partials into the split-K scratch, then <c>splitk_reduce</c> or, see <see cref="GraphLowerer.SmallMatrixSplitKFusedUsable"/>,
+/// the reduction in the last workgroup of each tile). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
 /// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312). With tensor operations
 /// (<see cref="Runtime.DeviceFeatures.MatrixTensorOps"/>) a 64 x 128 tile multiplies on Metal 4 <c>matmul2d</c> (<c>GEMM_TM</c>).
 /// </summary>
@@ -19,11 +20,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The <c>gemm_sg</c> tiles, preferred first: on simdgroup matrices 128 x 32 (4 SIMD-groups over the tokens: a K step dequantizes 32
     /// weight rows for 128 tokens) and 64 x 64 for row counts the taller tile would pad more (#788, see <see cref="SmallMatrixTileFor"/>);
-    /// one 64 x 128 tile with tensor operations (<c>GEMM_TM</c>). <c>SG_TBM</c> / <c>SG_TBN</c> in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fix
-    /// one tile (experiments).
+    /// one tile with tensor operations (<c>GEMM_TM</c>: form 2 128 x 64, form 1 64 x 128). <c>SG_TBM</c> / <c>SG_TBN</c> (form 2:
+    /// <c>SG_TM2_BN</c>) in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fix one tile (experiments).
     /// </summary>
     private SmallMatrixTile[] SmallMatrixTiles => TensorOpsGemm
-        ? [DiagnosticSwitches.TensorOpsGemmForm == 2 ? new(128, 64) : new(64, 128)]
+        ? [DiagnosticSwitches.TensorOpsGemmForm == 2 ? new(128, SmallMatrixTileMacro("SG_TM2_BN", 64)) : new(64, 128)]
         : DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBM") || DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBN")
             ? [new(SmallMatrixTileMacro("SG_TBM", 128), SmallMatrixTileMacro("SG_TBN", 32))]
             : [new(128, 32), new(64, 64)];
@@ -67,9 +68,16 @@ internal sealed partial class GraphLowerer
     private const int SmallMatrixMaxSplit = 8;
     private const long SmallMatrixMinSteps = 4;
 
-    private CompiledKernel SmallMatrixKernel(MatMulPlan p, int split, SmallMatrixTile tile)
+    private CompiledKernel SmallMatrixKernel(MatMulPlan p, int split, SmallMatrixTile tile, bool fused = false)
     {
         var macros = new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+        if (fused)
+        {
+            macros["SPLITK"] = split.ToString(CultureInfo.InvariantCulture);
+            macros["SPLITK_FUSED"] = "1";
+            AddCrossWorkgroupMacros(macros);
+        }
+
         if (TensorOpsGemm)
         {
             macros["GEMM_TM"] = DiagnosticSwitches.TensorOpsGemmForm.ToString(CultureInfo.InvariantCulture);
@@ -136,6 +144,20 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool TensorOpsGemm => DiagnosticSwitches.TensorOpsGemm && _opt.Has(Runtime.DeviceFeatures.MatrixTensorOps);
 
+    /// <summary>
+    /// True when the split-K <c>gemm_sg</c> reduces in the last workgroup of each output tile (splitk.slang <c>SPLITK_FINISH</c>, #1436)
+    /// instead of a <c>splitk_reduce</c> launch: Metal with <see cref="Runtime.DeviceFeatures.CoherentDeviceMemory"/> (the partials cross
+    /// threadgroups as <c>coherent(device)</c> scalar stores handed off with device-scope fences), bit-identical to the separate reduction.
+    /// By default only on the simdgroup-matrix form (M1-M4, or <c>SHARPLIGHT_GEMM_TM=0</c>): on the M6 it made 32-128-row prompt steps
+    /// 0.4-1.7 % faster there, but 0.2-4 % slower on the tensor-operation form (128 x 64 tiles, whose tensor store becomes coherent scalar
+    /// stores and whose last workgroup reduces twice the elements; docs/benchmarks/1436.md). <c>SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0</c>
+    /// forces it on (not tensor-operation form 1, which has no per-element store) or off.
+    /// </summary>
+    private bool SmallMatrixSplitKFusedUsable
+        => _opt.Target == ShaderTarget.Metal && _opt.Has(Runtime.DeviceFeatures.CoherentDeviceMemory)
+           && (DiagnosticSwitches.SmallMatrixSplitKFused ?? !TensorOpsGemm)
+           && !(TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 1);
+
     private static Grid SmallMatrixGrid(MatMulPlan p, Bindings b, uint split, SmallMatrixTile tile)
         => new(Grid.Div(p.N, tile.Columns), Grid.Div(p.RowCount(b), tile.Rows), split);
 
@@ -167,9 +189,10 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The matvec launch on f32 x, the f16 copy of x for the rows beyond the matvecs (<see cref="QuantizedActivations"/>: shared by the
     /// matmuls reading the same rows, row-ranged under the f16 range guard) and the unsplit <c>gemm_sg</c> reading it, followed by the
-    /// undoing of the copy's row scales. Returns the copy and the plan whose macros the split-K launches build on.
+    /// undoing of the copy's row scales. Returns the copy, the plan whose macros the split-K launches build on and the bindings whose
+    /// unsplit <c>gemm_sg</c> applied <paramref name="epilogue"/> in its store (null when none does; see <see cref="SmallMatrixEpilogue"/>).
     /// </summary>
-    private (TensorRef Activations, MatMulPlan Plan) EmitSmallMatrixMatMul(MatMulPlan p)
+    private (TensorRef Activations, MatMulPlan Plan, Func<Bindings, bool>? EpilogueServed) EmitSmallMatrixMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue)
     {
         if (!p.GemmOnly)
         {
@@ -181,10 +204,12 @@ internal sealed partial class GraphLowerer
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         if (rowsMax <= MatvecMaxRows)
         {
-            return (p.X, p);
+            return (p.X, p, null);
         }
 
-        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1, rowsMax,
+        // The GEMM's rows start above the matvecs and above the two-tile matvec_mma (#907), which reads the f32 rows: a producer skipping
+        // its f32 rows (MM_EPI_F16 2, a norm's copy) must see this reader take the copy only from there (#1893, as the split-f16 form, #1384).
+        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, WideFewRowMmaRows(p) + 1, rowsMax,
             ActivationCode.F16);
         var halfPlan = new MatMulPlan
         {
@@ -208,6 +233,23 @@ internal sealed partial class GraphLowerer
             tiles.Add(SmallMatrixTiles[0]);
         }
 
+        var stored = SmallMatrixEpilogue(p, epilogue) ? epilogue : null;
+        if (stored is not null)
+        {
+            return (half, halfPlan, EmitSmallMatrixEpilogueGemm(p, halfPlan, half, stored, tiles[0]));
+        }
+
+        if (epilogue is null && SmallMatrixRelativeOperandStore(p) is { } identity)
+        {
+            // #1837: a tensor-operation RelativeAttention's f16 operand rows (a conformer's position projection) through the store epilogue
+            // form with the identity epilogue (Y_HALF 2; the store undoes the row-ranged copy's scales).
+            var relative = SplitReduceRelativeOperand(p, p.Node.Output, p.Y)!.Value;
+            _smallMatrixKvCopies[p.Node] = relative.Copy;
+            relative.Operand.Served.Add(EmitSmallMatrixEpilogueGemm(p, halfPlan, half, identity, tiles[0]));
+            _smallMatrixKvCopies.Remove(p.Node);
+            return (half, halfPlan, null);
+        }
+
         Emit(MatMulLabel(p), [p.Node],
             [.. tiles.Select(tile => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1 && SmallMatrixTileFor(p.RowCount(b)) == tile,
                 SmallMatrixKernel(halfPlan, 1, tile), b => SmallMatrixGrid(p, b, 1, tile)))],
@@ -224,14 +266,135 @@ internal sealed partial class GraphLowerer
                 [half, p.Y], [p.Y]);
         }
 
-        return (half, halfPlan);
+        return (half, halfPlan, null);
+    }
+
+    /// <summary>
+    /// The identity store epilogue for the unsplit <c>gemm_sg</c> of <paramref name="p"/> (no fused group) when its output is the operand of
+    /// a tensor-operation RelativeAttention (<see cref="SplitReduceRelativeOperand"/>, #1837), so that the store epilogue form writes the
+    /// operand's f16 rows (<c>Y_HALF</c>, which that form's store takes); null otherwise or where the form does not apply (as
+    /// <see cref="SmallMatrixEpilogue"/>).
+    /// </summary>
+    private MatMulEpilogueCode? SmallMatrixRelativeOperandStore(MatMulPlan p)
+    {
+        if (!DiagnosticSwitches.SmallMatrixEpilogue || !TensorOpsGemm || DiagnosticSwitches.TensorOpsGemmForm != 2
+            || p.Macros["Y_STRIDE"] != p.N.ToString(CultureInfo.InvariantCulture) || !DenseRowsOf(p.Y, p.N) || _multiGemmOf.ContainsKey(p.Node)
+            || SplitReduceRelativeOperand(p, p.Node.Output, p.Y) is null)
+        {
+            return null;
+        }
+
+        const string Source = "#include \"math_ext.slang\"\nfloat mm_epi(float m0, float a0, float a1, float a2) {\n  return m0;\n}\n#include \"matmul.slang\"\n";
+        return new MatMulEpilogueCode(Source, [], [], p.Y, [], "", p.Node.Output);
+    }
+
+    /// <summary>
+    /// True when the unsplit <c>gemm_sg</c> and its <c>splitk_reduce</c> apply <paramref name="epilogue"/> (a folded bias / GELU / residual
+    /// group of f16 / bf16 weights, #1757) in their store: the tensor-operation form 2 (one tile, <c>MM_EPI</c> in its per-element store),
+    /// dense output rows of N, not a member of a multi-output group. <c>SHARPLIGHT_SG_EPILOGUE=0</c> keeps the group's own launch.
+    /// </summary>
+    private bool SmallMatrixEpilogue(MatMulPlan p, MatMulEpilogueCode? epilogue)
+        => epilogue is not null && DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2
+           && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
+           && !_multiGemmOf.ContainsKey(p.Node);
+
+    /// <summary>
+    /// The unsplit <c>gemm_sg</c> (tensor-operation form 2) with <paramref name="epilogue"/> in its store (#1757): it undoes the row-ranged
+    /// copy's row scales before the group, so no <c>f16_range_unscale</c> follows, and where every reader of the group's output is an
+    /// f16 GEMM it also writes that output's f16 copy (<c>MM_EPI_F16</c>, as gemm_cm2's #1708 store; the readers' <c>to_f16_ranged</c>
+    /// launch then does not run). Where attention reads the group's output (<see cref="SmallMatrixKvHalfCopy"/>, #1797) it writes the f16
+    /// K / V rows instead (<c>Y_HALF</c>; 2 without their f32 rows once every reader takes the copy). Returns the bindings it serves.
+    /// </summary>
+    private Func<Bindings, bool> EmitSmallMatrixEpilogueGemm(MatMulPlan p, MatMulPlan halfPlan, TensorRef half, MatMulEpilogueCode epilogue, SmallMatrixTile tile)
+    {
+        bool narrow = SmallMatrixNarrowEpilogueTile(p);
+        if (narrow)
+        {
+            tile = tile with { Columns = 32 };
+        }
+
+        var condition = _launchCondition;
+        // Rows 9-16 of a K % 64 == 0 matmul run the two-tile matvec_mma (#907) and the group's own launch, not this store: the f16 copy is
+        // written from the rows above (#1893).
+        long firstRow = WideFewRowMmaRows(p) + 1;
+        bool Unsplit(long rows) => rows >= firstRow && p.SplitRows(rows) == 1;
+        Func<Bindings, bool> rows = b => Unsplit(p.RowCount(b));
+        var kv = _smallMatrixKvCopies.GetValueOrDefault(p.Node);
+        var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) || kv is not null ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
+        var flags = storedHalf is not null && _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * p.RowsPerLead) : null;
+        CompiledKernel Kernel(int copyMode, int kvMode = 0)
+        {
+            var macros = new Dictionary<string, string>(halfPlan.Macros) { ["GEMM_SPLITK"] = "1", ["GEMM_TM"] = "2", ["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture) };
+            if (narrow)
+            {
+                macros["SG_TM2_BN"] = "32";
+            }
+
+            foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+            {
+                macros[name] = value;
+            }
+
+            if (copyMode > 0)
+            {
+                macros["MM_EPI_F16"] = copyMode.ToString(CultureInfo.InvariantCulture);
+                if (flags is not null)
+                {
+                    macros["MM_EPI_F16_RANGE"] = "1";
+                }
+            }
+
+            return MatMulEpilogueKernel(epilogue, "gemm_sg", kvMode > 0 ? kv!.With(macros, kvMode) : macros);
+        }
+
+        List<KernelVariant> variants;
+        if (kv is not null)
+        {
+            variants =
+            [
+                new KernelVariant(b => rows(b) && !kv.HalfOnly, Kernel(0, 1), b => SmallMatrixGrid(p, b, 1, tile)),
+                new KernelVariant(b => rows(b) && kv.HalfOnly, Kernel(0, 2), b => SmallMatrixGrid(p, b, 1, tile)),
+            ];
+        }
+        else if (storedHalf is not null)
+        {
+            // MM_EPI_F16 2 (no f32 rows below 2^15) from the row count on which every reader takes the copy.
+            var copyOf = epilogue.OutputValue;
+            long skipFrom = long.MaxValue;
+            _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(copyOf, MatvecMaxRows + 1));
+            variants =
+            [
+                new KernelVariant(b => rows(b) && p.RowCount(b) < skipFrom, Kernel(1), b => SmallMatrixGrid(p, b, 1, tile)),
+                new KernelVariant(b => rows(b) && p.RowCount(b) >= skipFrom, Kernel(2), b => SmallMatrixGrid(p, b, 1, tile)),
+            ];
+        }
+        else
+        {
+            variants = [new KernelVariant(rows, Kernel(0), b => SmallMatrixGrid(p, b, 1, tile))];
+        }
+
+        KernelArg[] copyArgs = kv is not null ? [Pointer(kv.Copy)] : storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
+        TensorRef[] copyWrites = kv is not null ? [kv.Copy] : storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
+        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : " →f16 k/v"), [p.Node, .. epilogue.Group], variants,
+            [Pointer(half), Pointer(p.W), Pointer(epilogue.Output), .. MatMulEpilogueArgs(epilogue), .. copyArgs, TokenArg(p.X, p.RowsPerLead)],
+            [half, p.W, .. epilogue.Args], [epilogue.Output, .. copyWrites]);
+        Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && rows(b);
+        if (storedHalf is not null && flags is not null)
+        {
+            EmitRangeFixup(MatMulLabel(p) + epilogue.Label, [p.Node, .. epilogue.Group], epilogue.Output, storedHalf, flags, p.N,
+                b => p.RowCount(b), TokenArg(p.X, p.RowsPerLead), served, fromHalf: true);
+        }
+
+        return served;
     }
 
     /// <summary>
     /// Split-K <c>gemm_sg</c> reading <paramref name="activations"/> (the f16 copy of <see cref="EmitSmallMatrixMatMul"/>): partial sums
-    /// into the split-K scratch, then <c>splitk_reduce</c>, which also undoes a row-ranged copy's row scales.
+    /// into the split-K scratch, then <c>splitk_reduce</c> (or the fused reduction, <see cref="SmallMatrixSplitKFusedUsable"/>), which
+    /// also undoes a row-ranged copy's row scales and, where <see cref="SmallMatrixEpilogue"/> holds (not with the fused reduction),
+    /// applies <paramref name="epilogue"/> in its store. Returns the bindings whose reduction applied it, or null.
     /// </summary>
-    private void EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations)
+    private Func<Bindings, bool>? EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue)
     {
         long n = p.N;
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
@@ -249,11 +412,25 @@ internal sealed partial class GraphLowerer
 
         if (splits.Count == 0)
         {
-            return;
+            return null;
         }
 
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        if (SmallMatrixSplitKFusedUsable)
+        {
+            // One launch: the last workgroup of each output tile reduces the slices (splitk.slang, same slice order as splitk_reduce).
+            long tiles = splits.Max(v => Grid.Div(n, v.Tile.Columns) * Grid.Div(rowsMax, v.Tile.Rows));
+            var arrivals = SplitArrivals(tiles);
+            Emit($"{MatMulLabel(p)} split-k", [p.Node],
+                [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
+                    b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
+                    SmallMatrixKernel(p, v.Split, v.Tile, fused: true), b => SmallMatrixGrid(p, b, (uint)v.Split, v.Tile)))],
+                [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+                [activations, p.W], [partial, p.Y, arrivals]);
+            return null;
+        }
+
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
             [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
                 b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
@@ -271,11 +448,45 @@ internal sealed partial class GraphLowerer
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
         }
 
-        Emit($"matmul {p.Node.Output.Name} split-k reduce", [p.Node],
-            [.. splits.Select(v => v.Split).Distinct().Order().Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
-                Lib("matmul.slang", "splitk_reduce", new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) }),
-                b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
-            reduceArgs, ranged ? [partial, activations] : [partial], [p.Y]);
+        var stored = SmallMatrixEpilogue(p, epilogue) ? epilogue : null;
+        var y = stored?.Output ?? p.Y;
+        // #1797: the reduction of the Q / K / V projection also writes attention's f16 K / V rows (Y_HALF 2: their f32 rows not).
+        var kv = stored is null ? null : _smallMatrixKvCopies.GetValueOrDefault(p.Node);
+        // #1837: or a tensor-operation RelativeAttention's f16 operand rows (k, v, positions; Y_HALF 2: their f32 rows not).
+        var relative = kv is null ? SplitReduceRelativeOperand(p, stored?.OutputValue ?? p.Node.Output, y) : null;
+        if (relative is { } served)
+        {
+            kv = served.Copy;
+            var relativeCondition = _launchCondition;
+            served.Operand.Served.Add(b => (relativeCondition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1);
+        }
+
+        KernelArg[] kvArgs = kv is null ? [] : [Pointer(kv.Copy)];
+        reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), .. kvArgs, reduceArgs[^1]];
+        CompiledKernel Reduce(int split, int kvMode)
+        {
+            var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+            if (kvMode > 0)
+            {
+                macros = kv!.With(macros, kvMode);
+            }
+
+            return stored is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(stored, "splitk_reduce", macros);
+        }
+
+        (int Mode, Func<Bindings, bool> When)[] modes = kv is null ? [(0, _ => true)] : relative is not null ? [(2, _ => true)]
+            : [(1, _ => !kv.HalfOnly), (2, _ => kv.HalfOnly)];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(relative is not null ? " →f16 relattn" : kv is null ? "" : " →f16 k/v")}", [p.Node, .. stored?.Group ?? []],
+            [.. splits.Select(v => v.Split).Distinct().Order().SelectMany(split => modes.Select(m => new KernelVariant(
+                b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && m.When(b), Reduce(split, m.Mode), b => new Grid(Grid.Div(p.RowCount(b) * n, 256)))))],
+            reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], kv is null ? [y] : [y, kv.Copy]);
+        if (stored is null)
+        {
+            return null;
+        }
+
+        var condition = _launchCondition;
+        return b => (condition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1;
     }
 
     /// <summary>
@@ -338,6 +549,21 @@ internal sealed partial class GraphLowerer
 
         return Serves;
     }
+
+    /// <summary>
+    /// True when the store-epilogue <c>gemm_sg</c> (<see cref="EmitSmallMatrixEpilogueGemm"/>) runs 128 x 32 tiles instead of 128 x 64
+    /// (#1814): products of at most <see cref="SmallMatrixNarrowEpilogueMax"/> outputs and K, whose short K loops leave the store after
+    /// the last step a large share of each tile and whose few column tiles leave the GPU short of tiles to overlap it with. Encoder o
+    /// projections with bias + residual on the M6: ViT-B/16 [768→768] 149 → 144 µs at batch 8 (602 → 600 at 32), DINOv2-L [1024→1024]
+    /// 297 → 288 at batch 8; the down projections [3072→768] / [4096→1024] lost 9-17 % on the narrow tile (docs/benchmarks/1814.md).
+    /// <c>SG_TM2_BN</c> in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fixes the tile.
+    /// </summary>
+    private static bool SmallMatrixNarrowEpilogueTile(MatMulPlan p)
+        => p.N <= SmallMatrixNarrowEpilogueMax && p.K <= SmallMatrixNarrowEpilogueMax
+           && !DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TM2_BN");
+
+    /// <summary>Largest N and K of <see cref="SmallMatrixNarrowEpilogueTile"/>.</summary>
+    private const long SmallMatrixNarrowEpilogueMax = 1024;
 
     /// <summary>The tile of the dual <c>gemm_sg</c>: 128 tokens x 32 rows of each weight matrix (<c>SG_TM2_BN</c>).</summary>
     private static readonly SmallMatrixTile DualSmallMatrixTile = new(128, 32);

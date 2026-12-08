@@ -25,7 +25,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     private static readonly HashSet<string> s_estimated = new(StringComparer.Ordinal)
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
-        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(MatrixPrecision),
+        nameof(ExpertsOnDisk), nameof(MatrixPrecision),
         nameof(PackageGraphs), nameof(OwnVoice),
     };
 
@@ -119,16 +119,19 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
         SplitExperts = defaults.SplitExperts;
         ReproducibleDecode = defaults.ReproducibleDecode;
+        BatchInvariant = defaults.BatchInvariant;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
+        Bf16ResidualStream = TriStateChoice.For(defaults.Performance?.Bf16ResidualStream);
+        Bf16GatedActivations = TriStateChoice.For(defaults.Performance?.Bf16GatedActivations);
+        Bf16ProjectionOutputs = TriStateChoice.For(defaults.Performance?.Bf16ProjectionOutputs);
+        FusedAttentionGate = TriStateChoice.For(defaults.Performance?.FusedAttentionGate);
+        F16RerankerAttention = TriStateChoice.For(defaults.Performance?.F16RerankerAttention);
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         WarmUp = defaults.WarmUp;
         OwnVoice = defaults.OwnVoice;
-        NgramDraftTokens = defaults.NgramDraftTokens;
-        MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
-        KvAdmission = KvAdmissionChoice.All.FirstOrDefault(choice => choice.Value == defaults.KvAdmission) ?? KvAdmissionChoice.All[0];
         _ready = true;
         services.Runtime.ModelsChanged += _modelsChanged;
         services.Memory.Changed += _memoryChanged;
@@ -219,9 +222,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial KvCacheChoice KvCache { get; set; }
 
-    /// <summary>Concurrent sequences.</summary>
+    /// <summary>Concurrent requests (independent sessions).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanTuneSteps), nameof(KvAdmissionHint))]
     public partial double Slots { get; set; }
 
     /// <summary>Offload what does not fit to the CPU.</summary>
@@ -266,12 +268,39 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool ReproducibleDecode { get; set; }
 
+    /// <summary>Serving steps choose their attention kernel per request instead of per step (CUDA; <c>LlmLoadOptions.BatchInvariant</c>).</summary>
+    [ObservableProperty]
+    public partial bool BatchInvariant { get; set; }
+
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
     public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
 
     /// <summary>The matrix precision choices.</summary>
     public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
+
+    /// <summary>The choices of the performance overrides: Default, On, Off.</summary>
+    public IReadOnlyList<TriStateChoice> TriStateChoices => TriStateChoice.All;
+
+    /// <summary>Keep the residual stream between sublayers in bf16 (<c>PerformanceOptions.Bf16ResidualStream</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16ResidualStream { get; set; }
+
+    /// <summary>Compute the SiLU·mul product of the NVFP4 gate/up GEMM in bf16 (<c>PerformanceOptions.Bf16GatedActivations</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16GatedActivations { get; set; }
+
+    /// <summary>Write the q/k/v projection outputs in bf16 (<c>PerformanceOptions.Bf16ProjectionOutputs</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16ProjectionOutputs { get; set; }
+
+    /// <summary>Apply the attention output gate in the prompt attention epilogue (<c>PerformanceOptions.FusedAttentionGate</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice FusedAttentionGate { get; set; }
+
+    /// <summary>Compute a reranker's attention in single f16 products (<c>PerformanceOptions.F16RerankerAttention</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice F16RerankerAttention { get; set; }
 
     /// <summary>The model is an <c>.slm</c> package, so the choice of its stored or rebuilt graphs applies.</summary>
     public bool IsPackage => Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase);
@@ -304,14 +333,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool OwnVoice { get; set; }
 
-    /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
-    [ObservableProperty]
-    public partial double NgramDraftTokens { get; set; }
-
-    /// <summary>Multi-token-prediction draft tokens (0 = off; only models with a draft head).</summary>
-    [ObservableProperty]
-    public partial double MtpDraftTokens { get; set; }
-
     /// <summary>Overall load progress, 0 to 1.</summary>
     [ObservableProperty]
     public partial double Progress { get; set; }
@@ -323,14 +344,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>FP4 activations for NVFP4 weights, the W4A4 GEMM (applies when <see cref="CanUseFp4Activations"/>).</summary>
     [ObservableProperty]
     public partial bool Fp4Activations { get; set; }
-
-    /// <summary>What happens to new requests when the KV cache is full (applies when <see cref="CanTuneSteps"/>).</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(KvAdmissionHint))]
-    public partial KvAdmissionChoice KvAdmission { get; set; }
-
-    /// <summary>The choices for a full KV cache.</summary>
-    public IReadOnlyList<KvAdmissionChoice> KvAdmissionChoices => KvAdmissionChoice.All;
 
     /// <summary>The weight formats of the model, once read (null before, and for models that are not language models).</summary>
     public ModelWeightFormats? WeightFormats
@@ -366,14 +379,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     public string Fp4ActivationsHint => Applicability(DeviceFeatures.BlockScaledFp4, WeightFormats?.Nvfp4, "NVFP4 weights",
         "Prompts multiply NVFP4 weights with activations quantized to FP4 (W4A4) on the FP4 tensor cores: faster prefill, slightly less precise. "
         + "Off keeps 16-bit activations.");
-
-    /// <summary>The step budget settings apply: several slots share the engine's steps.</summary>
-    public bool CanTuneSteps => Slots > 1;
-
-    /// <summary>What the choice for a full KV cache does, or why it does not apply.</summary>
-    public string KvAdmissionHint => CanTuneSteps
-        ? "Queue keeps throughput highest; Preempt starts new requests sooner (lower time to first token) at slightly lower throughput."
-        : "Applies with two or more parallel slots (serving several requests at once).";
 
     private bool DeviceHas(string feature) => SelectedDevice is { } device && device.Features.Contains(feature)
         && !_services.Settings.Current.DisabledFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase);
@@ -465,16 +470,22 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
             SplitExperts = SplitExperts,
             ReproducibleDecode = ReproducibleDecode,
+            BatchInvariant = BatchInvariant,
             MatrixPrecision = MatrixPrecision.Value,
+            Performance = new PerformanceOptions
+            {
+                Bf16ResidualStream = Bf16ResidualStream.Value,
+                Bf16GatedActivations = Bf16GatedActivations.Value,
+                Bf16ProjectionOutputs = Bf16ProjectionOutputs.Value,
+                FusedAttentionGate = FusedAttentionGate.Value,
+                F16RerankerAttention = F16RerankerAttention.Value,
+            },
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
             WarmUp = IsSpeechRecognizer ? WarmUp : true,
             OwnVoice = !IsLanguageModel || OwnVoice,
-            NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-            MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
-            KvAdmission = CanTuneSteps ? KvAdmission.Value : null,
         };
         var auxiliary = new List<(string Role, string Path)>();
         if (NeedsVocoder && VocoderPath.Trim().Length > 0)

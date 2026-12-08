@@ -1,6 +1,4 @@
 using Microsoft.Extensions.Options;
-using Sharplight.Distributed;
-using Sharplight.Distributed.Transport;
 using Sharplight.Hosting.Fit;
 using Sharplight.Runtime;
 
@@ -10,20 +8,19 @@ namespace Sharplight.Hosting;
 /// The default placement: named devices are used as given (several split the model in proportion to their free memory beyond the
 /// reserve, as <see cref="FitPlanner"/> assumes); <c>auto</c> takes the GPU with the most free memory beyond the reserve, preferring one
 /// where the estimate fits, and the CPU when there is no GPU; an integrated GPU only when no discrete one could hold the model (never
-/// with CPU offload, which makes the discrete one take it), and it is not opened before that. With CPU offload a GPU placement gets the CPU as fallback.
+/// with CPU offload, which makes the discrete one take it), and it is not opened before that. A physical device named twice (also through
+/// two providers, <see cref="DeviceInfo.PhysicalId"/>) is used once, by its first entry. With CPU offload a GPU placement gets the CPU as fallback.
 /// </summary>
 /// <param name="devices">The devices.</param>
 /// <param name="options">The hosting options (the reserve).</param>
-/// <param name="remoteDevices">The segment workers a model's <see cref="HostedModelSettings.Workers"/> name: they follow the local devices in
-/// pipeline order, each weighted by its free memory beyond the reserve.</param>
-public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<SharplightHostingOptions> options, RemoteDevicePool remoteDevices) : IModelPlacementPolicy
+public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<SharplightHostingOptions> options) : IModelPlacementPolicy
 {
     /// <inheritdoc/>
     public DevicePlacement Place(HostedModelSettings model, long estimatedBytes)
     {
         ArgumentNullException.ThrowIfNull(model);
-        var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).Distinct().ToList();
-        var opened = chosen.Select(devices.Open).Concat(model.Workers.Select(w => remoteDevices.Open(SegmentEndpoint.Parse(w)))).ToList();
+        var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).DistinctBy(device => device.Info.PhysicalId, StringComparer.Ordinal).ToList();
+        var opened = chosen.Select(devices.Open).ToList();
         IReadOnlyList<DeviceSlot> slots = opened.Count == 1
             ? [new DeviceSlot { Device = opened[0] }]
             : [.. opened.Select(device => new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.AvailableMemory, options.Value.ReserveFor(device.Info)) })];

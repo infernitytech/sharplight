@@ -68,7 +68,7 @@ public sealed class ZImageImageTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, "zimage-turbo-studio-512.png"), PngCodec.Encode(image));
+            File.WriteAllBytes(Path.Combine(output, "zimage-turbo-studio-512.png"), PngCodec.Encode(image).ToArray());
         }
     }
 

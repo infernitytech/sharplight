@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -128,27 +129,27 @@ internal sealed partial class Wav2Vec2HfMapping : IHfArchitectureMapping
                 case "lm_head.weight" or "lm_head.bias":
                     if (ctcHead)
                     {
-                        collector.Add(HfTransforms.Plain(info, t + "ctc." + Suffix(name)));
+                        collector.Add(WeightTransforms.Plain(info, t + "ctc." + Suffix(name)));
                     }
 
                     continue;
                 case "feature_projection.layer_norm.weight" or "feature_projection.layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, t + "encoder.projection_norm." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, t + "encoder.projection_norm." + Suffix(name)));
                     continue;
                 case "feature_projection.projection.weight" or "feature_projection.projection.bias":
-                    collector.Add(HfTransforms.Plain(info, t + "encoder.projection." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, t + "encoder.projection." + Suffix(name)));
                     continue;
                 case "encoder.layer_norm.weight" or "encoder.layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, t + "encoder.norm." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, t + "encoder.norm." + Suffix(name)));
                     continue;
                 case "encoder.pos_conv_embed.conv.bias":
-                    collector.Add(HfTransforms.Plain(info, t + "encoder.position_conv.bias"));
+                    collector.Add(WeightTransforms.Plain(info, t + "encoder.position_conv.bias"));
                     continue;
                 case "encoder.pos_conv_embed.conv.weight":
-                    collector.Add(HfTransforms.ToF32(info, t + "encoder.position_conv.weight"));
+                    collector.Add(WeightValues.ToF32(info, t + "encoder.position_conv.weight"));
                     continue;
                 case "encoder.pos_conv_embed.conv.weight_g" or "encoder.pos_conv_embed.conv.parametrizations.weight.original0":
-                    collector.Add(HfWeightNormFolding.FoldLastAxis(info, FindDirection(tensors, name), t + "encoder.position_conv.weight"));
+                    collector.Add(WeightNormFolding.FoldLastAxis(info, FindDirection(tensors, name), t + "encoder.position_conv.weight"));
                     continue;
                 case "encoder.pos_conv_embed.conv.weight_v" or "encoder.pos_conv_embed.conv.parametrizations.weight.original1":
                     continue;
@@ -158,14 +159,14 @@ internal sealed partial class Wav2Vec2HfMapping : IHfArchitectureMapping
             if (conv.Success)
             {
                 string target = conv.Groups[2].Value == "conv" ? "" : "norm.";
-                collector.Add(HfTransforms.Plain(info, $"{t}encoder.conv.{conv.Groups[1].Value}.{target}{conv.Groups[3].Value}"));
+                collector.Add(WeightTransforms.Plain(info, $"{t}encoder.conv.{conv.Groups[1].Value}.{target}{conv.Groups[3].Value}"));
                 continue;
             }
 
             var layer = LayerName().Match(name);
             if (layer.Success && s_layerModules.TryGetValue(layer.Groups[2].Value, out var module))
             {
-                collector.Add(HfTransforms.Plain(info, $"{t}encoder.layers.{layer.Groups[1].Value}.{module}.{layer.Groups[3].Value}"));
+                collector.Add(WeightTransforms.Plain(info, $"{t}encoder.layers.{layer.Groups[1].Value}.{module}.{layer.Groups[3].Value}"));
                 continue;
             }
 
@@ -175,9 +176,7 @@ internal sealed partial class Wav2Vec2HfMapping : IHfArchitectureMapping
 
     private static WeightInfo FindDirection(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string gainName)
     {
-        string direction = gainName.EndsWith("weight_g", StringComparison.Ordinal)
-            ? gainName[..^1] + "v"
-            : gainName[..^"original0".Length] + "original1";
+        WeightNormFolding.IsGain(gainName, out _, out string direction);
         string key = tensors.Keys.First(k => k.EndsWith(direction, StringComparison.Ordinal));
         return tensors[key].ToWeightInfo();
     }

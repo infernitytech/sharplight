@@ -1,0 +1,21 @@
+# #2236 Metal matrix manifest (Mac mini M6, 16 GB): one line per checkpoint, the columns of bench/s1292/models.tsv (tab-separated):
+#   model   family  row   format  repo   file (GGUF only)   engines
+# family: q4 (4-bit) / 8bit; engines: sl (Sharplight Metal), mlx (mlx-lm, MLX rows), llama (llama.cpp Metal, GGUF rows).
+# MLX rows are mlx-community's affine group quantizations (group 64, 4 or 8 bits); Sharplight loads the same safetensors (4-bit as q4_1
+# bit-exactly, 8-bit decoded to BF16, docs/model-support.md "MLX quantization"). Smallest first: run.sh runs in manifest order.
+qwen17b	q4	mlx-4bit	mlx	mlx-community/Qwen3-1.7B-4bit	-	sl,mlx
+qwen17b	q4	q4_k_m	gguf	unsloth/Qwen3-1.7B-GGUF	Qwen3-1.7B-Q4_K_M.gguf	sl,llama
+qwen17b	8bit	mlx-8bit	mlx	mlx-community/Qwen3-1.7B-8bit	-	sl,mlx
+qwen17b	8bit	q8_0	gguf	unsloth/Qwen3-1.7B-GGUF	Qwen3-1.7B-Q8_0.gguf	sl,llama
+qwen4b	q4	mlx-4bit	mlx	mlx-community/Qwen3-4B-4bit	-	sl,mlx
+qwen4b	q4	q4_k_m	gguf	unsloth/Qwen3-4B-GGUF	Qwen3-4B-Q4_K_M.gguf	sl,llama
+qwen4b	8bit	mlx-8bit	mlx	mlx-community/Qwen3-4B-8bit	-	sl,mlx
+qwen4b	8bit	q8_0	gguf	unsloth/Qwen3-4B-GGUF	Qwen3-4B-Q8_0.gguf	sl,llama
+qwen8b	q4	mlx-4bit	mlx	mlx-community/Qwen3-8B-4bit	-	sl,mlx
+qwen8b	q4	q4_k_m	gguf	unsloth/Qwen3-8B-GGUF	Qwen3-8B-Q4_K_M.gguf	sl,llama
+qwen8b	8bit	mlx-8bit	mlx	mlx-community/Qwen3-8B-8bit	-	sl,mlx
+qwen8b	8bit	q8_0	gguf	unsloth/Qwen3-8B-GGUF	Qwen3-8B-Q8_0.gguf	sl,llama
+e4b	q4	mlx-4bit	mlx	mlx-community/gemma-4-e4b-it-4bit	-	sl,mlx
+e4b	q4	q4_k_m	gguf	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q4_K_M.gguf	sl,llama
+e4b	8bit	mlx-8bit	mlx	mlx-community/gemma-4-e4b-it-8bit	-	sl,mlx
+e4b	8bit	q8_0	gguf	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf	sl,llama

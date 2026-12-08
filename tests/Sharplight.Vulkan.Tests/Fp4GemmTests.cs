@@ -1,3 +1,4 @@
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -37,6 +38,28 @@ public sealed class Fp4GemmTests
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, K)));
         Diff.Check("Fp4Gemm.exact." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 7))), atol: Atol(fmt), rtol: Rtol(fmt), maxTokens: 300,
             what: $"T={t}");
+    }
+
+    /// <summary>
+    /// <see cref="ExactActivations"/> at row lengths that take each form of <c>quantize_fp4</c> (#1554, <c>Q4N_THREADS</c> /
+    /// <c>Q4N_CACHE</c>): 4,096 (128 threads, two groups each kept in registers), 12,288 (256 threads, three groups: the down projection's
+    /// input of Qwen3-8B), 20,480 (512 threads, the last round of groups partly past the row) and 40,960 (128 threads reading the row twice).
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 4096)]
+    [InlineData("nvfp4_gs", 12288)]
+    [InlineData("nvfp4", 20480)]
+    [InlineData("nvfp4_gs", 40960)]
+    public void ExactActivationsWideRows(string fmt, int k)
+    {
+        const int N = 136;
+        const int T = 33;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, k)));
+        double grow = Math.Sqrt(k / 1280.0);
+        Diff.Check("Fp4Gemm.wide." + fmt, tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, k, 11))), atol: Atol(fmt) * grow, rtol: Rtol(fmt), maxTokens: 64,
+            what: $"K={k}");
     }
 
     public static IEnumerable<object[]> PlanarCases()
@@ -356,6 +379,177 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// A gated MLP of NVFP4 weights (#1572; since #1944 under every matrix precision): on CUDA with <c>block_scaled_fp4</c> the dual FP4 GEMM
+    /// stores the SiLU · mul product as bf16 (<c>Y_BF16</c>) at every row count and <c>quantize_fp4</c> codes the down projection's FP4 rows
+    /// from it (<c>Q4N_BF16</c>), where the dual GEMM's FP4 row store (<c>F4_QOUT</c>, on from 65 rows since #1476, with <c>quantize_fp4</c>'s
+    /// <c>Q4N_EXACT</c> coding at the other steps) does not apply. Steps of 1, 9, 64, 300 and 2,100 rows over the same leading rows: every row
+    /// comes out bit for bit alike in each step (batch invariance) and alike under Reduced and Strict (the forms do not depend on the
+    /// precision). Child runs with the row store off (<c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>) compare the bf16 form with the f32 product
+    /// (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>): as close to the oracle (some percent, relative L2, from the FP4 activations), and different from it
+    /// (the bf16 rounding moves some codes; equal outputs would mean the f32 path ran).
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs")]
+    [InlineData("nvfp4")]
+    public void Bf16DownInput(string fmt)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
+        string? child = Environment.GetEnvironmentVariable(DualBf16OutVariable);
+        Assert.SkipWhen(child is null && (FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS") is not null),
+            "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_FP4_QSTORE_MIN_ROWS set");
+        const int K = 1024;
+        const int N = 768;
+        const int T = 2100;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, N, K));
+        var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, N, K));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, K, N)));
+        var graph = tg.B.Build();
+        var data = Rnd.F((long)T * K, 31);
+        int[] sizes = [1, 9, 64, 300, T];
+        Step[] steps = [.. sizes.Select(r => new Step(r, 0, (x, data[..(r * K)])))];
+        var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
+        var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
+        AssertStepsAlike(reduced, strict, sizes, K, fmt);
+        if (child is not null)
+        {
+            File.WriteAllBytes($"{child}.{fmt}", System.Runtime.InteropServices.MemoryMarshal.AsBytes(strict[^1].AsSpan()).ToArray());
+            return;
+        }
+
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        double fromDefault = RelativeL2(strict[^1], cpu, T * K);
+        Assert.True(fromDefault < 0.2, $"{fmt}: {fromDefault:E2} (relative L2) away from the oracle");
+        var (bf16, f32) = DualBf16ChildRuns(nameof(Bf16DownInput), fmt, new() { ["SHARPLIGHT_FP4_QSTORE_MIN_ROWS"] = "0" });
+        AssertBf16DownInput(bf16!, f32, cpu, T * K, fmt);
+    }
+
+    /// <summary>Output rows of every step of <paramref name="reduced"/> as in its last step (batch invariance) and the same as <paramref name="strict"/>'s.</summary>
+    private static void AssertStepsAlike(IReadOnlyList<float[]> reduced, IReadOnlyList<float[]> strict, int[] sizes, int k, string fmt)
+    {
+        for (int s = 0; s < sizes.Length; s++)
+        {
+            int count = sizes[s] * k;
+            int differs = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(strict[s][i]), -1);
+            Assert.True(differs < 0, $"{fmt}: output {differs} of the {sizes[s]}-row step differs between Reduced and Strict");
+            if (s == sizes.Length - 1)
+            {
+                break;
+            }
+
+            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
+            Assert.True(first < 0, $"{fmt}: output {first} (row {first / k}) of the {sizes[s]}-row step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {sizes[^1]}-row step");
+        }
+    }
+
+    /// <summary>The bf16 down input's outputs as close to the oracle as the f32 product's, and different from them (the bf16 store ran).</summary>
+    private static void AssertBf16DownInput(float[] bf16, float[] f32, float[] cpu, int count, string fmt)
+    {
+        double fromBf16 = RelativeL2(bf16, cpu, count), fromF32 = RelativeL2(f32, cpu, count);
+        int differing = Enumerable.Range(0, count).Count(i => bf16[i] != f32[i]);
+        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
+        Assert.True(differing > 0, $"{fmt}: the bf16 and f32 down inputs give the same outputs (the bf16 store did not run)");
+    }
+
+    /// <summary>Environment variable of the child runs of the bf16 down input tests: the file prefix the last step's outputs go to.</summary>
+    private const string DualBf16OutVariable = "SL_TEST_FP4_DUAL_BF16_OUT";
+
+    /// <summary>
+    /// Child runs of test <paramref name="method"/> (both formats) with <paramref name="environment"/>, the bf16 store on (default; only with
+    /// <paramref name="bf16"/>) and off (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>); the last step's outputs of format <paramref name="fmt"/> of each.
+    /// </summary>
+    private static (float[]? Bf16, float[] F32) DualBf16ChildRuns(string method, string fmt, Dictionary<string, string> environment, bool bf16 = true)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-fp4-dual-bf16-{Environment.ProcessId}-{method}-{fmt}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            float[] Run(string name, string? dualBf16)
+            {
+                var env = new Dictionary<string, string>(environment) { [DualBf16OutVariable] = Path.Combine(dir, name) };
+                if (dualBf16 is not null)
+                {
+                    env["SHARPLIGHT_FP4_DUAL_BF16"] = dualBf16;
+                }
+
+                RunChild(method, env);
+                return System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(dir, $"{name}.{fmt}"))).ToArray();
+            }
+
+            return (bf16 ? Run("bf16", null) : null, Run("f32", "0"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void RunChild(string method, Dictionary<string, string> environment)
+    {
+        ChildTestRun.Run(typeof(Fp4GemmTests), method, environment, 2);
+    }
+
+    /// <summary>
+    /// Cached attention followed by an NVFP4 o projection (the attention's [T, HQ, DV] rows reshaped to [T, HQ · DV]): on CUDA with
+    /// <c>block_scaled_fp4</c>, from 65 rows the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale</c>;
+    /// #1276) writes the projection's FP4 activation rows itself instead of f32 rows that <c>quantize_fp4</c> converts, as at 64 rows.
+    /// The 64-row step and the longer one start at the same position with the same rows, so their first 64 attention rows agree; there
+    /// the codes written by the attention (each group coded against its exact scale) must be about as close to the oracle as
+    /// <c>quantize_fp4</c>'s, while a wrong code, scale, row or head layout is of order 1. Head sizes 64 / 128 / 256, f16 and f8e4m3_b32 caches.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", 130)]
+    [InlineData(128, "f8e4m3_b32", 300)]
+    [InlineData(64, "f16", 300)]
+    [InlineData(256, "f8e4m3_b32", 130)]
+    public void AttentionWrittenFp4Rows(int d, string cache, int t)
+    {
+        Gpu.Require();
+        const int Hq = 8;
+        const int Hkv = 2;
+        const int Small = 64;
+        const int N = 512;
+        var tg = new TG();
+        var qi = tg.InF("q", TG.T, Hq, d);
+        var ki = tg.InF("k", TG.T, Hkv, d);
+        var vi = tg.InF("v", TG.T, Hkv, d);
+        var cacheType = DataType.Get(cache);
+        var kc = tg.State("kc", cacheType, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, d);
+        var vc = tg.State("vc", cacheType, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        var o = tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(d));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Reshape(o, 0, Hq * d), tg.RandW("wo", DataType.Get("nvfp4_gs"), 0.2f, N, Hq * d)));
+        var graph = tg.B.Build();
+        var q = Rnd.F((long)t * Hq * d, 41);
+        var k = Rnd.F((long)t * Hkv * d, 42);
+        var v = Rnd.F((long)t * Hkv * d, 43);
+        Step[] steps =
+        [
+            new Step(Small, 0, (qi, q[..(Small * Hq * d)]), (ki, k[..(Small * Hkv * d)]), (vi, v[..(Small * Hkv * d)])),
+            new Step(t, 0, (qi, q), (ki, k), (vi, v)),
+        ];
+        (string Label, int Variants)[] launches = [];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: t, ctx: t + 64,
+            inspect: m => launches = [.. (m.Segments[0] as Sharplight.Cuda.CudaSegment)?.LaunchVariantCounts ?? []]);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: t, ctx: t + 64);
+        double separate = RelativeL2(gpu[0], cpu[0], Small * N);
+        double writtenSameRows = RelativeL2(gpu[1], cpu[0], Small * N);
+        double written = RelativeL2(gpu[1], cpu[1], t * N);
+        string what = $"D={d} {cache}, T={t}";
+        Assert.True(written < 0.2, $"{what}: {written:E2} (relative L2) away from the oracle");
+        Assert.True(writtenSameRows < separate * 1.1 + 1e-3, $"{what}: attention-written rows {writtenSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+        if (Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4) && Gpu.Device.EnabledFeatures.Contains(DeviceFeatures.NativeAttention)
+            && Sharplight.Shaders.DiagnosticSwitches.AttentionFp4MinRows is null or > 0 && launches.Length > 0)
+        {
+            Assert.Contains(launches, l => l.Label.StartsWith("attention ", StringComparison.Ordinal) && l.Label.EndsWith(" fp4", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// Tolerances of the exact-activation checks: tight for NVFP4, the f16 products of NVFP4_GS weights on the other paths (outputs of
     /// thousands of terms of up to 60 that cancel to a few units, off by up to 0.3).
     /// </summary>
@@ -452,6 +646,38 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> at decode-like steps: on CUDA with <c>block_scaled_fp4</c> the
+    /// grouped FP4 GEMM's 16-row routing tiles hold 2-12 rows of an expert, and the tile rows past the routing tile's rows are not copied
+    /// (#1688), so their shared memory holds whatever an earlier tile or step left there. Each output row depends on its own activation row
+    /// only, so every token's row must match bit for bit the same token's row in a step of 48 tokens. Runs the persistent tensor-copy form by
+    /// default; <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=0</c> runs the block-per-tile form.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertRowsMatchAcrossSteps(string fmt)
+    {
+        Gpu.Require();
+        const int K = 512;
+        const int T = 48;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        int[] counts = [10, 13, 20, 40];
+        var steps = counts.Select(t => RoutedExpertStep(t, x, ids, routeWeights)).Append(RoutedExpertStep(T, x, ids, routeWeights)).ToArray();
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: 256);
+        var full = outputs[counts.Length];
+        for (int s = 0; s < counts.Length; s++)
+        {
+            for (int i = 0; i < counts[s] * K; i++)
+            {
+                if (BitConverter.SingleToInt32Bits(outputs[s][i]) != BitConverter.SingleToInt32Bits(full[i]))
+                {
+                    Assert.Fail($"{fmt}: {counts[s]}-token step, row {i / K}, column {i % K}: {outputs[s][i]:R} vs {full[i]:R} in the {T}-token step");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// <see cref="WeightedRoutedExperts"/> at 160 items per expert, where on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4
     /// GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
     /// <c>F4_MOE</c>, then <c>fp4_rescale</c>; #1160), instead of f32 rows that <c>quantize_fp4</c> converts, as it does for the same tokens in a
@@ -482,6 +708,45 @@ public sealed class Fp4GemmTests
         double stored = RelativeL2(gpu[1], cpu[1], T * K);
         Assert.True(stored < 0.2, $"{fmt}, T={T}: {stored:E2} (relative L2) away from the oracle");
         Assert.True(storedSameRows < separate * 1.1 + 1e-3, $"{fmt}: stored rows {storedSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+    }
+
+    /// <summary>
+    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> (#1840; since #1944 under every matrix precision; the expert-grouped
+    /// <see cref="Bf16DownInput"/>): on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4 GEMM stores the per-item SiLU · mul rows
+    /// as bf16 (<c>Y_BF16</c> with <c>DUAL</c> and <c>F4_MOE</c>) at every batch it serves and <c>quantize_fp4</c> codes the down projection's
+    /// per-item FP4 rows from them (<c>Q4N_BF16</c>). Steps of 10, 40, 300 and 640 tokens (20-1,280 items: 16-, 32- and 128-row routing tiles)
+    /// over the same leading tokens: every token's row comes out bit for bit alike in each step (batch invariance) and alike under Reduced and
+    /// Strict; against a child run with the f32 product (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>) as close to the oracle, and different from it
+    /// (equal outputs would mean the f32 path ran). Skips when the grouped FP4 row store is on (<c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE</c>),
+    /// which takes precedence.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertsBf16DownInput(string fmt)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
+        string? child = Environment.GetEnvironmentVariable(DualBf16OutVariable);
+        Assert.SkipWhen((child is null && FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null) || Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0,
+            "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_NATIVE_FP4_MOE_QSTORE set");
+        const int K = 512;
+        const int T = 640;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        int[] counts = [10, 40, 300, T];
+        Step[] steps = [.. counts.Select(t => RoutedExpertStep(t, x, ids, routeWeights))];
+        var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
+        var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
+        AssertStepsAlike(reduced, strict, counts, K, fmt);
+        if (child is not null)
+        {
+            File.WriteAllBytes($"{child}.{fmt}", System.Runtime.InteropServices.MemoryMarshal.AsBytes(strict[^1].AsSpan()).ToArray());
+            return;
+        }
+
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        var (_, f32) = DualBf16ChildRuns(nameof(RoutedExpertsBf16DownInput), fmt, [], bf16: false);
+        AssertBf16DownInput(strict[^1], f32, cpu, T * K, fmt);
     }
 
     /// <summary>

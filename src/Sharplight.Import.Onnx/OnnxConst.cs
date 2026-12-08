@@ -42,6 +42,9 @@ internal sealed class OnnxConst
     public IWeightSource? Source => _source;
     public long ByteSize => OnnxType.ByteSize(ElemType, Count);
 
+    /// <summary>The int8 codes and scales this constant is the dequantization of (#1743), when known.</summary>
+    public OnnxScaledCodes? ScaledCodes { get; private init; }
+
     /// <summary>Elements of a string constant (row-major); null for other types, whose data the string constant does not have.</summary>
     public string[]? Strings { get; private init; }
 
@@ -84,8 +87,8 @@ internal sealed class OnnxConst
         return c;
     }
 
-    public static OnnxConst Lazy(int elemType, long[] dims, Func<byte[]> produce, string name = "")
-        => new(elemType, dims) { Name = name, _produce = produce };
+    public static OnnxConst Lazy(int elemType, long[] dims, Func<byte[]> produce, string name = "", OnnxScaledCodes? scaledCodes = null)
+        => new(elemType, dims) { Name = name, _produce = produce, ScaledCodes = scaledCodes };
 
     public static OnnxConst Scalar(float v) => FromFloats(OnnxType.Float, [], [v]);
     public static OnnxConst ScalarInt(long v) => FromInts(OnnxType.Int64, [], [v]);
@@ -111,7 +114,10 @@ internal sealed class OnnxConst
             throw new ArgumentException($"Cannot reshape {Count} elements to [{string.Join(",", dims)}].");
         }
 
-        var c = new OnnxConst(ElemType, dims) { Name = name ?? Name, _source = _source, _bytes = _bytes, _ints = _ints, _floats = _floats };
+        var c = new OnnxConst(ElemType, dims)
+        {
+            Name = name ?? Name, _source = _source, _bytes = _bytes, _ints = _ints, _floats = _floats, ScaledCodes = ScaledCodes?.Reshaped(Dims, dims),
+        };
         if (_produce is not null)
         {
             var me = this;
@@ -140,6 +146,29 @@ internal sealed class OnnxConst
             return _bytes = b;
         }
         return _bytes = Encode();
+    }
+
+    /// <summary>The bytes like <see cref="Bytes"/>, without keeping them in this constant when they are produced or read now (do not change them).</summary>
+    public byte[] ReadBytes()
+    {
+        if (_bytes is not null)
+        {
+            return _bytes;
+        }
+
+        if (_produce is not null)
+        {
+            return _produce();
+        }
+
+        if (_source is not null)
+        {
+            var b = new byte[_source.ByteLength];
+            _source.Read(0, b);
+            return b;
+        }
+
+        return Encode();
     }
 
     private byte[] Encode()
@@ -277,6 +306,11 @@ internal sealed class OnnxConst
             return _ints = r;
         }
 
+        if (IsFloat)
+        {
+            return _ints = Floats().Select(v => (long)v).ToArray();
+        }
+
         int es = OnnxType.ElementSize(ElemType);
         for (long i = 0; i < Count; i++)
         {
@@ -290,7 +324,7 @@ internal sealed class OnnxConst
                 OnnxType.UInt16 => BinaryPrimitives.ReadUInt16LittleEndian(s),
                 OnnxType.Int8 => (sbyte)s[0],
                 OnnxType.UInt8 or OnnxType.Bool => s[0],
-                _ => (long)ReadFloat(s, ElemType),
+                _ => throw new NotSupportedException($"Not an integer type: {OnnxType.Name(ElemType)}"),
             };
         }
         return _ints = r;
@@ -320,11 +354,17 @@ internal sealed class OnnxConst
             return _floats = r;
         }
 
+        if (IsFloat)
+        {
+            ReadFloatValues(b, r);
+            return _floats = r;
+        }
+
         int es = OnnxType.ElementSize(ElemType);
         for (long i = 0; i < Count; i++)
         {
             var s = b.AsSpan((int)(i * es), es);
-            r[i] = IsFloat ? ReadFloat(s, ElemType) : ElemType is OnnxType.Int64 or OnnxType.UInt64 ? BinaryPrimitives.ReadInt64LittleEndian(s) : ReadIntAsDouble(s, ElemType);
+            r[i] = ElemType is OnnxType.Int64 or OnnxType.UInt64 ? BinaryPrimitives.ReadInt64LittleEndian(s) : ReadIntAsDouble(s, ElemType);
         }
         return _floats = r;
     }
@@ -339,14 +379,33 @@ internal sealed class OnnxConst
         _ => s[0],
     };
 
-    private static double ReadFloat(ReadOnlySpan<byte> s, int t) => t switch
+    /// <summary>Widens the float elements in <paramref name="b"/> to <paramref name="r"/>; f64 is read exactly, the narrower types through <see cref="WeightValues"/>.</summary>
+    private void ReadFloatValues(byte[] b, double[] r)
     {
-        OnnxType.Float => BinaryPrimitives.ReadSingleLittleEndian(s),
-        OnnxType.Double => BinaryPrimitives.ReadDoubleLittleEndian(s),
-        OnnxType.Float16 => (double)BinaryPrimitives.ReadHalfLittleEndian(s),
-        OnnxType.BFloat16 => BitConverter.UInt32BitsToSingle((uint)BinaryPrimitives.ReadUInt16LittleEndian(s) << 16),
-        _ => throw new NotSupportedException($"Not a float type: {OnnxType.Name(t)}"),
-    };
+        if (ElemType == OnnxType.Double)
+        {
+            for (int i = 0; i < r.Length; i++)
+            {
+                r[i] = BinaryPrimitives.ReadDoubleLittleEndian(b.AsSpan(i * 8));
+            }
+
+            return;
+        }
+
+        var type = ElemType switch
+        {
+            OnnxType.Float => DataType.F32,
+            OnnxType.Float16 => DataType.F16,
+            OnnxType.BFloat16 => DataType.BF16,
+            _ => throw new NotSupportedException($"Not a float type: {OnnxType.Name(ElemType)}"),
+        };
+        var f = new float[r.Length];
+        WeightValues.Decode(type, b, f);
+        for (int i = 0; i < r.Length; i++)
+        {
+            r[i] = f[i];
+        }
+    }
 
     /// <summary>Little-endian f32 bytes of the (float) data, converting from f16/bf16/f64/ints as needed.</summary>
     public byte[] F32Bytes()
@@ -434,10 +493,16 @@ internal sealed class OnnxConst
         }
 
         int es = OnnxType.ElementSize(ElemType);
+        var scaledCodes = ScaledCodes?.Transposed(perm);
         return Lazy(ElemType, newDims, () =>
         {
-            var inB = src.Bytes();
+            var inB = src.ReadBytes();
             var outB = new byte[inB.Length];
+            if (perm is [1, 0] && TryTranspose2D(inB, outB, es, (int)src.Dims[0], (int)src.Dims[1]))
+            {
+                return outB;
+            }
+
             int r = perm.Length;
             var inStr = new long[r];
             long s = 1;
@@ -472,7 +537,53 @@ internal sealed class OnnxConst
                 }
             }
             return outB;
-        }, Name);
+        }, Name, scaledCodes);
+    }
+
+    /// <summary>A transpose of a [rows, cols] matrix of <paramref name="es"/>-byte elements in tiles, in parallel; false for other element sizes.</summary>
+    private static bool TryTranspose2D(byte[] input, byte[] output, int es, int rows, int cols)
+    {
+        switch (es)
+        {
+            case 1:
+                Transpose2D<byte>(input, output, rows, cols);
+                return true;
+            case 2:
+                Transpose2D<ushort>(input, output, rows, cols);
+                return true;
+            case 4:
+                Transpose2D<uint>(input, output, rows, cols);
+                return true;
+            case 8:
+                Transpose2D<ulong>(input, output, rows, cols);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void Transpose2D<T>(byte[] input, byte[] output, int rows, int cols)
+        where T : unmanaged
+    {
+        const int Tile = 32;
+        Parallel.For(0, (rows + Tile - 1) / Tile, tile =>
+        {
+            var src = MemoryMarshal.Cast<byte, T>(input.AsSpan());
+            var dst = MemoryMarshal.Cast<byte, T>(output.AsSpan());
+            int r0 = tile * Tile;
+            int r1 = Math.Min(rows, r0 + Tile);
+            for (int c0 = 0; c0 < cols; c0 += Tile)
+            {
+                int c1 = Math.Min(cols, c0 + Tile);
+                for (int r = r0; r < r1; r++)
+                {
+                    for (int c = c0; c < c1; c++)
+                    {
+                        dst[c * rows + r] = src[r * cols + c];
+                    }
+                }
+            }
+        });
     }
 
     public override string ToString() => $"const {OnnxType.Name(ElemType)}[{string.Join(",", Dims)}] {Name}";

@@ -27,6 +27,9 @@ public static partial class FeedLayout
     /// <summary>The model listing: every model group with its variants (<see cref="Index.FeedModelListing"/>).</summary>
     public const string ModelListing = "catalog/models.json";
 
+    /// <summary>The model set listing: recommended combinations of models per purpose and hardware (<see cref="Sets.FeedSetListing"/>).</summary>
+    public const string SetListing = "catalog/sets.json";
+
     /// <summary>The package index template.</summary>
     public const string PackageIndexTemplate = "packages/{id}/index.json";
 

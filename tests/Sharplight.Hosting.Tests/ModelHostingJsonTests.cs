@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
 
 namespace Sharplight.Hosting.Tests;
@@ -124,38 +123,27 @@ public sealed class ModelHostingJsonTests
         Assert.Null(again.Models[0].DisabledFeatures);
     }
 
-    [Fact]
-    public void MaxInterTokenLatencyRoundTripsAndReachesTheEngine()
+    [Theory]
+    [InlineData("microBatches")]
+    [InlineData("prefillChunk")]
+    [InlineData("prefixCache")]
+    [InlineData("kvStateSnapshots")]
+    [InlineData("kvWindowSlots")]
+    [InlineData("stepTokens")]
+    [InlineData("minStepTokens")]
+    [InlineData("maxInterTokenLatency")]
+    [InlineData("maxStepStretch")]
+    [InlineData("maxWaveHold")]
+    [InlineData("kvAdmission")]
+    [InlineData("speculationMaxBatch")]
+    [InlineData("ngramDraftTokens")]
+    [InlineData("mtpDraftTokens")]
+    [InlineData("draftMinConfidence")]
+    public void BatchingKeysMovedToSharplightServerAreRejected(string key)
     {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
-        Assert.Null(unset.MaxInterTokenLatency);
-        Assert.Null(EngineOf(unset).MaxInterTokenLatency);
-
-        var options = ModelHostingJson.Parse("""{ "defaults": { "maxInterTokenLatency": "20ms" }, "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "maxInterTokenLatency": "30ms" } ] }""");
-        Assert.Equal(TimeSpan.FromMilliseconds(20), options.Defaults.MaxInterTokenLatency);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
-        Assert.Equal(TimeSpan.FromMilliseconds(20), a.MaxInterTokenLatency);
-        Assert.Equal(TimeSpan.FromMilliseconds(20), EngineOf(a).MaxInterTokenLatency);
-        Assert.Equal(TimeSpan.FromMilliseconds(30), EngineOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).MaxInterTokenLatency);
-        Assert.Equal(TimeSpan.FromMilliseconds(20), ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.MaxInterTokenLatency);
-
-        var off = ModelHostingJson.Parse("""{ "defaults": { "maxInterTokenLatency": 0 }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
-        Assert.Null(EngineOf(HostedModelSettings.Resolve(off.Models[0], off.Defaults)).MaxInterTokenLatency);
-    }
-
-    [Fact]
-    public void KvAdmissionRoundTripsAndReachesTheEngine()
-    {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
-        Assert.Null(unset.KvAdmission);
-        Assert.Equal(KvAdmissionPolicy.Queue, EngineOf(unset).KvAdmission);
-
-        var options = ModelHostingJson.Parse("""{ "defaults": { "kvAdmission": "preempt" }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
-        Assert.Equal(KvAdmissionPolicy.Preempt, options.Defaults.KvAdmission);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
-        Assert.Equal(KvAdmissionPolicy.Preempt, a.KvAdmission);
-        Assert.Equal(KvAdmissionPolicy.Preempt, EngineOf(a).KvAdmission);
-        Assert.Equal(KvAdmissionPolicy.Preempt, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.KvAdmission);
+        // Open-core split (#1946): the batching engine's tuning and speculative decoding are Sharplight Server's (#1947), so the open host's JSON no longer knows these keys.
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "defaults": { "{{key}}": 1 }, "models": [ { "name": "a", "path": "/a.slm" } ] }"""));
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": 1 } ] }"""));
     }
 
     [Fact]
@@ -176,15 +164,35 @@ public sealed class ModelHostingJsonTests
         Assert.True(again.Models[1].ResponseFormatHint);
     }
 
+    /// <summary>#1978: <c>spokenFirstAudioHold</c> (seconds or a span) per model over the defaults, round-trips and reaches <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>.</summary>
+    [Fact]
+    public void SpokenFirstAudioHoldParsesRoundTripsAndReachesTheService()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.SpokenFirstAudioHold);
+        Assert.Null(ServiceOf(unset).SpokenFirstAudioHold);
+
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "spokenFirstAudioHold": "500ms" },
+              "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "spokenFirstAudioHold": 2 },
+                          { "name": "c", "path": "/c.slm", "spokenFirstAudioHold": 0 } ] }
+            """);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), options.Defaults.SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).SpokenFirstAudioHold);
+        // Zero is kept (never holds), not taken as unset.
+        Assert.Equal(TimeSpan.Zero, ServiceOf(HostedModelSettings.Resolve(options.Models[2], options.Defaults)).SpokenFirstAudioHold);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal(TimeSpan.FromMilliseconds(500), again.Defaults.SpokenFirstAudioHold);
+        Assert.Null(again.Models[0].SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), again.Models[1].SpokenFirstAudioHold);
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "spokenFirstAudioHold": "soon" } }"""));
+    }
+
     private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)
     {
         var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
         return ChatModelLoaderFactory.CreateChatOptions(context).Service;
-    }
-
-    private static EngineOptions EngineOf(HostedModelSettings settings)
-    {
-        var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
-        return ChatModelLoaderFactory.CreateChatOptions(context).Engine;
     }
 }

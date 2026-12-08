@@ -1,0 +1,163 @@
+0.00.117.685 I srv  llama_server: initializing ...
+0.00.117.697 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.117.833 I srv  init_listene: The UI is disabled
+0.00.117.834 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable
+0.00.117.904 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.120.193 I srv    load_model: loading model '~/models/s1292/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf'
+0.00.551.385 W model has unused tensor blk.64.attn_norm.weight (size = 20480 bytes) -- ignoring
+0.00.551.390 W model has unused tensor blk.64.post_attention_norm.weight (size = 20480 bytes) -- ignoring
+0.00.551.402 W model has unused tensor blk.64.attn_q.weight (size = 35389440 bytes) -- ignoring
+0.00.551.412 W model has unused tensor blk.64.attn_k.weight (size = 2949120 bytes) -- ignoring
+0.00.551.421 W model has unused tensor blk.64.attn_v.weight (size = 4300800 bytes) -- ignoring
+0.00.551.434 W model has unused tensor blk.64.attn_output.weight (size = 17694720 bytes) -- ignoring
+0.00.551.444 W model has unused tensor blk.64.attn_q_norm.weight (size = 1024 bytes) -- ignoring
+0.00.551.445 W model has unused tensor blk.64.attn_k_norm.weight (size = 1024 bytes) -- ignoring
+0.00.551.447 W model has unused tensor blk.64.ffn_gate.weight (size = 50135040 bytes) -- ignoring
+0.00.551.456 W model has unused tensor blk.64.ffn_down.weight (size = 73113600 bytes) -- ignoring
+0.00.551.466 W model has unused tensor blk.64.ffn_up.weight (size = 50135040 bytes) -- ignoring
+0.00.551.476 W model has unused tensor blk.64.nextn.eh_proj.weight (size = 29491200 bytes) -- ignoring
+0.00.551.486 W model has unused tensor blk.64.nextn.enorm.weight (size = 20480 bytes) -- ignoring
+0.00.551.488 W model has unused tensor blk.64.nextn.hnorm.weight (size = 20480 bytes) -- ignoring
+0.00.551.500 W model has unused tensor blk.64.nextn.shared_head_norm.weight (size = 20480 bytes) -- ignoring
+0.04.094.563 I cmn          init: llama threadpool init, n_threads = 16
+0.05.220.772 I srv    load_model: initializing, n_slots = 64, n_ctx_slot = 9216, kv_unified = 'false'
+0.05.223.341 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.05.223.388 I srv  server_run_i: model loaded
+0.05.223.595 I srv  server_on_li: listening on http://127.0.0.1:18452
+0.06.193.567 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.06.193.611 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.09.724.364 I slot print_timing: id  0 | task 0 | n_gen =    184, tg =  60.71 t/s, tg_3s =  61.04 t/s
+0.10.904.081 I slot print_timing: id  0 | task 0 | prompt eval time =     516.31 ms /  1000 tokens (    0.52 ms per token,  1936.84 tokens per second)
+0.10.904.085 I slot print_timing: id  0 | task 0 |        eval time =    4194.11 ms /   256 tokens (   16.45 ms per token,    60.80 tokens per second)
+0.10.904.086 I slot print_timing: id  0 | task 0 |       total time =    4710.42 ms /  1256 tokens
+0.10.904.091 I slot print_timing: id  0 | task 0 |    graphs reused =        254
+0.10.904.092 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.10.904.154 I slot      release: id  0 | task 0 | stop processing: n_tokens = 1255, truncated = 0
+0.10.911.862 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.10.911.901 I slot launch_slot_: id  1 | task 261 | processing task, is_child = 0
+<path> GGML_ASSERT(tensors[i]->data != NULL && "tensor not allocated") failed
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 2698710]
+[New LWP 2698709]
+[New LWP 2698708]
+[New LWP 2698707]
+[New LWP 2698706]
+[New LWP 2698705]
+[New LWP 2698704]
+[New LWP 2698703]
+[New LWP 2698702]
+[New LWP 2698701]
+[New LWP 2698700]
+[New LWP 2698699]
+[New LWP 2698698]
+[New LWP 2698697]
+[New LWP 2698696]
+[New LWP 2698569]
+[New LWP 2698478]
+[New LWP 2698475]
+[New LWP 2698474]
+[New LWP 2698473]
+[New LWP 2698471]
+[New LWP 2698470]
+[New LWP 2698469]
+[New LWP 2698468]
+[New LWP 2698467]
+[New LWP 2698466]
+[New LWP 2698465]
+[New LWP 2698464]
+[New LWP 2698463]
+[New LWP 2698462]
+[New LWP 2698461]
+[New LWP 2698460]
+[New LWP 2698459]
+[New LWP 2698458]
+[New LWP 2698457]
+[New LWP 2698456]
+[New LWP 2698455]
+[New LWP 2698454]
+[New LWP 2698453]
+[New LWP 2698452]
+[New LWP 2698451]
+[New LWP 2698450]
+[New LWP 2698449]
+[New LWP 2698448]
+[New LWP 2698447]
+[New LWP 2698446]
+[New LWP 2698445]
+[New LWP 2698444]
+[New LWP 2698443]
+[New LWP 2698442]
+[New LWP 2698441]
+[New LWP 2698440]
+[New LWP 2698439]
+[New LWP 2698438]
+[New LWP 2698437]
+[New LWP 2698436]
+[New LWP 2698435]
+[New LWP 2698434]
+[New LWP 2698433]
+[New LWP 2698432]
+[New LWP 2698431]
+[New LWP 2698430]
+[New LWP 2698429]
+[New LWP 2698428]
+[New LWP 2698427]
+[New LWP 2698426]
+[New LWP 2698425]
+[New LWP 2698424]
+[New LWP 2698423]
+[New LWP 2698422]
+[New LWP 2698421]
+[New LWP 2698420]
+[New LWP 2698419]
+[New LWP 2698418]
+[New LWP 2698417]
+[New LWP 2698416]
+[New LWP 2698415]
+[New LWP 2698414]
+[New LWP 2698413]
+[New LWP 2698412]
+[New LWP 2698411]
+[New LWP 2698410]
+[New LWP 2698409]
+[New LWP 2698408]
+[New LWP 2698407]
+[New LWP 2698406]
+[New LWP 2698405]
+[New LWP 2698404]
+[New LWP 2698403]
+[New LWP 2698402]
+[New LWP 2698401]
+[New LWP 2698400]
+[New LWP 2698394]
+[New LWP 2698393]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <ima:enforcing>
+  <https://debuginfod.fedoraproject.org/>
+  <ima:ignore>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib64/libthread_db.so.1".
+0x00007f02c2882312 in __syscall_cancel_arch () from /lib64/libc.so.6
+#0  0x00007f02c2882312 in __syscall_cancel_arch () from /lib64/libc.so.6
+#1  0x00007f02c287652c in __internal_syscall_cancel () from /lib64/libc.so.6
+#2  0x00007f02c2876574 in __syscall_cancel () from /lib64/libc.so.6
+#3  0x00007f02c28e614f in wait4 () from /lib64/libc.so.6
+#4  0x00007f02c2ce588b in ggml_print_backtrace () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-base.so.1
+#5  0x00007f02c2ce5a22 in ggml_abort () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-base.so.1
+#6  0x00007f02c2d055ed in ggml_backend_tensor_get_n () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-base.so.1
+#7  0x00007f02c1aa5b48 in llama_io_write_host::~llama_io_write_host() () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama.so.1
+#8  0x00007f02c1a997a1 in llama_context::state_seq_get_data(int, unsigned char*, unsigned long, unsigned int) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama.so.1
+#9  0x00007f02c2ff4597 in server_context_impl::cache_idle_slots(int) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#10 0x00007f02c300b5bb in server_context_impl::process_single_task(server_task&&, bool) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#11 0x00007f02c2f8d435 in server_queue::process_new_tasks(bool) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#12 0x00007f02c2f8d938 in server_queue::start_loop(long) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#13 0x00007f02c2f18576 in server_run(common_params&, int, char**, server_role&, server_run_opts const&) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#14 0x00007f02c2f18ba9 in llama_server(int, char**) () from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libllama-server-impl.so
+#15 0x00007f02c280a681 in __libc_start_call_main () from /lib64/libc.so.6
+#16 0x00007f02c280a798 in __libc_start_main_impl () from /lib64/libc.so.6
+#17 0x000055bb427592f5 in _start ()
+[Inferior 1 (process 2698389) detached]

@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// Hyper-parameters (<c>birefnet.*</c>): <c>image_size</c>, <c>embed_dim</c>, <c>depths</c>, <c>head_counts</c> (comma-separated), <c>window</c>, <c>decoder_inter</c> (the decoder blocks' inner width, 64),
 /// <c>aspp_kernels</c> (the deformable branches' kernel sizes, 1,3,7), <c>patch_order</c> ("channel": the input patches' channels run color, tile row, tile column; "tile": tile column, tile row, color); canonical key <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>enc.*</c> (the Swin backbone: <c>patch_embed.proj</c>,
 /// <c>patch_embed.norm</c>, <c>layers.{i}.blocks.{j}.*</c>, <c>layers.{i}.downsample.{norm, reduction}</c>, <c>norm{i}</c>), <c>squeeze.*</c> and <c>dec.*</c> (decoder blocks, lateral and
-/// input-patch convolutions, gradient attention convolutions) with every batch norm folded into its convolution.
+/// input-patch convolutions, gradient attention convolutions) with every batch norm on its convolution (<see cref="ConvNormalization"/>).
 /// </remarks>
 internal sealed class BiRefNetAdapter : IModelAdapter
 {
@@ -235,7 +235,7 @@ internal sealed class BiRefNetAdapter : IModelAdapter
             return Conv(Conv(tiles, name + ".conv1", 1, 1, 1), name + ".conv_out", 1, 1, 1);
         }
 
-        // conv 3x3 -> ReLU -> deformable ASPP -> conv 3x3 (the batch norms are folded into the convolutions).
+        // conv 3x3 -> ReLU -> deformable ASPP -> conv 3x3 (the batch norms ride on the convolutions).
         private Value DecoderBlock(Value x, string name)
         {
             var h = _b.Unary("Relu", Conv(x, name + ".conv_in", 1, 1, 1));
@@ -259,16 +259,21 @@ internal sealed class BiRefNetAdapter : IModelAdapter
             return _b.Unary("Relu", Conv(_b.Concat(1, [.. branches]), p + "conv1", 1, 0, 1));
         }
 
-        // Modulated deformable convolution: offsets and the mask (2 * sigmoid) come from convolutions of the input; the regular weight carries the folded batch norm.
+        // Modulated deformable convolution: offsets and the mask (2 * sigmoid) come from convolutions of the input; the regular convolution carries the
+        // batch norm (ConvNormalization; a bias-free one gets a zero bias, DeformConv takes the bias before the optional mask).
         private Value Deformable(Value x, string p)
         {
-            var weight = _b.Weight(p + "regular_conv.weight");
+            string regular = p + "regular_conv";
+            var weight = _b.Weight(regular + ".weight");
             int kernel = (int)weight.Shape[2].Fixed;
             int pad = kernel / 2;
             var offset = Conv(x, p + "offset_conv", 1, pad, 1);
             var mask = _b.Scale(_b.Sigmoid(Conv(x, p + "modulator_conv", 1, pad, 1)), 2f);
-            return _b.Emit1("DeformConv", [x, weight, offset, _b.Weight(p + "regular_conv.bias"), mask],
+            long outputs = weight.Shape[0].Fixed;
+            var bias = _b.TryWeight(regular + ".bias") ?? _b.Constant(regular + ".zero_bias", DataType.F32, new Shape(outputs), new byte[outputs * sizeof(float)]);
+            var y = _b.Emit1("DeformConv", [x, weight, offset, bias, mask],
                 Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { pad, pad, pad, pad }), ("dilations", new long[] { 1, 1 }), ("groups", 1L), ("offset_groups", 1L)));
+            return ConvNormalization.Normalize(_b, y, regular);
         }
 
         // Bilinear resize with align_corners = True (the reference's F.interpolate).
@@ -279,8 +284,8 @@ internal sealed class BiRefNetAdapter : IModelAdapter
 
         private Value Conv(Value x, string name, int stride, int pad, int groups)
         {
-            var inputs = _b.HasWeight(name + ".bias") ? new[] { _b.Contiguous(x), _b.Weight(name + ".weight"), _b.Weight(name + ".bias") } : [_b.Contiguous(x), _b.Weight(name + ".weight")];
-            return _b.Emit1("Conv", inputs, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
+            return ConvNormalization.Conv(_b, _b.Contiguous(x), name,
+                Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
         }
 
         private Value LayerNorm(Value x, string name)

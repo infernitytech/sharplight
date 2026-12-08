@@ -10,7 +10,7 @@ using Sharplight.Templating;
 namespace Sharplight.Vision.Tests;
 
 /// <summary>
-/// GLM-OCR (<c>zai-org/GLM-OCR</c>: CogViT-style tower with query / key norms and a GLM decoder; its multi-token-prediction layer is the draft head, see BatchedMultimodalTests) as an image-to-text model,
+/// GLM-OCR (<c>zai-org/GLM-OCR</c>: CogViT-style tower with query / key norms and a GLM decoder; its multi-token-prediction layer is the draft head of Sharplight Server's speculative decoding) as an image-to-text model,
 /// against transformers (<c>tools/glm-ocr-reference.py</c> writes <c>sharplight-sample.png</c> and <c>sharplight-reference.json</c> next to the checkpoint): the
 /// greedy text of "Text Recognition:" must be exactly the reference's. Skipped when the checkpoint or its reference is not present.
 /// </summary>
@@ -86,7 +86,7 @@ public class GlmOcrTests
     /// <summary>
     /// #969: the GGUF pair (Q8_0) loads with its <c>glm4v</c> mmproj found beside the text file and reads the reference image: the same greedy text as transformers
     /// (the GGUF's chat template ends the prompt at <c>&lt;|assistant|&gt;</c> without the HF template's newline, which the model then writes itself), and its recognizer
-    /// has GLM-OCR's tasks.
+    /// has GLM-OCR's tasks, whose "formula" and "table" answers are the reference's as well (#1050; when the reference has <c>tasks</c>).
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -109,6 +109,17 @@ public class GlmOcrTests
         Assert.Equal(["text", "formula", "table"], recognizer.Modes);
         var plain = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { MaxTokens = 64 }, TestContext.Current.CancellationToken);
         Assert.Equal(reference.GetProperty("text").GetString()!.Trim(), plain.Text);
+        // #1050: the Q8_0 pair's "formula" / "table" answers are the reference's (transformers, 64 new tokens) too. 65 tokens here: the newline after
+        // <|assistant|> that the HF template puts into the prompt is the GGUF's first generated token, so 64 would stop one token short of the
+        // reference's truncated formula.
+        if (reference.TryGetProperty("tasks", out var tasks))
+        {
+            foreach (var name in new[] { "formula", "table" })
+            {
+                var result = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { MaxTokens = 65, Mode = name }, TestContext.Current.CancellationToken);
+                Assert.Equal(tasks.GetProperty(name).GetString()!.Trim(), result.Text);
+            }
+        }
     }
 
     private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, RgbImage image)

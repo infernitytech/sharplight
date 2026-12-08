@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -102,10 +103,10 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "logit_scale_a":
-                    collector.Add(HfTransforms.ToF32(info, "logit_scale_audio", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "logit_scale_audio", new Shape(1)));
                     continue;
                 case "logit_scale_t":
-                    collector.Add(HfTransforms.ToF32(info, "logit_scale_text", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "logit_scale_text", new Shape(1)));
                     continue;
                 case AudioPrefix + "batch_norm.weight":
                     foreach (var folded in FoldBatchNorm(tensors, eps))
@@ -120,13 +121,13 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("audio.patch_embed.weight", new Shape(embed, info.Shape.Elements() / embed)));
                     continue;
                 case AudioPrefix + "patch_embed.proj.bias":
-                    collector.Add(HfTransforms.Plain(info, "audio.patch_embed.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "audio.patch_embed.bias"));
                     continue;
                 case AudioPrefix + "patch_embed.mel_conv2d.weight":
                     collector.Add(info.As("audio.fusion.mel_conv.weight", new Shape(embed, info.Shape.Elements() / embed)));
                     continue;
                 case AudioPrefix + "patch_embed.mel_conv2d.bias":
-                    collector.Add(HfTransforms.Plain(info, "audio.fusion.mel_conv.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "audio.fusion.mel_conv.bias"));
                     continue;
                 case var _ when name.StartsWith(FusionPrefix, StringComparison.Ordinal):
                     if (FusionConvolution().Match(name[FusionPrefix.Length..]) is not { Success: true } conv)
@@ -135,22 +136,22 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                     }
                     else if (conv.Groups[3].Value == "weight" && IsFusionConvolution(conv.Groups[1].Value, int.Parse(conv.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)))
                     {
-                        foreach (var folded in FoldConvolution(tensors, conv.Groups[1].Value, int.Parse(conv.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), eps))
+                        foreach (var part in LinearNorm(tensors, conv.Groups[1].Value, int.Parse(conv.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), eps))
                         {
-                            collector.Add(folded);
+                            collector.Add(part);
                         }
                     }
 
-                    // Biases and batch norms are folded into the convolution weights above.
+                    // Biases and batch norms are mapped with the convolution weights above.
                     continue;
                 case "text_model.embeddings.word_embeddings.weight":
                     collector.Add(info.As("text.token_embedding.weight"));
                     continue;
                 case "text_model.embeddings.position_embeddings.weight":
-                    collector.Add(HfTransforms.ToF32(info, "text.position_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "text.position_embedding.weight"));
                     continue;
                 case "text_model.embeddings.token_type_embeddings.weight":
-                    collector.Add(HfTransforms.ToF32(info, "text.token_type_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "text.token_type_embedding.weight"));
                     continue;
                 case var _ when name.EndsWith("embeddings.position_ids", StringComparison.Ordinal) || name.EndsWith("embeddings.token_type_ids", StringComparison.Ordinal)
                     || name.EndsWith("relative_position_index", StringComparison.Ordinal):
@@ -164,7 +165,7 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(mapped.EndsWith("relative_bias", StringComparison.Ordinal) ? HfTransforms.ToF32(info, mapped) : info.Shape.Rank <= 1 ? HfTransforms.Plain(info, mapped) : info.As(mapped));
+            collector.Add(mapped.EndsWith("relative_bias", StringComparison.Ordinal) ? WeightValues.ToF32(info, mapped) : info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, mapped) : info.As(mapped));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -276,103 +277,31 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
     // y = (x - mean) / sqrt(var + eps) · gamma + beta as x · scale + shift.
     private static IEnumerable<WeightInfo> FoldBatchNorm(IReadOnlyDictionary<string, SafetensorsTensor> tensors, float eps)
     {
-        var gamma = tensors[AudioPrefix + "batch_norm.weight"].ToWeightInfo();
-        var beta = tensors[AudioPrefix + "batch_norm.bias"].ToWeightInfo();
-        var mean = tensors[AudioPrefix + "batch_norm.running_mean"].ToWeightInfo();
-        var variance = tensors[AudioPrefix + "batch_norm.running_var"].ToWeightInfo();
-        var shape = gamma.Shape;
-        float[]? scale = null;
-        float[] Scale() => scale ??= Compute();
-        float[] Compute()
-        {
-            var g = HfTransforms.DecodeF32(gamma);
-            var v = HfTransforms.DecodeF32(variance);
-            var result = new float[g.Length];
-            for (int i = 0; i < g.Length; i++)
-            {
-                result[i] = (float)(g[i] / Math.Sqrt(v[i] + (double)eps));
-            }
-
-            return result;
-        }
-
-        yield return WeightInfo.Derived("audio.batch_norm.scale", DataType.F32, shape, () => HfTransforms.EncodeF32(Scale()));
-        yield return WeightInfo.Derived("audio.batch_norm.shift", DataType.F32, shape, () =>
-        {
-            var s = Scale();
-            var b = HfTransforms.DecodeF32(beta);
-            var m = HfTransforms.DecodeF32(mean);
-            var result = new float[s.Length];
-            for (int i = 0; i < s.Length; i++)
-            {
-                result[i] = b[i] - (m[i] * s[i]);
-            }
-
-            return HfTransforms.EncodeF32(result);
-        });
+        WeightInfo T(string parameter) => tensors[AudioPrefix + "batch_norm." + parameter].ToWeightInfo();
+        var gamma = T("weight");
+        var (scale, shift) = BatchNormValues.Weights(gamma, T("bias"), T("running_mean"), T("running_var"), eps, "audio.batch_norm", gamma.Shape);
+        return [scale, shift];
     }
 
     // A 1 × 1 convolution of the fusion model followed by its batch norm (local_att.0 + .1, local_att.3 + .4, global_att.1 + .2, global_att.4 + .5)
-    // as the linear layer audio.fusion.{local,global}.{1,2}: w' = w · s, b' = (b - mean) · s + beta with s = gamma / sqrt(var + eps).
-    private static IEnumerable<WeightInfo> FoldConvolution(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string branch, int index, float eps)
+    // as the linear layer audio.fusion.{local,global}.{1,2} with its normalization .norm.scale / .shift [O] (BatchNormValues); the graph optimizer
+    // folds it into the layer (#1552).
+    private static IEnumerable<WeightInfo> LinearNorm(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string branch, int index, float eps)
     {
         string kind = branch == "local_att" ? "local" : "global";
         int first = FirstConvolution(branch);
 
         string conv = $"{FusionPrefix}{branch}.{index}.";
         string norm = $"{FusionPrefix}{branch}.{index + 1}.";
-        string target = $"audio.fusion.{kind}.{(index == first ? 1 : 2)}.";
+        string target = $"audio.fusion.{kind}.{(index == first ? 1 : 2)}";
         var weight = tensors[conv + "weight"].ToWeightInfo();
-        var bias = tensors[conv + "bias"].ToWeightInfo();
-        var gamma = tensors[norm + "weight"].ToWeightInfo();
-        var beta = tensors[norm + "bias"].ToWeightInfo();
-        var mean = tensors[norm + "running_mean"].ToWeightInfo();
-        var variance = tensors[norm + "running_var"].ToWeightInfo();
-        int outputs = (int)weight.Shape[0].Fixed;
-        int inputs = (int)(weight.Shape.Elements() / outputs);
-        float[]? scale = null;
-        float[] Scale() => scale ??= Compute();
-        float[] Compute()
-        {
-            var g = HfTransforms.DecodeF32(gamma);
-            var v = HfTransforms.DecodeF32(variance);
-            var result = new float[g.Length];
-            for (int i = 0; i < g.Length; i++)
-            {
-                result[i] = (float)(g[i] / Math.Sqrt(v[i] + (double)eps));
-            }
-
-            return result;
-        }
-
-        yield return WeightInfo.Derived(target + "weight", DataType.F32, new Shape(outputs, inputs), () =>
-        {
-            var s = Scale();
-            var w = HfTransforms.DecodeF32(weight);
-            for (int o = 0; o < outputs; o++)
-            {
-                for (int i = 0; i < inputs; i++)
-                {
-                    w[(o * inputs) + i] *= s[o];
-                }
-            }
-
-            return HfTransforms.EncodeF32(w);
-        });
-        yield return WeightInfo.Derived(target + "bias", DataType.F32, new Shape(outputs), () =>
-        {
-            var s = Scale();
-            var b = HfTransforms.DecodeF32(bias);
-            var m = HfTransforms.DecodeF32(mean);
-            var t = HfTransforms.DecodeF32(beta);
-            var result = new float[outputs];
-            for (int o = 0; o < outputs; o++)
-            {
-                result[o] = ((b[o] - m[o]) * s[o]) + t[o];
-            }
-
-            return HfTransforms.EncodeF32(result);
-        });
+        long outputs = weight.Shape[0].Fixed;
+        WeightInfo T(string parameter) => tensors[norm + parameter].ToWeightInfo();
+        yield return WeightValues.ToF32(weight, target + ".weight", new Shape(outputs, weight.Shape.Elements() / outputs));
+        yield return WeightValues.ToF32(tensors[conv + "bias"].ToWeightInfo(), target + ".bias");
+        var (scale, shift) = BatchNormValues.Weights(T("weight"), T("bias"), T("running_mean"), T("running_var"), eps, target + ConvNormalization.Suffix, new Shape(outputs));
+        yield return scale;
+        yield return shift;
     }
 
     // local_att: conv 0, norm 1, relu 2, conv 3, norm 4; global_att: pool 0, conv 1, norm 2, relu 3, conv 4, norm 5.

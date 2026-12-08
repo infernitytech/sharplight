@@ -18,6 +18,9 @@
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
     <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
     <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
+    <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />
+    <Compile Include="../Shared/HostMemoryFit.cs" Link="Shared/HostMemoryFit.cs" />
+    <Compile Include="../Shared/CountingBufferPool.cs" Link="Shared/CountingBufferPool.cs" />
     <ProjectReference Include="../../src/Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
     <Content Include="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />

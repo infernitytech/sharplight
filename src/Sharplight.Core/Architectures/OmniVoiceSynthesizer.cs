@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Llm;
@@ -6,7 +5,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
@@ -132,7 +130,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         var chunks = GenerateChunks(text, reference, language, instruct, speed, settings, cancellationToken);
         var decoded = chunks.Select(codes => Decode(codes, cancellationToken)).ToList();
         var audio = decoded.Count == 1 ? decoded[0] : OmniVoiceAudio.CrossFade(decoded, SampleRate);
-        return new AudioBuffer(PostProcess(audio, reference?.Rms), SampleRate);
+        return AudioBuffer.CopyOf(PostProcess(audio, reference?.Rms), SampleRate, 1, _model.BufferPool);
     }
 
     /// <inheritdoc/>
@@ -221,7 +219,8 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     {
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(transcript);
-        var samples = recording.ConvertTo(SampleRate, 1).Samples.ToArray();
+        using var converted = recording.ConvertTo(SampleRate, 1);
+        var samples = converted.Samples.ToArray();
         double sum = 0;
         foreach (float s in samples)
         {
@@ -368,7 +367,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             {
                 for (int q = 0; q < prompt.Codebooks; q++)
                 {
-                    Add(row, tables.AudioRow(q, ids[(q * c) + i]));
+                    DenseMath.AddInPlace(row, tables.AudioRow(q, ids[(q * c) + i]));
                 }
             }
             else
@@ -382,7 +381,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             var row = embeddings.AsSpan((c - t + i) * h, h);
             for (int q = 0; q < prompt.Codebooks; q++)
             {
-                Add(row, tables.AudioRow(q, target[(q * t) + i]));
+                DenseMath.AddInPlace(row, tables.AudioRow(q, target[(q * t) + i]));
             }
 
             row.CopyTo(embeddings.AsSpan((c + i) * h, h));
@@ -637,14 +636,6 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         return cleanUp ? OmniVoiceAudio.FadeAndPad(audio, 0.1, 0.1, SampleRate) : audio;
     }
 
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
-    }
-
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -672,7 +663,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             var w = definition.Weights;
             _text = w["token_embedding.weight"];
             Hidden = (int)_text.Shape[1].Fixed;
-            _audio = WeightConversions.ReadFloats(w[OmniVoiceAdapter.Architecture + ".audio_embedding.weight"]);
+            _audio = WeightValues.ReadFloats(w[OmniVoiceAdapter.Architecture + ".audio_embedding.weight"]);
             _vocab = audioVocab;
             if (_audio.Length != (long)codebooks * audioVocab * Hidden)
             {
@@ -687,23 +678,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
 
         public void TextRow(int token, Span<float> destination)
         {
-            if (_text.Type == DataType.F32)
-            {
-                _text.Source.Read((long)token * Hidden * sizeof(float), MemoryMarshal.AsBytes(destination));
-            }
-            else if (_text.Type == DataType.BF16 || _text.Type == DataType.F16)
-            {
-                var raw = new ushort[Hidden];
-                _text.Source.Read((long)token * Hidden * sizeof(ushort), MemoryMarshal.AsBytes(raw.AsSpan()));
-                for (int i = 0; i < raw.Length; i++)
-                {
-                    destination[i] = _text.Type == DataType.BF16 ? BitConverter.Int32BitsToSingle(raw[i] << 16) : (float)BitConverter.UInt16BitsToHalf(raw[i]);
-                }
-            }
-            else
-            {
-                throw new NotSupportedException($"OmniVoice: text embedding of type {_text.Type} is not supported.");
-            }
+            WeightValues.ReadFloats(_text, (long)token * Hidden, Hidden).CopyTo(destination);
         }
     }
 }

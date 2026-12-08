@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Video;
@@ -120,7 +121,7 @@ public class TinyQwenVlVideoTests
             Assert.Equal((VisionParameters.DefaultVideoMinPixels, VisionParameters.DefaultVideoMaxPixels), (p.VideoMinPixels, p.VideoMaxPixels));
         }
 
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         // A release renders its own template (the reference used the release's, "chat_template": "model"); the tiny checkpoints carry Qwen2.5's
         // text-only template, so their reference renders the Qwen2-VL release template and stores it.
         bool release = reference.TryGetProperty("chat_template", out var templateSource) && templateSource.GetString() == "model";
@@ -142,7 +143,7 @@ public class TinyQwenVlVideoTests
         for (int f = 0; f < frameCount; f++)
         {
             var ours = VisionPreprocessor.Resize(original[f].Rgb.ToArray(), width, height, resizedWidth, resizedHeight, p.ResizeFilter,
-                p.ResizePassOrder == VisionParameters.PillowResizePassOrder);
+                p.VideoResizeReference);
             var theirs = resized[f].Rgb.Span;
             for (int i = 0; i < ours.Length; i++)
             {
@@ -154,7 +155,8 @@ public class TinyQwenVlVideoTests
 
         double share = differing / (double)(frameCount * resizedWidth * resizedHeight * 3);
         Console.Error.WriteLine($"{checkpoint} {name}: resized frames differ in {share:P2} of the bytes, by at most {largest}");
-        Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
+        // torchvision's uint8 arithmetic (#1846): the frames match bit for bit.
+        Assert.True(largest == 0, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
         var chat = new ChatRequest

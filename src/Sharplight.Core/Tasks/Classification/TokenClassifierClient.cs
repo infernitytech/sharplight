@@ -49,6 +49,11 @@ internal sealed class TokenClassifierClient : ITokenClassifier
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Classifies the tokens of one short text (#1468): the first run of the graph happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => ClassifyAsync(["warm-up"], null, cancellationToken);
+
     public Task<IReadOnlyList<TokenClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, TokenClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);

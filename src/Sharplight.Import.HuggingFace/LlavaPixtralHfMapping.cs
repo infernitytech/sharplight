@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -14,14 +15,6 @@ namespace Sharplight.Import.HuggingFace;
 internal sealed class LlavaPixtralHfMapping : IHfArchitectureMapping
 {
     private static readonly DecoderHfMapping s_text = new();
-
-    private static readonly (string Prefix, string Replacement)[] s_prefixes =
-    [
-        ("language_model.model.", "model."),
-        ("language_model.lm_head.", "lm_head."),
-        ("model.language_model.", "model."),
-        ("lm_head.", "lm_head."),
-    ];
 
     /// <inheritdoc/>
     public string Architecture => s_text.Architecture;
@@ -77,7 +70,7 @@ internal sealed class LlavaPixtralHfMapping : IHfArchitectureMapping
                     unmapped.Add(name);
                 }
             }
-            else if (TextName(name) is { } textName)
+            else if (HfLanguageModelNames.TextName(name) is { } textName)
             {
                 textTensors[textName] = tensor;
             }
@@ -112,17 +105,4 @@ internal sealed class LlavaPixtralHfMapping : IHfArchitectureMapping
             ? type.GetString()
             : null;
 
-    // The language model's tensors under the names a Mistral checkpoint uses; null for anything else.
-    private static string? TextName(string name)
-    {
-        foreach (var (prefix, replacement) in s_prefixes)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return replacement + name[prefix.Length..];
-            }
-        }
-
-        return null;
-    }
 }

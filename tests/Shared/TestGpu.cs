@@ -59,6 +59,8 @@ internal static class TestGpu
 
             try
             {
+                // One GPU for every slot of the Mac mini: wait until no other test run or benchmark uses it (#1898).
+                Sharplight.Testing.GpuLock.Acquire();
                 var opened = provider.OpenDevice(device);
                 lock (s_opened)
                 {

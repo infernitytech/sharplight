@@ -1,0 +1,3 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 6144 x 16
+engine: 64 chats x (1024 prompt + 256 generated), concurrent: 6.1 s, 2697.7 completion tok/s, 13488 tok/s with prompts, 0 errors, preemptions 0, steps 392, cached prompt tokens 0

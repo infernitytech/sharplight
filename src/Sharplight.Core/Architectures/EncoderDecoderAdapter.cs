@@ -138,15 +138,18 @@ internal sealed class EncoderDecoderAdapter : IModelAdapter
             states.Add(vCache[il] = new StateDefinition { Name = $"{g}.v_cache", Type = options.KvCacheTypeFor(headDim), Shape = shape, Kind = StateKind.ValueCache, Group = g });
         }
 
-        // Cross-attention keys / values of the current source, projected once per source (f32: the bidirectional attention kernels read f32 rows).
+        // Cross-attention keys / values of the current source, projected once per source and read by every decoder step: in the KV cache's
+        // precision (f16 by default, f32 when the load asks for f32 caches; f16 for block-quantized caches, which "Attention" doesn't read).
+        // f32 rows were 2x the bytes each step reads (#1419: 24 µs per layer and token at canary-1b's 368 rows on the Apple M6).
+        var crossType = options.KvCacheType == DataType.F32 ? DataType.F32 : DataType.F16;
         var crossK = new StateDefinition[cachedCross ? decoderLayers : 0];
         var crossV = new StateDefinition[crossK.Length];
         for (int il = 0; il < crossK.Length; il++)
         {
             string g = $"decoder.layers.{il}";
             var shape = new Shape(sourceRows, nHead, headDim);
-            states.Add(crossK[il] = new StateDefinition { Name = $"{g}.cross_k", Type = DataType.F32, Shape = shape, Kind = StateKind.Other, Group = g });
-            states.Add(crossV[il] = new StateDefinition { Name = $"{g}.cross_v", Type = DataType.F32, Shape = shape, Kind = StateKind.Other, Group = g });
+            states.Add(crossK[il] = new StateDefinition { Name = $"{g}.cross_k", Type = crossType, Shape = shape, Kind = StateKind.Other, Group = g });
+            states.Add(crossV[il] = new StateDefinition { Name = $"{g}.cross_v", Type = crossType, Shape = shape, Kind = StateKind.Other, Group = g });
         }
 
         var graphs = new Dictionary<string, ComputeGraph>();
@@ -215,7 +218,7 @@ internal sealed class EncoderDecoderAdapter : IModelAdapter
                 embedded = TowerBlocks.Layers(b, embedded, tower, imageRows, causal: false);
                 using (b.Group("output"))
                 {
-                    b.Output(WellKnown.EncoderOutput, TowerBlocks.LayerNorm(b, embedded, "vision.output_norm", tower.Eps));
+                    b.Output(WellKnown.EncoderOutput, b.LayerNormModule(embedded, "vision.output_norm", tower.Eps));
                 }
 
                 return b.Build();

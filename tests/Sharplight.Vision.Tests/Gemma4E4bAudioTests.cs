@@ -1,6 +1,7 @@
 using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 
@@ -74,7 +75,8 @@ public class Gemma4E4bAudioTests
         var (maxAbs, _, rms) = Env.Compare(ours, expected);
         Console.Error.WriteLine($"Gemma 4 E4B audio rows ({(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // CPU: 1.06e-3 on the Mac mini M6 (libmtmd rounds the activations to f16 for its f16 weights).
-        Assert.True(rms < (gpu ? 1.5e-2 : 5e-3), $"relative rms {rms}");
+        // Metal on the M6 1.42e-3 (#1346), the CPU 1.06e-3.
+        Assert.True(rms < (gpu ? 3e-3 : 5e-3), $"relative rms {rms}");
     }
 
     [Fact]
@@ -103,7 +105,7 @@ public class Gemma4E4bAudioTests
         var ct = TestContext.Current.CancellationToken;
         using var model = Load(gpu);
         using var audio = model.CreateAudioPrompts();
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "gemma-4-e4b" }, null, audio);
         Assert.True(service.SupportsAudio);
         var request = new ChatRequest

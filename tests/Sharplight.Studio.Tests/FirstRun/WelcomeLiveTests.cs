@@ -13,17 +13,23 @@ namespace Sharplight.Studio.Tests.FirstRun;
 
 /// <summary>
 /// The welcome flow against the published feed (https://download.sharplight.dev/models): detects the machine, recommends from the real catalog,
-/// installs a small listed chat model (Qwen3 0.6B Q8_0) with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
+/// installs the smallest listed chat model with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class WelcomeLiveTests
 {
-    private const string Preferences = """
+    /// <summary>
+    /// Starter preferences that keep the smoke test small whatever the catalog grows to: one chat model, no speech and no embeddings, and a
+    /// download cap of the smallest listed chat package's size, so the recommender (which picks the largest model that fits) has exactly that
+    /// package to choose (#1838: with a fixed 3 GiB cap it picked Ministral 3 3B once the feed listed Qwen3 0.6B / 1.7B). CI runners have no GPU,
+    /// so the CPU budget is raised above the built-in 3 GiB cap in case the smallest chat model ever needs more (#1456).
+    /// </summary>
+    /// <param name="maxDownloadMiB">The chat role's download cap.</param>
+    private static string Preferences(long maxDownloadMiB) => $$"""
         {
-          // Keep the smoke test small whatever the catalog grows to: a chat model under 1 GiB, no speech and no embeddings. Qwen3 0.6B Q8_0
-          // (~0.6 GB download, ~1.9 GB with a 4,096-token context, #1459) is the largest listed one under the cap and fits the built-in 3 GiB
-          // CPU budget of GPU-less CI runners.
-          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 1024, "prefer": ["qwen3"] } ]
+          "cpuMaxMiB": 8192,
+          "cpuMemoryFraction": 0.6,
+          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": {{maxDownloadMiB}}, "prefer": [] } ]
         }
         """;
 
@@ -42,7 +48,7 @@ public sealed class WelcomeLiveTests
     }
 
     [Fact]
-    public async Task OfficialFeed_SmallChatModel_InstallsLoadsAndOpensAChat()
+    public async Task OfficialFeed_SmallestChatModel_InstallsLoadsAndOpensAChat()
     {
         Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
         var ct = TestContext.Current.CancellationToken;
@@ -58,7 +64,12 @@ public sealed class WelcomeLiveTests
         var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Packages) };
         string preferences = services.StorageLocation.Paths.StarterModelsFile;
         Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);
-        await File.WriteAllTextAsync(preferences, Preferences, ct);
+        var listing = await feed.GetListingAsync(ct);
+        Assert.Null(listing.Failure);
+        long smallestChat = listing.Packages
+            .Where(package => package.Model?.Kind == ModelKinds.TextGeneration && StarterRecommender.ToCandidate(package, feed.Environment).CanRecommend)
+            .Min(package => package.Size);
+        await File.WriteAllTextAsync(preferences, Preferences((smallestChat + (1L << 20) - 1) >> 20), ct);
         var navigator = new FakeNavigator();
         var models = new ModelsPageViewModel(services, navigator);
         var welcome = new WelcomePageViewModel(services, navigator, models);
@@ -68,7 +79,9 @@ public sealed class WelcomeLiveTests
 
         Assert.Null(models.Discover.Feed.Failure);
         var chat = Assert.Single(welcome.Items);
-        Assert.Equal("qwen3-0.6b.q8-0", chat.Package.Id);
+        var smallest = models.Discover.Feed.AllPackages.Where(package => package.Kind == ModelKinds.TextGeneration && package.IsInstallable)
+            .MinBy(package => package.Summary.Size);
+        Assert.Equal(smallest?.Id, chat.Package.Id);
         await welcome.GetStartedAsync().WaitAsync(TimeSpan.FromMinutes(10), ct);
 
         Assert.Null(welcome.Error);

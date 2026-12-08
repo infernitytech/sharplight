@@ -5,24 +5,32 @@
 #   1. always removes leftovers nobody holds open and older than DISK_GUARD_TEMP_AGE_MIN (default 120 min):
 #      Metal's com.apple.gpuarchiver work dirs (per process name under $(getconf DARWIN_USER_CACHE_DIR)),
 #      temporary archive-*.metallib files of the Sharplight cache, Sharplight test temp files / dirs in $TMPDIR
-#      and /tmp, and issue scratch dirs (/tmp/i123, ~/scratch/i123, ...) older than DISK_GUARD_SCRATCH_AGE_H (24 h);
+#      and /tmp, and issue scratch dirs (/tmp/i123, ~/scratch/i123, ~/scratch/1402, ...) older than DISK_GUARD_SCRATCH_AGE_H (24 h);
+#      on Linux also half-finished Hugging Face downloads (*.incomplete) older than a day and, when podman is installed,
+#      anonymous podman volumes no container uses and older than a day (test databases' leftovers, #2228) plus dangling images;
 #   2. below DISK_GUARD_MIN_FREE_GB (40) free: bin/obj older than a day in workspace slots without a running
-#      process, scratch dirs older than DISK_GUARD_LOW_SCRATCH_AGE_H (6 h), then whole model entries (a folder or
+#      process, download cache entries older than a day (NuGet http-cache, pip, uv, npm, Homebrew; the restored
+#      ~/.nuget/packages stay), scratch dirs older than DISK_GUARD_LOW_SCRATCH_AGE_H (6 h), then whole model entries (a folder or
 #      file one level below a category dir of ~/models, or a models--* repo of the HF hub cache), least recently
-#      used first, never one named in the keep list, never one used in the last DISK_GUARD_MODEL_IDLE_DAYS (3) days;
+#      used first, never one named in the keep list, never one used in the last DISK_GUARD_MODEL_IDLE_DAYS (3) days
+#      (DISK_GUARD_DELETE_MODELS=0 turns this last step off, as on fedora-ws, whose nightly cpu run reads ~/models);
 #   3. below DISK_GUARD_WARN_GB (15) free: writes a warning to stderr and to $STATE/warning (removed again once
 #      there is room), and runs DISK_GUARD_NOTIFY_CMD with the message as its argument when that is set.
 # $STATE/status always holds the last run's free space; $STATE/deleted.log lists every deletion with its size.
 #
-# Usage: disk-guard.sh [--dry-run]      (install as a LaunchAgent: tools/infra/disk-guard-install.sh)
+# Usage: disk-guard.sh [--dry-run]      (install: tools/infra/disk-guard-install.sh — a LaunchAgent on macOS,
+#                                        a systemd user timer on Linux)
 # Environment (all optional):
 #   DISK_GUARD_MIN_FREE_GB, DISK_GUARD_WARN_GB, DISK_GUARD_TEMP_AGE_MIN, DISK_GUARD_SCRATCH_AGE_H,
-#   DISK_GUARD_LOW_SCRATCH_AGE_H, DISK_GUARD_MODEL_IDLE_DAYS,
+#   DISK_GUARD_LOW_SCRATCH_AGE_H, DISK_GUARD_MODEL_IDLE_DAYS, DISK_GUARD_DELETE_MODELS (1),
+#   DISK_GUARD_PODMAN       1 (default where podman exists) prunes unused anonymous volumes and dangling images, 0 skips
 #   DISK_GUARD_WORKSPACES   colon-separated roots holding workspace slots (default ~/.multiclaude/workspaces and
 #                           ~/scratch/nightly, the nightly runs' worktrees: tools/nightly/run.py, #1366)
 #   DISK_GUARD_MODEL_DIRS   colon-separated model roots (default ~/models)
 #   DISK_GUARD_HF_CACHE     HF hub cache (default ${HF_HOME:-~/.cache/huggingface}/hub)
 #   DISK_GUARD_SCRATCH_DIRS colon-separated scratch roots (default ~/scratch:/tmp)
+#   DISK_GUARD_DOWNLOAD_CACHES colon-separated download caches whose top-level entries may go (default NuGet
+#                           http-cache, pip, uv, npm _cacache and Homebrew caches; see below)
 #   DISK_GUARD_KEEP         keep list: one path or shell glob per line, # comments (default ~/.config/sharplight/disk-guard-keep.txt)
 #   DISK_GUARD_STATE        state / log dir (default ~/Library/Logs/sharplight-disk-guard, ~/.local/state/sharplight-disk-guard on Linux)
 #   DISK_GUARD_NOTIFY_CMD   command run with the warning text below DISK_GUARD_WARN_GB
@@ -35,7 +43,7 @@ DRY_RUN=${DISK_GUARD_DRY_RUN:-0}
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
         *) echo "disk-guard: unknown argument $arg" >&2; exit 2 ;;
     esac
 done
@@ -46,10 +54,17 @@ TEMP_AGE_MIN=${DISK_GUARD_TEMP_AGE_MIN:-120}
 SCRATCH_AGE_H=${DISK_GUARD_SCRATCH_AGE_H:-24}
 LOW_SCRATCH_AGE_H=${DISK_GUARD_LOW_SCRATCH_AGE_H:-6}
 MODEL_IDLE_DAYS=${DISK_GUARD_MODEL_IDLE_DAYS:-3}
+DELETE_MODELS=${DISK_GUARD_DELETE_MODELS:-1}
+PODMAN=${DISK_GUARD_PODMAN:-1}
+command -v podman >/dev/null 2>&1 || PODMAN=0
 WORKSPACES=${DISK_GUARD_WORKSPACES:-$HOME/.multiclaude/workspaces:$HOME/scratch/nightly}
 MODEL_DIRS=${DISK_GUARD_MODEL_DIRS:-$HOME/models}
 HF_CACHE=${DISK_GUARD_HF_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
 SCRATCH_DIRS=${DISK_GUARD_SCRATCH_DIRS:-$HOME/scratch:/tmp}
+# Re-downloadable only: never ~/.nuget/packages (builds read it) or the HF hub cache (models, handled below).
+DEFAULT_DOWNLOAD_CACHES=$HOME/.local/share/NuGet/http-cache:$HOME/.local/share/NuGet/v3-cache:$HOME/.npm/_cacache:$HOME/.cache/uv:$HOME/.cache/pip
+[ "$(uname -s)" = Darwin ] && DEFAULT_DOWNLOAD_CACHES=$DEFAULT_DOWNLOAD_CACHES:$HOME/Library/Caches/pip:$HOME/Library/Caches/Homebrew
+DOWNLOAD_CACHES=${DISK_GUARD_DOWNLOAD_CACHES:-$DEFAULT_DOWNLOAD_CACHES}
 KEEP_FILE=${DISK_GUARD_KEEP:-$HOME/.config/sharplight/disk-guard-keep.txt}
 if [ "$(uname -s)" = Darwin ]; then
     STATE=${DISK_GUARD_STATE:-$HOME/Library/Logs/sharplight-disk-guard}
@@ -153,11 +168,12 @@ temp_entries() { # temp_entries <dir> <age-min>
         \) -print0 2>/dev/null
 }
 
-# Issue scratch dirs: i123, s123, rv123, td123, t123-x, a123, ... and *-issue-123.tar.gz downloads.
+# Issue scratch dirs: i123, s123, rv123, td123, t123-x, a123, 1402, 1402-build.log, ... and *-issue-123.tar.gz downloads.
 scratch_entries() { # scratch_entries <dir> <age-hours>
     [ -d "$1" ] || return 0
     find -H "$1" ${REGEX_OPTS[@]+"${REGEX_OPTS[@]}"} -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +$(( $2 * 60 )) \( \
-        -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}' -o -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}[-_.][^/]*' -o -name '*-issue-*.tar.gz' \
+        -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}' -o -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}[-_.][^/]*' \
+        -o -regex '.*/[0-9]\{3,5\}' -o -regex '.*/[0-9]\{3,5\}[-_.][^/]*' -o -name '*-issue-*.tar.gz' \
         \) -print0 2>/dev/null
 }
 
@@ -178,6 +194,29 @@ remove_all test-temp < <(temp_entries "$TMP_ROOT" "$TEMP_AGE_MIN")
 if [ "$TMP_ROOT" != /tmp ] && [ "$TMP_ROOT" != /private/tmp ]; then remove_all test-temp < <(temp_entries /tmp "$TEMP_AGE_MIN"); fi
 IFS=: read -r -a scratch_roots <<< "$SCRATCH_DIRS"
 for s in "${scratch_roots[@]}"; do remove_all scratch < <(scratch_entries "$s" "$SCRATCH_AGE_H"); done
+# Half-finished downloads of the HF hub cache and of models fetched with --local-dir (<model>/.cache/huggingface/download).
+remove_all partial-download < <(find "$HF_CACHE" -mindepth 3 -maxdepth 3 -type f -name '*.incomplete' -mtime +1 -print0 2>/dev/null)
+IFS=: read -r -a model_roots <<< "$MODEL_DIRS"
+for m in "${model_roots[@]}"; do
+    [ -d "$m" ] && remove_all partial-download < <(find "$m" -mindepth 3 -maxdepth 8 -type f -path '*/.cache/huggingface/download/*' -name '*.incomplete' -mtime +1 -print0 2>/dev/null)
+done
+# Podman: anonymous volumes (64-hex names) that no container uses, older than a day — the Testcontainers / pgvector
+# databases of test runs (#2228: 140 of them held 34 GB on fedora-ws) — and dangling images. Named volumes stay.
+if [ "$PODMAN" = 1 ]; then
+    day_ago=$(( $(date +%s) - 86400 ))
+    podman volume ls -q --filter dangling=true 2>/dev/null | grep -E '^[0-9a-f]{64}$' | while IFS= read -r v; do
+        created=$(podman volume inspect --format '{{.CreatedAt.Unix}}' "$v" 2>/dev/null)
+        [ -n "$created" ] && [ "$created" -lt "$day_ago" ] || continue
+        mp=$(podman volume inspect --format '{{.Mountpoint}}' "$v" 2>/dev/null)
+        kb=$(du -sk "$mp" 2>/dev/null | awk '{print $1}')
+        if [ "$DRY_RUN" = 1 ]; then
+            printf '%s would-delete %8d KiB podman-volume:%s (podman-volume)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${kb:-0}" "$v" >> "$LOG"
+        elif podman volume rm "$v" >/dev/null 2>&1; then
+            printf '%s deleted %8d KiB podman-volume:%s (podman-volume)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${kb:-0}" "$v" >> "$LOG"
+        fi
+    done
+    [ "$DRY_RUN" = 1 ] || podman image prune -f >/dev/null 2>&1 || true
+fi
 
 # ---- 2. below the free-space target ----------------------------------------------------------------------
 below_target() { [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; }
@@ -200,13 +239,20 @@ if below_target; then
         done < "$WORK/slots"
     done
     if below_target; then
+        # Download caches (#1560: NuGet's http-cache alone held 1.5 GB): top-level entries untouched for a day.
+        IFS=: read -r -a cache_roots <<< "$DOWNLOAD_CACHES"
+        for c in "${cache_roots[@]}"; do
+            [ -d "$c" ] || continue
+            remove_all download-cache < <(find "$c" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mtime +1 -print0 2>/dev/null)
+        done
+    fi
+    if below_target; then
         for s in "${scratch_roots[@]}"; do remove_all scratch-low < <(scratch_entries "$s" "$LOW_SCRATCH_AGE_H"); done
     fi
 
-    if below_target; then
+    if [ "$DELETE_MODELS" = 1 ] && below_target; then
         # Model entries with the newest access time of any file inside, oldest first.
         : > "$WORK/models"
-        IFS=: read -r -a model_roots <<< "$MODEL_DIRS"
         for m in "${model_roots[@]}"; do
             [ -d "$m" ] || continue
             find "$m" -mindepth 2 -maxdepth 2 -print0 2>/dev/null >> "$WORK/models"

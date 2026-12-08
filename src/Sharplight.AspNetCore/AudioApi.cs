@@ -39,7 +39,8 @@ internal static class AudioApi
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
-        /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription) and <c>/v1/audio/translations</c> (when a recognizer is
+        /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription), <c>/v1/realtime</c> (OpenAI's Realtime transcription
+        /// WebSocket, <see cref="RealtimeTranscriptionApi"/>) and <c>/v1/audio/translations</c> (when a recognizer is
         /// registered or the server serves the host's models) and
         /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>) and
         /// <c>/v1/audio/voices</c> (saved voices, <see cref="VoiceApi"/>; when the host's models are served) and
@@ -59,6 +60,7 @@ internal static class AudioApi
             {
                 routes.MapPost("/v1/audio/transcriptions", http => Handle(http, translate: false));
                 routes.MapMethods("/v1/audio/transcriptions", WebSocketMethods, LiveTranscriptionApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/realtime", WebSocketMethods, RealtimeTranscriptionApi.HandleWebSocketAsync);
                 routes.MapPost("/v1/audio/translations", http => Handle(http, translate: true));
             }
 
@@ -123,13 +125,9 @@ internal static class AudioApi
             throw ApiException.BadRequest("'response_format' must be json, text, srt, vtt or verbose_json.", "response_format");
         }
 
-        AudioBuffer audio;
-        await using (var upload = file.OpenReadStream())
-        {
-            var buffer = new MemoryStream();
-            await upload.CopyToAsync(buffer, http.RequestAborted);
-            audio = ServerAudioFiles.Decode(http, buffer);
-        }
+        AudioBuffer audio = await ServerBuffers.DecodeAudioAsync(http, file);
+
+        using var uploaded = audio;
 
         // Metered as the uploaded recording's length (the response's 'duration'), also when the recognition fails or the client goes away.
         SharplightRequestFeature.Of(http)?.AddInputAudio(audio.Duration);
@@ -281,21 +279,17 @@ internal static class AudioApi
                 http.Response.ContentType = "audio/L16; rate=" + synthesizer.SampleRate.ToString(CultureInfo.InvariantCulture) + "; channels=1";
                 await foreach (var chunk in synthesizer.SynthesizeStreamingAsync(input, options, http.RequestAborted))
                 {
+                    using var owned = chunk;
                     usage?.AddOutputAudio(chunk.Duration);
-                    var bytes = Pcm16(chunk.Samples.Span);
-                    await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
-                    await http.Response.Body.FlushAsync(http.RequestAborted);
+                    await ServerBuffers.WritePcm16Async(http.Response, chunk.Samples, http.RequestAborted);
                 }
 
                 return;
             }
 
-            var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
+            using var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
             usage?.AddOutputAudio(result.Audio.Duration);
-            byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
-            http.Response.ContentType = "audio/wav";
-            http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
+            await ServerBuffers.WriteWavAsync(http, result.Audio);
         }
     }
 
@@ -457,18 +451,4 @@ internal static class AudioApi
         => string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}{(vtt ? '.' : ',')}{time.Milliseconds:000}");
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
-    // Little-endian 16-bit PCM of float samples in [-1, 1] (clamped).
-    internal static byte[] Pcm16(ReadOnlySpan<float> samples)
-    {
-        var bytes = new byte[samples.Length * 2];
-        for (int i = 0; i < samples.Length; i++)
-        {
-            short sample = (short)Math.Clamp((int)MathF.Round(samples[i] * short.MaxValue), short.MinValue, short.MaxValue);
-            bytes[2 * i] = (byte)sample;
-            bytes[2 * i + 1] = (byte)(sample >> 8);
-        }
-
-        return bytes;
-    }
 }

@@ -69,12 +69,16 @@ internal sealed partial class GraphLowerer
     /// mantissa bits; bf16 inputs move single codes at rounding boundaries) from <see cref="NormCopyPrefillMinRows"/> rows on. Every
     /// writer of the output (the chunked state passes and the token-by-token kernel of short runs) then stores bf16 from that step on
     /// (<c>O16_MIN</c>), and the norm loads it so (<see cref="Bf16NormInputs"/>). Under every matrix precision: the reader is the E4M3
-    /// copy anyway. <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> disables it.
+    /// copy anyway. <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> disables it. With <c>=1</c> (opt-in, #1558) also when the group's output is read only
+    /// by f16 GEMMs (bf16 models; <see cref="NormGroupTakesBf16"/>: under <see cref="MatrixPrecision.Reduced"/>, <c>SHARPLIGHT_NORM_GATE_BF16</c>
+    /// overrides), on every provider with the bf16 store (CUDA's state passes, state16.slang on Vulkan / Metal): it saved no step time on
+    /// the RTX 4090 (CUDA and Vulkan, Qwen3.5-0.8B bf16) and raised the KL to Full by ~6 %.
     /// </summary>
     private long DeltaOutputBf16MinRows(Node delta, TensorRef o)
     {
         var y = delta.Output;
-        if (!DiagnosticSwitches.DeltaOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+        // Batch-invariant serving (#1472): no bf16 store that only steps from NormCopyPrefillMinRows rows take.
+        if (DiagnosticSwitches.DeltaOutputBf16 is false || !DiagnosticSwitches.NormGroupedCopy || _opt.Compile.BatchInvariant || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
             || o.Type != DataType.F32 || !o.IsDense || o.Buffer != _arena || o.Rank != 3 || _segmentOutputs.Contains(y) || _opt.MatMulInputStatistics is not null)
         {
             return 0;
@@ -106,7 +110,7 @@ internal sealed partial class GraphLowerer
             return 0;
         }
 
-        if (!NormGroupWritesFp8(gated, o.Shape[2]))
+        if (DiagnosticSwitches.DeltaOutputBf16 is true ? !NormGroupTakesBf16(gated, o.Shape[2]) : !NormGroupWritesFp8(gated, o.Shape[2]))
         {
             return 0;
         }
@@ -126,6 +130,18 @@ internal sealed partial class GraphLowerer
                || (PrefillCopyCode(gated, k, throughReshapes: true) is { Code: ActivationCode.Fp8 } grouped && grouped.ReaderK % 128 == 0));
 
     /// <summary>
+    /// True when the z gate of norm group output <paramref name="gated"/> (rows of <paramref name="k"/> values) may be bf16: the group's
+    /// output is written as the E4M3 rows of fp8 GEMMs (<see cref="NormGroupWritesFp8"/>, every precision), or (#1301) read only by f16
+    /// tensor-core GEMMs (an f16 copy: 10 mantissa bits, so a bf16 z is a real precision drop before the Silu) under
+    /// <see cref="MatrixPrecision.Reduced"/>, or under every precision with <c>SHARPLIGHT_NORM_GATE_BF16=1</c> (<c>=0</c> never).
+    /// </summary>
+    private bool NormGroupTakesBf16(Value gated, long k)
+        => NormGroupWritesFp8(gated, k)
+           || ((DiagnosticSwitches.NormGateBf16 ?? _opt.Compile.AllowReducedPrecision)
+               && (PrefillCopyCode(gated, k)?.Code == ActivationCode.F16
+                   || (DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(gated, k, throughReshapes: true)?.Code == ActivationCode.F16)));
+
+    /// <summary>
     /// The first step (in rows) from which weight matmul <paramref name="p"/> stores its output as bf16 (#1247; 0: never), when its writers
     /// from <paramref name="storeMin"/> rows on can (the caller's kernels, which it then adds to <see cref="_bf16StoreKernels"/>): when the
     /// output's only reader is a reshape (a dense view of it) whose readers all lie in the elementwise group of a row norm fused at the
@@ -138,48 +154,60 @@ internal sealed partial class GraphLowerer
     /// Also (#1373, CUDA, under <see cref="MatrixPrecision.Reduced"/> by default) when an attention layer's merged q / k norm + rope + cache
     /// write and plain elementwise groups are its only readers (a gated attention layer's q / k / v projections), from
     /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
+    /// The conv input and the attention inputs also outside Reduced (except under <see cref="MatrixPrecision.Full"/>) when the writer is the
+    /// hand-written FP8 GEMM (<paramref name="fp8"/>, #1914, <see cref="Fp8OutputBf16Allowed"/>). The FP4 GEMM (<paramref name="fp4"/>, #1963)
+    /// plans only the attention inputs, by the same precision rule (<see cref="Fp4OutputBf16Allowed"/>).
     /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
     /// attention inputs.
+    /// The hand-written f16 GEMM of bf16 models plans all three too (#1301: the z gate, whose norm group may then also feed f16 GEMMs under
+    /// <see cref="MatrixPrecision.Reduced"/>, <see cref="NormGroupTakesBf16"/>; #1558: the conv input and the attention inputs, both
+    /// Reduced-only by their own rules), including its bias epilogue (<paramref name="bias"/>: the launch writes the Add's output
+    /// <paramref name="biasOutput"/>, the q / k / v biases of Qwen2 / gpt-oss).
     /// </summary>
-    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null, bool fp8 = false,
+        bool fp4 = false)
     {
-        var y = p.Node.Output;
-        if (!DiagnosticSwitches.GemmOutputBf16 || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
-            || p.Y.Type != DataType.F32 || !p.Y.IsDense || p.Y.Buffer != _arena || p.RowsPerLead != 1 || p.Y.Rank != 2 || p.Y.Shape[1] != p.N
+        // #1558: with a bias epilogue the launch writes the Add's output (biasOutput, dense rows of the matmul's width).
+        var y = bias?.Output ?? p.Node.Output;
+        var yRef = biasOutput ?? p.Y;
+        // Batch-invariant serving (#1472): a bf16 store from storeMin rows rounds those steps' outputs, not the smaller steps'.
+        if (!DiagnosticSwitches.GemmOutputBf16 || (_opt.Compile.BatchInvariant && storeMin > 1) || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+            || (bias is null) != (biasOutput is null)
+            || yRef.Type != DataType.F32 || !yRef.IsDense || yRef.Buffer != _arena || p.RowsPerLead != 1 || yRef.Rank != 2 || yRef.Shape[1] != p.N
             || _segmentOutputs.Contains(y) || _columnSlices.Contains(y) || _opt.MatMulInputStatistics is not null || _bf16Planes.ContainsKey(y)
-            || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            || !_refs.TryGetValue(y, out var stored) || stored.Buffer != p.Y.Buffer || stored.ByteOffset != p.Y.ByteOffset)
+            || (bias is null && p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            || !_refs.TryGetValue(y, out var stored) || stored.Buffer != yRef.Buffer || stored.ByteOffset != yRef.ByteOffset)
         {
             return 0;
         }
 
         // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
-        if (ConvInputReader(y) is { } conv)
+        if (!fp4 && ConvInputReader(y, fp8) is { } conv)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
                 return 0;
             }
 
-            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
+            _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
             _convInputPlanes[conv] = y;
             return storeMin;
         }
 
         // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
         // elementwise groups (the output gate).
-        if (AttentionInputBf16Readers(y) is { } attentionReaders)
+        if (AttentionInputBf16Readers(y, fp8, fp4) is { } attentionReaders)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
                 return 0;
             }
 
-            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount, Readers = attentionReaders };
+            _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount, Readers = attentionReaders };
             return storeMin;
         }
 
-        if (!DiagnosticSwitches.NormGroupedCopy)
+        if (fp4 || !DiagnosticSwitches.NormGroupedCopy)
         {
             return 0;
         }
@@ -220,7 +248,7 @@ internal sealed partial class GraphLowerer
             || _normHeadUnits.Values.FirstOrDefault(u => u.Fused is { } f && readers.All(f.Contains)) is not { } unit
             || unit.FusedOutputs is not [var gated] || gated.Type != DataType.F32 || unit.ExpertSum is not null
             || view.Output.Shape.Rank < 2 || view.Output.Shape[view.Output.Shape.Rank - 1].IsSymbolic
-            || !NormGroupWritesFp8(gated, view.Output.Shape[view.Output.Shape.Rank - 1].Fixed))
+            || !NormGroupTakesBf16(gated, view.Output.Shape[view.Output.Shape.Rank - 1].Fixed))
         {
             return 0;
         }
@@ -231,9 +259,35 @@ internal sealed partial class GraphLowerer
             return 0;
         }
 
-        _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
+        _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
         return minRows;
     }
+
+    /// <summary>
+    /// True when the outputs of a hand-written FP8 GEMM (<paramref name="fp8"/>) that only an attention layer's q / k / v readers or a causal
+    /// conv1d read may be bf16 planes under the compile's precision although it is not <see cref="MatrixPrecision.Reduced"/> (#1914,
+    /// <see cref="DiagnosticSwitches.Fp8OutputBf16"/>): its products read E4M3 activations and weights, so the output's bf16 rounding is
+    /// small against their own error (vLLM's FP8 GEMMs write bf16). Not under <see cref="MatrixPrecision.Full"/>, the reference setting.
+    /// </summary>
+    private bool Fp8OutputBf16Allowed(bool fp8)
+        => fp8 && DiagnosticSwitches.Fp8OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
+
+    /// <summary>
+    /// True when the outputs of the FP4 GEMM (<paramref name="fp4"/>) that only an attention layer's q / k / v readers read may be bf16 planes under
+    /// the compile's precision although it is not <see cref="MatrixPrecision.Reduced"/> (#1963, <see cref="DiagnosticSwitches.Fp4OutputBf16"/>): the
+    /// rule of <see cref="Fp8OutputBf16Allowed"/> — its products read E2M1 activations and weights, so the output's bf16 rounding is small against
+    /// their own error (vLLM's FP4 GEMMs write bf16). Not under <see cref="MatrixPrecision.Full"/>.
+    /// </summary>
+    private bool Fp4OutputBf16Allowed(bool fp4)
+        => fp4 && DiagnosticSwitches.Fp4OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
+
+    /// <summary>
+    /// Whether the outputs of a weight matmul (a hand-written FP8 GEMM when <paramref name="fp8"/>, the FP4 GEMM when <paramref name="fp4"/>) that only
+    /// an attention layer's q / k / v readers or a causal conv1d read may be bf16 planes: as <see cref="PerformanceOptions.Bf16ProjectionOutputs"/> forces
+    /// for the load (#1966), else under <see cref="MatrixPrecision.Reduced"/> or where <see cref="Fp8OutputBf16Allowed"/> / <see cref="Fp4OutputBf16Allowed"/>.
+    /// </summary>
+    private bool ProjectionOutputsBf16(bool fp8, bool fp4 = false)
+        => _opt.Compile.Performance.Bf16ProjectionOutputs ?? (_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8) || Fp4OutputBf16Allowed(fp4));
 
     /// <summary>
     /// <paramref name="variants"/> of a launch of <paramref name="nodes"/> writing <paramref name="writes"/>: where it writes a plane whose

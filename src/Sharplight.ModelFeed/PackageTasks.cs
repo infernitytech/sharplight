@@ -71,4 +71,10 @@ public static class PackageTasks
 
     /// <summary>Image to 3D: a coloured mesh or point cloud from an image (<c>Sharplight.ThreeD.IMeshGenerator</c>).</summary>
     public const string ThreeDGeneration = "3d-generation";
+
+    /// <summary>Protein / nucleotide sequences in, embeddings, masked-residue predictions and variant scores out (ESM-2).</summary>
+    public const string BioSequence = "bio-sequence";
+
+    /// <summary>A protein sequence in, its predicted 3D structure (atom coordinates, pLDDT, pTM, PDB) out (ESMFold).</summary>
+    public const string ProteinStructure = "protein-structure";
 }

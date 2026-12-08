@@ -81,13 +81,22 @@ public class GlinerTests
         }, package).Client;
     }
 
+    // The weights and the backbone / label encoder files the importer resolves next to them (sibling folders, the hub cache); a model whose
+    // weights are present but whose backbone (e.g. microsoft/deberta-v3-base for gliner_medium-v2.1) is not skips (issue #1475).
+    private static void RequireModel(string path)
+    {
+        Env.RequireModel(path);
+        string? missing = Sharplight.Import.HuggingFace.GlinerImporter.MissingDependency(path);
+        Assert.SkipWhen(missing is not null, missing ?? "");
+    }
+
     // CPU: f32 throughout; GPUs: f16 GEMM inputs (logits relative to the largest).
     private static float Tolerance(string device) => device == "cpu" ? 2e-4f : 2e-2f;
 
     [Theory, MemberData(nameof(Models))]
     public void Prompt_tokens_and_span_logits_match_gliner(string model, string device)
     {
-        Env.RequireModel(Path(model));
+        RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
         if (reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level")
@@ -166,7 +175,7 @@ public class GlinerTests
     [Theory, MemberData(nameof(Models))]
     public async Task Entities_match_predict_entities(string model, string device)
     {
-        Env.RequireModel(Path(model));
+        RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
         bool tokenLevel = reference.TryGetProperty("span_mode", out var mode) && mode.GetString() == "token_level";
@@ -268,7 +277,7 @@ public class GlinerTests
     [Theory, MemberData(nameof(BiEncoders))]
     public void Bi_encoder_label_tokens_and_type_embeddings_match_gliner(string model, string device)
     {
-        Env.RequireModel(Path(model));
+        RequireModel(Path(model));
         var reference = Env.Reference("gliner-" + model.Replace(".slm", "", StringComparison.Ordinal));
         var client = Load(model, device);
         Assert.True(((IEntityExtractor)client).PrecomputesEntityTypes);
@@ -304,7 +313,7 @@ public class GlinerTests
     [Fact]
     public async Task Prepared_entity_types_give_the_same_entities()
     {
-        Env.RequireModel(Path("tiny-random-gliner-bi"));
+        RequireModel(Path("tiny-random-gliner-bi"));
         IEntityExtractor client = Load("tiny-random-gliner-bi", "cpu");
         var ct = TestContext.Current.CancellationToken;
         string[] types = ["person", "organization", "location", "date"];
@@ -345,6 +354,23 @@ public class GlinerTests
         public int GetHashCode(float obj) => 0;
     }
 
+    /// <summary>
+    /// The head holds MaxSequencesPerPass short windows of 64 words where its widest activation stays within 128 MB (#1859): gliner_small
+    /// (D = 512: 8 KB per span) 512 groups of 32 spans, so 64 texts of ~20 words (5-7 groups each) share one pass; the tiny models 64 short
+    /// windows (64 x 8 span groups at max_width 4, 64 x 2 word groups); the token-level scorer of gliner-multitask-large-v0.5 ([words, 64 types,
+    /// 2048] f32, 512 KB per word) keeps one full window (508 words).
+    /// </summary>
+    [Theory]
+    [InlineData("gliner_small-v2.1", 512)]
+    [InlineData("tiny-random-gliner", 512)]
+    [InlineData("tiny-random-gliner-token", 128)]
+    [InlineData("gliner-multitask-large-v0.5", 16)]
+    public void Head_holds_short_windows_within_its_budget(string model, int groups)
+    {
+        RequireModel(Path(model));
+        Assert.Equal(groups, Load(model, "cpu").HeadGroupCount);
+    }
+
     public static TheoryData<string, string> BatchModels => new()
     {
         { "tiny-random-gliner", "cpu" }, { "tiny-random-gliner", "vulkan" }, { "tiny-random-gliner-noent", "cpu" },
@@ -362,7 +388,7 @@ public class GlinerTests
     [Theory, MemberData(nameof(BatchModels))]
     public async Task Batched_texts_give_the_entities_of_one_by_one(string model, string device)
     {
-        Env.RequireModel(Path(model));
+        RequireModel(Path(model));
         var client = Load(model, device);
         var ct = TestContext.Current.CancellationToken;
         string[] types = ["person", "organization", "location", "date", "city"];
@@ -398,7 +424,7 @@ public class GlinerTests
     [Fact]
     public async Task Long_texts_are_read_in_word_windows()
     {
-        Env.RequireModel(Path("gliner_small-v2.1"));
+        RequireModel(Path("gliner_small-v2.1"));
         var client = Load("gliner_small-v2.1", "cpu");
         const string Sentence = "Cristiano Ronaldo was born in Funchal, Portugal, and played for Manchester United. ";
         string text = string.Concat(Enumerable.Repeat(Sentence, 60));   // 900 words: three windows of at most 384
@@ -421,7 +447,7 @@ public class GlinerTests
     {
         // Hub snapshots of knowledgator/gliner-multitask-* hold pytorch_model.bin, model.bf16.safetensors and model.fp16.safetensors, each the
         // whole model: the importer reads one of them (model.safetensors, else pytorch_model.bin, else a variant) instead of merging them.
-        Env.RequireModel(Path("tiny-random-gliner-token"));
+        RequireModel(Path("tiny-random-gliner-token"));
         string dir = Directory.CreateTempSubdirectory("sharplight-gliner-variants-").FullName;
         try
         {
@@ -542,7 +568,7 @@ public class GlinerTests
     public void Model_kind_and_graph()
     {
         string path = Path("tiny-random-gliner");
-        Env.RequireModel(path);
+        RequireModel(path);
         var client = Load("tiny-random-gliner", "cpu");
         var taskModel = (TaskModel)client.GetService(typeof(TaskModel))!;
         Assert.True(taskModel.Definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph));

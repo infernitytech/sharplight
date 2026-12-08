@@ -73,6 +73,11 @@ created itself. `task` models of kind `text-classification`, `zero-shot-classifi
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
 both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`. Decision models (`span-scoring`, `ISpanScorer`: Clef, vLLM Decision 2.0) are `TaskModel` models with the
 same defaults too; a `task` model without a `task` whose graphs show a span scoring head is detected as one; the server serves them on `/v1/score/spans` and `/v1/systemone`.
+Biological sequence models (`bio-sequence`, `IBioSequenceModel`: ESM-2) are `TaskModel` models too, detected from their `predict_masked` graph; the server
+serves them on `/v1/bio/embeddings`, `/v1/bio/predict`, `/v1/bio/variants`, `/v1/bio/contacts` and, for causal DNA models (Evo, `task: "bio-sequence"`),
+`/v1/bio/likelihood` (#1832, #1847, #1865, docs/api-overview.md "Biological sequences").
+Protein structure predictors (`protein-structure`, `IProteinStructurePredictor`: ESMFold) are `TaskModel` models detected from their `predict_structure` graph,
+served on `/v1/bio/structure` (#1871).
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
@@ -98,15 +103,13 @@ keys are errors):
     "device": "auto",
     "contextLength": 4096,
     "batchTokens": 0,
-    "slots": 4,
+    "slots": 1,
     "kvCacheTokens": null,
     "kvCacheType": null,
     "cpuOffload": false,
     "lazy": false,
     "idleTimeout": "10m",
     "experts": { "onDisk": false, "readDepth": null, "predictionLayers": 1 },
-    "maxInterTokenLatency": null,
-    "kvAdmission": "queue",
     "maxQueue": 64
   },
   "models": [
@@ -126,16 +129,16 @@ keys are errors):
 | `maxLoadedModels` | resident model limit (0 = none); loading another evicts the least recently used idle, unpinned model |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
 | `restartExitCode` | exit the process with this code a few seconds (`restartExitDelay`, seconds or a span, default 3 s) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
+| `clearBuffersOnReturn` | wipe pooled buffers when they go back to the pool (#1517): `AddSharplightHosting` registers the `BufferPool` that hosted models (`TaskLoadOptions.BufferPool`), the audio file encoders and the HTTP endpoints' per-request buffers rent from, a clearing `ArrayBufferPool` when true, `BufferPool.Shared` otherwise (default false; an application's own `BufferPool` registration wins). For multi-tenant servers that want no request data left in returned memory; costs a memset per returned buffer |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), latency-bounded steps (`maxInterTokenLatency`, "Streaming latency or throughput" below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), its spoken answers' first-audio hold (`spokenFirstAudioHold`, below), queue limit, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
-task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
-`description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`, `microBatches`,
-`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `idleTimeout`,
-`maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`, `kvWindowSlots`, `stepTokens`, `minStepTokens`,
-`kvAdmission`, `ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`, `speculationMaxBatch`). A model's unset key takes the
+task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role),
+`description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`,
+`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `performance`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `spokenFirstAudioHold`, `idleTimeout`,
+`maxQueue`). A model's unset key takes the
 default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
 
 `slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations: the model's `slots`, else the defaults' `slots`,
@@ -145,20 +148,22 @@ with 429 `model_busy` when none frees up within `AudioApiOptions.ConversationQue
 
 `slots` of a `task` model with `task` `speech-recognition` (#979) is likewise its number of concurrent live transcriptions (the model's `slots`, else
 the defaults', else 1): that many `ISpeechRecognizer` clients over the one loaded model. They share the weights; each compiles its own graphs on its first
-request (encoder, decoder with its KV caches, feature front end) and holds its own decoding state. The `/v1/audio/transcriptions` WebSocket takes a free
+request (encoder, decoder with its KV caches, feature front end) and holds its own decoding state. The `/v1/audio/transcriptions` WebSocket (and OpenAI's Realtime transcription, `/v1/realtime`) takes a free
 client per connection (429 `model_busy` after `AudioApiOptions.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
 one (no live transcription and the fewest uploads in flight; sequential uploads stay on the first client, so idle slots compile nothing). For both
 kinds the file-size estimate of the footprint (weights plus a quarter for activations and state plus 256 MiB) counts the activation part once per slot.
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
-the format, and the prompt equals the one without a format, so prefix-cache warm-ups need not repeat the schema. Requests override it
-with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt" and docs/kv-cache.md 2.6.
+the format, and the prompt equals the one without a format, so a session's reusable context (and a batching engine's prefix cache) does not depend on the schema. Requests override it
+with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt".
 
 Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names, the toggles named stay process-wide overrides):
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `batchInvariant` (defaults or per model) | `false` | chat models (CUDA): serving steps choose their attention kernel per sequence instead of per step (runs under 16 rows on split-K decoding with key ranges from the row's own keys, longer runs on flash attention), so a sequence's logits depend less on the requests beside it; decode steps of 1-4 rows are 1.5-8 % slower at 2-4K keys, mixed decode + prompt steps 2-3 % (docs/benchmarks/1453.md). Dense matmuls take one form per format at every row count (#1471, #1472; FP8 checkpoints pay most: Qwen3-8B-FP8 decode +85 % at 1 row, prompt steps +36-46 %, docs/benchmarks/1472.md); prompt chunking / prefix-cache hits are not covered yet (#1473). `SHARPLIGHT_BATCH_INVARIANT=0\|1` overrides it |
+| `performance` (defaults or per model) | unset | overrides of the engine's speed / precision defaults (`PerformanceOptions`, #1966), each `true` / `false` or unset (the engine's rule for the precision and weight format): `bf16ResidualStream` (bf16 residual stream between sublayers; default on for FP8 / NVFP4 weights except under `full`, for f16 / bf16 weights only under `fast` / `reduced`), `bf16GatedActivations` (bf16 SiLU·mul product of the NVFP4 gate / up GEMM; default on), `bf16ProjectionOutputs` (bf16 q / k / v projection outputs; default FP8 / NVFP4 GEMMs except under `full`, f16 / bf16 GEMMs under `reduced`), `fusedAttentionGate` (gated attention output in the CUDA prompt attention; default on), `f16RerankerAttention` (a reranker's attention in single f16 products, #2059; default on except under `full`). A model's members override the defaults' member by member; CLI `--bf16-residual` / `--bf16-gated-activations` / `--bf16-projection-outputs` / `--fused-attention-gate` / `--f16-reranker-attention on\|off`, serve keys of the same names. The toggles `SHARPLIGHT_RESIDUAL_BF16`, `SHARPLIGHT_FP4_DUAL_BF16`, `SHARPLIGHT_QKV_OUT_BF16`, `SHARPLIGHT_ATTN_GATE` override them process-wide |
 | `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `reduced` plain f16 products, quantized activations everywhere and 16-bit caches / recurrent states where models support them (opt-in; was `reducedPrecision: true`), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
 | `experts.onDisk` (defaults or per model; `TaskLoadOptions.Experts.OnDisk`) | `false` | with `cpuOffload`: routed experts that fit neither the GPU nor host memory stay in the model file and are read on demand (was `expertsOnDisk`) |
 | `experts.cache` (defaults or per model; bytes or `"24G"`) | sized from free memory | with `experts.onDisk`: host memory for the expert cache (was the per-model `expertCacheGiB`, in GiB) |
@@ -170,52 +175,29 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 | `experts.splitFromLayers` (defaults or per model) | `true` | with `cpuOffload`: routed experts of the first layers go to the CPU before whole layers do (llama.cpp's `--n-cpu-moe`). `SHARPLIGHT_SPLIT_EXPERTS` overrides it |
 | `experts.reproducibleDecode` (defaults or per model) | `false` | with `cpuOffload` on CUDA: decode steps give the GPU a fixed half of the experts they split between the CPU and the GPU, so greedy output repeats exactly; off, the share follows the measured step times (fastest, but the logits move slightly with the timing) |
 | `packageGraphs` (defaults or per model; `TaskLoadOptions.Adapter.PackageGraphs`, #688) | `auto` | what loading an `.slm` package does with its stored graphs: `auto` keeps them unless the load cannot use them (a KV cache type other than f16 they were not built with, a context across a long-RoPE switch: rebuilt, failing when the package cannot be) or an older builder made them (rebuilt when possible), `stored` always the stored graphs (what they cannot honour is logged), `rebuild` always rebuilt from the package's weights and metadata (fails when it cannot be). Other model files ignore it; docs/model-format.md "Rebuilding packages" |
-| `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819 / #1170) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA or Metal GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4, [benchmarks/1170.md](benchmarks/1170.md)), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
-| `warmUp` (defaults or per model; `TaskLoadOptions.WarmUp`, #1463) | `true` | prepare a task model's clients as part of its load: compile the graphs a request runs and run one second of silence through each speech recognizer (`ITaskClient.PrepareAsync`), so the first request after loading runs at warm speed instead of compiling (canary-180m-flash on Metal: several seconds before, [benchmarks/1463.md](benchmarks/1463.md)); `false` leaves that to the first request and the load returns sooner. Chat models ignore it; the toggle `SHARPLIGHT_TASK_WARMUP=0\|1` overrides it |
+| `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819 / #1170 / #1546) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA or Metal GPU or a discrete Vulkan GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4, [benchmarks/1170.md](benchmarks/1170.md), [benchmarks/1546.md](benchmarks/1546.md)), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
+| `warmUp` (defaults or per model; `TaskLoadOptions.WarmUp`, #1463) | `true` | prepare a task model's clients as part of its load: compile the graphs a request runs and run one short request through them (`ITaskClient.PrepareAsync`: a second of silence through speech recognizers and voice activity detectors, "Hello." through speech synthesizers, one tiny input through embedders, rerankers and classifiers; #1468), so the first request after loading runs at warm speed instead of compiling (canary-180m-flash on Metal: several seconds before, [benchmarks/1463.md](benchmarks/1463.md)); `false` leaves that to the first request and the load returns sooner. Chat models ignore it; the toggle `SHARPLIGHT_TASK_WARMUP=0\|1` overrides it |
 | `ownVoice` (defaults or per model; `ChatModelOptions.OwnVoice`, #1058 / #1187) | `true` | a chat model speaks its spoken answers (`modalities: ["text","audio"]`) in its own voice when its speech models lie beside it (MiniCPM-o 4.5: `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/`). Their memory (weights read from the files' starts plus a quarter and 256 MiB per model for activations) is added to the model's requirement on its first device, so the host evicts or refuses as for the model itself; they load on the first spoken answer, on that device, or on the CPU fallback (`cpuOffload`) when other models took the room by then. `false`: the files are not looked for and take no memory. Other models ignore it |
+| `spokenFirstAudioHold` (defaults or per model; `ModelServiceOptions.SpokenFirstAudioHold`, #1424 / #1978) | unset (1 s) | a chat model's spoken answers: the longest the engine skips its steps while the answer's voice works on its first audio, so the language model does not slow the voice on the same device. Seconds or a span (`"500ms"`, `"1.5s"`, `"00:00:02"`); `0` never holds. A request's `ChatSpokenAnswer.FirstAudioHold` wins; `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS` overrides both for the process. Serve `--model` key `first-audio-hold-ms`. Other models ignore it |
 | `experts.predictionLayers` (defaults or per model) | `1` | with `experts.onDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives; was `expertPredictionLayers`). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
-Engine defaults that changed on 2026-11-23 (all can be set back):
+Engine defaults that changed on 2026-11-23 (can be set back):
 
 | Setting | Default | Meaning |
 |---|---|---|
 | block-scaled FP8 (device feature `block_scaled_fp8`; turn it off with the host's or a model's `disabledFeatures`, was `blockScaledFp8`) | on | models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x): about 2 % more serving throughput at 64 streams, perplexity +0.3 to +0.8 % against the checkpoints' f32 scales, the form vLLM uses by default. Disabling the feature keeps the f32 scales. No effect on other models and devices (docs/cuda.md, "Block-scaled FP8 by default"). `SHARPLIGHT_FP8_BLOCK_SCALED=1\|0` overrides it for the process |
-| `EngineOptions.PricedPromptChunks` (engine option, no hosting key yet) | on (2026-11-26) | while some sequence decodes, the engine prices the prompt rows of its own steps (their time over the decode-only step of the same decode rows, per row, measured per token-tile count of the step) and takes `EngineOptions.SmallChunkRowsPerSequence` (16, 256 rows at 16 slots) instead of the `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE` rows per slot when those rows cost at least 10 % less per row in steps of the smaller budget's tile count than in steps of the larger one's (both measured; until then, and at 64 streams where both sizes are compute-bound, it stays at that size). Dense models, whose prompt rows ride the decode step's weight reads (Qwen3-8B-FP8: 33 µs per prompt row at 16 + 240 rows against 52 µs at 16 + 752), get shorter prompt-bearing steps: at 16 closed-loop streams ITL p99 ~48 → ~23 ms at equal throughput and lower TTFT (benchmarks.md §113). Mixture-of-experts models, whose larger chunks are as cheap or cheaper per row, keep that size |
 
-`kvAdmission` (defaults; `EngineOptions.KvAdmission`, `serve --kv-admission`, `SHARPLIGHT_KV_ADMISSION=queue|preempt`): what a paged KV cache
-does when it runs short. `queue` (default) admits a request only with room for its prompt and up to 64 tokens of growth, so new requests wait
-while the pool is full; `preempt` admits on the prompt alone and preempts the newest running sequences (recomputed later) when the running ones
-need blocks, as vLLM does: at KV saturation a lower time to first token for some throughput (Llama-3.1-8B bf16, 256 streams over a pool of
-100,480 tokens: TTFT p50 1.9 against 3.9 s, -4 % tok/s; docs/kv-cache.md 2.5, benchmarks.md §109). Both admit the same requests while the pool
-has room.
-
-The step floor policy, the prompt rows per sequence and the shape buckets are not hosting keys; they are process-wide feature toggles (the `featureToggles` section, or `--toggle NAME=VALUE` on the CLI and bench tools): `SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full` (`waves`, `always`, `full`; default `waves`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` (default 48) and `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1` (default on: prompt-bearing steps may be padded to 64-row shape buckets so that the device replays a recorded step; the pad rows are priced, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`). The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
-
-### Streaming latency or throughput
-
-Chat users watching a stream notice stalls (the inter-token latency tail, ITL p99) more than the time to the first token (TTFT); batch jobs
-care about tokens per second only. The engine's defaults favour TTFT: a prompt that arrives while others stream is prefilled in the steps
-the running streams decode in, so it streams its first token after a few tens of milliseconds, and those steps are longer for everyone.
-Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §349):
-
-| Traffic and goal | Setting | Effect (against vLLM) |
-|---|---|---|
-| Batch throughput, offline jobs | defaults | level tokens per second; TTFT p50 a third of vLLM's; ITL p99 up to 3x vLLM's when requests arrive in synchronized waves |
-| Chat streaming, independent arrivals (a public endpoint, many users) | `maxInterTokenLatency` `"20ms"`-`"30ms"` (`serve --max-itl-ms`) | ITL p99 0.43-0.79x of vLLM's at 20 ms, throughput unchanged at the same arrival rate; TTFT p50 at or below vLLM's (pick the value above 1.5x the decode-only step at the expected load: Llama bf16 at 64 streams decodes in 16 ms, so 30 ms there) |
-| Requests that arrive in waves (a client fanning out a batch, an evaluation harness) and need a smooth stream | `minStepTokens` 0 with `batchTokens` 8192 (`serve --min-step-tokens 0 --batch 8192`) | each wave is prefilled in one or two steps before anyone decodes, as vLLM does: ITL p99 0.33-1.03x of vLLM's, TTFT p50 0.78-1.04x, throughput level; nothing changes for independent arrivals (up to ~16 streams `minStepTokens` 0 alone does it: ITL p99 0.53-0.97x of vLLM's at TTFT p50 0.59-0.85x, benchmarks.md §350; the defaults keep a lower TTFT at the same throughput) |
-
-`maxInterTokenLatency` (defaults or per model, a span such as `"20ms"`; `EngineOptions.MaxInterTokenLatency`, off by default): while some sequence decodes, a step carries no more
-rows than the engine's own measured step prices fit into the target (rounded down to whole 128-row token tiles), so arriving prompts take more,
-shorter steps. A step always carries its decode rows and 16 prompt rows, so a target below the decode-only step time stops bounding and only
-slows prompts down (Llama bf16, 64 streams in a closed loop at 12 ms: TTFT 12 s); a target near it costs throughput when the engine is
-saturated (closed loop at 64 streams, 20 ms: -11 % Qwen3-8B-FP8, -20 % Llama bf16). Steps of an idle engine (nobody is streaming) and the
-first steps after start, before the prices are measured, are not bounded. Without a GPU of the size measured here, start from twice the
-decode step time a step profile or the scheduler trace (`SHARPLIGHT_STEP_PROFILE`, `SHARPLIGHT_SCHED_TRACE=1`; bounded steps are marked
-`itl-bound`) shows at the expected load.
+Batching and scheduling knobs (micro-batches, prefill chunk, prefix cache, step tokens, latency-bounded steps, wave hold, KV admission, KV state snapshots,
+KV window slots, speculation batch limit) and the speculative-decoding keys (`ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`) are not hosting
+keys (#1946, #1947): the hosting JSON rejects them as unknown keys. The open packages run the sequential engine (`SequentialEngineFactory`, one request
+at a time per session, one token per step; `slots` sessions run side by side, default 1; `maxQueue` bounds the FIFO queue). Dynamic batching and
+speculative decoding are Sharplight Server features: it registers its own `IGenerationEngineFactory` and takes these knobs in its own configuration.
+Register another factory with `services.AddSingleton<IGenerationEngineFactory>(...)` before or after `AddSharplightHosting()` (the default is only a `TryAdd`).
+`kvCacheTokens` sizes a batching engine's shared KV pool; the sequential engine ignores it.
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
-model's options: request callbacks, speculators, service defaults).
+model's options: request callbacks, service defaults).
 
 ### Sampling of requests that give none
 
@@ -253,15 +235,7 @@ A request that sets a field keeps it (`"top_k": 0` turns the cut off), and tempe
 | `vulkan:1` | a device id (`provider:index`, as `DeviceInventory.Devices` lists them) |
 | `0,1` | the model is split over these devices in pipeline order, each weighted by its free memory beyond the reserve |
 
-A model too large for this machine also takes **segment workers** on other machines (`workers`, `host:port` in pipeline order;
-[multinode.md](multinode.md)): they follow the model's devices in pipeline order, each weighted by its free memory beyond the reserve, and
-run the later layers on their own copy of the model (`"workers": ["10.0.0.2:7070", "10.0.0.3:7070"]`; `sharplight serve --workers`). The
-workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` registers it; `services.Configure<RemoteSegmentOptions>`
-sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
-Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight serve --micro-batches 2`) splits a chat model's slots over two
-scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217). The default, 0, is automatic: one lane
-per pipeline stage over workers or several local GPUs while each lane keeps at least 16 slots, else fewer (one on a single device; benchmarks
-§274.1, §286); `1` forces one lane.
+Multi-node pipeline-parallel inference (segment workers on other machines) is a Sharplight Server feature.
 
 A model whose device was lost (`LoadedModel.DeviceLost`, #668) is unloaded by the host at its next request or idle sweep, pinned or not;
 the manager then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the

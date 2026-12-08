@@ -6,12 +6,17 @@
     <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
     <InternalsVisibleTo Include="Sharplight.Metal" />
     <InternalsVisibleTo Include="Sharplight.Native" />
+    <InternalsVisibleTo Include="Sharplight.Native.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hosting.Tests" />
     <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
     <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />
     <InternalsVisibleTo Include="Sharplight.TimeSeries.Tests" />
     <InternalsVisibleTo Include="Sharplight.Cpu" />
     <InternalsVisibleTo Include="Sharplight.Cuda" />
+    <InternalsVisibleTo Include="Sharplight.Hip" />
+    <InternalsVisibleTo Include="Sharplight.Hip.Tests" />
+    <InternalsVisibleTo Include="Sharplight.WebGpu" />
+    <InternalsVisibleTo Include="Sharplight.WebGpu.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hub" />
     <InternalsVisibleTo Include="Sharplight.Vulkan" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
@@ -21,13 +26,26 @@
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf.Tests" />
+    <!-- The shared import helpers every importer uses (#1528): WeightValues, WeightTransforms, WeightNormFolding, BlockDecoder, Fp8Codec, ByteEncoding. -->
+    <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
+    <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
+    <InternalsVisibleTo Include="Sharplight.Import.Kokoro" />
+    <InternalsVisibleTo Include="Sharplight.Import.Onnx" />
+    <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
+    <InternalsVisibleTo Include="Sharplight.Import.Snac" />
+    <InternalsVisibleTo Include="Sharplight.Import.StableAudio" />
+    <InternalsVisibleTo Include="Sharplight.Import.VoxCpm" />
+    <InternalsVisibleTo Include="Sharplight.Import.WhisperCpp" />
     <!-- PositionGridResampling (TripoSR position embeddings). -->
     <InternalsVisibleTo Include="Sharplight.Import.PyTorch" />
+    <InternalsVisibleTo Include="Sharplight.Import.Safetensors" />
     <!-- The mel filter banks (HtkMelFilterBank, SlaneyMelFilterBank) of the speech importers. -->
     <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
     <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
     <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
     <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
+    <InternalsVisibleTo Include="Sharplight.Import.SileroVad" />
+    <InternalsVisibleTo Include="Sharplight.Import.Ultralytics" />
     <InternalsVisibleTo Include="Sharplight.Cuda.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />
@@ -42,25 +60,19 @@
     <InternalsVisibleTo Include="Sharplight.Video.Tests" />
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
-    <InternalsVisibleTo Include="BatchBench" />
     <!-- DiffusionGraphs / VideoDiffusionGraphs (graph builders the kernel benches compile directly). -->
     <InternalsVisibleTo Include="ConvBench" />
     <InternalsVisibleTo Include="VideoEnhancementBench" />
-    <InternalsVisibleTo Include="PipelineBench" />
-    <InternalsVisibleTo Include="SpecBench" />
-    <InternalsVisibleTo Include="PplBench" />
-    <InternalsVisibleTo Include="VerifyStep" />
-    <InternalsVisibleTo Include="ImageChatBench" />
+    <!-- bench/SplitHeadBench profiles the session's compiled segments (InferenceSession). Sharplight Server's tools build against public API only (#1972). -->
+    <InternalsVisibleTo Include="SplitHeadBench" />
     <InternalsVisibleTo Include="ParitySweep" />
     <InternalsVisibleTo Include="sharplight-convert" />
     <InternalsVisibleTo Include="feedtool" />
-    <InternalsVisibleTo Include="Sharplight.Distributed" />
     <!-- The built-in WAV codec (WavFile, WavAudioFile*): the native encoder, the HTTP endpoints without a registered IAudioFile* and the MEAI clients fall back to it. -->
     <InternalsVisibleTo Include="Sharplight.Audio" />
     <InternalsVisibleTo Include="Sharplight.AspNetCore" />
     <InternalsVisibleTo Include="Sharplight.Extensions.AI" />
     <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
-    <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
     <!-- The step-by-step measurement tools of the CLI (bench, logits dump, greedy trace; #1198): they drive the single-sequence InferenceSession
          like the bench tools. The CLI itself uses the public API only (docs/api-review-0.6.md rule 7). -->
     <InternalsVisibleTo Include="Sharplight.Cli.Diagnostics" />

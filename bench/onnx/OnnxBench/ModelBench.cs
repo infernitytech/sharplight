@@ -5,6 +5,7 @@ using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Import.Onnx;
+using Sharplight.Metal;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -15,8 +16,6 @@ namespace OnnxBench;
 /// <summary>One model on one provider: import, compile, parity against the reference, timing, optional profile.</summary>
 internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest manifest, Dictionary<string, object?> result)
 {
-    private const int MinRuns = 5;
-
     public int Run()
     {
         result["stage"] = "start";
@@ -44,6 +43,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         {
             "cpu" => new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder()),
             CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
             _ => new VulkanProvider(),
         };
         var availability = provider.CheckAvailability();
@@ -97,7 +97,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             CompiledModel? compiled = null;
             try
             {
-                var options = new OnnxImportOptions { AllowHalfBlockScales = arguments.ReducedPrecision, FuseProjections = !arguments.NoProjectionFusion };
+                var options = new OnnxImportOptions { AllowHalfBlockScales = arguments.ReducedPrecision };
                 foreach (var (name, values) in manifest.Constants)
                 {
                     options.ConstantInputs[name] = values;
@@ -111,7 +111,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
                 result["stage"] = "import";
                 var watch = Stopwatch.StartNew();
                 var source = OnnxImporter.Open(manifest.ModelPath, options);
-                var definition = OnnxGraphAdapter.Build(source);
+                var definition = OnnxGraphAdapter.Build(source, disabledGraphPasses: arguments.NoProjectionFusion ? [Sharplight.Graph.Optimization.GraphPasses.ProjectionMerge] : null);
                 var graph = definition.Graph(OnnxGraphAdapter.MainGraph);
                 result["importMs"] = Math.Round(watch.Elapsed.TotalMilliseconds);
                 result["nodes"] = graph.Nodes.Count;
@@ -259,9 +259,23 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         var wall = new List<double>();
         var gpu = new List<double>();
         var reads = new List<double>();
-        var total = Stopwatch.StartNew();
         var watch = new Stopwatch();
-        while (wall.Count < arguments.Runs && (wall.Count < MinRuns || total.Elapsed.TotalSeconds < arguments.BudgetSeconds))
+        var warmup = Stopwatch.StartNew();
+        int warmupRuns = 0;
+        while (warmup.Elapsed.TotalSeconds < arguments.WarmupSeconds)
+        {
+            compiled.Run(run);
+            foreach (var (name, buffer) in buffers)
+            {
+                compiled.GetOutput(name, buffer);
+            }
+
+            warmupRuns++;
+        }
+
+        result["warmupRuns"] = warmupRuns;
+        var total = Stopwatch.StartNew();
+        while (wall.Count < arguments.Runs && (wall.Count < arguments.MinRuns || total.Elapsed.TotalSeconds < arguments.BudgetSeconds))
         {
             if (arguments.VaryInput)
             {
@@ -288,6 +302,8 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         wall.Sort();
         result["minMs"] = Math.Round(wall[0], 3);
         result["medMs"] = Math.Round(wall[wall.Count / 2], 3);
+        // Nearest-rank p90 (bench/s1491/common.py percentile uses the same rule).
+        result["p90Ms"] = Math.Round(wall[Math.Clamp((int)Math.Ceiling(0.9 * wall.Count), 1, wall.Count) - 1], 3);
         result["runs"] = wall.Count;
         reads.Sort();
         result["readMinMs"] = Math.Round(reads[0], 3);
@@ -308,7 +324,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             segment.ResetProfile();
         }
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < ProfileRuns; i++)
         {
             compiled.Run(run);
         }
@@ -321,6 +337,9 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         => plan.Segments.Where(s => s.DeviceSlot != 0).SelectMany(s => s.Nodes).Where(n => n.Op.Category != OpCategory.View)
             .GroupBy(n => n.Op.Name)
             .ToDictionary(g => g.Key, g => $"{g.Count()}x: {Truncate(device.Supports(g.First()).Reason, 160)}");
+
+    /// <summary>Profiled runs (env ONNXBENCH_PROFILE_RUNS, default 3); more give steadier per-kernel minimums on a shared GPU.</summary>
+    private static int ProfileRuns => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_RUNS"), out var n) && n > 0 ? n : 3;
 
     /// <summary>Rows of the per-kernel profile (env ONNXBENCH_PROFILE_TOP, default 40).</summary>
     private static int ProfileTop => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_TOP"), out var n) && n > 0 ? n : 40;

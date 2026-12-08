@@ -114,7 +114,8 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var samples = audio.ConvertTo(SampleRate, 1).Samples.ToArray();
+            using var converted = audio.ConvertTo(SampleRate, 1);
+            var samples = converted.Samples.ToArray();
             _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             int windowRows = Math.Max(VibeVoiceAsrAdapter.EncodeFrames, (int)(_session.ContextLength * 0.4));

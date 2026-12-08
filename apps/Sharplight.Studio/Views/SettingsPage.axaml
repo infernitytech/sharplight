@@ -401,14 +401,6 @@
                   <TextBlock Classes="label" Text="Parallel slots" />
                   <NumericUpDown Value="{Binding Slots}" Minimum="1" Maximum="64" FormatString="0" />
                 </StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="2">
-                  <TextBlock Classes="label" Text="Lookup draft tokens" />
-                  <NumericUpDown Value="{Binding NgramDraftTokens}" Minimum="0" Maximum="16" FormatString="0" />
-                </StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="4">
-                  <TextBlock Classes="label" Text="Draft head tokens (models that have one)" />
-                  <NumericUpDown Value="{Binding MtpDraftTokens}" Minimum="0" Maximum="8" FormatString="0" />
-                </StackPanel>
               </Grid>
               <StackPanel>
                 <TextBlock Classes="label" Text="Prompt batch (tokens per prefill chunk)" />

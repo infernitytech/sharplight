@@ -29,6 +29,8 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         Sharplight.Models.ModelKinds.ImageGeneration => "Image",
         Sharplight.Models.ModelKinds.TimeSeriesForecasting => "Time series",
         Sharplight.Models.ModelKinds.ThreeDGeneration => "3D",
+        Sharplight.Models.ModelKinds.BioSequence or Sharplight.Models.ModelKinds.ProteinStructure => "Bio",
+        Sharplight.Models.ModelKinds.RobotAction => "Robotics",
         ModelKindCatalog.Embeddings or ModelKindCatalog.Reranker or Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding => "Search",
         Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => "Classify",
         Sharplight.Models.ModelKinds.AudioCodec or Sharplight.Models.ModelKinds.VoiceActivity => "Audio",
@@ -134,16 +136,6 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
             settings.Slots == 1 ? "1 slot" : $"{settings.Slots.ToString(CultureInfo.InvariantCulture)} slots",
             $"KV {KvCacheText(Model)}",
         };
-        if (settings.NgramDraftTokens > 0)
-        {
-            parts.Add($"lookup drafts {settings.NgramDraftTokens}");
-        }
-
-        if (settings.MtpDraftTokens > 0 && Model.Capabilities.HasFlag(ModelCapabilities.DraftHead))
-        {
-            parts.Add($"draft head {settings.MtpDraftTokens} tokens");
-        }
-
         if (settings.CpuOffload)
         {
             parts.Add("CPU offload");

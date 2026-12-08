@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -39,17 +40,13 @@ internal sealed unsafe class HfVptqModule
         _name = module + ".weight";
         _centroids = tensors[module + ".centroids.weight"];
         _indices = tensors[module + ".indices"];
-        _type = _centroids.DType switch
-        {
-            "F16" => DataType.F16,
-            "BF16" => DataType.BF16,
-            _ => throw new NotSupportedException($"{_name}: VPTQ centroids of dtype {_centroids.DType} are not supported (F16 or BF16)."),
-        };
-        _rows = HfPackedBits.Int(layer, "out_features", 0);
-        _columns = HfPackedBits.Int(layer, "in_features", 0);
-        _codebooks = HfPackedBits.Int(layer, "group_num", 1);
-        _groupSize = HfPackedBits.Int(layer, "group_size", 0);
-        _outlierSize = HfPackedBits.Int(layer, "outlier_size", 0);
+        _type = _centroids.Type is { } centroidType && (centroidType == DataType.F16 || centroidType == DataType.BF16) ? centroidType
+            : throw new NotSupportedException($"{_name}: VPTQ centroids of dtype {_centroids.DType} are not supported (F16 or BF16).");
+        _rows = layer.Int("out_features", 0);
+        _columns = layer.Int("in_features", 0);
+        _codebooks = layer.Int("group_num", 1);
+        _groupSize = layer.Int("group_size", 0);
+        _outlierSize = layer.Int("outlier_size", 0);
         int[] vectors = Pair(layer, "vector_lens");
         int[] centroids = Pair(layer, "num_centroids");
         int[] residuals = Pair(layer, "num_res_centroids");
@@ -214,7 +211,7 @@ internal sealed unsafe class HfVptqModule
             }
             else
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(j * 2)..], (ushort)(BitConverter.SingleToUInt32Bits(value) >> 16));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(j * 2)..], Tensors.BFloat16.FromFloat(value));
             }
         }
     }
@@ -243,8 +240,7 @@ internal sealed unsafe class HfVptqModule
 
     private float Read(SafetensorsTensor tensor, long index)
     {
-        ushort bits = BinaryPrimitives.ReadUInt16LittleEndian(new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2));
-        return _type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
+        return WeightValues.DecodeAt(_type, new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2), 0);
     }
 
     private SafetensorsTensor Tensor(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string name)

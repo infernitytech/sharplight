@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -9,7 +10,7 @@ namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face <c>resnet</c> checkpoints (<c>microsoft/resnet-50</c>, <c>resnet-18</c> and their fine-tunes: <c>ResNetForImageClassification</c> with an embedder, stages of basic or bottleneck
-/// layers with convolution + batch norm pairs) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are folded into the convolutions; the
+/// layers with convolution + batch norm pairs) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are stored as the convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load); the
 /// processor follows <c>preprocessor_config.json</c> (ConvNeXt style: shortest edge <c>size / crop_pct</c> and a center crop below 384 px, a warped square from 384 px up). Checkpoints with a
 /// different activation, a stride in the first 1x1 convolution (<c>downsample_in_bottleneck</c>) or a stride in the first stage are rejected.
 /// </summary>
@@ -61,11 +62,9 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
             [a + "backbone.bottleneck"] = (c.GetString("layer_type") ?? "bottleneck") == "bottleneck",
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
+        if (HfIdLabels.ReadOrNull(c) is { } labels)
         {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
 
         return md;
@@ -84,7 +83,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
 
             if (rawName is "classifier.1.weight" or "classifier.1.bias")
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[(rawName.LastIndexOf('.') + 1)..]));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[(rawName.LastIndexOf('.') + 1)..]));
                 continue;
             }
 
@@ -106,11 +105,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            SafetensorsTensor T(string suffix) => tensors[convBase + ".normalization" + suffix];
-            var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), 1e-5f, canonical);
-            collector.Add(w);
-            collector.Add(b);
+            HfConvBatchNorm.Add(collector, canonical, tensor.ToWeightInfo(), null, p => tensors[convBase + ".normalization." + p].ToWeightInfo(), 1e-5f);
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -129,13 +124,13 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
         }
 
         double cropPct = document is not null && root.TryGetProperty("crop_pct", out var cp) && cp.ValueKind == JsonValueKind.Number ? cp.GetDouble() : 224.0 / 256.0;
-        float[] Floats(string key, float[] fallback) => document is not null && root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetSingle())] : fallback;
         var filter = document is not null && root.TryGetProperty("resample", out var r) && r.ValueKind == JsonValueKind.Number && r.GetInt32() is 2 or 4 or 5 ? ImageResampleFilter.Bilinear : ImageResampleFilter.Bicubic;
-        var mean = Floats("image_mean", [0.485f, 0.456f, 0.406f]);
-        var std = Floats("image_std", [0.229f, 0.224f, 0.225f]);
+        var mean = root.FloatsOrNull("image_mean") ?? ImageNormalization.ImageNetMean;
+        var std = root.FloatsOrNull("image_std") ?? ImageNormalization.ImageNetStd;
         if (size >= 384)
         {
-            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, Mean = mean, Std = std };
+            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, ResizeReference = HfImageProcessorConfig.ResizeReference(root),
+                Mean = mean, Std = std };
         }
 
         return new ImageProcessorConfig
@@ -145,6 +140,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
             CropWidth = size,
             CropHeight = size,
             Filter = filter,
+            ResizeReference = HfImageProcessorConfig.ResizeReference(root),
             Mean = mean,
             Std = std,
         };

@@ -65,7 +65,7 @@ public class StatefulOpTests
             o.CopyTo(exp, t * Hv * Dv);
             for (int i = 0; i < S.Length; i++)
             {
-                S[i] = stateType == DataType.BF16 ? Simd.BFloatToFloat(Simd.FloatToBFloat(S[i])) : (float)(Half)S[i];
+                S[i] = stateType == DataType.BF16 ? BFloat16.Round(S[i]) : (float)(Half)S[i];
             }
         }
 
@@ -214,6 +214,79 @@ public class StatefulOpTests
         }
     }
 
+    /// <summary>
+    /// ModalScan (StripedHyena's long convolution as a recurrence, #1849) equals the causal convolution with the modal filter
+    /// h[k] = Re Σₙ r[c,n]·p[c,n]^k (computed in float64), whatever the split of the tokens into calls; a reset restarts from zero.
+    /// </summary>
+    [Theory]
+    [InlineData(5, 3), InlineData(130, 8), InlineData(64, 1)]
+    public void ModalScanEqualsTheModalLongConvolution(int C, int N)
+    {
+        int T = 23;
+        var x = Kit.Rand(T * C, 1);
+        var poles = new float[C * N * 2];
+        var residues = Kit.Rand(C * N * 2, 3);
+        var rng = new Random(2);
+        for (int i = 0; i < C * N; i++)
+        {
+            // |p| in [0.5, 0.98], any phase: decaying oscillations as in the Evo checkpoints.
+            double magnitude = 0.5 + 0.48 * rng.NextDouble();
+            double phase = (rng.NextDouble() * 2 - 1) * Math.PI;
+            poles[2 * i] = (float)(magnitude * Math.Cos(phase));
+            poles[2 * i + 1] = (float)(magnitude * Math.Sin(phase));
+        }
+
+        var expected = new float[T * C];
+        for (int c = 0; c < C; c++)
+        {
+            for (int t = 0; t < T; t++)
+            {
+                double sum = 0;
+                for (int k = 0; k <= t; k++)
+                {
+                    double h = 0;
+                    for (int n = 0; n < N; n++)
+                    {
+                        var p = new System.Numerics.Complex(poles[(c * N + n) * 2], poles[(c * N + n) * 2 + 1]);
+                        var r = new System.Numerics.Complex(residues[(c * N + n) * 2], residues[(c * N + n) * 2 + 1]);
+                        h += (r * System.Numerics.Complex.Pow(p, k)).Real;
+                    }
+
+                    sum += h * x[(t - k) * C + c];
+                }
+
+                expected[t * C + c] = (float)sum;
+            }
+        }
+
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, C);
+        var state = tg.State("ms", DataType.F32, StateKind.Recurrent, C, N, 2);
+        tg.B.Output("y", tg.B.Emit("ModalScan", [xin, tg.WF("poles", poles, C, N, 2), tg.WF("residues", residues, C, N, 2), state], null, writes: [state])[0]);
+        var graph = tg.B.Build();
+        foreach (var chunks in new[] { new[] { 23 }, [1, 1, 1, 20], [7, 16], [11, 1, 11] })
+        {
+            using var m = Kit.Compile(graph, maxTokens: 32);
+            var got = new List<float>();
+            int t0 = 0;
+            foreach (int n in chunks)
+            {
+                Kit.Set(m, xin, x[(t0 * C)..((t0 + n) * C)]);
+                var p = Kit.P(n);
+                m.Run(p);
+                got.AddRange(Kit.Out(m, "y", p));
+                t0 += n;
+            }
+
+            Kit.AssertClose(expected, got.ToArray(), 1e-4, 1e-4, $"chunks {string.Join("+", chunks)}");
+            m.ResetState();
+            Kit.Set(m, xin, x[..(4 * C)]);
+            var p4 = Kit.P(4);
+            m.Run(p4);
+            Kit.AssertClose(expected[..(4 * C)], Kit.Out(m, "y", p4), 1e-4, 1e-4, "after reset");
+        }
+    }
+
     /// <summary>KV-cache attention across two Execute calls (n_past advancing), GQA, f16, f32 and q8_0 / q4_0 caches.</summary>
     [Theory]
     [InlineData("f16", 16, 16), InlineData("f32", 16, 16), InlineData("f16", 24, 32), InlineData("q8_0", 32, 32), InlineData("q4_0", 64, 32)]
@@ -255,6 +328,54 @@ public class StatefulOpTests
             var got = Kit.Out(m, "o", p);
             var exp = Ref.Attention(q[(past * Hq * D)..((past + c) * Hq * D)], c, Hq, D, kr, vr, past + c, Hkv, Dv, scale, past, true);
             Kit.AssertClose(exp, got, 2e-5, 2e-4, $"past {past} T {c}");
+            past += c;
+        }
+    }
+
+    /// <summary>
+    /// f8e4m3 caches with static per-tensor scales (#1975, <see cref="StateDefinition.KvScale"/>): the cache holds the E4M3 codes of
+    /// k / k_scale and v / v_scale and attention reads k and v back, so values far past E4M3's ±448 (keys up to 1500, values up to 900)
+    /// attend as their scaled round trip; with unit scales they would saturate.
+    /// </summary>
+    [Fact]
+    public void CachedAttentionScaledFp8Cache()
+    {
+        int Hq = 4, Hkv = 2, D = 64, ctx = 40;
+        const float KeyScale = 3.7f, ValueScale = 2.25f;
+        float scale = 1f / MathF.Sqrt(D) / 400f;
+        int[] chunks = [7, 1, 2];
+        int total = chunks.Sum();
+        var q = Kit.Rand(total * Hq * D, 1);
+        var k = Kit.Rand(total * Hkv * D, 2, 1500f);
+        var v = Kit.Rand(total * Hkv * D, 3, 900f);
+        var tg = new TestGraph();
+        var T = TestGraph.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var kc = tg.State("kc", DataType.F8E4M3, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F8E4M3, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        kc.State!.KvScale = KeyScale;
+        vc.State!.KvScale = ValueScale;
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, scale));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 8, ctx: ctx);
+        float[] RoundTrip(float[] x, float s) => [.. x.Select(f => Fp8Codec.E4m3(Quant.FloatToE4m3(f * (1f / s))) * s)];
+        var kr = RoundTrip(k, KeyScale);
+        var vr = RoundTrip(v, ValueScale);
+        Assert.True(kr.Max(MathF.Abs) > 448f * 2);   // the scales matter: unit-scale codes would saturate
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            Kit.Set(m, qi, q[(past * Hq * D)..((past + c) * Hq * D)]);
+            Kit.Set(m, ki, k[(past * Hkv * D)..((past + c) * Hkv * D)]);
+            Kit.Set(m, vi, v[(past * Hkv * D)..((past + c) * Hkv * D)]);
+            var p = Kit.P(c, past);
+            m.Run(p);
+            var got = Kit.Out(m, "o", p);
+            var exp = Ref.Attention(q[(past * Hq * D)..((past + c) * Hq * D)], c, Hq, D, kr, vr, past + c, Hkv, D, scale, past, true);
+            Kit.AssertClose(exp, got, 2e-3, 2e-4, $"past {past} T {c}");
             past += c;
         }
     }

@@ -91,12 +91,16 @@ internal sealed partial class GraphLowerer
     /// f16 tensor-core products with f32 accumulation at half rate) the matvec beats the skinny GEMM at 5-8 rows by 2-29 % (RTX 4090 at 8 rows:
     /// Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4), but loses to the hand-written K-quant GEMM (Qwen3-8B Q4_K_M at 8 rows 8.5 → 7.2 ms, #601,
     /// §276.2), so there the matvec stops at 4 rows only where that GEMM takes 5-8 rows (<see cref="NativeKQuantTakesFiveRows"/>).
+    /// Q4Z_G32 (AWQ / compressed-tensors int4, #1652) stops at 4 rows only where the hand-written K-quant GEMM takes 5-8 (its skinny GEMM
+    /// rows otherwise stay on the matvec): RTX PRO 6000, Qwen3.8-27B-AWQ-INT4 decode step at 8 rows 21.1 ms on the matvec against 16.9 at 9
+    /// rows on that GEMM (docs/benchmarks/1652.md).
     /// Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant
     /// (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
-        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
-           && (DiagnosticSwitches.CudaKQuantSkinny ?? (!_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32) && _compiler.CompilesCuda(_opt.Target)
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? (type == DataType.Q4Z_G32 ? NativeKQuantTakesFiveRows(type, k, n)
+               : !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
            && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
 
@@ -170,8 +174,11 @@ internal sealed partial class GraphLowerer
     /// False for matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> (unless the compile allows reduced
     /// precision): their activations must not be quantized to int8 (int-dot matvec, int8 GEMM).
     /// </summary>
-    private bool QuantizedActivationsAllowed(Node n)
-        => _opt.Compile.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false);
+    private bool QuantizedActivationsAllowed(Node n) => QuantizedActivationsAllowedUnder(n, _opt.Compile);
+
+    /// <summary><see cref="QuantizedActivationsAllowed(Node)"/> under <paramref name="compile"/>.</summary>
+    private static bool QuantizedActivationsAllowedUnder(Node n, CompileOptions compile)
+        => compile.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false);
 
     /// <summary>
     /// True when products of <paramref name="weight"/> may quantize their activations to a low-precision float format (E4M3 for the
@@ -179,8 +186,11 @@ internal sealed partial class GraphLowerer
     /// <see cref="ActivationScheme.Unquantized"/>: W4A16 NVFP4, W8A16 FP8) unless the compile allows reduced precision; those products
     /// take the kernels that keep the activations (the integer-dot matvec's q8 blocks, the skinny GEMM and the GEMMs on decoded weights).
     /// </summary>
-    private bool LowPrecisionActivationsAllowed(WeightInfo? weight)
-        => _opt.Compile.AllowReducedPrecision || weight?.Activations != ActivationScheme.Unquantized;
+    private bool LowPrecisionActivationsAllowed(WeightInfo? weight) => LowPrecisionActivationsAllowedUnder(weight, _opt.Compile);
+
+    /// <summary><see cref="LowPrecisionActivationsAllowed(WeightInfo)"/> under <paramref name="compile"/>.</summary>
+    private static bool LowPrecisionActivationsAllowedUnder(WeightInfo? weight, CompileOptions compile)
+        => compile.AllowReducedPrecision || weight?.Activations != ActivationScheme.Unquantized;
 
     /// <summary>
     /// Block formats of the integer-dot matvec read 32 values per chunk: the 32-value GGUF blocks, and the group-scaled formats of
@@ -223,10 +233,11 @@ internal sealed partial class GraphLowerer
     /// (<see cref="NoteIntDotMultiPart"/>), and skips the bindings that launch serves.
     /// </summary>
     private void EmitIntDotMatvec(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef[] weights, TensorRef y,
-        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null, Node? member = null)
+        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null, Node? member = null,
+        Value? output = null)
     {
         epilogueArgs ??= [];
-        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && _multiGemmOf.TryGetValue(member, out var g)
+        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && TryGetMatvecGroup(member, out var g)
             ? g : null;
         var buckets = new Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)>();
         var w = weights[0];
@@ -238,6 +249,8 @@ internal sealed partial class GraphLowerer
 
         int format = WeightFormat(w.Type)!.Value;
         long chunks = k / IntDotChunkValues(w.Type);
+        var (y8, y8Arrivals) = output is null ? (null, null) : IntDotQ8Copy(output, y, rowsPerLead, n, chunks, w.Type, weights.Length > 1,
+            minRows, epilogueArgs.Length == 0 && (yStride ?? n) == n);
         var variants = new List<KernelVariant>();
         foreach (int columns in s_intDotColumnBuckets)
         {
@@ -260,6 +273,16 @@ internal sealed partial class GraphLowerer
             if (IntDotMinRows(w.Type) == 1 && _opt.Target == ShaderTarget.SpirV)
             {
                 macros["MQ_FMA_CHAIN"] = "1";
+            }
+
+            if (y8 is not null)
+            {
+                // The single-row variant writes the q8_1 row of y; the others take the same parameters.
+                macros[columns == 1 ? "MQ_Y8" : "MQ_Y8_ARG"] = "1";
+                if (columns == 1)
+                {
+                    AddCrossWorkgroupMacros(macros);
+                }
             }
 
             AlignIntDotLoads(macros);
@@ -290,8 +313,75 @@ internal sealed partial class GraphLowerer
         }
 
         Emit($"{label} int-dot", nodes, variants,
-            [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
-            [quantized, .. weights, .. epilogueArgs], [y]);
+            y8 is null
+                ? [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
+                : [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals!), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
+            [quantized, .. weights, .. epilogueArgs], y8 is null ? [y] : [y, y8, y8Arrivals!]);
+    }
+
+    /// <summary>
+    /// The q8_1 row of <paramref name="output"/> (its f32 rows <paramref name="y"/>, [.., <paramref name="n"/>]) for the int-dot matvec
+    /// about to be emitted to write at single rows (<c>MQ_Y8</c>, #1173), and the block arrival counters it uses; nulls when it does not
+    /// apply. It applies where an int-dot matvec reads the output as x at one row (it quantizes the other row counts into the same rows,
+    /// <see cref="ProducerQ8Copy"/>), the single-row variant makes one output value per workgroup (<paramref name="plainStore"/>: dense y,
+    /// no store epilogue) and workgroups can hand data to each other. Saves the reader's quantize_q8_1 launch and its barrier per
+    /// step: on Vulkan the down projection's input after the dual gate / up matvec.
+    /// </summary>
+    private (TensorRef? Copy, TensorRef? Arrivals) IntDotQ8Copy(Value output, TensorRef y, long rowsPerLead, long n, long chunks, DataType type,
+        bool dual, long minRows, bool plainStore)
+    {
+        if (!DiagnosticSwitches.IntDotQ8Copy || !_opt.CrossWorkgroupFences || !plainStore || rowsPerLead != 1 || minRows != 1 || n % 32 != 0
+            || !y.IsDense || y.Shape[^1] != n || !IntDotSingleRowReader(output, n))
+        {
+            return (null, null);
+        }
+
+        var layout = IntDotLayout(1, n, chunks, type, dual);
+        if (layout.Rows != 1 || layout.LanesPerRow != _opt.SubgroupSize)
+        {
+            return (null, null);
+        }
+
+        if (ProducerQ8Copy(output, y, rows => rows == 1) is not { } copy)
+        {
+            return (null, null);
+        }
+
+        long bytes = Math.Max(16, n / 32 * 4);
+        if (_mmvqY8Arrivals is null || _mmvqY8Arrivals.Bytes < bytes)
+        {
+            _mmvqY8Arrivals = NewBuffer(BufferKind.Weight, "const:mmvq-y8-arrivals", bytes, init: new byte[bytes]);
+        }
+
+        return (copy, new TensorRef(_mmvqY8Arrivals, 0, DataType.U32, [bytes / 4], [1], null));
+    }
+
+    /// <summary>
+    /// Arrival counters of the int-dot matvecs writing q8_1 rows (<see cref="IntDotQ8Copy"/>): zero when created, and every launch leaves
+    /// them zero. One buffer for all of them: the launches list it as an output, so they run one after another.
+    /// </summary>
+    private BufferDecl? _mmvqY8Arrivals;
+
+    /// <summary>True when a matmul of the segment reads <paramref name="value"/> (rows of <paramref name="k"/> values) as x on the int-dot matvec at one row.</summary>
+    private bool IntDotSingleRowReader(Value value, long k)
+    {
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 2
+                || node.Inputs[0].Shape[-1].IsSymbolic || node.Inputs[0].Shape[-1].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var type = ReaderWeightType(w);
+            if (type != DataType.F32 && UseIntDotMatvec(node, type, k) && IntDotFirstRow(type) == 1 && IntDotMaxRows(type, k, w.Shape.Dims[0].Fixed) >= 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -310,13 +400,22 @@ internal sealed partial class GraphLowerer
         return result;
     }
 
+    /// <summary>
+    /// True when <paramref name="x"/> is <paramref name="source"/>'s static dense rows seen as one row axis (PlanMatMul's [B·T, K] view of a
+    /// fixed-batch encoder's [B, T, K], #1691): the same memory, so the copies of the source's rows (a producer's f16 copy, #1708) serve it.
+    /// </summary>
+    private static bool FlattenedRowsOf(TensorRef x, TensorRef source)
+        => x.Buffer == source.Buffer && x.ByteOffset == source.ByteOffset && x.Type == source.Type && x.Symbol is null && source.Symbol is null
+           && x.IsDense && source.IsDense && x.Rank == 2 && source.Rank > 2 && source.Shape[^1] == x.Shape[1]
+           && source.Shape.Aggregate(1L, (a, d) => a * d) == x.Shape[0] * x.Shape[1];
+
     private TensorRef QuantizedActivationsCore(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, long k, long minRows,
         long maxRows, ActivationCode code, long plainMinRows)
     {
         var root = RootOf(source);
         // Shared only while x is the root's own arena memory (not a concatenation computed in slices: its slices and views
         // share one root): copies made for this matmul are temporaries.
-        bool shareable = x.Buffer == _arena && ReferenceEquals(x, Ref(source)) && !_concatSliceRoots.Contains(root)
+        bool shareable = x.Buffer == _arena && (ReferenceEquals(x, Ref(source)) || FlattenedRowsOf(x, Ref(source))) && !_concatSliceRoots.Contains(root)
                          && _refs.TryGetValue(root, out var rootRef) && rootRef.Buffer == _arena;
         var cacheKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition, plainMinRows);
         if (shareable && _quantizedActivations.TryGetValue(cacheKey, out var cached))
@@ -353,30 +452,29 @@ internal sealed partial class GraphLowerer
             return normCopy.Copy;
         }
 
-        if (code == ActivationCode.Q8_1 && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        // Integer activations in [-128, 127] (the int8 codes of a static quantization, #1692) quantize exactly with unit block scales;
+        // the producers' q8_1 rows scale by block maxima, so these take their own conversion, or the integer rows their row kernel
+        // wrote (#1702, AddIntegerQ8CopyOutput).
+        bool integerRows = code == ActivationCode.Q8_1 && Graph.Optimization.QuantizedProducts.IsInt8(root);
+        if (code == ActivationCode.Q8_1 && (!integerRows || _integerQ8Copies.Contains(root)) && shareable
+            && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
         {
             // The producer writes the rows for some steps only; the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written, integerRows);
             }
 
             return produced.Copy;
         }
 
-        if (code == ActivationCode.Q8_1 && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
+        if (code == ActivationCode.Q8_1 && !integerRows && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
         {
-            // The norm writes the rows for steps up to q8Copy.MaxRows; larger steps of this reader's range quantize into the same rows.
-            if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy) && maxRows > q8Copy.MaxRows)
+            // The norm writes the rows for some steps only (decode steps, prompt steps of the int8 GEMMs); the others of this reader's
+            // range quantize into the same rows (#78: Qwen3.8-27B Q8_0 prefills of 171+ tokens read unwritten q8_1 rows).
+            if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy))
             {
-                long from = Math.Max(minRows, q8Copy.MaxRows + 1);
-                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition, plainMinRows);
-                // A range starting above the norm's rows (the int8 GEMM's, from MmqMinRows) has the extension as its own key, just
-                // added: it still needs the conversion (#78: Qwen3.8-27B Q8_0 prefills of 171+ tokens read unwritten q8_1 rows).
-                if (from == minRows || _quantizedActivations.TryAdd(extensionKey, q8Copy.Copy))
-                {
-                    EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, from, maxRows, code, q8Copy.Copy);
-                }
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, q8Copy.Copy, q8Copy.Written);
             }
 
             return q8Copy.Copy;
@@ -384,10 +482,11 @@ internal sealed partial class GraphLowerer
 
         if (code == ActivationCode.Fp8 && shareable && NormFp8Copy(root, x, xStride, k) is { } fp8Copy)
         {
-            // The norm writes the rows from fp8Copy.MinRows rows on; smaller steps quantize into the same rows.
+            // The producer writes the rows for some steps only (a norm from a row count on, the dual pair's store at the steps
+            // Fp8StoreServes selects); the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, fp8Copy.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, rows => rows >= fp8Copy.MinRows);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, fp8Copy.Written);
             }
 
             return fp8Copy.Copy;
@@ -398,7 +497,8 @@ internal sealed partial class GraphLowerer
             // The norm or the dual FP4 GEMM writes the rows from fp4Copy.MinRows rows on; smaller steps quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, fp4Copy.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows,
+                    fp4Exact: _fp4ExactRoots.Contains(root));
             }
 
             return fp4Copy.Copy;
@@ -464,29 +564,34 @@ internal sealed partial class GraphLowerer
             _rangeScales[quantized] = rowsMax * k * 2;
         }
 
-        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized);
+        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized, integerRows: integerRows,
+            fp4Exact: code == ActivationCode.Fp4 && _fp4ExactRoots.Contains(root));
         return quantized;
     }
 
     /// <summary>
     /// The launch converting x into <paramref name="quantized"/> while x has <paramref name="minRows"/> to <paramref name="maxRows"/> rows,
-    /// except for the row counts where <paramref name="written"/> holds (the producer of x wrote the copy).
+    /// except for the row counts where <paramref name="written"/> holds (the producer of x wrote the copy). With <paramref name="integerRows"/>
+    /// (q8_1 of integers in [-128, 127]) the codes are x itself and every block scale 1 (<c>Q8_INTEGER</c>). With <paramref name="fp4Exact"/>
+    /// (FP4 rows of a value in <see cref="_fp4ExactRoots"/>) <c>quantize_fp4</c> codes as the dual FP4 GEMM's row store (<c>Q4N_EXACT</c>).
     /// </summary>
     private void EmitActivationConversion(string label, Node[] nodes, TensorRef x, long xStride, long rowsPerLead, long k, long minRows, long maxRows,
-        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null)
+        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null, bool integerRows = false, bool fp4Exact = false)
     {
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         bool ranged = code == ActivationCode.F16 && _rangeScales.ContainsKey(quantized);
         var kernel = code switch
         {
             ActivationCode.Fp8 => Lib("gemm_fp8.slang", "quantize_fp8", QuantizeFp8Macros(k, xStride, quantized)),
-            ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride),
-            ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged", Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull"))),
-            ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
-            ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
-            _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1)))),
+            ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride, exact: fp4Exact),
+            ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged",
+                AlignConversion(Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull")), x, xStride, quantized, k)),
+            ActivationCode.F16 => Lib("data.slang", "to_f16", AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, quantized, k)),
+            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride, x, quantized),
+            ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, quantized, k)),
+            ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks",
+                AlignConversion(Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1)), x, xStride, quantized, k)),
+            _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1), ("Q8_INTEGER", integerRows ? 1 : 0)))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
         int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
@@ -497,7 +602,7 @@ internal sealed partial class GraphLowerer
             : code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
             ? b => new Grid((uint)rows(b))
             : b => new Grid(Grid.Div(rows(b) * (k / valuesPerThread), 256));
-        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", ActivationCode.ScaledF16Blocks => "block-scaled f16", _ => "q8" };
+        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", ActivationCode.ScaledF16Blocks => "block-scaled f16", _ => integerRows ? "int8 q8" : "q8" };
         Emit($"{label} x→{what}", nodes,
             [new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows && !(written?.Invoke(rows(b)) ?? false), kernel, grid)],
             [Pointer(x), Pointer(quantized), TokenArg(x, rowsPerLead)],
@@ -533,10 +638,10 @@ internal sealed partial class GraphLowerer
     private const long SplitRowsNarrowMaxK = 512;
 
     /// <summary>The split pass (<c>split_rows</c> or <c>split_rows_narrow</c>, see <see cref="SplitRowsLanes"/>) for <paramref name="code"/>.</summary>
-    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride)
+    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride, TensorRef x, TensorRef y)
     {
         int lanes = SplitRowsLanes(k);
-        var macros = Macros(("K", k), ("X_STRIDE", xStride));
+        var macros = AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, y, k);
         if (code == ActivationCode.ScaledF16)
         {
             macros["SPLIT_PARTS"] = "1";
@@ -585,8 +690,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The same for the matmul.slang matvecs (<c>SL_A16_MV</c>, every weight format: f32, E4M3 and Q8_0 gain, the others measure equal) and the
-    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only and only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
-    /// the RTX 4090 0.4-1.8 %, §380) of weights of <paramref name="type"/>.
+    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
+    /// the RTX 4090 0.4-1.8 %, §380; MXFP4R on every such device: gpt-oss-20b's expert skinny GEMMs 2.5-15 % faster on the RTX 4090, #627)
+    /// of weights of <paramref name="type"/>. Also the expert (MatMulId) kernels' macros (moe.slang's moe_matvec, the expert skinny GEMMs, #627).
     /// </summary>
     private Dictionary<string, string> AlignMatMulLoads(Dictionary<string, string> macros, DataType type)
     {
@@ -596,9 +702,28 @@ internal sealed partial class GraphLowerer
         }
 
         macros["SL_A16_MV"] = "1";
-        if ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads))
+        if (type == ShaderTypes.MXFP4R || ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads)))
         {
             macros["SL_A16_SK"] = "1";
+        }
+
+        return macros;
+    }
+
+    /// <summary>
+    /// Declares the 16-byte alignment of the f32 → f16 / split-f16 activation conversions (<c>SL_A16_CV</c>, common.slang: to_f16,
+    /// to_f16_ranged, f16_range_fixup, split_rows, split_blocks, split_strided, moe_gather_x16; #627) where the device's compiler gains
+    /// from it (<see cref="AlignedLoadsByDefault"/>) and the addresses have it: the copy <paramref name="y"/> and the f32 rows
+    /// <paramref name="x"/> (row stride <paramref name="xStride"/> values; null for kernels without vector loads of x) at byte offsets
+    /// that are multiples of 16 (buffers start at multiples of 256), <paramref name="xStride"/> % 4 == 0 and K % 8 == 0, which makes
+    /// every copy row (2 K, 4 K + 16, 2 K + 16 or 2 K / 4 K + SPLIT_BLOCK_SCALE_BYTES bytes) a multiple of 16 bytes.
+    /// </summary>
+    private Dictionary<string, string> AlignConversion(Dictionary<string, string> macros, TensorRef? x, long xStride, TensorRef y, long k)
+    {
+        if (AlignedLoadsByDefault && k % 8 == 0 && y.ByteOffset % 16 == 0
+            && (x is null || (x.Type == DataType.F32 && x.ByteOffset % 16 == 0 && xStride % 4 == 0)))
+        {
+            macros["SL_A16_CV"] = "1";
         }
 
         return macros;

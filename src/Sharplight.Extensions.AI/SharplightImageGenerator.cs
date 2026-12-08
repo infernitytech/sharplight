@@ -47,8 +47,15 @@ public sealed class SharplightImageGenerator : MeaiImageGenerator
         }
 
         var result = await _generator.GenerateAsync(ToRequest(request, options), ToOptions(options), cancellationToken).ConfigureAwait(false);
-        var contents = result.Images.Select(image => (AIContent)new DataContent(PngCodec.Encode(image), PngMediaType)).ToList();
+        // DataContent keeps its memory, so it gets a copy of the pooled PNG; the images stay alive for RawRepresentation (the caller may dispose it).
+        var contents = result.Images.Select(image => (AIContent)new DataContent(EncodePng(image), PngMediaType)).ToList();
         return new ImageGenerationResponse(contents) { RawRepresentation = result };
+    }
+
+    private static byte[] EncodePng(Sharplight.Vision.RgbImage image)
+    {
+        using var png = PngCodec.Encode(image);
+        return png.ToArray();
     }
 
     /// <inheritdoc/>

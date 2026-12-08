@@ -9,13 +9,13 @@ using Sharplight.Video;
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>
-/// The chat layer on top of an <see cref="InferenceEngine"/>: renders messages (with tools) through the model's Jinja chat
+/// The chat layer on top of an <see cref="IGenerationEngine"/>: renders messages (with tools) through the model's Jinja chat
 /// template, submits the requests and turns the generated text into content / reasoning / tool-call events.
-/// Thread-safe; many requests may be started concurrently (the engine batches them).
+/// Thread-safe; many requests may be started concurrently (the engine queues or batches them).
 /// </summary>
 /// <example>
 /// <code>
-/// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+/// using var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
 /// var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
 /// var request = new ChatRequest
 /// {
@@ -46,9 +46,11 @@ public sealed class ModelService
     private (int Id, string Text)[]? _specialTokens;
     /// <summary>Special tokens chat outputs keep with <see cref="GenerationRequestBase.SkipSpecialTokens"/> (built on first use).</summary>
     private IReadOnlySet<int>? _chatProtocolTokens;
+    private IReadOnlySet<int>? _markupTokens;
+    private bool _markupTokensKnown;
 
     /// <summary>The engine requests are submitted to.</summary>
-    public InferenceEngine Engine { get; }
+    public IGenerationEngine Engine { get; }
     /// <summary>The service settings.</summary>
     public ModelServiceOptions Options { get; }
     /// <summary>The tokenizer of the served model.</summary>
@@ -80,8 +82,8 @@ public sealed class ModelService
     /// </summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
     /// <param name="options">Name, defaults and overrides (<see cref="ModelServiceOptions.ChatTemplate"/> replaces the model's template); library defaults when null.</param>
-    public ModelService(InferenceEngine engine, ModelServiceOptions? options = null)
-        : this(engine, engine.ChatTemplate, options, engine.Images, engine.Audio)
+    public ModelService(IGenerationEngine engine, ModelServiceOptions? options = null)
+        : this(engine, engine.ChatTemplate, options, engine.Media?.Images, engine.Media?.Audio)
     {
     }
 
@@ -91,7 +93,7 @@ public sealed class ModelService
     /// <param name="options">Name and defaults; library defaults when null.</param>
     /// <param name="images">Image prompts for an engine that takes media rows, or null to reject image parts. The caller keeps ownership.</param>
     /// <param name="audio">Audio prompts for an engine that takes media rows, or null to reject audio parts. The caller keeps ownership.</param>
-    internal ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
+    internal ModelService(IGenerationEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
     {
         Engine = engine;
         _images = images;
@@ -226,20 +228,25 @@ public sealed class ModelService
         string text;
         if (chatTemplate is null)
         {
+            if (r.ContinueFinalMessage)
+            {
+                throw new EngineException("This model has no chat template, so it cannot continue the final message.", "invalid_request");
+            }
+
             text = FallbackPrompt(msgs);
         }
         else
         {
             try
             {
-                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+                text = Render(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools);
             }
             catch (TemplateRaisedException) when (effortAdded)
             {
                 // The template rejects that effort (Qwen3.8 takes xhigh / medium / low only, Qwen4 xhigh / high / low): render with the template's
                 // default effort as before #1394, rather than failing a request that names an OpenAI effort. Model-side steering still gets it.
                 ctx!.Remove("reasoning_effort");
-                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+                text = Render(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools);
             }
         }
         if (images.Count > 0)
@@ -250,10 +257,33 @@ public sealed class ModelService
 
         return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start))
         {
+            ContinuesText = r.ContinueFinalMessage,
             Images = [.. images.Select(p => DecodeImage(p.Image))],
             Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
             Videos = [.. videos.Select(p => DecodeVideo(p.Video))],
         };
+    }
+
+    /// <summary>
+    /// The prompt of a chat request: a new assistant turn after the messages, or the last (assistant) message continued (#2281,
+    /// <see cref="ChatRequest.ContinueFinalMessage"/>; a request that cannot be continued fails with code <c>invalid_request</c>).
+    /// </summary>
+    private static string Render(ChatTemplate template, List<Templating.ChatMessage> msgs, bool continueFinal, Dictionary<string, object?>? ctx,
+        IReadOnlyList<ToolDefinition>? tools)
+    {
+        if (!continueFinal)
+        {
+            return template.Render(msgs, addGenerationPrompt: true, ctx, tools);
+        }
+
+        try
+        {
+            return template.RenderContinuation(msgs, ctx, tools);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw new EngineException(e.Message, "invalid_request");
+        }
     }
 
     /// <summary>
@@ -287,7 +317,10 @@ public sealed class ModelService
             }
         }
 
-        var track = SupportsAudioInVideo && video?.UseAudio != false && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
+        // ConvertTo always makes a new object: a track already mono at the tower's rate is kept as it is (the clip stays the same).
+        var track = SupportsAudioInVideo && video?.UseAudio != false && frames.Audio is { FrameCount: > 0 } audio
+            ? audio.SampleRate == _audio!.SampleRate && audio.Channels == 1 ? audio : audio.ConvertTo(_audio.SampleRate, 1)
+            : null;
         return ReferenceEquals(track, frames.Audio) ? frames : frames with { Audio = track };
     }
 
@@ -478,7 +511,7 @@ public sealed class ModelService
     /// <summary>Submits a chat request (N independent choices). Admission errors are thrown here, before any output exists.</summary>
     /// <param name="r">The conversation and settings.</param>
     /// <param name="cancellationToken">Cancels all choices.</param>
-    /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
+    /// <exception cref="EngineException">The request was not admitted (see <see cref="IGenerationEngine.Submit"/>).</exception>
     public ChatRun Submit(ChatRequest r, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(r);
@@ -505,6 +538,7 @@ public sealed class ModelService
                 BypassPrefixCache = template.BypassPrefixCache || speech.IncludesPrompt,
                 StopTokenIds = [.. template.StopTokenIds, .. speech.StopTokens.Select(Tokenizer.TokenId).OfType<int>().Where(id => !template.StopTokenIds.Contains(id))],
             };
+            speech.ServiceFirstAudioHold = Options.SpokenFirstAudioHold;
             speech.SetPrompt(template);
         }
 
@@ -513,6 +547,7 @@ public sealed class ModelService
             ToolCallFormats = useTools ? _formats : [],
             ToolNames = useTools ? names : [],
             StartsInReasoning = prompt.StartsInReasoning,
+            ContinuesText = prompt.ContinuesText,
             ReasoningStart = _reasoning.Start,
             ReasoningEnd = _reasoning.End,
             ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
@@ -644,14 +679,14 @@ public sealed class ModelService
     }
 
     /// <summary>Submits a raw text completion request.</summary>
-    /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
+    /// <exception cref="EngineException">The request was not admitted (see <see cref="IGenerationEngine.Submit"/>).</exception>
     public ChatRun Submit(CompletionRequest r, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(r);
         var tokens = !r.PromptTokens.IsEmpty ? r.PromptTokens : Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
         var template = EngineRequest(r, tokens, r.MaxTokens) with
         {
-            KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(null, r.StopStrings) : null,
+            KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(MarkupTokens, r.StopStrings) : null,
             Constraint = r.ResponseFormat is { } format ? Compile("completion|" + format.CacheKey, b => format.AddTo(b), null) : null,
         };
         return Start(template, r.N, null, cancellationToken);
@@ -662,15 +697,26 @@ public sealed class ModelService
     /// <summary>
     /// The control tokens a chat output keeps when it hides special tokens: those the chat template writes (turn, channel and tool-call
     /// markers, harmony headers) and the output parser's own markers, so <see cref="ChatOutputParser"/> still sees them. A control token
-    /// the template never writes (Gemma 4's image-end <c>&lt;image|&gt;</c>, which only the image processor inserts) is hidden (#677).
+    /// the template never writes (Gemma 4's image-end <c>&lt;image|&gt;</c>, which only the image processor inserts) is hidden (#677). Special tokens
+    /// that are content markup (DeepSeek-OCR's <c>&lt;td&gt;</c> / <c>&lt;tr&gt;</c>, <see cref="SpecialTokenSets.Markup"/>, #2181) are kept as well.
     /// </summary>
     internal IReadOnlySet<int> ChatProtocolTokens => _chatProtocolTokens ??= ProtocolTokens();
+
+    /// <summary>The special tokens that are content markup (<see cref="SpecialTokenSets.Markup"/>, #2181), or null when the vocabulary has none.</summary>
+    private IReadOnlySet<int>? MarkupTokens => _markupTokensKnown ? _markupTokens : SetMarkupTokens();
+
+    private IReadOnlySet<int>? SetMarkupTokens()
+    {
+        _markupTokens = SpecialTokenSets.WithMarkup(_specialTokens ??= SpecialTokenSets.Of(Tokenizer), null);
+        _markupTokensKnown = true;
+        return _markupTokens;
+    }
 
     private IReadOnlySet<int> ProtocolTokens()
     {
         var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, _reasoning.Start, _reasoning.End };
         texts.AddRange(_formats.SelectMany(f => new[] { f.StartMarker, f.EndMarker }));
-        return KeptSpecialTokens(null, texts) ?? new HashSet<int>();
+        return KeptSpecialTokens(MarkupTokens, texts) ?? new HashSet<int>();
     }
 
     /// <summary><paramref name="baseSet"/> plus the special tokens whose text occurs in one of <paramref name="texts"/> (e.g. stop strings).</summary>

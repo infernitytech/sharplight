@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
@@ -55,11 +56,13 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.Experts = settings.Experts.Clone();
             options.DisabledFeatures.UnionWith(settings.DisabledFeatures);
             options.MatrixPrecision = settings.MatrixPrecision;
+            options.Performance = settings.Performance;
             options.Adapter.PackageGraphs = settings.PackageGraphs;
             options.AudioFeatureExtraction = settings.AudioFeatureExtraction;
             options.WarmUp = settings.WarmUp;
             options.ContextLength = settings.ContextLength;
             options.Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
+            options.BufferPool = context.Services.GetService<BufferPool>();   // the host's pool (SharplightHostingOptions.ClearBuffersOnReturn, #1517)
             if (settings.BatchTokens > 0)
             {
                 options.MaxBatchTokens = settings.BatchTokens;

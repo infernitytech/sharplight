@@ -11,6 +11,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <item><c>SHARPLIGHT_BENCH_REPORT=1</c>: print the per-kernel profile of every matmul benchmark.</item>
 /// <item><c>SHARPLIGHT_BENCH_SHAPES=K,N;K,N</c>: matmul benchmark shapes instead of the default 27B / Mistral set.</item>
 /// <item><c>SHARPLIGHT_BENCH_ROWS=n</c>: activation rows of the matmul benchmarks (default 512).</item>
+/// <item><c>SHARPLIGHT_BENCH_SECONDS=s</c>, <c>SHARPLIGHT_BENCH_STACKS=channels:taps:rows,...</c>, <c>SHARPLIGHT_BENCH_PROFILE=1</c>: length,
+/// stacks and per-launch profile of <c>BenchTests.Conv1dStackStates</c> (#1861).</item>
 /// </list>
 /// </summary>
 internal static class TestSwitches
@@ -22,7 +24,8 @@ internal static class TestSwitches
     /// <summary>
     /// The GPU provider under test (<c>SHARPLIGHT_TEST_PROVIDER</c>): <c>vulkan</c> (default), <c>metal</c> or <c>cuda</c>. The suite's kernel
     /// tests are provider-neutral (graphs against the CPU oracle), so the Metal and CUDA providers run them unchanged; tests of Vulkan
-    /// internals skip. The CUDA device is the first one the driver lists (<c>CUDA_VISIBLE_DEVICES</c> selects it).
+    /// internals skip. The CUDA device is the first one the driver lists (<c>CUDA_VISIBLE_DEVICES</c> selects it). <c>webgpu</c> runs on
+    /// wgpu-native; <c>webgpu-profile</c> (with <c>SHARPLIGHT_TEST_WEBGPU_PROFILE=&lt;profile.json&gt;</c>) only compiles, see <see cref="Gpu.WebGpuProfileProvider"/>.
     /// </summary>
     public static string Provider { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER") ?? "vulkan";
 

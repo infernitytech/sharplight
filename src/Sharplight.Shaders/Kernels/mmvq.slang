@@ -30,8 +30,12 @@
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Activation quantization: one thread per 4 values, 8 threads per 32-value block (X_STRIDE: f32 row stride).
+// Activation quantization: one thread per 4 values, 8 threads per 32-value block (X_STRIDE: f32 row stride). Q8_INTEGER: x holds
+// integers in [-128, 127], stored as they are with block scale 1.
 #ifdef KERNEL_QUANTIZE_Q8_1
+#ifndef Q8_INTEGER
+#define Q8_INTEGER 0
+#endif
 struct QuantParams
 {
     float* x;
@@ -49,13 +53,19 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
     bool live = t < p.T;
     float4 v = 0;
     if (live) v = MQ_F4(p.x + uint64_t(t) * X_STRIDE + k4 * 4);
-    float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
     uint lane = WaveGetLaneIndex();
+#if Q8_INTEGER
+    // Integers in [-128, 127] (the int8 codes of a static quantization, #1692): the codes themselves, block scale 1.
+    float d = 1.0;
+    int4 q = int4(v);
+#else
+    float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
     [ForceUnroll]
     for (uint m = 1; m < 8; m <<= 1) amax = max(amax, WaveReadLaneAt(amax, lane ^ m));
     float d = amax / 127.0;
     float id = d > 0 ? 1.0 / d : 0.0;
     int4 q = int4(round(v * id));
+#endif
     int s = q.x + q.y + q.z + q.w;
     [ForceUnroll]
     for (uint m = 1; m < 8; m <<= 1) s += WaveReadLaneAt(s, lane ^ m);
@@ -685,6 +695,10 @@ struct Params
     uint8_t* w2;
 #endif
     float* y;
+#if MQ_Y8 || MQ_Y8_ARG
+    uint8_t* y8;      // MQ_Y8: the q8_1 row of y ([1, N + N / 4] bytes) for the next int-dot reader
+    uint* arrivals;   // MQ_Y8: [N / 32] arrivals per 32-value block, zero between launches
+#endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the store epilogue's tensors (mm_epi.slang; not with DUAL)
 #endif
@@ -698,6 +712,55 @@ struct Params
 };
 
 #include "mm_epi.slang"
+
+#ifndef MQ_Y8
+#define MQ_Y8 0
+#endif
+#ifndef MQ_Y8_ARG
+#define MQ_Y8_ARG 0
+#endif
+#if MQ_Y8 && (MQ_COLS != 1 || MQ_ROWS != 1 || MQ_LPR != SG || N % 32 != 0)
+#error "mmvq: MQ_Y8 needs one activation row, one weight row per workgroup and whole 32-value blocks"
+#endif
+
+// MQ_Y8 (#1173; single rows, one output value per workgroup): the q8_1 row of y for the next int-dot matvec, instead of its own
+// quantize_q8_1 launch. The thread storing y[n] stores it coherently and counts its arrival at n's 32-value block; the last
+// workgroup of the block loads the 32 values and writes the block as quantize_q8_1 does (the same operations per value; the
+// maximum and the integer sum do not depend on the order), so the bytes are identical. It resets the counter for the next launch.
+void store_y(Params p, uint n, float s)
+{
+#if MQ_Y8
+    XWG_STORE(p.y + n, s);
+    XWG_FENCE();
+    uint arrived;
+    InterlockedAdd(p.arrivals[n / 32], 1u, arrived);
+    if (arrived != 31) return;
+    XWG_FENCE();
+    uint b = n / 32;
+    float v[32];
+    float amax = 0;
+    [ForceUnroll]
+    for (int i = 0; i < 32; i++)
+    {
+        v[i] = XWG_LOAD(p.y + b * 32 + i);
+        amax = max(amax, abs(v[i]));
+    }
+    float d = amax / 127.0;
+    float id = d > 0 ? 1.0 / d : 0.0;
+    int s8 = 0;
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+    {
+        int4 q = int4(round(float4(v[4 * j], v[4 * j + 1], v[4 * j + 2], v[4 * j + 3]) * id));
+        s8 += q.x + q.y + q.z + q.w;
+        *(uint*)(p.y8 + b * 32 + j * 4) = (uint(q.x) & 0xFF) | ((uint(q.y) & 0xFF) << 8) | ((uint(q.z) & 0xFF) << 16) | (uint(q.w) << 24);
+    }
+    *(float2*)(p.y8 + N + b * 8) = float2(d, d * float(s8));
+    p.arrivals[b] = 0;
+#else
+    p.y[n] = s;
+#endif
+}
 
 [shader("compute")]
 [numthreads(MQ_THREADS, 1, 1)]
@@ -792,7 +855,11 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         [ForceUnroll] for (int g = 0; g < MQ_SG; g++) s2 += mqPart[g][MQ_OUT + i];
         s = epi2(s, s2);
 #endif
+#if MQ_Y8
+        store_y(p, row0, MM_STORE(s, 0, row0));
+#else
         p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+#endif
     }
 #else
     [ForceUnroll]
@@ -804,7 +871,11 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if DUAL
         s = epi2(s, WaveActiveSum(acc2[i]));
 #endif
+#if MQ_Y8
+        if (lane == 0 && row0 < N) store_y(p, row0, MM_STORE(s, 0, row0));
+#else
         if (lane == 0 && c < p.T && row0 + r < N) p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+#endif
     }
 #endif
 }

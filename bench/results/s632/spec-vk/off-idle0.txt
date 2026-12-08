@@ -1,0 +1,4 @@
+ngram k=0 depth=46: tg median 724.3 min 693.0 max 729.8 tok/s, prompt + 1 token 4 ms (min 4)
+ngram k=0 depth=1024: tg median 662.7 min 659.2 max 666.8 tok/s, prompt + 1 token 19 ms (min 19)
+ngram k=2 depth=46: tg median 823.1 min 786.5 max 1097.2 tok/s, prompt + 1 token 3 ms (min 2) acceptance 0.61 (112/185)
+ngram k=2 depth=1024: tg median 716.9 min 661.0 max 722.7 tok/s, prompt + 1 token 17 ms (min 17) acceptance 0.33 (57/174)

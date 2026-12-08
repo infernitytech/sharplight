@@ -9,6 +9,12 @@ Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vL
 full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
 features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
 
+> **Note (2026-12-06, #1947):** the dynamic / continuous-batching engine (`InferenceEngine`, step pricing, wave hold, latency-bounded
+> steps, micro-batches), the cross-request paged KV block / prefix cache and speculative decoding (MTP and n-gram drafts) are features of
+> Sharplight Server (commercial, private repository) and no longer part of this repository. Roadmap items and benchmark rounds below that
+> concern them (serving against vLLM, ITL tails, speculation, decode micro-batches) are history here; their open work is tracked in the
+> Sharplight Server repository. The open engine serves one request at a time per session (docs/api-overview.md, section 3).
+
 Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 
 ## In progress
@@ -283,7 +289,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   FP8 k = 3 lost to the skinny GEMM (§28.1): on CUDA the f32 matvec's subgroup sums as one transposed butterfly make the 4-row
   verification step 12 % faster (FP8) and faster than the skinny GEMM on Qwen3-8B / RTX PRO 4500 (§238, bit-identical; a skinny GEMM for
   single rows cost 10 % at k = 0). On the 27B / RTX PRO 6000 (§277) MTP k = 3 gained 6.9 % (FP8) and 6.6 % (Q8_0), but the FP8 4-row
-  step was still 11 % behind the skinny GEMM; with 4 output rows per workgroup (#604, §321) it is level and k = 3 gained another 11-12 % (89 → 99.5 tok/s). The SPIR-V form is done (#510), FP8 2-row plain steps on the matvec (#509); 3-row plain steps on the 188-SM GPU: #924.
+  step was still 11 % behind the skinny GEMM; with 4 output rows per workgroup (#604, §321) it is level and k = 3 gained another 11-12 % (89 → 99.5 tok/s). The SPIR-V form is done (#510), FP8 2-row plain steps on the matvec (#509; Vulkan on Blackwell up to 3 rows, #617); 3-row plain steps on the 188-SM GPU: #924.
 - **MTP follow-ups**: the shared embedding / LM head, device-side verification (greedy and sampled), the footprint of the
   records and the head, the DeepSeek-V3 / GLM-4.5 NextN heads and the chunked delta rule in rollback-form graphs are done
   (§17.4). Left: acceptance of the NextN heads on real DeepSeek-V3 / GLM-4.5 checkpoints (only tiny models were run).
@@ -516,17 +522,7 @@ time; decode of a single sequence is unchanged. Open: expert products run the f3
 
 ## Multi-node inference
 
-- **Pipeline parallel across a cluster**: done in round 1 ([multinode.md](multinode.md), benchmarks §88): `Sharplight.Distributed`'s
-  remote execution provider, whose devices are segment workers (`sharplight segment-worker`, `SegmentWorker`) that load only their own
-  layers from their local copy (fingerprint-checked), keep the KV cache of those layers and exchange only boundary activations, worker to
-  worker over persistent TCP streams (mutual TLS optional); `--workers` on the CLI and `serve`, `workers` per hosted model. Output equals
-  the single-machine run (tokens and logits); a lost or hung worker fails the request in under a second or at the heartbeat timeout.
-  Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
-  values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
-  machine (round 1's 0.15-0.35 ms was a contended pod). Next: decode micro-batches inside one serving engine, concurrent executions on a
-  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
-- Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
-  per-layer all-reduces cost several milliseconds per token.
+Multi-node pipeline-parallel inference (segment workers, TCP / mTLS and RDMA transports) and its next steps are a Sharplight Server feature (#1948).
 
 ## Android (later)
 

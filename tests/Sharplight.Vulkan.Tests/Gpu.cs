@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Metal;
+using Sharplight.WebGpu;
 using System.Runtime.ExceptionServices;
 using Sharplight.Runtime;
 using Vortice.Vulkan;
@@ -13,6 +14,13 @@ namespace Sharplight.Vulkan.Tests;
 /// </summary>
 internal static class Gpu
 {
+    /// <summary>
+    /// <c>SHARPLIGHT_TEST_PROVIDER=webgpu-profile</c>: a compile-only WebGPU device of the profile in <c>SHARPLIGHT_TEST_WEBGPU_PROFILE</c>
+    /// (a device profile JSON, e.g. the one tools/webgpu-browser/run.sh reads from Chrome). Tests compile their graphs to WGSL and fail where
+    /// they run them: with <c>SHARPLIGHT_DUMP_KERNELS</c> the suite dumps the WGSL of every kernel it compiles for tools/webgpu-browser/check-wgsl.sh.
+    /// </summary>
+    internal const string WebGpuProfileProvider = "webgpu-profile";
+
     private static readonly Lock s_gpuLock = new();
     private static (IComputeDevice? Dev, string Reason)? s_gpu;
     private static int s_deviceLost;
@@ -122,10 +130,23 @@ internal static class Gpu
     {
         try
         {
+            if (TestSwitches.Provider == WebGpuProfileProvider)
+            {
+                // Compile-only: every kernel a test compiles reaches WGSL (and SHARPLIGHT_DUMP_KERNELS) for the profile; running fails (#2146).
+                string path = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_WEBGPU_PROFILE")
+                    ?? throw new InvalidOperationException("SHARPLIGHT_TEST_PROVIDER=webgpu-profile needs SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json>.");
+                return (new WebGpuProfileDevice(DeviceProfile.Load(path), options ?? new DeviceOptions()), "");
+            }
+
             IExecutionProvider p = TestSwitches.Provider switch
             {
                 MetalProvider.ProviderName => new MetalProvider(),
                 CudaProvider.ProviderName => new CudaProvider(),
+                // The fallback (software) adapter unless SHARPLIGHT_WEBGPU_TEST_GPU=1: wgpu sees every GPU of the machine through Vulkan.
+                WebGpuProvider.ProviderName => new WebGpuProvider(new WebGpuProviderOptions
+                {
+                    ForceFallbackAdapter = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_TEST_GPU") != true,
+                }),
                 _ => new VulkanProvider(),
             };
             var av = p.CheckAvailability();
@@ -141,6 +162,8 @@ internal static class Gpu
                 return (null, $"no {p.Name} device");
             }
 
+            // One GPU for every slot of the Mac mini (Metal or MoltenVK): wait until no other test run or benchmark uses it (#1898).
+            Sharplight.Testing.GpuLock.Acquire();
             return (options is null ? p.OpenDevice(dev) : p.OpenDevice(dev, options), "");
         }
         catch (Exception e)
@@ -156,6 +179,9 @@ internal static class Gpu
     });
 
     public static IComputeDevice Cpu => s_cpu.Value;
+
+    /// <summary>The start of <see cref="Require"/>'s skip reason when the device under test cannot be opened (checked in child runs, #2161).</summary>
+    public const string UnavailablePrefix = "No usable ";
 
     /// <summary>The GPU under test, or null when unavailable.</summary>
     public static IComputeDevice? Device => Shared.Dev;
@@ -174,7 +200,7 @@ internal static class Gpu
     /// </summary>
     public static void Require()
     {
-        Assert.SkipUnless(Device is not null, $"No usable {TestSwitches.Provider} device: " + Shared.Reason);
+        Assert.SkipUnless(Device is not null, $"{UnavailablePrefix}{TestSwitches.Provider} device: " + Shared.Reason);
         if (Volatile.Read(ref s_deviceLost) == 1 && Device is { } dev && !Recovers(dev))
         {
             if (Interlocked.Exchange(ref s_lossReported, 1) == 0)

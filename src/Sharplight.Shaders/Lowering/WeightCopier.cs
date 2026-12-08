@@ -13,30 +13,16 @@ internal static unsafe class WeightCopier
     private const long RepackRowsPerTask = 256;
 
     /// <summary>
-    /// Produces the weights that are computed on first read (layout conversions, folded constants) on several threads while the
-    /// copy loop uploads the ones before them; mapped weights need no preparation.
+    /// The offset in the device buffer of <paramref name="b"/> of the bytes at <paramref name="sourceOffset"/> of its source (whole repacked
+    /// units), or the length in the device buffer of that many source bytes: <see cref="WeightRepacker.RepackedBytes"/> (the same for every
+    /// layout but <see cref="WeightRepack.Nvfp4GsPlanar"/>, #1269).
     /// </summary>
-    internal static Task MaterializeInBackground(List<BufferDecl> weights, CancellationToken ct)
-    {
-        const int Parallelism = 4;
-        var lazy = weights.Select(b => b.Weight?.Source).OfType<IWeightSource>().Where(source => source.TryGetPointer() == 0).ToList();
-        return LoadThreads.ForEachAsync(lazy, Parallelism, source =>
-        {
-            try
-            {
-                source.Materialize();
-            }
-            catch (Exception)
-            {
-                // The producer's exception is cached and rethrown by the copy loop's read of this weight.
-            }
-        }, ct);
-    }
+    internal static long DeviceBytes(BufferDecl b, long sourceOffset) => WeightRepacker.RepackedBytes(b.Repack, b.RepackRowElements, sourceOffset);
 
     /// <summary>
     /// Copies <paramref name="chunk"/> bytes of a weight (or constant) starting at <paramref name="done"/> into staging
-    /// memory, repacking rows when the buffer asks for it. The source is a mapped pointer when it has one, otherwise
-    /// the weight source or initial data is read through a span.
+    /// memory, repacking rows when the buffer asks for it (then <see cref="DeviceBytes"/> of <paramref name="chunk"/> bytes are written).
+    /// The source is a mapped pointer when it has one, otherwise the weight source or initial data is read through a span.
     /// </summary>
     internal static void CopyChunk(BufferDecl b, IWeightSource? src, nint ptr, long done, long chunk, byte* destination, long rowBytes)
     {
@@ -109,6 +95,7 @@ internal static unsafe class WeightCopier
     private static void RepackParallel(BufferDecl b, byte* src, byte* dst, long bytes, long rowBytes)
     {
         long rows = bytes / rowBytes;
+        long dstRowBytes = WeightRepacker.RepackedRowBytes(b.Repack, b.RepackRowElements);
         nint source = (nint)src;
         nint destination = (nint)dst;
         // Units of whole row groups (megabytes for Fp8B128Grouped) are repacked one per task.
@@ -119,7 +106,7 @@ internal static unsafe class WeightCopier
             long taskBytes = Math.Min(rowsPerTask, rows - firstRow) * rowBytes;
             WeightRepacker.Apply(b.Repack, b.RepackRowElements,
                 new ReadOnlySpan<byte>((byte*)source + firstRow * rowBytes, (int)taskBytes),
-                new Span<byte>((byte*)destination + firstRow * rowBytes, (int)taskBytes));
+                new Span<byte>((byte*)destination + firstRow * dstRowBytes, (int)(taskBytes / rowBytes * dstRowBytes)));
         });
     }
 }

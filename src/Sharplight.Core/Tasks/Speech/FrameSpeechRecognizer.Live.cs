@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sharplight.Audio;
@@ -9,14 +10,37 @@ namespace Sharplight.Speech;
 internal sealed partial class FrameSpeechRecognizer
 {
     private ConformerStreamEncoder? _stream;
+    private SpeechEncoder? _windowEncoder;
     private LiveFrontEnd? _frontEnd;
+
+    /// <summary>The attention chunk (rows) of native cache-aware live streams (tests), or <see langword="null"/> for the one nearest the update interval.</summary>
+    internal int? LiveChunkRows { get; set; }
+
+    /// <summary>Receives the bytes each native live step allocated on its thread (tests, #1547), or <see langword="null"/>.</summary>
+    internal Action<long>? LiveStepAllocated { get; set; }
+
+    /// <summary>A live transcription in progress: takes the received samples and turns them into updates.</summary>
+    private interface ILiveStream
+    {
+        /// <summary>Samples received so far.</summary>
+        public long Received { get; }
+
+        /// <summary>Takes newly received samples.</summary>
+        public void Append(ReadOnlySpan<float> samples);
+
+        /// <summary>Encodes and decodes what the received audio allows (everything when <paramref name="end"/>) and returns the updates.</summary>
+        public List<SpeechRecognitionUpdate> Advance(bool end, CancellationToken cancellationToken);
+    }
 
     /// <summary>
     /// Transcribes live audio. Transducers with a cache-aware streaming encoder (Nemotron ASR streaming, <see cref="ConformerStreamEncoder"/>) run as
     /// they were trained to: each <see cref="LiveTranscriptionOptions.UpdateInterval"/> of new audio adds its feature frames, the encoder adds the whole
     /// attention chunks those frames complete (the rows equal the offline encoder's), and the RNN-T decoding continues over them with its state. A word
     /// is final once the next one starts (or the audio ends); the word being spoken is the partial text. Nothing is revised, and the stream has no
-    /// length limit. Every other model re-decodes (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>'s default).
+    /// length limit. Transducers trained with limited attention context for buffered streaming (Parakeet Unified, <see cref="WellKnown.EncodeWindowGraph"/>)
+    /// run NeMo's buffered streaming (<see cref="BufferedLiveStream"/>): each step encodes a sliding window of left context, chunk and right context with
+    /// the attention limits they were trained with and decodes the chunk's rows. Every other model re-decodes
+    /// (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>'s default).
     /// </summary>
     /// <param name="audio">The audio, in order (any rate and channel count).</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
@@ -35,8 +59,15 @@ internal sealed partial class FrameSpeechRecognizer
         return BackgroundCompute.StreamAsync(token => LiveCoreAsync(audio, options, token), cancellationToken);
     }
 
-    /// <summary>Whether <see cref="TranscribeLiveAsync"/> streams natively: a transducer with the streaming encoder graph and a front end without recording-wide steps.</summary>
-    internal bool StreamsNatively => !_settings.IsCtc && ConformerStreamEncoder.Supports(_model) && FrontEnd.Streamable;
+    /// <summary>
+    /// Whether <see cref="TranscribeLiveAsync"/> streams natively: a transducer with the streaming encoder graph and a front end without recording-wide steps, or
+    /// one with the window graph of buffered streaming (<see cref="StreamsBuffered"/>).
+    /// </summary>
+    internal bool StreamsNatively => !_settings.IsCtc && ((ConformerStreamEncoder.Supports(_model) && FrontEnd.Streamable) || StreamsBuffered);
+
+    /// <summary>Whether <see cref="TranscribeLiveAsync"/> runs buffered streaming (a transducer whose encoder has <see cref="WellKnown.EncodeWindowGraph"/>).</summary>
+    internal bool StreamsBuffered => !_settings.IsCtc && !ConformerStreamEncoder.Supports(_model)
+        && _model.Description.Components.Any(c => c.Role == ModelComponentRoles.Encoder && c.Graphs.Contains(WellKnown.EncodeWindowGraph));
 
     private LiveFrontEnd FrontEnd => _frontEnd ??= LiveFrontEnd.From(_model.Description.Component(ModelComponentRoles.FeatureExtractor), _features.HopLength);
 
@@ -48,28 +79,52 @@ internal sealed partial class FrameSpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var encoder = _encoder ??= await Task.Run(() => new SpeechEncoder(_model, WellKnown.EncoderOutput), cancellationToken).ConfigureAwait(false);
             _transducer ??= await Task.Run(() => new TransducerNetwork(_model), cancellationToken).ConfigureAwait(false);
-            _stream ??= await Task.Run(() => new ConformerStreamEncoder(_model, cancellationToken), cancellationToken).ConfigureAwait(false);
-            encoder.SelectLanguage(options.Language);
-            if (_stream.Channels != _features.Channels)
+            ILiveStream live;
+            if (StreamsBuffered)
             {
-                throw new InvalidDataException($"The encoder takes {_stream.Channels} feature channels, the feature extractor makes {_features.Channels}.");
+                var geometry = BufferedLiveStream.Geometry.Choose(_model.Description.Component(ModelComponentRoles.Encoder), settings.UpdateInterval,
+                    (double)_settings.RowFrames * _features.HopLength / SampleRate);
+                _windowEncoder ??= await Task.Run(() => new SpeechEncoder(_model, WellKnown.EncoderOutput, WellKnown.EncodeWindowGraph,
+                    BufferedLiveStream.FrameBound(_model.Description.Component(ModelComponentRoles.Encoder), _settings.RowFrames), cancellationToken), cancellationToken)
+                    .ConfigureAwait(false);
+                if (_windowEncoder.Channels != _features.Channels)
+                {
+                    throw new InvalidDataException($"The encoder takes {_windowEncoder.Channels} feature channels, the feature extractor makes {_features.Channels}.");
+                }
+
+                _windowEncoder.SelectLanguage(options.Language);
+                live = new BufferedLiveStream(this, _windowEncoder, geometry, options);
+
+                // A step takes a whole chunk: wake up per chunk.
+                interval = (long)geometry.Chunk * _settings.RowFrames * _features.HopLength;
+            }
+            else
+            {
+                var encoder = _encoder ??= await Task.Run(() => new SpeechEncoder(_model, WellKnown.EncoderOutput), cancellationToken).ConfigureAwait(false);
+                encoder.SelectLanguage(options.Language);
+                _stream ??= await Task.Run(() => new ConformerStreamEncoder(_model, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (_stream.Channels != _features.Channels)
+                {
+                    throw new InvalidDataException($"The encoder takes {_stream.Channels} feature channels, the feature extractor makes {_features.Channels}.");
+                }
+
+                live = new LiveStream(this, _stream, encoder.PromptVector() is { } prompt ? (float[])prompt.Clone() : null, options);
             }
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
+            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token, _model.BufferPool);
             try
             {
-                var live = new LiveStream(this, _stream, encoder.PromptVector() is { } prompt ? (float[])prompt.Clone() : null, options);
                 long stepped = 0;
                 bool running = true;
                 while (running)
                 {
-                    running = await LiveTranscription.WaitForAsync(reader, live.Append, () => live.Received, stepped, interval, cancellationToken).ConfigureAwait(false);
+                    running = await LiveTranscription.ReceiveAsync(reader, live.Append, () => live.Received, stepped, interval, cancellationToken).ConfigureAwait(false);
                     stepped = live.Received;
                     bool end = !running;
-                    var updates = await Task.Run(() => live.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    var updates = await Task.Run(() => LiveTranscription.Step(() => live.Advance(end, cancellationToken), LiveStepAllocated), cancellationToken)
+                        .ConfigureAwait(false);
                     foreach (var update in updates)
                     {
                         yield return update;
@@ -112,36 +167,34 @@ internal sealed partial class FrameSpeechRecognizer
     /// A live transcription: the received samples from the first one a later frame needs, the streaming encoder's progress, the decoder state and the tokens not
     /// yet final.
     /// </summary>
-    private sealed class LiveStream
+    private sealed class LiveStream : ILiveStream
     {
         private readonly FrameSpeechRecognizer _owner;
         private readonly ConformerStreamEncoder _encoder;
         private readonly float[]? _prompt;
-        private readonly SpeechRecognitionOptions _options;
-        private readonly bool _partials;
+        private readonly LiveWords _words;
         private readonly List<float> _samples = [];
-        private readonly List<AlignedToken> _pending = [];
+
+        // The tokens one Advance decodes (LiveWords.Collect copies them), reused across steps (#1563).
+        private readonly List<AlignedToken> _tokens = [];
         private long _sampleBase;
         private int _skip;
-        private bool _anyFinal;
-        private double _wordsEnd;
-        private string _partial = "";
 
         public LiveStream(FrameSpeechRecognizer owner, ConformerStreamEncoder encoder, float[]? prompt, SpeechRecognitionOptions options)
         {
             _owner = owner;
             _encoder = encoder;
             _prompt = prompt;
-            _options = options;
-            _partials = (options.Live ?? new LiveTranscriptionOptions()).PartialResults;
-            encoder.Reset();
+            _words = new LiveWords(owner, options);
+            encoder.Reset(owner.LiveChunkRows ?? ConformerStreamEncoder.ChooseChunkRows(encoder.ChunkChoices, (options.Live ?? new LiveTranscriptionOptions()).UpdateInterval,
+                (double)owner._settings.RowFrames * owner._features.HopLength / owner.SampleRate));
             owner._transducer!.Reset(owner._settings.Blank);
         }
 
         /// <summary>Samples received so far.</summary>
         public long Received { get; private set; }
 
-        public void Append(float[] samples)
+        public void Append(ReadOnlySpan<float> samples)
         {
             _samples.AddRange(samples);
             Received += samples.Length;
@@ -157,7 +210,8 @@ internal sealed partial class FrameSpeechRecognizer
             long reach = Received + front.Lead - front.Span;
             long frames = end ? Math.Max(1, Received / hop) : reach < 0 ? 0 : (reach / hop) + 1;
             int ready = _encoder.ReadyRows(frames, end);
-            var tokens = new List<AlignedToken>();
+            var tokens = _tokens;
+            tokens.Clear();
             while (_encoder.Rows < ready)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -166,17 +220,26 @@ internal sealed partial class FrameSpeechRecognizer
                 long windowStart = _encoder.WindowStart(first);
                 long windowEnd = Math.Min(frames, _encoder.FramesFor(last));
                 int count = (int)(windowEnd - windowStart);
-                var window = Features(windowStart, count, end);
-                var rows = _encoder.Encode(window, count, last, _prompt);
-                tokens.AddRange(TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, cancellationToken));
+                float[] window = Features(windowStart, count, end);
+                try
+                {
+                    var rows = _encoder.Encode(window.AsSpan(0, _owner._features.Channels * count), count, last, _prompt);
+                    TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, tokens, cancellationToken);
+                }
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(window);
+                }
+
                 Trim(_encoder.WindowStart(last));
             }
 
-            Collect(tokens, end, updates);
+            _words.Collect(tokens, [], end, _encoder.Rows, Received, updates);
             return updates;
         }
 
-        // Channel-major features [channels, count] of frames [start, start + count): the front end runs over the samples from MarginFrames before them, so
+        // Channel-major features [channels, count] of frames [start, start + count) in an array rented from ArrayPool<float>.Shared (the caller returns it;
+        // it may be longer): the front end runs over the samples from MarginFrames before them, so
         // their pre-emphasis and padding at the stretch's start reach no frame used, and up to the samples the last frame needs (or the end of the stream).
         private float[] Features(long start, int count, bool end)
         {
@@ -195,9 +258,9 @@ internal sealed partial class FrameSpeechRecognizer
             }
 
             var samples = CollectionsMarshal.AsSpan(_samples)[(int)(from - _sampleBase)..(int)(to - _sampleBase)];
-            var features = _owner._features.Extract(samples);
-            var window = new float[features.Channels * count];
-            features.CopyWindow((int)(start - (from / hop)), count, window);
+            using var features = _owner._features.Extract(samples);
+            var window = ArrayPool<float>.Shared.Rent(features.Channels * count);
+            features.CopyWindow((int)(start - (from / hop)), count, window.AsSpan(0, features.Channels * count));
             return window;
         }
 
@@ -210,83 +273,6 @@ internal sealed partial class FrameSpeechRecognizer
             {
                 _samples.RemoveRange(0, drop);
                 _sampleBase += drop;
-            }
-        }
-
-        // Words whose next word has started (all at the end) are final; the word being spoken is the partial text.
-        private void Collect(List<AlignedToken> tokens, bool end, List<SpeechRecognitionUpdate> updates)
-        {
-            _pending.AddRange(tokens);
-            int finished = end ? _pending.Count : 0;
-            if (!end)
-            {
-                for (int i = _pending.Count - 1; i > 0; i--)
-                {
-                    if (_owner.IsWordStart(_pending[i].Token))
-                    {
-                        finished = i;
-                        break;
-                    }
-                }
-            }
-
-            double frameSeconds = (double)_owner._features.HopLength / _owner.SampleRate;
-            double rowSeconds = frameSeconds * _owner._settings.RowFrames;
-            var received = TimeSpan.FromSeconds((double)Received / _owner.SampleRate);
-            if (finished > 0)
-            {
-                var done = _pending.GetRange(0, finished);
-                _pending.RemoveRange(0, finished);
-                var words = _owner.Words(done, 0, rowSeconds, 0);
-                if (words.Count > 0)
-                {
-                    string text = string.Join(" ", words.Select(w => w.Text.Trim()));
-                    var timed = words.Select((w, i) => w with { Text = (i == 0 && !_anyFinal ? "" : " ") + w.Text.Trim() }).ToList();
-                    updates.Add(new SpeechRecognitionUpdate
-                    {
-                        Kind = SpeechRecognitionUpdateKind.Final,
-                        Text = (_anyFinal ? " " : "") + text,
-                        Start = timed[0].Start,
-                        End = timed[^1].End,
-                        Words = timed,
-                        Language = _options.Language,
-                        Received = received,
-                    });
-                    _anyFinal = true;
-                    _wordsEnd = timed[^1].End.TotalSeconds;
-                }
-            }
-
-            if (!_partials)
-            {
-                return;
-            }
-
-            string partial = "";
-            var at = TimeSpan.FromSeconds(_encoder.Rows * rowSeconds);
-            var from = at;
-            if (_pending.Count > 0)
-            {
-                partial = SingleSpaced(_owner._tokenizer.Decode([.. _pending.Select(t => t.Token)], skipSpecial: true)).Trim();
-                from = TimeSpan.FromSeconds(Math.Min(at.TotalSeconds, Math.Max(_pending[0].Row * rowSeconds, _wordsEnd)));
-                if (partial.Length > 0 && _anyFinal)
-                {
-                    partial = " " + partial;
-                }
-            }
-
-            if (partial != _partial || finished > 0)
-            {
-                _partial = partial;
-                updates.Add(new SpeechRecognitionUpdate
-                {
-                    Kind = SpeechRecognitionUpdateKind.Partial,
-                    Text = partial,
-                    Start = from,
-                    End = at,
-                    Language = _options.Language,
-                    Received = received,
-                });
             }
         }
     }

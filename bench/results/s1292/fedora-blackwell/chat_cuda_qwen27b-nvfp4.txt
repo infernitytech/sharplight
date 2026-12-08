@@ -7,7 +7,7 @@ Explain in two sentences why the sky is blue.<|im_end|>
 <think>
 
 -----------------------
-We need to answer user: "Explain in two sentences why the sky is blue." Need final exactly two sentences likely. Keep concise.
+We need answer user: "Explain in two sentences why the sky is blue." Need final two sentences. Keep concise.
 </think>
 
-Sunlight contains all colors, and when it enters Earth's atmosphere, shorter blue wavelengths
+Sunlight contains all colors, but shorter blue wavelengths scatter more strongly in Earth's atmosphere than longer red

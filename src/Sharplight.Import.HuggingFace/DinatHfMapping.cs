@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -78,11 +79,9 @@ internal sealed partial class DinatHfMapping : IHfArchitectureMapping
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
         BackboneHyperParameters(c.Root, a, "layer_norm_eps", md);
-        if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
+        if (HfIdLabels.ReadOrNull(c) is { } labels)
         {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
 
         return md;
@@ -108,7 +107,7 @@ internal sealed partial class DinatHfMapping : IHfArchitectureMapping
             }
 
             var info = tensor.ToWeightInfo();
-            collector.Add(HfTransforms.ToF32(info, canonical));
+            collector.Add(WeightValues.ToF32(info, canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

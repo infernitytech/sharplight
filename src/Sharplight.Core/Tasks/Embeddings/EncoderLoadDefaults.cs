@@ -5,7 +5,7 @@ namespace Sharplight.Embeddings;
 
 /// <summary>
 /// The load settings of the packed-sequence encoder kinds (text embedding, reranking, multi-vector and sparse embedding, text, zero-shot and
-/// token classification, entity extraction, span scoring): batches of up to <see cref="MaxBatchTokens"/> tokens, which also bounds the
+/// token classification, entity extraction, span scoring, biological sequence models): batches of up to <see cref="MaxBatchTokens"/> tokens, which also bounds the
 /// longest input, and F32 matrices stored as F16 on GPUs (<see cref="TaskLoadOptions.WeightStorage"/> = <see cref="WeightStorage.HalfOnGpu"/>). Applied by the
 /// task-client registrations and <see cref="TaskLoadOptions.ForKind"/> (the hosting loader, Studio), and by package precompilation.
 /// </summary>
@@ -18,7 +18,7 @@ internal static class EncoderLoadDefaults
     /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
     public static bool Applies(string? kind) => kind is ModelKinds.TextEmbedding or ModelKinds.TextReranking or ModelKinds.MultiVectorEmbedding
         or ModelKinds.SparseEmbedding or ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification
-        or ModelKinds.EntityExtraction or ModelKinds.SpanScoring;
+        or ModelKinds.EntityExtraction or ModelKinds.SpanScoring or ModelKinds.BioSequence or ModelKinds.ProteinStructure;
 
     /// <summary>Sets <paramref name="options"/> to the defaults (before caller settings are applied).</summary>
     /// <param name="options">The options to set.</param>

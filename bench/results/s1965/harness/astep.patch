@@ -1,0 +1,164 @@
+diff --git a/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu b/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
+index c8a74210f..14d83da98 100644
+--- a/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
++++ b/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
+@@ -393,6 +393,18 @@ typedef unsigned long long f4n_u64;
+ #define F4_BR(j, x) (brow[j] + (x))
+ #define F4_JC(j) ((j) * 8 + c4 * 2)
+ #endif
++// F4_ASTEP (#1965, with F4_ARES): the resident rows are released per K step (one release barrier per step instead of one): at a change of
++// the routing tile, the copy warp gathers step k of the new rows into its part of the resident region once both groups have finished
++// step k of the old rows, i.e. with the weight step k of the new tile instead of all K / 128 steps after the old tile's last products.
++#ifndef F4_ASTEP
++#define F4_ASTEP 0
++#endif
++#if F4_ASTEP && !F4_ARES
++#undef F4_ASTEP
++#define F4_ASTEP 0
++#endif
++// Release barriers after the ring's full / empty barriers (F4_ARES: one, F4_ASTEP: one per K step).
++#define F4_ABARS (F4_ASTEP ? K / F4_KS : F4_ARES)
+ #if F4_ARES
+ #define F4_SX 0
+ #define F4_AREG ((K / F4_KS) * F4_XBYTES)
+@@ -1356,7 +1368,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+ #if F4_ARES
+         // The resident rows' release: every computing warp arrives twice per change of the routing tile (the group of the tile before
+         // the change after its last products, the group of the tile after it before its first; F4_PP = 1: the same warps).
+-        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(afree), "r"(2 * F4_GWARPS));
++        for (int a = 0; a < F4_ABARS; a++)
++        {
++            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(afree + a * 8), "r"(2 * F4_GWARPS));
++        }
+ #endif
+         asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
+     }
+@@ -1456,6 +1471,68 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+         // have released the resident rows (afree) and gather all K / 128 steps of the new rows;
+         // every other step only arrives. The gathered copies complete on the full barrier of the tile's first stage.
+         f4n_u32 xrt = ~0u, changes = 0;
++#if F4_ASTEP
++        // F4_ASTEP: the first tile of a routing tile gathers its rows step by step: step kb's rows after the release of step kb
++        // (afree + 8 kb; not before the block's first tile), with the weight step kb, completing on that step's full barrier.
++        bool xnew = false;
++        auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t, f4n_u32 li) {
++            const f4n_u32 bar = full + s * 8, rt = lid / gy;
++            if (kb == 0 && rt != xrt)
++            {
++                changes += li > 0;
++                __syncwarp();
++                for (f4n_u32 r = lane; r < F4_BM; r += 32)
++                {
++                    cxrows[r] = xrow(t, r);
++                }
++                __syncwarp();
++                xrt = rt;
++                xnew = true;
++            }
++#if F4_ASTEP == 2
++#pragma unroll 1
++            for (f4n_u32 kg = kb; xnew && kg < nk; kg++)
++#else
++            if (xnew)
++#endif
++            {
++#if F4_ASTEP != 2
++                const f4n_u32 kg = kb;
++#endif
++                if (changes > 0)
++                {
++                    f4n_bar_wait(afree + kg * 8, (changes - 1) & 1);
++                }
++                const f4n_u32 dst = f4n_smem(smem) + kg * F4_XBYTES;
++#pragma unroll
++                for (f4n_u32 i = lane; i < F4_BM * 4; i += 32)
++                {
++                    const f4n_u32 r = i >> 2, c = i & 3;
++                    if (xlive(t, r))
++                    {
++                        f4n_cp16(dst + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), f4n_xcodes(p.x, cxrows[r]) + kg * F4_XCODES + c * 16);
++                    }
++                }
++#pragma unroll
++                for (f4n_u32 r = lane; r < F4_BM; r += 32)
++                {
++                    if (xlive(t, r))
++                    {
++                        f4n_cp8(dst + F4_BM * F4_XCODES + r * 8, f4n_xscales(p.x, cxrows[r], kg));
++                    }
++                }
++#if F4_ASTEP == 2
++                if (kg + 1 == nk)
++                {
++                    xnew = false;
++                }
++#else
++                xnew = kg + 1 < nk;
++#endif
++            }
++            asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(bar) : "memory");
++        };
++#else
+         auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t, f4n_u32 li) {
+             const f4n_u32 bar = full + s * 8, rt = lid / gy;
+             if (kb == 0 && rt != xrt)
+@@ -1497,6 +1574,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+             }
+             asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(bar) : "memory");
+         };
++#endif
+ #else
+         auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t, f4n_u32) {
+             if (xid != lid)
+@@ -2143,11 +2221,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+     // Group pg's tiles lo + pg, lo + pg + F4_PP, ... (relative index jr; its steps are jr * nk + k of the block's one ring). Around a change
+     // of the routing tile the warps release the resident rows (afree): after the last products of the tile before it, before the first
+     // of the tile after it.
+-    auto releaseRows = [&]() {
++    // F4_ASTEP: per step (a: the step's barrier; the group of the tile after the change releases every step before its first products,
++    // the group of the tile before it each step after its products of that step).
++    auto releaseRows = [&](f4n_u32 a) {
+         __syncwarp();
+         if (lane == 0)
+         {
+-            asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(afree) : "memory");
++            asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(afree + a * 8) : "memory");
+         }
+     };
+     // F4_PP > 1: a group reaches the next change of the routing tile only after the products of a tile whose rows the change before
+@@ -2159,19 +2239,32 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+         ct = f4n_moe_tile(p, id, gx, gy);
+         if (jr >= 1 && id / gy != (id - 1) / gy)
+         {
+-            releaseRows();
++#pragma unroll 1
++            for (f4n_u32 a = 0; a < F4_ABARS; a++)
++            {
++                releaseRows(a);
++            }
+         }
++        const bool lastOfRows = id + 1 < tend && (id + 1) / gy != id / gy;
+         for (f4n_u32 k = 0; k < nk; k++)
+         {
+             // Step u of the group's own ring (F4_SG stages from stage pg * F4_SG).
+             const f4n_u32 u = jr / F4_PP * nk + k, st = pg * F4_SG + u % F4_SG;
+             f4n_bar_wait(full + st * 8, (u / F4_SG) & 1);
+             products(st, k);
++#if F4_ASTEP
++            if (lastOfRows)
++            {
++                releaseRows(k);
++            }
++#endif
+         }
+-        if (id + 1 < tend && (id + 1) / gy != id / gy)
++#if !F4_ASTEP
++        if (lastOfRows)
+         {
+-            releaseRows();
++            releaseRows(0);
+         }
++#endif
+         store();
+ #pragma unroll
+         for (int i = 0; i < F4_FM; i++)

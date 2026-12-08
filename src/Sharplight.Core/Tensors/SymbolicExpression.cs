@@ -248,7 +248,13 @@ public sealed class SymbolicExpression : IEquatable<SymbolicExpression>
     /// Evaluates the expression.
     /// </summary>
     /// <param name="atom">Value of an atomic symbol; may throw for unbound symbols.</param>
-    public long Evaluate(Func<string, long> atom)
+    public long Evaluate(Func<string, long> atom) => Evaluate(static (s, a) => a(s), atom);
+
+    /// <summary>
+    /// Evaluates the expression with atomic symbol values from <paramref name="atom"/>(symbol, <paramref name="state"/>): with a static
+    /// <paramref name="atom"/> nothing is allocated (providers evaluate dimensions on every run, #1525).
+    /// </summary>
+    internal long Evaluate<TState>(Func<string, TState, long> atom, TState state)
     {
         long value = _constant;
         foreach (var (c, f, _) in _terms)
@@ -256,7 +262,7 @@ public sealed class SymbolicExpression : IEquatable<SymbolicExpression>
             long product = c;
             foreach (var factor in f)
             {
-                product *= factor.Evaluate(atom);
+                product *= factor.Evaluate(atom, state);
             }
 
             value += product;
@@ -270,7 +276,7 @@ public sealed class SymbolicExpression : IEquatable<SymbolicExpression>
     /// </summary>
     /// <exception cref="InvalidOperationException">A symbol is not bound.</exception>
     public long Evaluate(IReadOnlyDictionary<string, long> bindings)
-        => Evaluate(s => bindings.TryGetValue(s, out var v) ? v : throw new InvalidOperationException($"Symbolic dimension '{s}' is not bound."));
+        => Evaluate(static (s, b) => b.TryGetValue(s, out var v) ? v : throw new InvalidOperationException($"Symbolic dimension '{s}' is not bound."), bindings);
 
     /// <summary>
     /// Upper bound of the expression given upper bounds of its symbols (symbols are assumed non-negative; terms with a
@@ -297,6 +303,23 @@ public sealed class SymbolicExpression : IEquatable<SymbolicExpression>
         }
 
         return Math.Max(0, value);
+    }
+
+    /// <summary>Whether <paramref name="bindings"/> binds every atomic symbol of the expression (<see cref="Atoms"/> without enumerators, #1525).</summary>
+    internal bool IsBound(IReadOnlyDictionary<string, long> bindings)
+    {
+        foreach (var (_, f, _) in _terms)
+        {
+            foreach (var factor in f)
+            {
+                if (!factor.IsBound(bindings))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The distinct atomic symbols the expression depends on.</summary>
@@ -336,7 +359,7 @@ public sealed class SymbolicExpression : IEquatable<SymbolicExpression>
         }
 
         var expression = Parse(name);
-        if (expression.Atoms().Any(a => !bindings.ContainsKey(a)))
+        if (!expression.IsBound(bindings))
         {
             return false;
         }

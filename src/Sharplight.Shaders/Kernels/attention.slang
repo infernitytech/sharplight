@@ -55,6 +55,12 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef SPANS
 #define SPANS 0
 #endif
+// SPAN_PREFIX (with SPANS; `main` and `fa`, without WINDOW, score biases or DIS_BIAS): spans [T, 4] (prefix first key row, count, own first
+// key row, count) — a row sees both spans (they do not overlap; with CAUSAL rows <= t only), so packed sequences share rows placed once
+// in the pass (a reranker's instruction and query, #2074).
+#ifndef SPAN_PREFIX
+#define SPAN_PREFIX 0
+#endif
 // LOOKAHEAD (`main`, `fa`, `fm` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
 // look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window counts back from
 // the own position (transformers' window AND (causal OR block), Gemma 3 / 4), with LOOK_BLOCK the row also sees the earlier rows of its block
@@ -70,8 +76,10 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef CAUSAL
 #define CAUSAL 0
 #endif
-// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or score biases): the batched form, query rows
-// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch).
+// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or ALiBi): the batched form, query rows
+// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch). Distances
+// (HAS_POS_BIAS, DIS_BIAS) are within the sequence: query row t at t mod SEQ_ROWS, key row j at j mod SEQ_KEYS; DIS_BIAS needs
+// SEQ_ROWS = SEQ_KEYS (its rows are the batch's query rows).
 #ifndef SEQ_ROWS
 #define SEQ_ROWS 0
 #endif
@@ -79,12 +87,20 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #define SEQ_KEYS 0
 #endif
 // HAS_MASK (FULL_ATTN only): p.mask is an additive f32 score mask, dense [rows, key rows] with MASK_PER_ROW, else one bias
-// per key row shared by every query.
+// per key row shared by every query. MASK_SEQ (with MASK_PER_ROW and SEQ_ROWS): the rows only hold the keys of their own sequence,
+// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569). MASK_HEADS (with SEQ_ROWS): one mask per query
+// head shared by every sequence, [HQ, SEQ_ROWS, SEQ_KEYS] (ESMFold's pair bias, #1919).
 #ifndef HAS_MASK
 #define HAS_MASK 0
 #endif
 #ifndef MASK_PER_ROW
 #define MASK_PER_ROW 0
+#endif
+#ifndef MASK_SEQ
+#define MASK_SEQ 0
+#endif
+#ifndef MASK_HEADS
+#define MASK_HEADS 0
 #endif
 // FA_SPLIT (`fa` only): f32 Q/K/V/P are each split into two f16 parts (hi + lo) and every product is formed as
 // hi·hi + hi·lo + lo·hi on the tensor cores, which keeps about 22 significant bits (near-f32 accuracy) for values within
@@ -179,11 +195,23 @@ float score_bias(float* posb, uint h, uint j, uint qp)
 #define SCORE_BIAS(h, j, qp) score_bias((float*)0, h, j, qp)
 #endif
 #endif
-// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q).
-#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32)
+// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q); or (KV_FP8_PT, #1956)
+// f8e4m3 caches, one E4M3 code per value and no scale (vLLM's FP8 KV cache), read as blocks of 32 codes without a scale (d = 1).
+#define KV_FP8_PT (KV_FMT == FMT_F8E4M3)
+// KV_FP8_PT with static per-tensor scales (#1975): the f8e4m3 codes are of the values divided by the key / value cache's scale; the Params
+// carry them (kvks / kvvs, last) and each entry point stores them in g_kv_ks / g_kv_vs (KV_PT_BIND), which the readers use as the blocks'
+// scale (kv_pt: d = the key or value scale instead of 1), so every form reads k and v themselves.
+#if KV_FP8_PT
+static float g_kv_ks;
+static float g_kv_vs;
+#define KV_PT_BIND(p) g_kv_ks = (p).kvks; g_kv_vs = (p).kvvs;
+#else
+#define KV_PT_BIND(p)
+#endif
+#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32 || KV_FP8_PT)
 #define KV_QUANT (KV_FMT == FMT_Q8_0 || KV_FMT == FMT_Q4_0 || KV_FP8)
-#define KV_BLOCK_BYTES (KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
-#define KV_SCALE_BYTES (KV_FP8 ? 4 : 2)
+#define KV_BLOCK_BYTES (KV_FP8_PT ? 32 : KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
+#define KV_SCALE_BYTES (KV_FP8_PT ? 0 : KV_FP8 ? 4 : 2)
 // One byte per value (q8_0, f8e4m3_b32) rather than q4_0's nibbles.
 #define KV_BYTE_QUANTS (KV_FMT == FMT_Q8_0 || KV_FP8)
 
@@ -192,9 +220,21 @@ float score_bias(float* posb, uint h, uint j, uint qp)
 // quants (blocks are 2-byte aligned: 34 / 18 bytes; 4-byte aligned: 36).
 uint8_t* kv_block(uint8_t* base, uint64_t elem) { return byteAt(base, (elem >> 5) * KV_BLOCK_BYTES); }
 uint kv_word(uint8_t* blk, uint b) { return uint(*(uint16_t*)(blk + KV_SCALE_BYTES + b)); }
+// The static scale of an f8e4m3 cache (KV_PT_BIND): the value cache's when `values`, else the key cache's; 1 for other formats.
+float kv_pt(bool values)
+{
+#if KV_FP8_PT
+    return values ? g_kv_vs : g_kv_ks;
+#else
+    return 1.0;
+#endif
+}
+
 float kv_scale(uint8_t* blk)
 {
-#if KV_FP8
+#if KV_FP8_PT
+    return 1.0;
+#elif KV_FP8
     return *(float*)blk;
 #else
     return h2f(*(uint16_t*)blk);
@@ -224,7 +264,8 @@ struct Kv8
 #endif
 };
 
-Kv8 load_kv8(uint8_t* cache, uint64_t elem)
+// `values`: whether `cache` is the value cache (the f8e4m3 scale, kv_pt).
+Kv8 load_kv8(uint8_t* cache, uint64_t elem, bool values)
 {
     Kv8 r;
 #if KV_FMT == FMT_F16
@@ -237,9 +278,9 @@ Kv8 load_kv8(uint8_t* cache, uint64_t elem)
     uint8_t* blk = kv_block(cache, elem);
     uint within = uint(elem & 31);
     uint b = KV_BYTE_QUANTS ? within : within & 15;
-    r.d = kv_scale(blk);
+    r.d = KV_FP8_PT ? kv_pt(values) : kv_scale(blk);
 #if KV_FP8
-    r.q = uint2(*(uint*)(blk + 4 + b), *(uint*)(blk + 8 + b));
+    r.q = uint2(*(uint*)(blk + KV_SCALE_BYTES + b), *(uint*)(blk + KV_SCALE_BYTES + 4 + b));
 #else
     r.q = uint2(kv_word(blk, b) | (kv_word(blk, b + 2) << 16), kv_word(blk, b + 4) | (kv_word(blk, b + 6) << 16));
 #endif
@@ -314,7 +355,7 @@ uint4 kv8_to_half(Kv8 k)
 }
 
 // One cache element.
-float load_kv(uint8_t* base, uint64_t elem)
+float load_kv(uint8_t* base, uint64_t elem, bool values)
 {
 #if KV_FMT == FMT_F16
     return h2f(*(uint16_t*)byteAt(base, elem * 2));
@@ -326,7 +367,7 @@ float load_kv(uint8_t* base, uint64_t elem)
     uint b = KV_BYTE_QUANTS ? within : within & 15;
     uint byte = (kv_word(blk, b & ~1u) >> ((b & 1) * 8)) & 0xFF;
 #if KV_FP8
-    return kv_scale(blk) * e4m3_value(byte);
+    return (KV_FP8_PT ? kv_pt(values) : kv_scale(blk)) * e4m3_value(byte);
 #elif KV_FMT == FMT_Q8_0
     return h2f(*(uint16_t*)blk) * float(int(byte << 24) >> 24);
 #else
@@ -336,7 +377,8 @@ float load_kv(uint8_t* base, uint64_t elem)
 }
 
 // ---- Cache rows of a sequence --------------------------------------------------------------------------------------
-// `kv_base(slot)` once per query row, then `kv_row(base, j)` = cache row of key j times HKV (add the KV head). Contiguous
+// `kv_base(slot)` once per query row, then `kv_row(base, j)` = cache row of key j times HKV (add the KV head; `kv_key(base, j)`
+// below: the cache row itself, for strided K / V). Contiguous
 // caches: base = first row (x HKV) of the slot (0 for single-sequence caches). Paged caches: base = the slot, and every key
 // goes through the block table (g_pages, set from the parameters at kernel entry).
 #if PAGED
@@ -361,17 +403,38 @@ uint64_t kv_row(uint64_t base, uint j)
 #endif
 }
 
-// First element of K / V head hk in cache row `row` (a kv_row, a multiple of HKV) for the kernels that take strided K / V
-// (main, fe): the row and head strides KV_KS0 / KV_KS1 and KV_VS0 / KV_VS1 (multiples of 8 values) default to dense rows;
-// wider row strides read slices of a fused Q / K / V projection in place.
-#ifndef KV_KS0
+// Cache row of key j (a kv_row divided by HKV): K_ELEM / V_ELEM index the strided rows by it. Contiguous caches add j to the base's
+// row, so the loops carry no division (#1916: the former `kv_row(base, j) / HKV`, a 64-bit division by a constant, is a slow routine
+// on NVIDIA's Vulkan compiler unless HKV is a power of two, and made `fe` 2x slower at HKV = 6 / 12 than at 16).
+uint64_t kv_key(uint64_t base, uint j)
+{
+#if PAGED
+    return seq_row(g_pages, uint(base), j);
+#else
+    // base / HKV, exact as base is a multiple of HKV = 2^s · m (m odd): base shifted by s times m's inverse modulo 2^64 (Newton's
+    // iteration from m, its own inverse modulo 8: 3 -> 96 bits). Loop-invariant, and no division routine where it is not hoisted.
+    const uint pow2 = uint(HKV) & (0u - uint(HKV));
+    const uint64_t m = uint64_t(uint(HKV) / pow2);
+    uint64_t inv = m;
+    [ForceUnroll] for (uint i = 0; i < 5; i++) inv *= 2 - m * inv;
+    return base / pow2 * inv + j;
+#endif
+}
+
+// First element of K / V head hk in cache row `key` (a kv_key) for the kernels that take strided K / V
+// (main, fe, and fa's tile loads with KV_STRIDED, #1797): the row and head strides KV_KS0 / KV_KS1 and KV_VS0 / KV_VS1 (multiples of
+// 8 values) default to dense rows; wider row strides read slices of a fused Q / K / V projection (or of its f16 K / V copy) in place.
+#ifdef KV_KS0
+#define KV_STRIDED 1
+#else
+#define KV_STRIDED 0
 #define KV_KS0 (uint64_t(HKV) * D)
 #define KV_KS1 D
 #define KV_VS0 (uint64_t(HKV) * VRS)
 #define KV_VS1 VRS
 #endif
-#define K_ELEM(row, hk) ((row) / HKV * (KV_KS0) + uint64_t(hk) * (KV_KS1))
-#define V_ELEM(row, hk) ((row) / HKV * (KV_VS0) + uint64_t(hk) * (KV_VS1))
+#define K_ELEM(key, hk) ((key) * (KV_KS0) + uint64_t(hk) * (KV_KS1))
+#define V_ELEM(key, hk) ((key) * (KV_VS0) + uint64_t(hk) * (KV_VS1))
 
 // ---------------------------------------------------------------------------------------------
 // Split-K flash decoding (`decode` + `decode_combine`, few queries against a KV cache). A workgroup handles HPW query
@@ -384,15 +447,33 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
-// (optional: launches of at least this many workgroups per key range run one range per row).
+// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
+// decode_target_wg).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
+#endif
+#ifndef DEC_WAVE_ALL
+#define DEC_WAVE_ALL 0   // decode: the DEC_WAVE_WG target at every row count (see decode_target_wg)
 #endif
 #if defined(KERNEL_DECODE) || defined(KERNEL_DECODE_COMBINE) || defined(KERNEL_FA_MQA)
 #ifndef DEC_GROUPS
 #define DEC_GROUPS (HKV * (HQ / HKV / HPW))   // workgroups per (row, split)
 #endif
 #define DEC_PS (DV + 4)                        // floats per partial: acc[DV], m, l, padding (16-byte rows)
+
+// Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_WAVE_WG (optional: one wave of
+// resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, or at every row count with DEC_WAVE_ALL
+// (workgroups sharing a KV head, #1556: one range per row beyond the wave), DEC_TARGET_WG otherwise.
+uint decode_target_wg(uint T)
+{
+#ifdef DEC_WAVE_WG
+    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG) || DEC_WAVE_ALL)
+    {
+        return uint(DEC_WAVE_WG);
+    }
+#endif
+    return uint(DEC_TARGET_WG);
+}
 
 uint decode_max_splits(uint T)
 {
@@ -414,7 +495,7 @@ uint decode_max_splits(uint T)
         return 1;   // enough workgroups with one range per row (the hand-written CUDA decode kernel's rule, #713)
     }
 #endif
-    return clamp(uint(DEC_TARGET_WG) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
+    return clamp(decode_target_wg(T) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
 }
 
 // Keys per split range of a row with `span` keys (a multiple of DEC_BC). With ranges of several batches (DEC_MIN_KEYS > DEC_BC):
@@ -423,9 +504,10 @@ uint decode_max_splits(uint T)
 // work). Launches with few workgroups (under an eighth of DEC_TARGET_WG) take one range more instead (the count rounded up), since
 // there the latency of a range, not the work, sets the time (RTX PRO 4500, one Qwen3-8B-FP8 row at ~280 keys: 2 ranges 11.40 ms
 // per step, 3 ranges 11.23). Ranges of one batch: the even split rounded up to whole batches.
-uint decode_split_keys(uint span, uint T)
+// decode_split_keys_ms: the same for a split count ms the caller chose (the mixed steps' DEC_MIX_PARTS form, below), with T the rows the
+// few-workgroup rule counts.
+uint decode_split_keys_ms(uint span, uint T, uint ms)
 {
-    uint ms = decode_max_splits(T);
 #if DEC_MIN_KEYS > DEC_BC
     uint ns = clamp(span / uint(DEC_MIN_KEYS), 1u, ms);
 #ifdef DEC_INVARIANT_ROWS
@@ -433,7 +515,7 @@ uint decode_split_keys(uint span, uint T)
 #else
     uint rows = T;
 #endif
-    if (rows * DEC_GROUPS * ns < uint(DEC_TARGET_WG) / 8)
+    if (rows * DEC_GROUPS * ns < decode_target_wg(rows) / 8)
     {
         ns = clamp((span + DEC_MIN_KEYS - 1) / uint(DEC_MIN_KEYS), 1u, ms);   // few workgroups: one range more, shorter ones
     }
@@ -445,6 +527,35 @@ uint decode_split_keys(uint span, uint T)
     return max(per, uint(DEC_MIN_KEYS));
 #endif
 }
+
+uint decode_split_keys(uint span, uint T)
+{
+    return decode_split_keys_ms(span, T, decode_max_splits(T));
+}
+
+// DEC_MIX_PARTS (#1762; the decode half of a mixed step, MIX_RUN, beyond DEC_SPLIT_ROWS rows): the split count follows the step's runs U
+// (p.U: the decode rows are its short runs, one row each outside speculative steps) instead of all T rows, so the decode rows of a step
+// with a prompt chunk spread their keys as in a decode-only step of U rows, as far as the scratch holds DEC_MIX_PARTS partial rows
+// (split count x T; fewer splits beyond, one range under two). Without it such rows ran one key range each: Qwen3.8-27B (RTX PRO 6000),
+// 16 decode rows at ~1,000 keys next to an 80-row chunk, fa_mqa 106 µs per layer against 34 µs in the decode-only step.
+// DEC_MIX_ONE_RANGE_WG (optional, #1909; the hand-written CUDA decode kernel's mixed form, whose decode_combine this is): one range once
+// U x DEC_GROUPS reach it. DecodeAttentionPlan.MixedSplits mirrors it.
+#ifdef DEC_MIX_PARTS
+uint decode_mix_splits(uint T, uint U)
+{
+    uint cap = uint(DEC_MIX_PARTS) / max(T, 1u);
+#ifdef DEC_MIX_ONE_RANGE_WG
+    if (U * DEC_GROUPS >= uint(DEC_MIX_ONE_RANGE_WG))
+    {
+        return 1u;
+    }
+#endif
+    return cap < 2 ? 1u : min(decode_max_splits(U), cap);
+}
+#define DEC_SPLIT_KEYS(span, p) decode_split_keys_ms(span, p.U, decode_mix_splits(p.T, p.U))
+#else
+#define DEC_SPLIT_KEYS(span, p) decode_split_keys(span, p.T)
+#endif
 
 // Key range [jLo, L) of query row t and the cache base of its sequence (see kv_base).
 void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint L, out uint64_t kvRow)
@@ -466,6 +577,9 @@ void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint 
 #if CHUNK && !FULL_ATTN
     jLo = max(jLo, (L - 1) / CHUNK * CHUNK);   // chunked attention: only the keys of the query's own chunk
 #endif
+    // The key range bounds the callers' loops and split returns before their barriers (WGSL uniformity, #2146).
+    jLo = SL_UNIFORM(jLo);
+    L = SL_UNIFORM(L);
 }
 #endif
 
@@ -596,6 +710,9 @@ struct DecodeCombineParams
     int* runs;
 #endif
     uint T;
+#ifdef DEC_MIX_PARTS
+    uint U;   // runs of the step (DEC_MIX_PARTS)
+#endif
 };
 
 // One workgroup per (head, row): merges the row's split partials; rows that ran a single range were written by `decode`.
@@ -605,7 +722,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 {
     uint h = gid.x, t = gid.y, tid = ltid.x;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }
@@ -620,7 +737,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     if (ns <= 1)
     {
@@ -631,13 +748,66 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 }
 #endif
 
+// O_Q8 (same fe forms as O_SPLIT; #1715): the output o feeds a static quantization Clip(Round(o / s), O_Q8_LO, O_Q8_HI) whose int8 codes
+// the o projection's int8 GEMM reads; the epilogue writes them as that GEMM's integer q8_1 rows (codes as bytes, per 32-value block
+// (1, Σ codes): quantize_q8_1's Q8_INTEGER form, row qRow0 + t of HQ · DV codes), with the elementwise group's arithmetic (div_ieee,
+// round half to even, max then min), so no Div·Round·Clip launch runs. O_Q8 1: the f32 rows too; 2: the codes only. With key ranges
+// (FA_KSPLIT > 1) `combine` writes them instead (#1741), from the merged rows it stores.
+#ifndef O_Q8
+#define O_Q8 0
+#endif
+#ifndef O_Q8_LO
+#define O_Q8_LO -128.0
+#endif
+#ifndef O_Q8_HI
+#define O_Q8_HI 127.0
+#endif
+#if O_Q8
+// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, rintf on CUDA since #1711; ClipExpr's
+// max then min), with the quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within
+// an ulp of v / s, and fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with
+// |v / s| < 200, 48 scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost
+// fe 2-4 us per DINOv2-L layer (batch 8).
+#if SL_TARGET_CUDA
+float fe_q8_round(float x)
+{
+    __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
+}
+#else
+float fe_q8_round(float x)
+{
+    if (abs(x) >= 8388608.0) return x;
+    float rn = floor(x + 0.5);
+    if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;   // fmod(rn, 2.0) != 0 for the integer rn
+    return rn;
+}
+#endif
+float fe_q8_code(float v, float s, float r)
+{
+    float q = v * r;
+    float x = fma(fma(-q, s, v), r, q);
+    return min(max(fe_q8_round(x), O_Q8_LO), O_Q8_HI);
+}
+#endif
 #ifdef KERNEL_COMBINE
+
+// O_F16 (#1797; bidirectional attention's key ranges): the combine also writes the output's row-ranged f16 copy, which the o projection
+// reads as its x (rows of HQ * DV halves, unscaled; rows with a value reaching 2^15 raise their flag in oh_flags and f16_range_fixup
+// completes them from the f16 values and, for those values, from o). O_F16 2 (every reader takes the copy): o keeps only the values
+// whose f16 reaches 2^15.
+#ifndef O_F16
+#define O_F16 0
+#endif
 
 struct CombineParams
 {
     float* part;
     float* o;
     float* sinks;
+#if O_F16
+    uint8_t* oh;
+    uint* oh_flags;
+#endif
 #if FE_KCHUNK
     uint* rt;
 #if MULTI_SEQ
@@ -645,8 +815,21 @@ struct CombineParams
     int* runs;   // [U, 4] (slot, first row, row count, first position)
 #endif
 #endif
+#if O_Q8
+    uint8_t* yq; // O_Q8: the output's int8 codes as integer q8_1 rows (HQ · DV + HQ · DV / 4 bytes per row; see O_Q8)
+#endif
     uint T;
+#if O_Q8
+    float qs;    // O_Q8: the codes' quantization scale s
+#endif
 };
+
+// O_Q8 (#1741): the merged rows' codes as the o projection's integer q8_1 rows, which fe writes itself without key ranges. Each thread
+// takes 4 adjacent values of the row (one 4-byte store), 8 adjacent lanes a 32-value block (the sum over 8 lanes); WG and the subgroup
+// lanes stay aligned to 8 (WG a multiple of 32, subgroups of 32). O_Q8 1 also stores the f32 rows, 2 only the codes.
+#if O_Q8 && (O_F16 || FE_KCHUNK || HAS_SINKS || DV % 32 != 0 || WG % 32 != 0)
+#error "the combine's O_Q8 takes fixed key ranges without sinks or O_F16, DV % 32 == 0 and WG % 32 == 0"
+#endif
 
 // FE_KCHUNK (with FE_BR): the partials of `fe`'s adaptive key ranges; a row's block has ceil(L / FE_KCHUNK) of them (at most SPLITS),
 // rows of one-range blocks were written directly. MULTI_SEQ: the block, its n_past and its length are the row's run's (seq and runs
@@ -705,16 +888,73 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
     }
     float inv = 1.0 / den;
     float* orow = p.o + (uint64_t(t) * HQ + h) * DV;
+#if O_Q8
+    float qr = 1.0 / p.qs;
+    uint lane = WaveGetLaneIndex();
+    uint8_t* yrow = p.yq + uint64_t(t) * (uint64_t(HQ) * DV + uint64_t(HQ) * DV / 4);
+    for (uint j = ltid.x; j < DV / 4; j += WG)
+    {
+        uint w = 0;
+        int sum = 0;
+        [ForceUnroll]
+        for (uint c = 0; c < 4; c++)
+        {
+            uint d = 4 * j + c;
+            float num = 0;
+            [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
+            float v = num * inv;
+#if O_Q8 == 1
+            orow[d] = v;
+#endif
+            int code = int(fe_q8_code(v, p.qs, qr));
+            sum += code;
+            w |= (uint(code) & 0xFF) << (8 * c);
+        }
+        sum += WaveReadLaneAt(sum, lane ^ 1);
+        sum += WaveReadLaneAt(sum, lane ^ 2);
+        sum += WaveReadLaneAt(sum, lane ^ 4);
+        uint n = h * DV + 4 * j;
+        *(uint*)(yrow + n) = w;
+        if (j % 8 == 0)
+        {
+            *(float2*)(yrow + uint64_t(HQ) * DV + (n / 32) * 8) = float2(1.0, float(sum));
+        }
+    }
+#else
     for (uint d = ltid.x; d < DV; d += WG)
     {
         float num = 0;
         [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
+#if O_F16
+        float v = num * inv;
+        uint hv = f32tof16(v);
+        *(uint16_t*)(p.oh + ((uint64_t(t) * HQ + h) * DV + d) * 2) = uint16_t(hv);
+        if (abs(v) >= 32768.0) InterlockedMax(p.oh_flags[t], asuint(abs(v)));
+        if (O_F16 == 1 || (hv & 0x7FFFu) >= 0x7800u) orow[d] = v;
+#else
         orow[d] = num * inv;
+#endif
     }
+#endif
 }
 
 #else
 
+#ifndef O_SPLIT
+#define O_SPLIT 0
+#endif
+#ifndef O_H16
+#define O_H16 0
+#endif
+// O_F16 (#1813; bidirectional fa in one key range): fa writes the output's row-ranged f16 copy for the o projection as the combine does
+// with key ranges (see the combine's O_F16): rows of HQ * DV halves, flags in oh_flags for rows with a value reaching 2^15, and with
+// O_F16 2 only the f32 values whose f16 reaches 2^15.
+#ifndef O_F16
+#define O_F16 0
+#endif
+#if O_F16 && (!defined(KERNEL_FA) || FA_KSPLIT != 1 || FA_SPLIT || !FULL_ATTN || HAS_SINKS)
+#error "O_F16 takes bidirectional fa without key ranges, sinks or split products"
+#endif
 struct Params
 {
     float* q;
@@ -757,10 +997,31 @@ struct Params
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
     uint* arrivals;   // DEC_FUSED_COMBINE: [T, DEC_GROUPS] split arrivals of `decode`, zero between launches (else unused)
+#if O_SPLIT || O_H16
+    uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row;
+                      // O_H16 (fe): its plain f16 rows, HQ * DV halves per row
+#endif
+#if O_Q8
+    uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
+#endif
+#if O_F16
+    uint8_t* oh;      // O_F16 (fa): the output's row-ranged f16 copy, HQ * DV halves per row
+    uint* oh_flags;   // O_F16: per row, the largest |value| of rows reaching 2^15 (cleared by f16_range_fixup)
+#endif
     uint T;
     uint row0;   // first query row of this launch (long prefills are sliced into several launches)
 #if CROSS_ATTN
     uint S;      // key rows (FULL_ATTN cross-attention: K/V are [S, HKV, D], independent of the T queries)
+#endif
+#if O_Q8
+    float qs;    // O_Q8: the codes' quantization scale s (codes = Clip(Round(o / s), O_Q8_LO, O_Q8_HI))
+#endif
+#ifdef DEC_MIX_PARTS
+    uint U;      // DEC_MIX_PARTS (decode / fa_mqa of a mixed step): runs of the step, the basis of its split count
+#endif
+#if KV_FP8_PT
+    float kvks;  // f8e4m3 (#1975): the key cache's static per-tensor scale (codes of k / kvks; 1 for unit scales), see KV_PT_BIND
+    float kvvs;  // the value cache's
 #endif
 };
 
@@ -781,19 +1042,26 @@ uint look_back(int* look, uint t)
 #endif
 
 #if HAS_MASK
-// Offset of query row t's mask row in p.mask (0 when one row serves every query).
-uint64_t mask_row(uint T, uint S, uint t)
+// Offset in p.mask of the entry of query row t (head h) for key row keyBase, the first key row its kernel indexes the row from (the
+// first key row of t's sequence in the batched form, else 0); one row serves every query without MASK_PER_ROW / MASK_HEADS.
+uint64_t mask_row(uint T, uint S, uint t, uint h, uint keyBase)
 {
-#if MASK_PER_ROW
-#if SEQ_ROWS
-    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS);
+#if MASK_HEADS
+    // [HQ, SEQ_ROWS, SEQ_KEYS]: row t mod SEQ_ROWS of head h, columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(h * SEQ_ROWS + t % SEQ_ROWS) * SEQ_KEYS;
+#elif MASK_PER_ROW
+#if SEQ_ROWS && MASK_SEQ
+    // Rows of SEQ_KEYS columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(t) * SEQ_KEYS;
+#elif SEQ_ROWS
+    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS) + keyBase;
 #elif CROSS_ATTN
-    return uint64_t(t) * S;
+    return uint64_t(t) * S + keyBase;
 #else
-    return uint64_t(t) * T;
+    return uint64_t(t) * T + keyBase;
 #endif
 #else
-    return 0;
+    return keyBase;
 #endif
 }
 #endif
@@ -845,12 +1113,12 @@ float dot_k(uint8_t* kc, uint64_t rowElem)
     for (uint i = 0; i < D / 8; i++)
     {
         float k[8];
-        unpack_kv8(load_kv8(kc, rowElem + i * 8), k);
+        unpack_kv8(load_kv8(kc, rowElem + i * 8, false), k);
         [ForceUnroll] for (uint e = 0; e < 8; e++) s += sQ[8 * i + e] * k[e];
     }
 #else
     // Head sizes that are not a multiple of 8: key rows are not 16-byte aligned, so one element per load.
-    for (uint i = 0; i < D; i++) s += sQ[i] * load_kv(kc, rowElem + i);
+    for (uint i = 0; i < D; i++) s += sQ[i] * load_kv(kc, rowElem + i, false);
 #endif
     return s;
 }
@@ -859,6 +1127,7 @@ float dot_k(uint8_t* kc, uint64_t rowElem)
 [numthreads(WG, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -873,8 +1142,13 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     kvRow = uint64_t(keyBase) * HKV;
     uint L = SEQ_KEYS;
 #elif FULL_ATTN && SPANS
+#if SPAN_PREFIX
+    uint spBeg = uint(p.spans[t * 4 + 2]);
+    uint L = spBeg + uint(p.spans[t * 4 + 3]);
+#else
     uint spBeg = uint(p.spans[t * 2]);
     uint L = spBeg + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
     L = min(L, t + 1);
 #endif
@@ -891,7 +1165,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint L = p.rt[RT_N_PAST] + t + 1;
 #endif
-#if FULL_ATTN
+#if FULL_ATTN && SEQ_ROWS
+    uint qPos = t % SEQ_ROWS;   // batched form: j counts from the sequence's first key row, so does the query's position
+#elif FULL_ATTN
     uint qPos = t;       // self-attention: query row t is key row t
 #else
     uint qPos = L - 1;   // the query sits at the last visible key
@@ -918,6 +1194,19 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jLo = min(jLo, qPos - look_back(p.look, t));   // and the earlier rows of its block, even beyond the window
 #endif
 #endif
+#if FULL_ATTN && SPAN_PREFIX
+    // Prefix spans: keys are counted over the row's prefix span, then its own span; MAIN_KEY maps a count to the key row.
+    uint pfBeg = uint(p.spans[t * 4]), pfEnd = pfBeg + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+    pfEnd = min(pfEnd, t + 1);
+#endif
+    uint pfLen = pfEnd > pfBeg ? pfEnd - pfBeg : 0, ownBeg = jLo;
+    L = pfLen + (L - jLo);
+    jLo = 0;
+#define MAIN_KEY(i) ((i) < pfLen ? pfBeg + (i) : ownBeg + (i) - pfLen)
+#else
+#define MAIN_KEY(i) (i)
+#endif
 #if SPLITS > 1
     uint split = gid.z;
     uint span = L - jLo;
@@ -930,15 +1219,18 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jBeg = 0;          // entries of the selection; L stays the visible key count
     jEnd = SELECTED;
 #endif
+    // The key loop holds barriers (WGSL uniformity, #2146).
+    jBeg = SL_UNIFORM(jBeg);
+    jEnd = SL_UNIFORM(jEnd);
 
     float* qr = p.q + uint64_t(t) * QS0 + uint64_t(h) * QS1;
     for (uint i = tid; i < D; i += WG) sQ[i] = qr[i] * SCALE;
     GroupMemoryBarrierWithGroupSync();
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, t, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, t, h, keyBase);
 #endif
 #endif
 
@@ -954,11 +1246,11 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         uint j = valid ? uint(selected) : 0u;
         sJ[tid] = j;
 #else
-        uint j = c0 + tid;
-        bool valid = j < jEnd;
+        uint j = MAIN_KEY(c0 + tid);
+        bool valid = c0 + tid < jEnd;
 #endif
         float s = -1e30;
-        if (valid) s = dot_k(p.kc, K_ELEM(kv_row(kvRow, j), hk));
+        if (valid) s = dot_k(p.kc, K_ELEM(kv_key(kvRow, j), hk));
 #if HAS_SOFTCAP
         if (valid) s = SOFTCAP * tanh(s / SOFTCAP);
 #endif
@@ -969,7 +1261,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
 #endif
 #if DIS_BIAS
-        if (valid) s += dis_bias(p.dreb, p.disi, h, qPos, j);
+        if (valid) s += dis_bias(p.dreb, p.disi, h, t, keyBase + j);
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -990,9 +1282,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             if (d < DV)
                 for (uint jj = 0; jj < cnt; jj++)
 #if RAW_SELECTED
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_row(kvRow, sJ[jj]), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d, true);
 #else
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_row(kvRow, c0 + jj), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, MAIN_KEY(c0 + jj)), hk) + d, true);
 #endif
             acc[di] = a;
         }
@@ -1006,7 +1298,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint cSlot = 0;
 #endif
-    uint complete = (qPos + 1) / KV_COMP;
+    uint complete = SL_UNIFORM((qPos + 1) / KV_COMP);   // bounds the loop around the barriers (WGSL uniformity, #2146)
 #if SELECTED
     uint cEnd = SELECTED;
 #else
@@ -1041,7 +1333,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             float a = acc[di] * corr;
             if (d < DV)
                 for (uint jj = 0; jj < cnt; jj++)
-                    if (sP[jj] != 0) a += sP[jj] * load_kv(p.cc, sJ2[jj] * VRS + d);
+                    if (sP[jj] != 0) a += sP[jj] * load_kv(p.cc, sJ2[jj] * VRS + d, true);
             acc[di] = a;
         }
         GroupMemoryBarrierWithGroupSync();
@@ -1095,7 +1387,7 @@ void fa_split(float x, out half hi, out half lo)
 // registers, so rescaling rows is plain arithmetic — then P·V with cooperative matrices, staged through shared memory
 // in FA_DC-wide chunks and accumulated into the registers. Causal: query t sees keys [0, n_past + t]; FULL_ATTN:
 // every key of the launch (bidirectional); WINDOW: only the last WINDOW keys (FULL_ATTN: the symmetric window); HAS_SOFTCAP: capped
-// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases; DIS_BIAS: the disentangled bias (one sequence or SPANS, as `main`).
+// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases (SEQ_ROWS: within the sequence); DIS_BIAS: the disentangled bias (as `main`).
 // Head sizes are zero-padded in shared memory (D to 16, DV to 64), so D % 8 == DV % 8 == 0 suffices.
 // K/V: any KV_FMT (converted to f16 in shared memory). Requires padded D, DV <= 256 and 32-wide subgroups with quad operations.
 using namespace linalg;
@@ -1142,6 +1434,16 @@ groupshared half faP[FA_BR * FA_PS];
 #if !FA_TM
 groupshared float faO[FA_BR * FA_DC];
 #endif
+// Single f16 products (not FA_SPLIT) store P · FA_PH (#1813): the probabilities are relative to the block's running maximum, and below
+// f16's normal range (6.1e-5) they are multiples of 2^-24 (e^-15 rounds 2.6 % low), so keys far below the row's largest score lost
+// precision, the more so in one long key range (ViT-B/16 fp16 batch 8 on the M6, error vs an exact run: 5.6e-4 -> 3.3e-4 RMS without key
+// ranges, 7.0e-4 -> 4.9e-4 with 2). A power of two keeps normal P bit-identical; the accumulators carry the factor, and the row sum is
+// taken times FA_PH where it divides them (the output's 1 / l, the FA_KSPLIT partial's l). P <= 1, so P · 2^14 stays below f16's 65504.
+#if FA_SPLIT
+#define FA_PH 1.0
+#else
+#define FA_PH 16384.0
+#endif
 #if FA_SPLIT
 groupshared half faQl[FA_BR * FA_QS];   // lo parts (FA_SPLIT)
 groupshared half faKVl[FA_BC * FA_KS];
@@ -1149,13 +1451,22 @@ groupshared half faPl[FA_BR * FA_PS];
 #define FA_P_SCALE 4096.0
 // Power-of-two scales (split_scale_outside) of each query row, each key row of the K tile and the V tile as a whole whose largest
 // magnitude is outside [2^-6, 2^15), applied before the f16 split so neither part over- or underflows (as fe's). One array of f32 bits (separate groupshared scalars here gave wrong
-// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale.
-groupshared uint faScales[FA_BR + 2 * FA_BC + 2];
+// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale, and
+// (FA_TM) the largest V magnitude of the block so far.
+groupshared uint faScales[FA_BR + 2 * FA_BC + 3];
 #define FA_QSCALE (0)
 #define FA_KMAX (FA_BR)
 #define FA_KINV (FA_BR + FA_BC)
 #define FA_VMAX (FA_BR + 2 * FA_BC)
 #define FA_VINV (FA_BR + 2 * FA_BC + 1)
+#define FA_VSEEN (FA_BR + 2 * FA_BC + 2)
+// FA_TM folds the V tile's scale into the carried accumulators (see FA_TM), so there the scale comes from the largest V magnitude of
+// the block's tiles so far (FA_VSEEN, never cleared) instead of the tile's own, capped at 2^100: the carried values times the scale
+// then stay below (keys so far) · 2^15 · FA_P_SCALE. A tile's own scale overflowed them (#1582): an all-zero V tile (keys between
+// packed spans, unwritten state rows) has the scale 2^126, and 2^126 · FA_P_SCALE is inf — inf outputs for rows that had seen keys,
+// NaN (0 · inf) for rows that had not. A tile far smaller than an earlier one keeps that tile's scale (its lo parts lose bits to
+// f16's subnormals, as values far below their tile's largest do).
+#define FA_TM_VSCALE_MAX 1.2676506e30   // 2^100
 #endif
 
 #if FA_TM
@@ -1270,6 +1581,29 @@ static inline void sl_fat_store(threadgroup metal::array<half, KT>& v, threadgro
     auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
     c.store(to);
 }
+// The same as the row-ranged f16 copy oh (O_F16, #1813): flags[row] raised to |value| for values reaching 2^15, and o written where
+// mode is 1 or the value's f16 reaches 2^15.
+template <size_t KT, size_t CAP>
+static inline void sl_fat_store_f16(threadgroup metal::array<half, KT>& v, threadgroup metal::array<float, 32>& r, thread metal::array<float, CAP>& acc,
+    device float* o, device uint8_t* ohb, device uint* flags, int rows, int cols, int stride, int mode)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_fat::TH, sl_fat::TH, float>();
+    device half* oh = (device half*)ohb;
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++)
+    {
+        if (!c.is_valid_element(i)) continue;
+        auto idx = c.get_multidimensional_index(i);
+        int col = int(idx[0]), row = int(idx[1]);
+        if (row >= rows || col >= cols) continue;
+        float x = acc[i] * r[row];
+        half hx = half(x);
+        oh[row * stride + col] = hx;
+        if (metal::fabs(x) >= 32768.0f) metal::atomic_fetch_max_explicit((device metal::atomic_uint*)&flags[row], as_type<uint>(metal::fabs(x)), metal::memory_order_relaxed);
+        if (mode == 1 || (as_type<ushort>(hx) & 0x7FFFu) >= 0x7800u) o[row * stride + col] = x;
+    }
+}
 )"
 
 void fat_qk(__constref groupshared half[FA_BR * FA_QS] q, __constref groupshared half[FA_BC * FA_KS] k, __constref groupshared float[FA_BR * FA_SS] s, int dp)
@@ -1297,7 +1631,25 @@ void fat_store(__constref groupshared half[FA_BC * FA_KS] v, __constref groupsha
 {
     __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store(*($0), *($1), *($2), $3, $4, $5, $6)"; }
 }
+void fat_store_f16(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, uint8_t* oh,
+                   uint* flags, int rows, int cols, int stride, int mode)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store_f16(*($0), *($1), *($2), $3, $4, $5, $6, $7, $8, $9)"; }
+}
 #endif
+
+// First element of head hk of K / V cache key j (kv_row / kv_key of base) for fa's tile loads: rows rowStride wide, or with KV_STRIDED the
+// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe; through
+// kv_key, as a 64-bit division per key is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
+uint64_t fa_kv_elem(uint64_t base, uint j, uint hk, uint rowStride, bool values)
+{
+#if KV_STRIDED
+    uint64_t r = kv_key(base, j);
+    return values ? r * (KV_VS0) + uint64_t(hk) * (KV_VS1) : r * (KV_KS0) + uint64_t(hk) * (KV_KS1);
+#else
+    return (kv_row(base, j) + hk) * rowStride;
+#endif
+}
 
 // Rows j0.. of K or V (dim columns of rows rowStride wide, zero-padded to dimP) into faKV as f16 (FA_SPLIT: hi parts in faKV,
 // lo parts in faKVl); rows >= L are zero.
@@ -1315,7 +1667,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
             float a = 0;
             [ForceUnroll] for (uint e = 0; e < 8; e++) a = max(a, abs(v[e]));
             if (values) vmax = max(vmax, a); else InterlockedMax(faScales[FA_KMAX + r], asuint(a));
@@ -1324,10 +1676,18 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
     if (values)
     {
         vmax = WaveActiveMax(vmax);
+#if FA_TM
+        if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VSEEN], asuint(vmax));
+#else
         if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VMAX], asuint(vmax));
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
+#if FA_TM
+    float vScale = min(split_scale_outside(asfloat(faScales[FA_VSEEN])), FA_TM_VSCALE_MAX);
+#else
     float vScale = split_scale_outside(asfloat(faScales[FA_VMAX]));
+#endif
     if (values && tid == 0) faScales[FA_VINV] = asuint(1.0 / vScale);
     // Each operand's maxima were last read before the barrier ahead of this load.
     if (values) { for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0; }
@@ -1341,7 +1701,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
 #if FA_SPLIT
             float scale = values ? vScale : split_scale_outside(asfloat(faScales[FA_KMAX + r]));
             if (!values && c == 0) faScales[FA_KINV + r] = asuint(1.0 / scale);
@@ -1374,6 +1734,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 [numthreads(FA_T, 1, 1)]
 void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -1416,6 +1777,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0;
     if (tid == 0) faScales[FA_VMAX] = 0;
+    if (tid == 0) faScales[FA_VSEEN] = 0;
     GroupMemoryBarrierWithGroupSync();
 #endif
     for (uint i = tid; i < FA_BR * FA_DP; i += FA_T)
@@ -1447,11 +1809,24 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FULL_ATTN && SPANS
     // Packed sequences: the block's key range is the union of its rows' spans; each row masks to its own span.
     uint rowBeg = 0, rowEnd = 0, jMin = 0xFFFFFFFFu, jMax = 0;
+#if SPAN_PREFIX
+    uint rowPBeg = 0, rowPEnd = 0, pMin = 0xFFFFFFFFu, pMax = 0;   // the same for the prefix spans
+#endif
     for (uint r = 0; r < FA_BR; r++)
     {
         uint t = t0 + r;
         if (t >= qT) break;
+#if SPAN_PREFIX
+        uint pb = uint(p.spans[t * 4]), pe = pb + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+        pe = min(pe, t + 1);
+#endif
+        if (r == row) { rowPBeg = pb; rowPEnd = pe; }
+        if (pe > pb) { pMin = min(pMin, pb); pMax = max(pMax, pe); }
+        uint b = uint(p.spans[t * 4 + 2]), e = b + uint(p.spans[t * 4 + 3]);
+#else
         uint b = uint(p.spans[t * 2]), e = b + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
         e = min(e, t + 1);
 #endif
@@ -1464,6 +1839,27 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     if (jMin >= jMax) { jMin = 0; jMax = 0; }
     uint L = jMax, jFirst = jMin / FA_BC * FA_BC;
+#if SPAN_PREFIX
+    // The block's key tiles: those of the lower of the two unions, then those of the higher one; the tiles between them are skipped
+    // (an overlap of the unions leaves no gap, every tile is read once).
+    uint gapLo = 0xFFFFFFFFu, gapHi = 0;
+    if (pMin < pMax)
+    {
+        if (jMin >= jMax)
+        {
+            jFirst = pMin / FA_BC * FA_BC;
+            L = pMax;
+        }
+        else
+        {
+            uint loEnd = pMin < jMin ? pMax : jMax, hiBeg = pMin < jMin ? jMin : pMin;
+            jFirst = min(pMin, jMin) / FA_BC * FA_BC;
+            L = max(pMax, jMax);
+            gapLo = (loEnd + FA_BC - 1) / FA_BC * FA_BC;
+            gapHi = hiBeg / FA_BC * FA_BC;
+        }
+    }
+#endif
 #else
 #if FULL_ATTN && SEQ_ROWS
     uint L = SEQ_KEYS, rowEnd = SEQ_KEYS;
@@ -1503,9 +1899,9 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if FA_KSPLIT > 1
@@ -1519,6 +1915,10 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     for (uint j0 = jStart; j0 < jStop; j0 += FA_BC)
     {
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+        if (j0 >= gapLo && j0 < gapHi) j0 = gapHi;   // block-uniform: past the tiles between the prefix and the own keys
+        if (j0 >= jStop) break;
+#endif
         fa_load_kv(p.kc, kvRow, j0, L, hk, D, D, FA_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
@@ -1600,7 +2000,11 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if HAS_SCORE_BIAS
             sc += SCORE_BIAS(h, j, faQueryPos);
 #endif
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+            bool visible = rowValid && j < jStop && ((j < rowEnd && j >= rowBeg) || (j < rowPEnd && j >= rowPBeg));
+#else
             bool visible = rowValid && j < rowEnd && j >= rowBeg && j < jStop;
+#endif
 #if DIS_BIAS
             if (visible) sc += dis_bias(p.dreb, p.disi, h, qRow0 + tq, keyBase + j);
 #endif
@@ -1623,7 +2027,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FA_SPLIT
             fa_split(pe * FA_P_SCALE, faP[row * FA_PS + sub * 8 + e], faPl[row * FA_PS + sub * 8 + e]);
 #else
-            faP[row * FA_PS + sub * 8 + e] = half(pe);
+            faP[row * FA_PS + sub * 8 + e] = half(pe * FA_PH);
 #endif
         }
         ps += QuadReadAcrossX(ps);
@@ -1716,7 +2120,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     {
         float* pm = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
         pm[DV] = m;
-        pm[DV + 1] = l;
+        pm[DV + 1] = l * FA_PH;
     }
     if (sub == 0) faR[row] = 1.0;
     GroupMemoryBarrierWithGroupSync();
@@ -1734,12 +2138,17 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         f = exp(m - mf);
         l = l * f + exp(sk - mf);
 #endif
-        if (sub == 0) faR[row] = l > 0 ? f / l : 0.0;
+        if (sub == 0) faR[row] = l > 0 ? f / (l * FA_PH) : 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
     if (t0 < qT)
     {
+#if O_F16
+        fat_store_f16(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, p.oh + (uint64_t(qRow0 + t0) * HQ + h) * DV * 2, p.oh_flags + qRow0 + t0,
+                      int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV), O_F16);
+#else
         fat_store(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV));
+#endif
     }
 #endif
 #else // FA_TM
@@ -1751,7 +2160,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
             [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) ps[c * FA_DC + sub * 16 + e] = o[c * 16 + e];
-        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l; }
+        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l * FA_PH; }
     }
     return;
 #endif
@@ -1764,11 +2173,36 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
     if (rowValid)
     {
-        float inv = l > 0 ? 1.0 / l : 0.0;
+        float inv = l > 0 ? 1.0 / (l * FA_PH) : 0.0;
         float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
+#if O_F16
+        uint8_t* ohrow = p.oh + (uint64_t(qRow0 + tq) * HQ + h) * DV * 2;
+        float big = 0;
+#endif
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
-            [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) orow[c * FA_DC + sub * 16 + e] = o[c * 16 + e] * inv;
+        {
+            [ForceUnroll]
+            for (uint e = 0; e < 16; e++)
+            {
+                uint d = c * FA_DC + sub * 16 + e;
+                if (d < DV)
+                {
+#if O_F16
+                    float v = o[c * 16 + e] * inv;
+                    uint hv = f32tof16(v);
+                    *(uint16_t*)(ohrow + d * 2) = uint16_t(hv);
+                    if (abs(v) >= 32768.0) big = max(big, abs(v));
+                    if (O_F16 == 1 || (hv & 0x7FFFu) >= 0x7800u) orow[d] = v;
+#else
+                    orow[d] = o[c * 16 + e] * inv;
+#endif
+                }
+            }
+        }
+#if O_F16
+        if (big > 0) InterlockedMax(p.oh_flags[qRow0 + tq], asuint(big));
+#endif
     }
 #endif // FA_TM
 }
@@ -2166,7 +2600,7 @@ void fmt_store(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupsha
 }
 
 // Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmKV as f16; rows >= L are zero.
-void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid)
+void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
 {
     uint per = dimP / 8;
     for (uint i = tid; i < FM_BK * per; i += FM_T)
@@ -2176,7 +2610,7 @@ void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint 
         float v[8];
         if (j < L && c < dim)
         {
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values), v);
         }
         else
         {
@@ -2188,7 +2622,7 @@ void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint 
 
 // A K or V tile in two halves (FMT_PF): the 8-value groups of a thread fetched into registers before a tensor operation, staged after it.
 #define FMT_KVN ((FM_BK * FM_KVD / 8 + FM_T - 1) / FM_T)
-void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, out Kv8 regs[FMT_KVN])
+void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values, out Kv8 regs[FMT_KVN])
 {
     uint per = dimP / 8;
     [ForceUnroll]
@@ -2197,7 +2631,7 @@ void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint di
         uint i = tid + n * FM_T;
         uint r = i / per, c = (i % per) * 8;
         uint j = j0 + r;
-        regs[n] = i < FM_BK * per && j < L && c < dim ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c) : zero_kv8();
+        regs[n] = i < FM_BK * per && j < L && c < dim ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values) : zero_kv8();
     }
 }
 
@@ -2231,6 +2665,7 @@ void fmt_stage(Kv8 regs[FMT_KVN], uint dimP, uint tid)
 [numthreads(256, 1, 1)]
 void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2273,7 +2708,7 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         uint gg = isV ? g - kPer : g;
         uint hk = gg / (w / 8), c = gg % (w / 8) * 8;
         float v[8];
-        unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c), v);
+        unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c, isV), v);
         half* dst = (isV ? vs : ks) + ((region + j) * HKV + hk) * w + c;
         [ForceUnroll] for (uint e = 0; e < 8; e++) dst[e] = half(v[e]);
     }
@@ -2323,6 +2758,7 @@ void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], 
 [numthreads(FM_T, 1, 1)]
 void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2455,18 +2891,18 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     Kv8 kvr[FMT_KVN];
     if (jFirst < L)
     {
-        fmt_fetch(p.kc, kvRow, jFirst, L, hk, D, D, FM_DP, tid, kvr);
+        fmt_fetch(p.kc, kvRow, jFirst, L, hk, D, D, FM_DP, tid, false, kvr);
         fmt_stage(kvr, FM_DP, tid);
     }
 #endif
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
 #if !FMT_PF
-        fmt_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid);
+        fmt_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid, false);
 #endif
         GroupMemoryBarrierWithGroupSync();
 #if FMT_PF
-        fmt_fetch(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, kvr);
+        fmt_fetch(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, true, kvr);
 #endif
 #if FM_TQD == 2
         fmt_qk_devh(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), fmKV, fmS, fmR, int(FM_DP));
@@ -2483,12 +2919,12 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fmt_stage(kvr, FM_KVD, tid);
         GroupMemoryBarrierWithGroupSync();
         bool more = j0 + FM_BK < L;
-        if (more) fmt_fetch(p.kc, kvRow, j0 + FM_BK, L, hk, D, D, FM_DP, tid, kvr);
+        if (more) fmt_fetch(p.kc, kvRow, j0 + FM_BK, L, hk, D, D, FM_DP, tid, false, kvr);
         fmt_pv(fmP, fmKV, fmR, acc);
         GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
         if (more) fmt_stage(kvr, FM_DP, tid);
 #else
-        fmt_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid);
+        fmt_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, true);
         GroupMemoryBarrierWithGroupSync();
         fmt_pv(fmP, fmKV, fmR, acc);
         GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
@@ -2584,7 +3020,7 @@ void fm_to_a(Fm8C c, inout Fm8A a)
 }
 
 // Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmBuf at FM_KV0 as f16; rows >= L are zero.
-void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid)
+void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
 {
     uint per = dimP / 8;
     for (uint i = tid; i < FM_BK * per; i += FM_T)
@@ -2595,7 +3031,7 @@ void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         float v[8];
         if (j < L && c < dim)
         {
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values), v);
         }
         else
         {
@@ -2609,6 +3045,7 @@ void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 [numthreads(FM_T, 1, 1)]
 void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2676,7 +3113,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
-        fm_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid);
+        fm_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
         Fm8C s[FM_NF];
@@ -2738,7 +3175,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         m = mNew;
         [ForceUnroll] for (uint i = 0; i < FM_NO; i++) fm_set(o[i], fm_get(o[i]) * corr);
 
-        fm_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_DVP, tid);
+        fm_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_DVP, tid, true);
         GroupMemoryBarrierWithGroupSync();
         [ForceUnroll]
         for (uint f = 0; f < FM_NF; f++)
@@ -2782,7 +3219,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // Flash attention for bidirectional encoders: FULL_ATTN without WINDOW, CAUSAL, distance biases or softcap (optional HAS_SINKS: one
 // logit per head joining the softmax denominator of direct outputs, not SINK_ROWS;
 // HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT, FA_SPLIT; SPANS: packed sequences, the block's keys the union of its rows' spans, each
-// row seeing its own; DIS_BIAS with one sequence or SPANS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
+// row seeing its own; DIS_BIAS with one sequence, SPANS or SEQ_ROWS = SEQ_KEYS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
 // subgroup sg owns rows sg * 16 .. + 16 for the whole key loop, so its query fragments and output accumulators stay in
 // registers and its scores and probabilities only pass through its own shared slices (subgroup barriers). The workgroup shares
 // the K/V tiles of FE_BC keys, fetched into registers one tile ahead: two workgroup barriers per tile. FA_SPLIT: Q, K, V and P
@@ -2887,6 +3324,39 @@ using namespace linalg;
 #if FE_DS > 1 && (FE_ND % FE_DS != 0 || FE_NO % FE_DS != 0)
 #error "FE_DS needs head sizes split into whole fragments"
 #endif
+// O_SPLIT (bidirectional FE_REG with FE_DS 1, no key ranges, DV % 32 == 0; #1712): the epilogue also writes the output as the rows the
+// o projection's split-f16 GEMM reads with X_BLOCKS (common.slang, block-scaled rows with O_SPLIT_HALVES 1, block-split rows with 2), row
+// qRow0 + t of HQ · DV values, so no split_rows / split_blocks launch converts the f32 rows. O_SPLIT 1: the f32 rows too; 2: these rows only.
+// A 32-value block is two output fragments of one head: each lane holds 8 values of each of its two rows, the 4 lanes of a quad the
+// whole block row, as in gemm_cm2's Y_SPLIT store, whose rounding and scale rule (split_scale of the block's largest magnitude,
+// split_h2) it repeats.
+#ifndef O_SPLIT_HALVES
+#define O_SPLIT_HALVES 1
+#endif
+#if O_SPLIT && (!FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
+#error "O_SPLIT takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0"
+#endif
+#if O_Q8 && (O_SPLIT || !FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
+#error "O_Q8 takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0, without O_SPLIT"
+#endif
+// O_H16 (bidirectional FE_REG without key ranges or FA_SPLIT, DV even; #1748): the epilogue also writes the output as the plain f16 rows
+// (HQ · DV halves per row, f32tof16 of the stored values: to_f16's bits) that the o projection's f16 tensor-core GEMM reads, so no
+// x→f16 conversion runs. No range guard: every output value is a convex combination of V values, which fe holds as f16 (no FA_SPLIT),
+// so it lies in f16's range. O_H16 1: the f32 rows too; 2: these rows only.
+#if O_H16 && (O_SPLIT || O_Q8 || !FE_REG || FA_KSPLIT != 1 || FA_SPLIT || FE_CAUSAL || !FULL_ATTN || HAS_SINKS || DV % 2 != 0)
+#error "O_H16 takes bidirectional fe with the register softmax, no key ranges, split products or sinks, and an even DV"
+#endif
+// Q_F16 (fe without FA_SPLIT, D % 8 == 0; #1720): p.q holds the query rows as f16 (rows QS0 halves apart, heads QS1, 16-byte aligned),
+// the f16 copy that an encoder's fused Q / K / V projection stores with its K / V rows (matmul.slang Y_HALF): the staging copies them
+// as they are instead of converting f32 queries (the copy rounds with f32tof16 as pack_half8 does, so the fragments hold the same bits).
+#ifndef Q_F16
+#define Q_F16 0
+#endif
+#if Q_F16 && (FA_SPLIT || D % 8 != 0)
+#error "Q_F16 takes fe without FA_SPLIT and head sizes in 8-value groups"
+#endif
+#define FE_YS_K (uint64_t(HQ) * DV)
+#define FE_YS_ROW_BYTES (2 * O_SPLIT_HALVES * FE_YS_K + SPLIT_BLOCK_SCALE_BYTES(FE_YS_K))
 #define FE_P_SCALE 4096.0
 // FE_KCHUNK > 0 (FE_CAUSAL, FA_KSPLIT > 1; no WINDOW, LOOKAHEAD or sinks): adaptive key ranges. A block whose last query
 // sees L keys splits them into ceil(L / FE_KCHUNK) ranges (at most FA_KSPLIT, equal whole tiles), one workgroup each (grid z = range,
@@ -2904,8 +3374,8 @@ using namespace linalg;
 #if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
 #error "fe takes SPANS in the bidirectional self-attention form without key splits"
 #endif
-#if DIS_BIAS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN)
-#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence or SPANS)"
+#if DIS_BIAS && (FE_CAUSAL || CROSS_ATTN || SEQ_ROWS != SEQ_KEYS)
+#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence, SPANS or SEQ_ROWS = SEQ_KEYS)"
 #endif
 #if SPANS
 groupshared uint feSpan[2 * (FE_T / 32)];   // per subgroup the first and the end key row of its rows' spans (block key range)
@@ -2989,7 +3459,7 @@ void fe_fetch_k(out Kv8 kb[FE_KPT], uint8_t* kc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_KC, c = (i % FE_KC) * 8;
         bool valid = i < FE_BC * FE_KC && j0 + r < jEnd && c < D;
-        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
+        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c, false) : zero_kv8();
     }
 }
 
@@ -3000,7 +3470,7 @@ void fe_fetch_v(out Kv8 vb[FE_VPT], uint8_t* vc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_VC, c = (i % FE_VC) * 8;
         bool valid = i < FE_BC * FE_VC && j0 + r < jEnd && c < DV;
-        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
+        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c, true) : zero_kv8();
     }
 }
 
@@ -3135,6 +3605,8 @@ groupshared float feX[(FE_T / 32) * (FE_BC / 16) * 8 * 32];   // partial scores 
 #define FE_XGET(i) feX[i]
 #elif FE_DS > 1
 // FE_KVSHARE: the exchange in feBuf, once every subgroup has read the K tile.
+// Component stores of shared uint4 from different threads (here and in the layout check of fe): never in MSL (docs/notes/metal.md
+// "Threadgroup vectors", #2182). FE_REG needs the MMA fragment layout (RegisterSoftmax), which Metal does not have.
 #define FE_XPUT(i, x) feBuf[(i) / 4][(i) % 4] = asuint(x)
 #define FE_XGET(i) asfloat(feBuf[(i) / 4][(i) % 4])
 #endif
@@ -3273,6 +3745,7 @@ void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
 [numthreads(FE_T, 1, 1)]
 void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FE_BR;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
     uint rg = sg / FE_DS, part = sg % FE_DS;   // the subgroup's 16 rows and its share of the head dimensions
@@ -3307,6 +3780,10 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if !(FE_CAUSAL && MULTI_SEQ)
     uint64_t kvRow = uint64_t(keyBase) * HKV;
+#endif
+#if DIS_BIAS
+    // The sequence's bias rows (batched form: qRow0 = keyBase, SEQ_ROWS = SEQ_KEYS), so the block-relative rows tq and keys j index them.
+    float* feDreb = p.dreb + uint64_t(keyBase) * HQ * (2 * DIS_BIAS);
 #endif
 #if FE_CAUSAL && LOOKAHEAD
     L += uint(p.look[qRow0 + min(qT, t0 + FE_BR) - 1]);   // the block's last row has the largest limit (see LOOKAHEAD)
@@ -3409,12 +3886,16 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         {
             uint r = i / FE_KC, d0 = (i % FE_KC) * 8, t = t0 + pass * FE_QR + r;
             uint64_t qi = uint64_t(qRow0 + min(t, qT - 1)) * QS0 + uint64_t(h) * QS1 + d0;
+#if Q_F16
+            feBuf[(r * FE_QS + d0) / 8] = t < qT && d0 < D ? ATT_U4((uint8_t*)(uint64_t(p.q) + qi * 2)) : uint4(0);
+#else
             float x[8];
             [ForceUnroll] for (uint e = 0; e < 8; e++) x[e] = t < qT && d0 + e < D ? p.q[qi + e] : 0.0;
 #if FA_SPLIT
             fe_put8_scaled(x, asfloat(feScales[FE_QSCALE + pass * FE_QR + r]), r * FE_QS + d0, FE_QT + r * FE_QS + d0);
 #else
             fe_put8(x, r * FE_QS + d0, FE_QT + r * FE_QS + d0);
+#endif
 #endif
         }
         if (pass == 0)
@@ -3454,11 +3935,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #else
-    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -3481,9 +3962,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -3539,7 +4020,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             , rowSpan
 #endif
 #if DIS_BIAS
-            , p.dreb, p.disi, h
+            , feDreb, p.disi, h
 #endif
             , tq0, qT);
 #if FE_KVSHARE
@@ -3597,7 +4078,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             bool visible = rowValid && j < jStop;
 #endif
 #if DIS_BIAS
-            if (visible) sc += dis_bias(p.dreb, p.disi, h, tq, j);
+            if (visible) sc += dis_bias(feDreb, p.disi, h, tq, j);
 #endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];
@@ -3706,6 +4187,115 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             }
         }
 #endif
+#if O_SPLIT
+        // The o projection's rows (see O_SPLIT): fragments i, i + 1 are one 32-value block of the head's output row.
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i += 2)
+        {
+            [ForceUnroll]
+            for (uint hr = 0; hr < 2; hr++)
+            {
+                uint t = tq0 + 8 * hr;
+                float fr = hr == 0 ? f2.x : f2.y;
+                float v[8];
+                [ForceUnroll] for (uint q = 0; q < 8; q++) v[q] = o[i + (q >> 2)][4 * hr + (q & 3)] * fr;
+                float m = 0;
+                [ForceUnroll] for (uint q = 0; q < 8; q++) m = max(m, abs(v[q]));
+                m = max(m, WaveReadLaneAt(m, lane ^ 1));
+                m = max(m, WaveReadLaneAt(m, lane ^ 2));
+                float sc = split_scale(m);
+                uint hw[4], lw[4];
+                [ForceUnroll] for (uint q = 0; q < 8; q += 2) hw[q / 2] = split_h2(v[q] * sc, v[q + 1] * sc, lw[q / 2]);
+                // Lane pairs swap words so that each lane stores 4 adjacent columns as 8 bytes (as gemm_cm2's Y_SPLIT store).
+                bool odd = (lane & 1) != 0;
+                uint gh[2], gl[2];
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    gh[f] = WaveReadLaneAt(odd ? hw[2 * f] : hw[2 * f + 1], lane ^ 1);
+                    gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
+                }
+                if (t >= qT) continue;
+                uint64_t row = uint64_t(p.ys) + uint64_t(qRow0 + t) * FE_YS_ROW_BYTES;
+                uint nb = h * DV + i * 16;
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    uint n = nb + 16 * f + c2 + (odd ? 6 : 0);
+                    *(uint2*)(row + uint64_t(n) * 2) = odd ? uint2(gh[f], hw[2 * f + 1]) : uint2(hw[2 * f], gh[f]);
+#if O_SPLIT_HALVES == 2
+                    *(uint2*)(row + (FE_YS_K + n) * 2) = odd ? uint2(gl[f], lw[2 * f + 1]) : uint2(lw[2 * f], gl[f]);
+#endif
+                }
+                if (lane % 4 == 0) *(float*)(row + 2 * O_SPLIT_HALVES * FE_YS_K + (nb / 32) * 4) = 1.0 / sc;
+            }
+        }
+#endif
+#if O_Q8
+        // The o projection's integer q8_1 rows (see O_Q8): fragments i, i + 1 are one 32-value block of the head's output row; each
+        // lane holds columns c2, c2 + 1, c2 + 8, c2 + 9 of both, the 4 lanes of a quad the whole block row.
+        float qr = 1.0 / p.qs;
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i += 2)
+        {
+            [ForceUnroll]
+            for (uint hr = 0; hr < 2; hr++)
+            {
+                uint t = tq0 + 8 * hr;
+                float fr = hr == 0 ? f2.x : f2.y;
+                uint w[4];   // 16-bit pairs: fragment f's columns (c2, c2 + 1) in w[2f], (c2 + 8, c2 + 9) in w[2f + 1]
+                int s = 0;
+                [ForceUnroll]
+                for (uint q = 0; q < 8; q += 2)
+                {
+                    int c0 = int(fe_q8_code(o[i + (q >> 2)][4 * hr + (q & 3)] * fr, p.qs, qr));
+                    int c1 = int(fe_q8_code(o[i + (q >> 2)][4 * hr + (q & 3) + 1] * fr, p.qs, qr));
+                    s += c0 + c1;
+                    w[q / 2] = (uint(c0) & 0xFF) | ((uint(c1) & 0xFF) << 8);
+                }
+                s += WaveReadLaneAt(s, lane ^ 1);
+                s += WaveReadLaneAt(s, lane ^ 2);
+                // Lane pairs swap halves: the even lane stores columns c2 .. c2 + 3, the odd one c2 + 6 .. c2 + 9 (4 bytes each).
+                bool odd = (lane & 1) != 0;
+                uint g[2];
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    g[f] = WaveReadLaneAt(odd ? w[2 * f] : w[2 * f + 1], lane ^ 1);
+                }
+                if (t >= qT) continue;
+                uint8_t* row = p.yq + uint64_t(qRow0 + t) * (FE_YS_K + FE_YS_K / 4);
+                uint nb = h * DV + i * 16;
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    uint n = nb + 16 * f + c2 + (odd ? 6 : 0);
+                    *(uint*)(row + n) = odd ? g[f] | (w[2 * f + 1] << 16) : w[2 * f] | (g[f] << 16);
+                }
+                if (lane % 4 == 0) *(float2*)(row + FE_YS_K + (nb / 32) * 8) = float2(1.0, float(s));
+            }
+        }
+#endif
+#if O_H16
+        // The o projection's f16 rows (see O_H16): each lane's column pairs (c2, c2 + 1) and (c2 + 8, c2 + 9) of both its rows, one
+        // 4-byte store each.
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i++)
+        {
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e += 2)
+            {
+                uint t = tq0 + 8 * (e >> 2), d = (part * FE_NOW + i) * 16 + c2 + 8 * ((e >> 1) & 1);
+                if (t < qT && d < DV)
+                {
+                    float fr = e < 4 ? f2.x : f2.y;
+                    uint w = f32tof16(o[i][e] * fr) | (f32tof16(o[i][e + 1] * fr) << 16);
+                    *(uint*)(p.ys + ((uint64_t(qRow0 + t) * HQ + h) * DV + d) * 2) = w;
+                }
+            }
+        }
+#endif
+#if O_SPLIT != 2 && O_Q8 != 2 && O_H16 != 2
         [ForceUnroll]
         for (uint i = 0; i < FE_NOW; i++)
         {
@@ -3729,6 +4319,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
                 }
             }
         }
+#endif
     }
 #else
     // Row factors: 1 / (2^12 · l) for the output; 1 / 2^12 for unnormalized partials (part[range][row][h] = (o[DV], m, l)).
@@ -3867,6 +4458,7 @@ struct FcMask : IFunc<float, uint32_t, uint32_t, float>
 [numthreads(256, 1, 1)]
 void fc2(uint3 gid : SV_GroupID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FC_BR;
     uint hk = h / (HQ / HKV);
 #if MULTI_SEQ
@@ -4024,6 +4616,7 @@ groupshared float4 fsV[FS_BC * DV / 4];
 [numthreads(FS_T, 1, 1)]
 void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, tid = ltid.x;
     uint sub = tid % FS_DS;
 #if FS_DS > 1
@@ -4053,9 +4646,9 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     [ForceUnroll] for (uint i = 0; i < FS_DQ; i++) q[i] = float4(qr[i * 4], qr[i * 4 + 1], qr[i * 4 + 2], qr[i * 4 + 3]) * SCALE;
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, tr, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, tr, h, keyBase);
 #endif
 #endif
     float4 acc[FS_DO];
@@ -4069,7 +4662,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_KC, c = (i % FS_KC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c, false) : zero_kv8(), v);
             fsK[(r * D + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsK[(r * D + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
@@ -4077,7 +4670,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_VC, c = (i % FS_VC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c, true) : zero_kv8(), v);
             fsV[(r * DV + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsV[(r * DV + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
@@ -4229,7 +4822,7 @@ struct FmTile
 #endif
 
 // Issues the loads of cache rows j0 .. j0 + FM_BC (all D columns, zero-padded to FM_DP; rows >= jEnd are zero).
-void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid, uint rowElems = D)
+void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid, bool values, uint rowElems = D)
 {
 #if KV_QUANT
     buf.mis = 0;
@@ -4247,7 +4840,7 @@ void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd
             [ForceUnroll] for (uint n = 0; n + 1 < FM_NW; n++) buf.w[k * FM_NW + n] = w[n];
             if (KV_FP8)
             {
-                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 whole words
+                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 (f8e4m3: 8) whole words
             }
             else if ((s & 2) != 0)
             {
@@ -4268,7 +4861,7 @@ void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd
         uint r = i / FM_CPR, c = (i % FM_CPR) * 8;
         uint j = j0 + r;
         bool valid = i < FM_BC * FM_CPR && j < jEnd && c < D;
-        buf.c[k] = valid ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowElems + c) : zero_kv8();
+        buf.c[k] = valid ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowElems + c, values) : zero_kv8();
     }
 #endif
 }
@@ -4292,7 +4885,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 v[n] = mis ? (buf.w[k * FM_NW + n] >> 16) | hi : buf.w[k * FM_NW + n];
             }
 
-            float d = KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
+            float d = KV_FP8_PT ? kv_pt(values) : KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
             uint dst = i / FM_BPR * (FM_KS / 8) + i % FM_BPR * 4;
             [ForceUnroll]
             for (uint c = 0; c < 4; c++)
@@ -4303,7 +4896,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 {
                     uint el = c * 8 + e;
 #if KV_FP8
-                    uint b = 4 + el;
+                    uint b = KV_SCALE_BYTES + el;
                     x[e] = d * e4m3_value(v[b >> 2] >> ((b & 3) * 8));
 #elif KV_FMT == FMT_Q8_0
                     uint b = 2 + el;
@@ -4348,6 +4941,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
 [numthreads(FM_T, 1, 1)]
 void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -4356,7 +4950,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint t = gid.y + p.row0;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;   // rows of long runs: the flash kernel of the mixed step
     }
@@ -4370,7 +4964,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     uint split = gid.z;
     if (split >= ns)
@@ -4384,10 +4978,10 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     // Query tile (scaled, f16) through fmKV into register fragments: subgroup sg owns the D chunks sg * FM_KPS ...
     // All loads are issued before the first store (one memory round trip).
     FmTile next;
-    fm_fetch(next, p.kc, kvRow, jBeg, jEnd, hk, tid);
+    fm_fetch(next, p.kc, kvRow, jBeg, jEnd, hk, tid, false);
 #if FM_SEPV
     FmTile nextV;
-    fm_fetch(nextV, p.vc, kvRow, jBeg, jEnd, hk, tid, VRS);
+    fm_fetch(nextV, p.vc, kvRow, jBeg, jEnd, hk, tid, true, VRS);
 #endif
     float qv[FM_QPT][8];
     [ForceUnroll]
@@ -4433,9 +5027,9 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
         GroupMemoryBarrierWithGroupSync();
         if (j0 + FM_BC < jEnd)
         {
-            fm_fetch(next, p.kc, kvRow, j0 + FM_BC, jEnd, hk, tid);   // in flight during this tile's products
+            fm_fetch(next, p.kc, kvRow, j0 + FM_BC, jEnd, hk, tid, false);   // in flight during this tile's products
 #if FM_SEPV
-            fm_fetch(nextV, p.vc, kvRow, j0 + FM_BC, jEnd, hk, tid, VRS);
+            fm_fetch(nextV, p.vc, kvRow, j0 + FM_BC, jEnd, hk, tid, true, VRS);
 #endif
         }
 
@@ -4608,6 +5202,7 @@ groupshared float dO[DEC_NSG * HPW * DEC_VC * KLANES * 8];
 [numthreads(DEC_WG, 1, 1)]
 void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -4617,7 +5212,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint tid = ltid.x;
     uint kl = tid % KLANES, rg = tid / KLANES;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }
@@ -4645,7 +5240,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     uint split = gid.z;
     if (split >= ns)
@@ -4681,13 +5276,13 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
             for (uint c = 0; c < DEC_KC; c++)
             {
                 uint d0 = (c * KLANES + kl) * 8;
-                kb[i][c] = j < jEnd && d0 < D ? load_kv8(p.kc, row * D + d0) : zero_kv8();
+                kb[i][c] = j < jEnd && d0 < D ? load_kv8(p.kc, row * D + d0, false) : zero_kv8();
             }
             [ForceUnroll]
             for (uint c = 0; c < DEC_VC; c++)
             {
                 uint d0 = (c * KLANES + kl) * 8;
-                vb[i][c] = j < jEnd && d0 < DV ? load_kv8(p.vc, row * VRS + d0) : zero_kv8();
+                vb[i][c] = j < jEnd && d0 < DV ? load_kv8(p.vc, row * VRS + d0, true) : zero_kv8();
             }
         }
 

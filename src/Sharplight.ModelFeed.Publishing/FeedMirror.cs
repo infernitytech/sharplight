@@ -34,6 +34,11 @@ public static class FeedMirror
             documents.Add(models);
         }
 
+        if (snapshot.Index.Resources.Sets is { } sets)
+        {
+            documents.Add(sets);
+        }
+
         var copied = 0;
         var downloader = new PackageDownloader();
         foreach (var summary in snapshot.Packages)

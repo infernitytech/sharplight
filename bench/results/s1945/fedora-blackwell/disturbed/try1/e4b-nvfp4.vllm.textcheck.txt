@@ -1,0 +1,9 @@
+textcheck wave 16: 9/16 identical to single-request, 4 part within 3 words, 1 garbage -> FAIL
+  #2 ['empty']: ''
+textcheck wave 64: 32/64 identical to single-request, 15 part within 3 words, 5 garbage -> FAIL
+  #2 ['empty']: ''
+  #18 ['empty']: ''
+  #42 ['empty']: ''
+  #49 ["repeat:'and'x45"]: '\n\nBe specific and and and and and and and and and and and and and and and and and and and and and an'
+  #50 ['early:0', "repeat:'-'x72"]: '\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---'
+textcheck: GARBAGE

@@ -20,8 +20,11 @@ internal static unsafe partial class Quant
     public static bool IsGridFormat(WeightFormat f) => f is WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or
         WeightFormat.IQ3_XXS or WeightFormat.IQ3_S or WeightFormat.IQ1_S or WeightFormat.IQ1_M;
 
-    /// <summary>Whether <see cref="QuantizeRow"/> encodes the format: those of <see cref="CanQuantize"/> and the grid formats.</summary>
-    public static bool CanQuantizeRow(WeightFormat f) => CanQuantize(f) || IsGridFormat(f);
+    /// <summary>
+    /// Whether <see cref="QuantizeRow"/> encodes the format: those of <see cref="CanQuantize"/> (except f8e4m3, which has no scale: a KV-cache
+    /// format only, #1956) and the grid formats.
+    /// </summary>
+    public static bool CanQuantizeRow(WeightFormat f) => (CanQuantize(f) && f != WeightFormat.F8E4M3) || IsGridFormat(f);
 
     /// <summary>
     /// Whether ggml's encoder of the format cannot run without importance weights (it asserts on NULL quant_weights): iq2_xxs, iq2_xs and

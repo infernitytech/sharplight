@@ -1,4 +1,5 @@
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -32,14 +33,14 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     public ModelInspection? Inspect(ModelInspectionSource source) => HfInspector.Inspect(source);
 
     /// <inheritdoc/>
-    /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler).</remarks>
+    /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler); also a Prismatic VLA training run (<c>config.json</c> and <c>checkpoints/step-*.pt</c>, or one of those checkpoints).</remarks>
     public bool CanOpen(string path)
     {
         try
         {
             string? dir = ResolveDirectory(path);
             return dir != null && (IsMistralForm(path, dir) || File.Exists(Path.Combine(dir, "config.json"))
-                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null));
+                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null || PrismaticVlaHfMapping.Checkpoint(dir) != null));
         }
         catch (InvalidDataException)
         {
@@ -104,6 +105,13 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         if (IsInkling2DrafterPath(path) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && File.Exists(Path.Combine(parent, "config.json")))
         {
             return parent;
+        }
+
+        // A Prismatic VLA run's training checkpoint (<run>/checkpoints/step-*.pt): the run folder.
+        if (File.Exists(path) && path.EndsWith(".pt", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } checkpoints
+            && Path.GetFileName(checkpoints) == "checkpoints" && Path.GetDirectoryName(checkpoints) is { } run && File.Exists(Path.Combine(run, "config.json")))
+        {
+            return run;
         }
 
         if (File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path) == HfConfig.MistralParamsFile
@@ -192,7 +200,10 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
         }
 
-        var checkpoint = SafetensorsCheckpoint.Open(weightsDir, torch);
+        // A Prismatic VLA run keeps its weights in a training checkpoint (checkpoints/step-*.pt, the state dicts under "model").
+        var checkpoint = config.ModelType == PrismaticVlaHfMapping.ModelType && PrismaticVlaHfMapping.Checkpoint(dir, path) is { } trainingCheckpoint
+            ? SafetensorsCheckpoint.OpenFiles(dir, [trainingCheckpoint], PrismaticVlaHfMapping.CheckpointOptions(torch))
+            : SafetensorsCheckpoint.Open(weightsDir, torch);
         List<IDisposable> owned = [checkpoint];
         try
         {
@@ -201,6 +212,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 && Path.Combine(weightsDir, "mtp", "model.safetensors") is var mtpFile && File.Exists(mtpFile))
             {
                 checkpoint.AddSideFile(mtpFile);
+            }
+
+            foreach (var (sidePath, sidePrefix) in mapping.SideCheckpoints(config, weightsDir))
+            {
+                checkpoint.AddSideFile(sidePath, sidePrefix, torch);
             }
 
             var md = new Dictionary<string, object>(StringComparer.Ordinal)
@@ -243,6 +259,16 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             if (HfKvCacheScheme.Declared(config, modelOpt?.RootElement) is { } kvCacheQuantization)
             {
                 md[CanonicalKeys.KvCacheQuantization] = kvCacheQuantization;
+                if (kvCacheQuantization == HfKvCacheScheme.Fp8)
+                {
+                    bool unit = HfKvCacheScheme.UnitScales(checkpoint.Tensors);
+                    md[CanonicalKeys.KvCacheUnitScales] = unit;
+                    if (!unit && HfKvCacheScheme.PerLayerScales(checkpoint.Tensors) is { } perLayer)
+                    {
+                        md[CanonicalKeys.KvCacheKeyScales] = perLayer.Keys;
+                        md[CanonicalKeys.KvCacheValueScales] = perLayer.Values;
+                    }
+                }
             }
 
             var weights = HfQuantizedHead.Apply(mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options), options);
@@ -474,13 +500,20 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
     /// <summary>
     /// The folder with the tokenizer: the model folder, the weights folder, or for the text encoder of a diffusers pipeline
-    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3), or <c>tokenizer-compat/</c> (Qwen4).
+    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3), <c>tokenizer/</c> (LeRobot policies) or <c>tokenizer-compat/</c> (Qwen4).
     /// </summary>
     private static string TokenizerFolder(string dir, string weightsDir)
     {
         if (File.Exists(Path.Combine(dir, "tokenizer.json")) || File.Exists(Path.Combine(weightsDir, "tokenizer.json")))
         {
             return File.Exists(Path.Combine(dir, "tokenizer.json")) ? dir : weightsDir;
+        }
+
+        // LeRobot policies save a local tokenizer with their processors in tokenizer/.
+        string lerobot = Path.Combine(dir, "tokenizer");
+        if (File.Exists(Path.Combine(lerobot, "tokenizer.json")))
+        {
+            return lerobot;
         }
 
         // Qwen4 keeps a remote-code tiktoken tokenizer in the model folder (tiktoken.model, which is not Kimi's) and the conventional

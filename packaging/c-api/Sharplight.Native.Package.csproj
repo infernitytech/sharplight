@@ -7,7 +7,7 @@
                                   (linux-bionic-arm64 / -x64, built by .github/workflows/android.yml, #799) the library alone. .NET for
                                   Android apps (android-arm64 / android-x64) resolve these through the RID graph (android-<arch> imports
                                   linux-bionic-<arch>), so no android-* folder of their own
-      build/native/include/       sharplight.h
+      build/native/include/       sharplight.h, sharplight/*.hpp (the header-only C++17 bindings, bindings/cpp, #2117)
       build/native/lib/<win-rid>/ the import library Sharplight.Native.lib of win-x64 / win-arm64 (link time only)
 
     dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages=<folder with sharplight-c-*-<rid>/> -o out
@@ -57,6 +57,7 @@
     <None Include="@(CApiWinArm64)" Pack="true" PackagePath="runtimes/win-arm64/native/%(Filename)%(Extension)" />
     <None Include="@(CApiWinArm64ImportLibrary)" Pack="true" PackagePath="build/native/lib/win-arm64/%(Filename)%(Extension)" />
     <None Include="../../src/Sharplight.Native/include/sharplight.h" Pack="true" PackagePath="build/native/include/" />
+    <None Include="../../bindings/cpp/include/sharplight/*.hpp" Pack="true" PackagePath="build/native/include/sharplight/" />
     <None Include="README.md;THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
     <None Include="licenses/*" Pack="true" PackagePath="licenses/" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" />

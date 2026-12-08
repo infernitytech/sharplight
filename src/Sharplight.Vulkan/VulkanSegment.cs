@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan;
 /// decode). Per-step values (n_past) live in a small host-visible runtime buffer, so the decode
 /// command buffer is recorded once and re-submitted for every token.
 /// </summary>
-internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     private readonly VulkanDevice _dev;
     private readonly KernelProgram _program;
@@ -77,6 +77,13 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
     private const int MaxLaunchesPerCommandBuffer = 32768;
     private readonly CompileOptions _options;
     private readonly VkFence _fence;
+
+    /// <summary>
+    /// The command buffer of the last <see cref="TryCopyInputFrom"/> copy, submitted without waiting (#1496), and the fence it signals; freed by
+    /// <see cref="ReleaseInputCopy"/>. The fence is created by the first copy.
+    /// </summary>
+    private VkCommandBuffer _inputCopyCb;
+    private VkFence _inputCopyFence;
     /// <summary>This segment's own command pool (pools are externally synchronized; segments of different models run on different threads).</summary>
     private readonly VkCommandPool _pool;
     /// <summary>Command pool on the device's transfer queue family (null handle without one), for the download command buffers.</summary>
@@ -565,6 +572,23 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
 
     private void FreeCb(VkCommandBuffer cb) => _dev.Api.vkFreeCommandBuffers(_pool, 1, &cb);
 
+    /// <summary>
+    /// Waits for the last <see cref="TryCopyInputFrom"/> copy, if one is still held, and frees its command buffer. Called before the next copy,
+    /// before the host writes this segment's upload staging (<see cref="SetInput"/>) and at disposal.
+    /// </summary>
+    private void ReleaseInputCopy()
+    {
+        if (_inputCopyCb == VkCommandBuffer.Null)
+        {
+            return;
+        }
+
+        var fence = _inputCopyFence;
+        _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
+        FreeCb(_inputCopyCb);
+        _inputCopyCb = VkCommandBuffer.Null;
+    }
+
     /// <summary>Frees the transfer-queue download of recording <paramref name="key"/>, if it has one.</summary>
     private void FreeDownload(string key)
     {
@@ -605,7 +629,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         {
             long largestRow = weights.Where(b => b.Repack != WeightRepack.None).Select(b => WeightRepacker.RowBytes(b.Repack, b.RepackRowElements)).DefaultIfEmpty(1).Max();
             using var uploader = new WeightUploader(_dev, _pool, weights.Sum(b => b.Bytes), largestRow, DiagnosticSwitches.TimingLog(_options));
-            var materialized = WeightCopier.MaterializeInBackground(weights, ct);
+            var materialized = WeightMaterialization.Start(weights, ct);
             var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
             try
             {
@@ -618,6 +642,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
                     }
 
                     uploader.Upload(buffer, _alloc[buffer]);
+                    materialized.Uploaded(buffer);
                     progress.Add(buffer.Bytes);
                 }
 
@@ -626,14 +651,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             }
             finally
             {
-                try
-                {
-                    materialized.Wait(CancellationToken.None);
-                }
-                catch (AggregateException) when (ct.IsCancellationRequested)
-                {
-                    // The background reads stopped because of the cancellation.
-                }
+                materialized.Wait(ct);
             }
         }
 
@@ -779,36 +797,88 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             return;
         }
 
-        if (_dev.PendingShared is { } previous && previous._streamedWeights.Count > 0 && previous._options.StreamBuffer == _options.StreamBuffer)
-        {
-            // The last streamed segment of the memory may still read it (its outputs forwarded on the device).
-            previous.WaitForCompletion();
-        }
-
+        WaitForStreamedMemory();
         var timer = Stopwatch.StartNew();
         long bytes = 0;
-        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) =>
-        {
-            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
-            lock (_dev.StreamLock)
-            {
-                var uploader = _dev.StreamUploader(1);
-                foreach (int e in experts)
-                {
-                    uploader.UploadHost((byte*)bank.Slots[e], expertBytes, _alloc[bank.Buffer], (ulong)(e * expertBytes));
-                }
-
-                uploader.Complete();
-            }
-
-            bytes += experts.Length * expertBytes;
-        });
+        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) => bytes += CopyDiskChunk(bank, experts));
 
         if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             bool imported = _streamedDisk.TrueForAll(b => _options.DiskExperts!.IsPinnedFor(_dev, b.Tensor));
             timingLog($"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
                 + $"{mostExperts} experts of {_streamedDisk.Max(b => b.Tensor.Experts)}, {_streamedDisk.Count} banks from the expert cache{(imported ? "" : " (staged)")}");
+        }
+    }
+
+    /// <summary>Waits for the last streamed segment of the streamed-weight memory, which may still read it (its outputs forwarded on the device).</summary>
+    private void WaitForStreamedMemory()
+    {
+        if (_dev.PendingShared is { } previous && previous._streamedWeights.Count > 0 && previous._options.StreamBuffer == _options.StreamBuffer)
+        {
+            previous.WaitForCompletion();
+        }
+    }
+
+    /// <summary>
+    /// Copies <paramref name="experts"/> of a bank on disk from their cache slots (<see cref="StreamedDiskBank{TBuffer}.Slots"/>, held by the
+    /// caller) to their places in the bank and waits for the copies; returns the bytes.
+    /// </summary>
+    private long CopyDiskChunk(StreamedDiskBank<BufferDecl> bank, int[] experts)
+    {
+        long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+        lock (_dev.StreamLock)
+        {
+            var uploader = _dev.StreamUploader(1);
+            foreach (int e in experts)
+            {
+                uploader.UploadHost((byte*)bank.Slots[e], expertBytes, _alloc[bank.Buffer], (ulong)(e * expertBytes));
+            }
+
+            uploader.Complete();
+        }
+
+        return experts.Length * expertBytes;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The start is the bank's device address (buffer device addresses are unique on the device): the streamed compilations of a graph share
+    /// one arena per weight rank, so two layers' banks of the same rank start at the same address and those of different ranks never overlap.
+    /// </remarks>
+    public IReadOnlyList<(ulong Start, long ExpertBytes)> DiskBankRanges => _streamedDisk.Count > 0 && OnlyDiskBanks
+        ? [.. _streamedDisk.Select(d => (_alloc[d.Buffer].Address, d.Buffer.Bytes / d.Tensor.Experts))]
+        : [];
+
+    /// <inheritdoc />
+    public int DiskBankExperts => _streamedDisk.Count > 0 ? _streamedDisk[0].Tensor.Experts : 0;
+
+    /// <inheritdoc />
+    /// <remarks>Bank by bank, a chunk of the cache at a time (<see cref="ExpertStore.ChunkExperts"/>), each chunk held while it is copied.</remarks>
+    public void FillDiskExperts(ReadOnlySpan<int> experts)
+    {
+        var store = _options.DiskExperts!;
+        int[] all = experts.ToArray();
+        WaitForStreamedMemory();
+        foreach (var bank in _streamedDisk)
+        {
+            int chunk = store.ChunkExperts(bank.Tensor);
+            for (int c = 0; c < all.Length; c += chunk)
+            {
+                int[] part = all[c..Math.Min(all.Length, c + chunk)];
+                fixed (nint* pointers = bank.Slots)
+                {
+                    store.Acquire(bank.Tensor, null, part, (byte**)pointers, null, prefetchLayer: false);
+                }
+
+                try
+                {
+                    CopyDiskChunk(bank, part);
+                }
+                finally
+                {
+                    store.Release(bank.Tensor, null, part);
+                }
+            }
         }
     }
 
@@ -933,6 +1003,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
 
         _dev.ThrowIfDisposed();
         WaitForCompletion();
+        ReleaseInputCopy();
         if (_sparse is { } sparse && value == sparse.Ids)
         {
             data = _sparseSelection!.Remap(data);
@@ -975,6 +1046,89 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         _recorded.Clear();
         _lastUse.Clear();
         FreeDownloads();
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>vkCmdCopyBuffer</c> from the producer's device output buffer into this segment's upload staging of the input, submitted after
+    /// both segments' pending work. The input takes the bytes where <see cref="SetInput"/> would have written them: the recorded command
+    /// buffers upload the staging memory at the start of each execution, so they stay as recorded (#1425). That still saves the host round
+    /// trip (the producer's download, two CPU copies of the bytes). Where the upload memory is device-local (resizable BAR) the staging is
+    /// video memory, so the bytes never cross the bus; a copy straight into the input's device buffer was no faster (#1496).
+    /// <para>
+    /// The copy is not waited for (#1496: a 4 KB copy waited for took 0.6-0.8 ms on the RTX 4090, ~0.2 ms of a 42 MB one were the copy):
+    /// both segments submit to the device's one queue, and the copy's barriers order it after the work submitted before it and before every
+    /// command submitted after it, so the producer's next execution cannot overwrite the rows first and this segment's next execution reads
+    /// them. The host waits for it (<see cref="ReleaseInputCopy"/>) before it writes this segment's staging itself or copies again.
+    /// </para>
+    /// </remarks>
+    public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
+    {
+        if (producer is not VulkanSegment source || source._dev != _dev || (_sparse is { } sparse && input == sparse.Ids)
+            || !_program.InputRefs.TryGetValue(input, out var r) || !source._program.OutputRefs.TryGetValue(output, out var o)
+            || _forwarded.ContainsKey(r.Buffer) || !source._alloc.TryGetValue(o.Buffer, out var from)
+            || inputByteOffset < 0 || outputByteOffset < 0 || bytes < 0
+            || (ulong)(r.ByteOffset + inputByteOffset + bytes) > Staging(r.Buffer).Size
+            || (ulong)(o.ByteOffset + outputByteOffset + bytes) > from.Size)
+        {
+            return false;
+        }
+
+        if (bytes == 0)
+        {
+            return true;
+        }
+
+        _dev.ThrowIfDisposed();
+        source.WaitForCompletion();
+        WaitForCompletion();
+        if (_segmentIo.ContainsKey(r.Buffer) && _dev.PendingShared is { } pending && pending != this)
+        {
+            // Its range of the shared staging memory may hold an input the other segment is still uploading (as in SetInput).
+            pending.WaitForCompletion();
+        }
+
+        var to = Staging(r.Buffer);
+        ReleaseInputCopy();
+        var cb = AllocCb();
+        var begin = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
+        _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(cb, &begin));
+        Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead | VkAccessFlags.TransferWrite);
+        var region = new VkBufferCopy
+        {
+            srcOffset = from.Offset + (ulong)(o.ByteOffset + outputByteOffset),
+            dstOffset = to.Offset + (ulong)(r.ByteOffset + inputByteOffset),
+            size = (ulong)bytes,
+        };
+        _dev.Api.vkCmdCopyBuffer(cb, from.Buffer, to.Buffer, 1, &region);
+        Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands | VkPipelineStageFlags.Host,
+            VkAccessFlags.MemoryRead | VkAccessFlags.HostRead | VkAccessFlags.HostWrite);
+
+        _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
+        var fence = _inputCopyFence;
+        if (fence == VkFence.Null)
+        {
+            var fci = new VkFenceCreateInfo();
+            _dev.CheckDevice(_dev.Api.vkCreateFence(&fci, null, &fence));
+            _inputCopyFence = fence;
+        }
+        else
+        {
+            _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
+        }
+
+        try
+        {
+            _dev.Submit(cb, fence);
+        }
+        catch
+        {
+            FreeCb(cb);
+            throw;
+        }
+
+        _inputCopyCb = cb;
         return true;
     }
 
@@ -1692,18 +1846,6 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         Barrier(cb, VkPipelineStageFlags.ComputeShader, VkAccessFlags.ShaderWrite, VkPipelineStageFlags.Host, VkAccessFlags.HostRead);
     }
 
-    /// <summary>Bytes of a staged tensor actually used under the given symbol bindings.</summary>
-    private static ulong UsedBytes(TensorRef r, Bindings b)
-    {
-        long elems = r.MaxElements;
-        if (r.Symbol is not null && r.Shape.Length > 0 && r.Shape[0] > 0)
-        {
-            elems = elems / r.Shape[0] * Math.Min(r.Shape[0], b[r.Symbol]);
-        }
-
-        return (ulong)r.Type.ByteSize(elems);
-    }
-
     private void Copy(VkCommandBuffer cb, Allocation src, Allocation dst, ulong offset, ulong size)
     {
         if (size == 0)
@@ -1729,7 +1871,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         {
             if (_forwarded.TryGetValue(r.Buffer, out var f))
             {
-                ulong size = UsedBytes(r, b);
+                ulong size = (ulong)r.UsedBytes(b);
                 var dst = _alloc[r.Buffer];
                 var region = new VkBufferCopy { srcOffset = f.Source.Offset + (ulong)(r.ByteOffset + f.SourceOffset), dstOffset = dst.Offset + (ulong)r.ByteOffset, size = size };
                 if (size > 0 && (f.Source.Buffer != dst.Buffer || region.srcOffset != region.dstOffset))
@@ -1740,7 +1882,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
                 continue;
             }
 
-            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, Staging(r.Buffer), _alloc[r.Buffer], (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
         }
 
         Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite,
@@ -1768,7 +1910,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         ulong bytes = 0;
         foreach (var (value, r) in _program.OutputRefs)
         {
-            bytes += skipDownloads.Contains(value) ? 0 : UsedBytes(r, b);
+            bytes += skipDownloads.Contains(value) ? 0 : (ulong)r.UsedBytes(b);
         }
 
         return bytes >= TransferQueueMinBytes;
@@ -1789,7 +1931,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         {
             if (!skipDownloads.Contains(value))
             {
-                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
+                Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
             }
         }
 
@@ -1813,7 +1955,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
                 continue;
             }
 
-            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, UsedBytes(r, b));
+            Copy(cb, _alloc[r.Buffer], Staging(r.Buffer), (ulong)r.ByteOffset, (ulong)r.UsedBytes(b));
         }
 
         foreach (var slot in _program.ProducedSymbols.Values)
@@ -1856,6 +1998,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         if (!_dev.IsDisposed)
         {
             WaitForCompletion();
+            ReleaseInputCopy();
         }
 
         if (_inputStatistics is not null)
@@ -1964,6 +2107,11 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
 
         _staging.Clear();
         _dev.Api.vkDestroyFence(_fence, null);
+        if (_inputCopyFence != VkFence.Null)
+        {
+            _dev.Api.vkDestroyFence(_inputCopyFence, null);
+        }
+
         _dev.Api.vkDestroyQueryPool(_stepPool, null);
         _dev.Api.vkDestroyCommandPool(_pool, null);
         if (_transferPool != VkCommandPool.Null)

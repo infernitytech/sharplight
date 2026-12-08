@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -94,7 +95,7 @@ internal sealed class ColModernVBertHfMapping : IHfArchitectureMapping
                 if (!dense)
                 {
                     var w = tensor.ToWeightInfo();
-                    weights[Projection + part] = w.Shape.Rank == 1 ? HfTransforms.ToF32(w, Projection + part) : HfTransforms.Plain(w, Projection + part);
+                    weights[Projection + part] = w.Shape.Rank == 1 ? WeightValues.ToF32(w, Projection + part) : WeightTransforms.Plain(w, Projection + part);
                 }
             }
             else if (inner.StartsWith(TextPrefix, StringComparison.Ordinal))
@@ -136,9 +137,7 @@ internal sealed class ColModernVBertHfMapping : IHfArchitectureMapping
     }
 
     private static string InnerName(string name)
-        => name.StartsWith("vlm.", StringComparison.Ordinal) ? name["vlm.".Length..]
-            : name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..]
-            : name;
+        => HfNames.TryStripPrefix(name, "vlm.", out string rest) ? rest : HfNames.StripPrefix(name);
 
     /// <summary>"weight" or "bias" of the projection to the retrieval width; null for other tensors.</summary>
     private static string? ProjectionPart(string name) => name switch

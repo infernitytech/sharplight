@@ -122,7 +122,7 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
         string c = a + "codec.";
         Shape Dims(string name) => g.Tensor(name)?.Shape ?? throw new NotSupportedException($"The Pocket TTS gen projector lacks '{name}'.");
         long Dim(string name, int axis) => Dims(name)[axis].Fixed;
-        int stages = Count(g, i => $"{Wav}seanet.blk.{i}.scale_conv.weight");
+        int stages = GgufBlockCount.Count(g, i => $"{Wav}seanet.blk.{i}.scale_conv.weight");
         var ratios = Enumerable.Range(0, stages).Select(s => Dim($"{Wav}seanet.blk.{s}.scale_conv.weight", 2) / 2).ToArray();
         long stride = Dim(Wav + "upsample.weight", 2) / 2;
         int codecHidden = (int)Dim(Wav + "seanet.conv_in.weight", 1);
@@ -131,8 +131,8 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
         {
             [a + "latent_dim"] = (int)Dim(Gen + "input_linear.weight", 1),
             [a + "flow.dim"] = (int)Dim(Gen + "flow.input_proj.weight", 0),
-            [a + "flow.depth"] = Count(g, i => $"{Gen}flow.blk.{i}.norm.weight"),
-            [a + "flow.time_conditions"] = Count(g, i => $"{Gen}flow.time.{i}.freqs"),
+            [a + "flow.depth"] = GgufBlockCount.Count(g, i => $"{Gen}flow.blk.{i}.norm.weight"),
+            [a + "flow.time_conditions"] = GgufBlockCount.Count(g, i => $"{Gen}flow.time.{i}.freqs"),
             [a + "decode_steps"] = 1,
             [a + "max_chunk_tokens"] = 50,
             [c + "sample_rate"] = SampleRate,
@@ -146,7 +146,7 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
             [c + "residual_layers"] = 1,
             [c + "compress"] = (int)(Dim(res, 1) / Dim(res, 0)),
             [c + "upsampling_ratios"] = ratios,
-            [c + "transformer.layers"] = Count(g, i => $"{Wav}tfm.blk.{i}.ln1.weight"),
+            [c + "transformer.layers"] = GgufBlockCount.Count(g, i => $"{Wav}tfm.blk.{i}.ln1.weight"),
             [c + "transformer.heads"] = codecHidden / HeadDim,
             [c + "transformer.head_dim"] = HeadDim,
             [c + "transformer.norm_eps"] = 1e-5f,
@@ -212,7 +212,7 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
         if (weight.Type == DataType.F16 || weight.Type == DataType.BF16)
         {
             var source = weight;
-            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightConversions.ReadFloats(source).AsSpan()).ToArray());
+            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightValues.ReadFloats(source).AsSpan()).ToArray());
         }
 
         return weight;
@@ -249,19 +249,7 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
         };
     }
 
-    private static int Stages(GgufMetadataView g) => Count(g, i => $"{Wav}seanet.blk.{i}.scale_conv.weight");
-
-    // Blocks 0, 1, ... whose tensor `name(i)` the file has (the view has no tensor list to search).
-    private static int Count(GgufMetadataView g, Func<int, string> name)
-    {
-        int count = 0;
-        while (g.Tensor(name(count)) is not null)
-        {
-            count++;
-        }
-
-        return count;
-    }
+    private static int Stages(GgufMetadataView g) => GgufBlockCount.Count(g, i => $"{Wav}seanet.blk.{i}.scale_conv.weight");
 
     [GeneratedRegex(@"^flow\.blk\.(\d+)\.([a-z]+)\.(weight|bias)$", RegexOptions.CultureInvariant)]
     private static partial Regex FlowBlockTensor();

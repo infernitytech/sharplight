@@ -1,0 +1,32 @@
+BM=64 
+  check T=64: max err 0.0547 of max 2.83e+05
+  rotating cold: 74.9 us
+  rotating cold (graph): 74.5 us
+T=   64 K= 4096 N=12288 dual=1 split=1: 0.084 ms 154 TFLOPS 1237 GB/s of weights
+  rotating cold: 74.4 us
+  rotating cold (graph): 74.1 us
+T=   48 K= 4096 N=12288 dual=1 split=1: 0.082 ms 118 TFLOPS 1267 GB/s of weights
+BM=64 -DF8N_KSW=340 -DF8N_KS=2
+  check T=64: max err 0.0625 of max 2.83e+05
+  rotating cold: 69.3 us
+  rotating cold (graph): 68.5 us
+T=   64 K= 4096 N=12288 dual=1 split=1: 0.078 ms 166 TFLOPS 1334 GB/s of weights
+  rotating cold: 68.6 us
+  rotating cold (graph): 68.2 us
+T=   48 K= 4096 N=12288 dual=1 split=1: 0.078 ms 124 TFLOPS 1334 GB/s of weights
+BM=32 
+  check T=32: max err 0.0547 of max 2.27e+05
+  rotating cold: 73.3 us
+  rotating cold (graph): 72.8 us
+T=   32 K= 4096 N=12288 dual=1 split=1: 0.082 ms 79 TFLOPS 1268 GB/s of weights
+  rotating cold: 72.5 us
+  rotating cold (graph): 72.0 us
+T=   24 K= 4096 N=12288 dual=1 split=1: 0.080 ms 60 TFLOPS 1300 GB/s of weights
+BM=32 -DF8N_KSW=340 -DF8N_KS=4
+  check T=32: max err 0.0781 of max 2.27e+05
+  rotating cold: 65.9 us
+  rotating cold (graph): 65.4 us
+T=   32 K= 4096 N=12288 dual=1 split=1: 0.074 ms 87 TFLOPS 1408 GB/s of weights
+  rotating cold: 65.2 us
+  rotating cold (graph): 64.9 us
+T=   24 K= 4096 N=12288 dual=1 split=1: 0.074 ms 66 TFLOPS 1408 GB/s of weights

@@ -148,7 +148,7 @@ internal sealed partial class GraphLowerer
         var wq = NormWeight(queryNorm);
         var wk = NormWeight(keyNorm);
         bool Rows3(TensorRef r) => r.Rank == 3 && r.Strides[2] == 1;
-        bool f8 = kc.Type == DataType.F8E4M3_B32 && RopeQkvWarp;
+        bool f8 = (kc.Type == DataType.F8E4M3_B32 || kc.Type == DataType.F8E4M3) && RopeQkvWarp;
         if (!Rows3(xq) || !Rows3(xk) || !Rows3(xv) || kc.Rank != 3 || vc.Rank != 3 || kc.Type != vc.Type
             || (kc.Type != DataType.F16 && kc.Type != DataType.F32 && !f8) || !pos.IsDense
             || (queryNorm is not null && wq is null) || (keyNorm is not null && wk is null)
@@ -198,7 +198,7 @@ internal sealed partial class GraphLowerer
             ("NORM_Q", queryNorm is not null), ("EPS_Q", queryNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("NORM_K", keyNorm is not null), ("EPS_K", keyNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("CACHE_F16", kc.Type == DataType.F16),
-            ("CACHE_F8", f8),
+            ("CACHE_F8", !f8 ? 0 : kc.Type == DataType.F8E4M3 ? 2 : 1),
             ("RT_N_PAST", seq is not null ? 0 : Slot(keyWrite)),
             ("MULTI_SEQ", seq is not null),
             ("SLOT_CTX", seq is null ? 0 : SlotContext(keyWrite, kc)),
@@ -221,11 +221,31 @@ internal sealed partial class GraphLowerer
         var tx = xq;
         long heads = hq + 2 * hk;
         Node[] nodes = [.. new[] { queryNorm, queryRope, keyNorm, keyRope }.OfType<Node>(), keyWrite, valueWrite];
+        List<KernelVariant> variants =
+        [
+            new KernelVariant(b => Rows(b, tx) * heads >= RopeQkvLongRows, longKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, longRows * groupRows))),
+            Always(shortKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, shortRows * groupRows))),
+        ];
+        if (PlanQueryHalf(queryRope, yq, warp) is { } half)
+        {
+            // #1571: at the steps the attention reads them so (half.Active, set by its lowering), the query rows as f16 Q · scale.
+            (string, object)[] halfMacros = [("Q_F16", true), ("Q_SCALE_BITS", $"0x{half.ScaleBits:X8}u")];
+            var longHalf = Lib("rope.slang", "rope_qkv", Macros([.. macros, ("QKV_RPW", longRows), ("QKV_WARP", warp), .. halfMacros]));
+            var shortHalf = Lib("rope.slang", "rope_qkv", Macros([.. macros, ("QKV_RPW", shortRows), ("QKV_WARP", warp), .. halfMacros]));
+            variants.InsertRange(0,
+            [
+                new KernelVariant(b => half.Active?.Invoke(b) == true && Rows(b, tx) * heads >= RopeQkvLongRows, longHalf, variants[0].Grid),
+                new KernelVariant(b => half.Active?.Invoke(b) == true, shortHalf, variants[1].Grid),
+            ]);
+        }
+
         Emit($"rope+qkv+cache_write {queryRope.Output.Name}", nodes,
-            [new KernelVariant(b => Rows(b, tx) * heads >= RopeQkvLongRows, longKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, longRows * groupRows))),
-             Always(shortKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, shortRows * groupRows)))],
+            variants,
             [Pointer(xq), Pointer(xk), Pointer(xv), Pointer(pos), Pointer(wq ?? xq), Pointer(wk ?? xk), Pointer(yq), Pointer(kc), Pointer(vc),
-             new PointerArg(_runtime, 0), Pointer(frequencyFactors ?? xq), .. SeqArgs(seq, pages), TokenArg(xq)],
+             new PointerArg(_runtime, 0), Pointer(frequencyFactors ?? xq), .. SeqArgs(seq, pages), TokenArg(xq),
+             .. f8 && kc.Type == DataType.F8E4M3
+                 ? (KernelArg[])[new FloatArg(InverseKvScale(keyWrite.Inputs[0])), new FloatArg(InverseKvScale(valueWrite.Inputs[0])), new FloatArg(KvScale(keyWrite.Inputs[0]))]
+                 : []],
             [xq, xk, xv, pos, .. new[] { wq, wk, frequencyFactors }.OfType<TensorRef>(), .. PresentTables(seq, pages)], [yq, kc, vc]);
         return true;
     }
@@ -276,7 +296,9 @@ internal sealed partial class GraphLowerer
         idx = EnsureDense(idx, "gather-idx");
 
         // A row is everything behind the first axis (a [V, H, W] table gathers H*W values per index, like the CPU op):
-        // view the table as [V, H*W] and the output as [N, H*W] (#111).
+        // view the table as [V, H*W] and the output as [N, H*W] (#111). Q8_0R weights were repacked per W-value row, so the kernel
+        // addresses H stored rows of W values per index (#1799).
+        long subD = table.Type == ShaderTypes.Q8_0R && table.Rank > 2 ? table.Shape[^1] : 0;
         if (table.Rank > 2)
         {
             if (!TrailingDimsCollapse(table))
@@ -299,8 +321,13 @@ internal sealed partial class GraphLowerer
         }
 
         long rowBytes;
-        if (table.Type.IsQuantized || table.IsDense)
+        if (subD > 0 && subD != D)
         {
+            rowBytes = table.Type.ByteSize(subD);
+        }
+        else if (table.Type.IsQuantized || table.IsDense)
+        {
+            subD = 0;
             rowBytes = table.Type.ByteSize(D);
         }
         else
@@ -321,7 +348,13 @@ internal sealed partial class GraphLowerer
 
         var y = Produce(n.Output);
         int fmt = WeightFormat(table.Type) ?? throw new NotSupportedException($"Gather table type {table.Type}");
-        var k = Lib("data.slang", "gather", Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull")));
+        var macros = Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull"));
+        if (subD > 0)
+        {
+            macros = Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull"), ("SUB_D", subD));
+        }
+
+        var k = Lib("data.slang", "gather", macros);
         var ti = idx;
         Emit($"gather {n.Output.Name}", [n],
             [Always(k, b => new Grid(Grid.Div(Rows(b, ti) * (D / 8), 128)))],

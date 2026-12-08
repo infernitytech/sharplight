@@ -9,6 +9,9 @@ public sealed record FeedResources
     /// <summary>The model listing (<see cref="FeedModelListing"/>), or <see langword="null"/> for a feed published without one.</summary>
     public string? Models { get; init; }
 
+    /// <summary>The model set listing (<see cref="Sets.FeedSetListing"/>), or <see langword="null"/> for a feed published without one.</summary>
+    public string? Sets { get; init; }
+
     /// <summary>Package index template with <c>{id}</c>.</summary>
     public string Packages { get; init; } = FeedLayout.PackageIndexTemplate;
 

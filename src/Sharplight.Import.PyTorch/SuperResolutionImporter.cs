@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Architectures;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -23,8 +24,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public SuperResolutionImporter(TorchCheckpointOptions? torch = null)
     {
-        _options = TorchCheckpointOptions.CopyOf(torch);
-        _options.StateDictKey = null;
+        _options = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
@@ -102,7 +102,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
                     Name = name,
                     Type = DataType.F32,
                     Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
-                    Source = new TorchTensorSource(file, entry.FileOffset, entry.ByteLength),
+                    Source = file.Source(entry),
                 };
             }
 
@@ -169,12 +169,12 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
         int scale;
         if (weights.ContainsKey("conv_up1.weight") && weights.ContainsKey("conv_up2.weight") && weights.ContainsKey("conv_hr.weight"))
         {
-            upsampler = "nearest+conv";
+            upsampler = SwinIrAdapter.NearestConvUpsampler;
             scale = 4;
         }
         else if (weights.TryGetValue("upsample.0.weight", out var up) && weights.TryGetValue("conv_before_upsample.0.weight", out var before))
         {
-            upsampler = "pixelshuffle";
+            upsampler = SwinIrAdapter.PixelShuffleUpsampler;
             long ratio = up.Shape[0].Fixed / before.Shape[0].Fixed;
             int stages = 0;
             while (weights.ContainsKey($"upsample.{2 * stages}.weight"))

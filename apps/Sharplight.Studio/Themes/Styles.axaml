@@ -37,7 +37,6 @@
   <Style Selector="TextBlock.section">
     <Setter Property="FontSize" Value="{DynamicResource FontSizeSection}" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LetterSpacing" Value="0.8" />
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
   <Style Selector="TextBlock.mono">
@@ -525,7 +524,7 @@
     <Setter Property="Width" Value="28" />
     <Setter Property="Height" Value="28" />
     <Setter Property="CornerRadius" Value="{DynamicResource RadiusAvatar}" />
-    <Setter Property="Background" Value="{DynamicResource AccentGradientBrush}" />
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
   </Style>
   <Style Selector="Border.composer">
     <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
@@ -807,6 +806,9 @@
     <Setter Property="HistoryStroke" Value="{DynamicResource AccentBrush}" />
     <Setter Property="ForecastStroke" Value="{DynamicResource AccentSecondaryBrush}" />
     <Setter Property="AxisBrush" Value="{DynamicResource GridLineBrush}" />
+  </Style>
+  <Style Selector="c|HeatMap">
+    <Setter Property="AxisBrush" Value="{DynamicResource TextMutedBrush}" />
   </Style>
   <Style Selector="c|MeshViewer">
     <Setter Property="ViewportBrush" Value="{DynamicResource SurfaceAltBrush}" />

@@ -67,8 +67,10 @@ internal static class HubJson
             }
 
             long size = entry.TryGetProperty("size", out var sizeValue) && sizeValue.TryGetInt64(out long parsed) ? parsed : 0;
-            string? sha256 = entry.TryGetProperty("lfs", out var lfs) && lfs.ValueKind == JsonValueKind.Object ? String(lfs, "oid") : null;
-            string? gitOid = sha256 is null ? String(entry, "oid") : null;
+            bool isLfs = entry.TryGetProperty("lfs", out var lfs) && lfs.ValueKind == JsonValueKind.Object;
+            // Anonymous listings of a gated repository mask the LFS oid ("****..."): no checksum then (the pointer's git oid is not the content's).
+            string? sha256 = isLfs && String(lfs, "oid") is { Length: 64 } oid && oid.All(char.IsAsciiHexDigit) ? oid : null;
+            string? gitOid = isLfs ? null : String(entry, "oid");
             files.Add(new HubFile(path, size, sha256?.ToLowerInvariant(), gitOid?.ToLowerInvariant()));
         }
 

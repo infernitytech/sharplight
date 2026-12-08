@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -98,31 +99,15 @@ internal sealed class MimiHfMapping : IHfArchitectureMapping
                     var usage = tensors[stem + "cluster_usage"].ToWeightInfo();
                     var sum = tensor.ToWeightInfo();
                     string canonical = $"quantizer.{book.Groups[1].Value}.layers.{book.Groups[2].Value}.embed";
-                    collector.Add(WeightInfo.Derived(canonical, DataType.F32, sum.Shape, () => Codebook(sum, usage)));
+                    collector.Add(WeightInfo.Derived(canonical, DataType.F32, sum.Shape, () => HfCodebooks.FromEma(sum, usage)));
                 }
 
                 continue;
             }
 
             string target = name.Replace("_residual_vector_quantizer", "", StringComparison.Ordinal).Replace(".conv.", ".", StringComparison.Ordinal);
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), target));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), target));
         }
     }
 
-    private static byte[] Codebook(WeightInfo sum, WeightInfo usage)
-    {
-        var values = HfTransforms.DecodeF32(sum);
-        var counts = HfTransforms.DecodeF32(usage);
-        long width = sum.Shape[1].Fixed;
-        for (int row = 0; row < counts.Length; row++)
-        {
-            float divisor = MathF.Max(counts[row], 1e-5f);
-            for (long i = 0; i < width; i++)
-            {
-                values[(row * width) + i] /= divisor;
-            }
-        }
-
-        return HfTransforms.EncodeF32(values);
-    }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -37,8 +38,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public Hunyuan3DImporter(TorchCheckpointOptions? torch = null)
     {
-        _torch = TorchCheckpointOptions.CopyOf(torch);
-        _torch.StateDictKey = null;
+        _torch = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
@@ -69,27 +69,20 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException($"{Path.GetFileName(folder)}: the image encoder '{type}' is not supported (DINOv2 single- and multi-view encoders are).");
         }
 
-        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, _torch);
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(SafetensorsFile.OpenAny(checkpoint, _torch));
+        var (weights, metadata) = Map(file.Tensors, config);
+        metadata[CanonicalKeys.Architecture] = FormatName;
+        metadata[CanonicalKeys.Name] = Path.GetFileName(folder);
+        return new ModelSource
         {
-            var (weights, metadata) = Map(file.Tensors, config);
-            metadata[CanonicalKeys.Architecture] = FormatName;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(folder);
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = FormatName,
-                Metadata = metadata,
-                Weights = weights,
-                OwnedResources = [file],
-                Path = checkpoint,
-            };
-        }
-        catch
-        {
-            file.Dispose();
-            throw;
-        }
+            Format = FormatName,
+            Architecture = FormatName,
+            Metadata = metadata,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = checkpoint,
+        };
     }
 
     // The checkpoint a path names, or null when the path is not a Hunyuan3D shape model.
@@ -259,7 +252,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
 
             var info = tensor.ToWeightInfo();
             bool matrix = tensor.Shape.Length >= 2 && name is not ("image.cls_token" or "image.position_embedding");
-            var mapped = matrix || info.Type == DataType.F32 ? info.As(name, shape) : HfTransforms.ToF32(info, name, shape);
+            var mapped = matrix || info.Type == DataType.F32 ? info.As(name, shape) : WeightValues.ToF32(info, name, shape);
             if (part is { } into)
             {
                 if (!parts.TryGetValue(into.Name, out var members))
@@ -306,9 +299,9 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             var table = weights["image.position_embedding"];
             weights[table.Name] = WeightInfo.Derived(table.Name, DataType.F32, new Shape(1 + ((long)grid * grid), imageHidden), () =>
             {
-                var values = HfTransforms.DecodeF32(table);
+                var values = WeightValues.ReadFloats(table);
                 var patches = PositionGridResampling.ResizeGrid(values.AsSpan(imageHidden), trained, grid, imageHidden, antialias: false, sourcePerTarget: (double)trained / grid);
-                return HfTransforms.EncodeF32([.. values.AsSpan(0, imageHidden), .. patches]);
+                return WeightValues.ToBytes([.. values.AsSpan(0, imageHidden), .. patches]);
             });
         }
 

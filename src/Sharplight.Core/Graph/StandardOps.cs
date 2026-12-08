@@ -144,6 +144,13 @@ public static partial class StandardOps
     public const string F32ActivationsAttribute = "f32_activations";
 
     /// <summary>
+    /// Conv attribute (bool, default false; #1709): x holds integers inside [-128, 127] (the codes of a static int8 quantization) and every
+    /// output channel's weight row is int8 codes times one f32 scale, so backends may compute the product with int8 operands and apply the
+    /// row scales after it. Written by the optimizer's static int8 pass for QDQ files; the values are those of the plain f32 convolution.
+    /// </summary>
+    public const string Int8CodesAttribute = "int8_codes";
+
+    /// <summary>
     /// Attribute of a bidirectional <see cref="CachedAttention"/>: the window counts back from each query row's own position, later rows of its run
     /// stay visible (see <see cref="CachedAttention"/>).
     /// </summary>
@@ -365,13 +372,20 @@ public static partial class StandardOps
     /// <item>i32 [T, 2] spans (packed sequences, see <see cref="Models.InputRole.RowSpans"/>): query row t sees key rows
     /// [first, first + count) of its span; with <c>causal</c> additionally only rows ≤ t (self-attention, so q and k rows
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
+    /// <item>i32 [T, 4] prefix spans (see <see cref="PrefixSpans"/>, #2074): (prefix first row, count, own first row, count); query row t sees the
+    /// key rows of both spans (with <c>causal</c> only rows ≤ t), so packed sequences share rows placed once in the pass. The spans of a row do not
+    /// overlap; no window, ALiBi, position bias, disentangled bias or batched form.</item>
     /// </list>
     /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
-    /// <see cref="DisentangledAttention"/>).
+    /// <see cref="DisentangledAttention"/>), beside spans or an f32 mask.
     /// Batched form (attributes <c>sequence_rows</c> = R &gt; 0 and <c>sequence_keys</c> = L &gt; 0, bidirectional, without spans,
-    /// window or position biases): the T query rows are T / R sequences of R rows and the S key rows the same number of
+    /// window or ALiBi): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
-    /// sentences) run as one op over [B·R, H, D] queries this way.
+    /// sentences) run as one op over [B·R, H, D] queries this way. Its f32 mask is [S] (per key row), [T, S] (per query row, each reading
+    /// its sequence's columns), [T, L] (per query row, the keys of its own sequence) or [Hq, R, L] (per query head, shared by every
+    /// sequence: query row t of head h adds row t mod R of head h, e.g. ESMFold's pair bias, #1919). Distances are row distances within each sequence: query row t
+    /// is at position t mod R, key row j at j mod L, so <c>position_bias</c> adds the entry of (j mod L) − (t mod R). The disentangled bias
+    /// takes the batched form with R = L (self-attention): its rows are [B·R, H, 2W], one per query (= key) row of every sequence.
     /// </summary>
     public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 5, (i, a) =>
     {

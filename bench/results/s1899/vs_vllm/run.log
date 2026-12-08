@@ -1,0 +1,7 @@
+== sharplight-cuda qwen27b-nvfp4 (/home/bglueck/models/s1292/Qwen3.8-27B-NVFP4) CTXS="512 4096 16384 32768"
+done sharplight-cuda qwen27b-nvfp4 -> /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1899/vs_vllm/sharplight-cuda_qwen27b-nvfp4.txt
+   -> ok (4/4 points) 
+== vllm qwen27b-nvfp4 (/home/bglueck/models/s1292/Qwen3.8-27B-NVFP4) CTXS="512 4096 16384 32768"
+done vllm qwen27b-nvfp4 -> /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1899/vs_vllm/vllm_qwen27b-nvfp4.json
+   -> ok (4/4 points) 
+status: /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1899/vs_vllm/status.tsv; tables: python3 bench/s1292/table.py /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1899

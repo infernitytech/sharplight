@@ -13,7 +13,10 @@ name: C API
 #                                          Windows x64 and arm64: CPU),
 #                                          then whole-recording and live transcriptions of jfk.wav with whisper-tiny.en (GGUF) on the CPU
 #                                          (run.sh with SHARPLIGHT_SMOKE_SPEECH_*, #982), and the Rust sample (samples/c-api/rust) answers
-#                                          and transcribes with the package;
+#                                          and transcribes with the package; the Python wheel and the C++ bindings (bindings/cpp/tools/ci-test.sh:
+#                                          GCC + Clang / Apple clang / MSVC, CMake + ctest, then find_package(Sharplight) on the package, #2117)
+#                                          and the Rust crates (bindings/rust, cargo test, #2106) are tested against it; the npm platform package of the runtime (bindings/node/tools/ci-test.sh:
+#                                          installed with the main package, the Node.js tests against it; linux-x64 also Bun and Deno, #2119);
 #                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
 #   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
 #            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
@@ -26,6 +29,11 @@ name: C API
 #                                          from the two Slang archives (packaging/c-api/pack-nuget.sh)
 #   publish (release/* pushes)             the archives (with the Slang ones) as assets of the GitHub release v<version>; the NuGet packages
 #                                          are handed to prerelease.yml for nuget.org (artifact nuget-org-push, see below)
+#   npm, npm-publish                       the npm packages sharplight and @sharplight/native-<os>-<cpu> (bindings/node/tools/publish.sh):
+#                                          a dry run on every run, published to npm on release/* pushes (npm-publish, #2119)
+#   rust, crates-publish                   the Rust crates sharplight-sys and sharplight (bindings/rust/tools/publish.sh): fmt, clippy, the
+#                                          bindgen check and cargo package on every run, published to crates.io on release/* pushes when
+#                                          the secret CARGO_REGISTRY_TOKEN is set (crates-publish, #2106)
 #   prerelease (main pushes)               the NuGet packages to the GitHub Packages feed of the owner (docs/releasing.md)
 #   nightly-pack                           the daily nuget.org alpha of Sharplight.Native (#1074, #1265), event-driven like prerelease.yml's:
 #     (main pushes; schedule fallback;     a green main push run (build, android, nuget, floor) whose tools/prerelease-target.sh says it is
@@ -249,12 +257,82 @@ jobs:
           tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu \
             --speech "$RUNNER_TEMP/speech-model/model.gguf" "$RUNNER_TEMP/speech-model/jfk.wav"
 
+      # The Rust crates (#2089, #2106, bindings/rust, docs/rust.md) against this runtime's package: cargo test of the workspace with the smoke
+      # test's chat model and whisper-tiny.en on the CPU (transcription with language "en"); speech synthesis and the task models skip (no
+      # models here), the struct sizes are compared with the runner's C compiler (not on Windows). Formatting, clippy, the bindgen check and
+      # the crates' packaging run once, in the rust job.
+      - name: Rust crates
+        timeout-minutes: 20
+        run: |
+          lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          if [[ "$RID" == win-* ]]; then lib="$(cygpath -w "$lib")"; export PATH="$(cygpath -u "$lib"):$PATH"; fi
+          export SHARPLIGHT_LIBRARY="$lib"
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_DEVICE=cpu
+          tools/aot-check/ci-step.sh "$RID rust-crates" cargo test --manifest-path bindings/rust/Cargo.toml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Python bindings (#2038, bindings/python, docs/python.md): the wheel of this runtime's package (sharplight-<pep440>-py3-none-<platform>.whl,
+      # next to the archives, so it goes into the artifact and the release assets), installed into a new environment and tested with the
+      # smoke test's chat model and whisper-tiny.en on the CPU (the speech synthesis test skips: no model here).
+      - name: Python wheel
+        timeout-minutes: 20
+        run: |
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/python-storage"
+          tools/aot-check/ci-step.sh "$RID python" bindings/python/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/dist"
+
+      # C++ bindings (#2117, bindings/cpp, docs/cpp.md) against this runtime's package: CMake + ctest with the warnings as errors, per compiler
+      # (Linux GCC and Clang, macOS Apple clang, Windows MSVC /W4 /WX /permissive- through the Visual Studio generator, DLLs copied next to the
+      # tests), this checkout's headers over the package's library, then find_package(Sharplight) on the package itself (its headers and
+      # lib/cmake/Sharplight config). The smoke test's chat model and whisper-tiny.en on the CPU; the speech synthesis test skips (no model).
+      - name: C++ bindings
+        timeout-minutes: 30
+        run: |
+          command -v cmake > /dev/null || python -m pip install cmake
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/cpp-storage"
+          tools/aot-check/ci-step.sh "$RID cpp" bindings/cpp/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/cpp-build"
+
+      # Node.js bindings (#2119, bindings/node, docs/node.md "Packages"): the npm platform package of this runtime's package
+      # (sharplight-native-<os>-<cpu>-<version>.tgz, next to the archives, so it goes into the artifact for the npm job), installed with the
+      # main package into a new project (the library must come from the platform package), then npm ci, typecheck and the test suite
+      # against it with the smoke test's chat model and whisper-tiny.en on the CPU (speech synthesis skips: no model; the layout test needs
+      # cc: skips on Windows). linux-x64 also runs the suite under Bun and Deno (#2094).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.rid == 'linux-x64'
+
+      - uses: denoland/setup-deno@v2
+        if: matrix.rid == 'linux-x64'
+        with:
+          deno-version: v2.x
+
+      - name: Node.js packages
+        timeout-minutes: 20
+        run: |
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/node-storage"
+          tools/aot-check/ci-step.sh "$RID node" bindings/node/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/dist"
+
       - uses: actions/upload-artifact@v4
         with:
           name: c-api-${{ matrix.rid }}
           path: |
             ${{ runner.temp }}/dist/*.tar.gz
             ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.whl
+            ${{ runner.temp }}/dist/*.tgz
           if-no-files-found: error
 
       # The sharplight CLI's AVX-512 companion on Windows (#750), the only Windows run of its hand-over (a child process on the same
@@ -317,6 +395,76 @@ jobs:
           export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/model/model.gguf" SHARPLIGHT_SMOKE_DEVICES=cpu
           tools/aot-check/ci-step.sh "linux-x64 floor ${{ matrix.image }}" bash -c \
             'echo "c-api-check: userland $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -1)"; tools/c-api-check/run.sh'
+
+  # The Rust crates once (#2106, docs/rust.md "CI and releases"), without a library: cargo fmt --check, clippy with warnings as errors,
+  # sharplight-sys's tests with bindgen-cli on PATH (bindings_are_up_to_date fails when src/bindings.rs was not regenerated with
+  # tools/generate.sh after a header change; bindgen pinned to the version that wrote it), and the crates packed and built from the packed
+  # sources at this run's version (tools/publish.sh --dry-run). The tests against each runtime's package are the build job's "Rust crates".
+  rust:
+    if: ${{ !(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nuget-org-prerelease != 'off')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BINDGEN_VERSION: '0.73.2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Version
+        id: nbgv
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      - name: Toolchain, libclang, bindgen-cli
+        run: |
+          rustup component add rustfmt clippy
+          for attempt in 1 2 3; do sudo apt-get update && break; echo "apt-get update failed (attempt $attempt)"; sleep 10; done
+          sudo apt-get install -y --no-install-recommends libclang-dev
+          cargo install bindgen-cli --version "$BINDGEN_VERSION" --locked
+          cargo --version; bindgen --version
+
+      - name: cargo fmt, clippy
+        working-directory: bindings/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+
+      - name: sharplight-sys tests (bindgen, struct sizes)
+        working-directory: bindings/rust
+        run: cargo test -p sharplight-sys
+
+      - name: cargo package
+        run: bindings/rust/tools/publish.sh --dry-run "$NBGV_NuGetPackageVersion"
+
+  # crates.io (#2106, docs/releasing.md "crates.io"): sharplight-sys, then sharplight, at the release's version, on release branch pushes
+  # once every runtime's package passed the crates' tests (build) and the rust job; versions crates.io has already are skipped. Needs the
+  # repository secret CARGO_REGISTRY_TOKEN (a crates.io API token that may publish both crates); without it the job only says so.
+  crates-publish:
+    needs: [build, rust]
+    # Release branches only: never main, tags, pull requests or forks.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !github.event.repository.fork
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: cargo publish
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::notice title=crates.io::no CARGO_REGISTRY_TOKEN secret: sharplight-sys / sharplight $VERSION not published"
+            exit 0
+          fi
+          bindings/rust/tools/publish.sh "$VERSION"
 
   # The Android packages (#799): android.yml's build and container jobs, called from here so that only packages that passed its checks ship
   # (the sample app and the emulator run in android.yml's own runs). Its build job uploads c-api-linux-bionic-arm64 / -x64.
@@ -385,7 +533,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Sharplight $TAG" "${notes[@]}" $prerelease \
               || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
-          gh release upload "$TAG" assets/*.tar.gz assets/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" assets/*.tar.gz assets/*.zip assets/*.whl --repo "$GITHUB_REPOSITORY" --clobber
 
       # nuget.org's trusted publishing policy names one workflow file, prerelease.yml (#1386), so this run only hands
       # Sharplight.Native (and Sharplight.Native.KernelCompiler.Android) over: artifact nuget-org-push, which prerelease.yml's job
@@ -403,6 +551,59 @@ jobs:
           name: nuget-org-push
           path: nuget-org-push
           if-no-files-found: error
+
+  # npm (#2119, docs/releasing.md "npm"): the five platform packages of the build job and the main package sharplight, built with them as
+  # optionalDependencies (bindings/node/tools/publish.sh). npm checks and packs them on every run (npm publish --dry-run); npm-publish
+  # publishes them on release branch pushes (dist-tag latest; a prerelease version would get next), skipping versions npm has already.
+  # Authentication: the secret NPM_TOKEN when set, else npm's trusted publishing (OIDC: a trusted publisher for c-api.yml and environment
+  # npm on each package).
+  npm:
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+
+      - name: npm publish --dry-run
+        run: bindings/node/tools/publish.sh --dry-run "${{ needs.build.outputs.version }}" dist
+
+  npm-publish:
+    needs: [build, npm]
+    # Release branches only: never main, tags, pull requests or forks.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node.js 24 brings npm 11 (trusted publishing needs 11.5.1 or later).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+
+      - name: npm publish
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bindings/node/tools/publish.sh "$VERSION" dist
 
   prerelease:
     needs: [build, android, nuget]

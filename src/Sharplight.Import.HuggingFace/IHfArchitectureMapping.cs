@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -46,6 +47,14 @@ internal interface IHfArchitectureMapping
     /// model, not models of their own. Default: false.
     /// </summary>
     public bool IsDraftModel => false;
+
+    /// <summary>
+    /// Checkpoint files beside the shards whose tensors <see cref="MapWeights"/> also receives, each with the prefix its tensor names get there
+    /// (OpenVLA-OFT's action head and proprio projector, PyTorch files next to the safetensors shards). Default: none.
+    /// </summary>
+    /// <param name="config">The checkpoint's <c>config.json</c>.</param>
+    /// <param name="directory">The checkpoint directory.</param>
+    public IReadOnlyList<(string Path, string Prefix)> SideCheckpoints(HfConfig config, string directory) => [];
 
     /// <summary>
     /// Canonical attachments of the checkpoint (<see cref="ModelSource.Attachments"/>: a feature extractor's filter bank, ...), by canonical

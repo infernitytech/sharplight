@@ -27,7 +27,7 @@ internal static class Sam2ImageGraph
         Value x;
         using (b.Group("embed"))
         {
-            var map = Conv(b, pixels, Backbone + "patch_embed.projection", p.Patch.Stride, p.Patch.Padding);
+            var map = b.Conv2dModule(pixels, Backbone + "patch_embed.projection", p.Patch.Stride, p.Patch.Padding);
             x = b.Reshape(b.Contiguous(b.Permute(map, 0, 2, 3, 1)), (long)grid * grid, dim);
             x = b.Add(b.Add(x, BackgroundPosition(b, k, p, grid, dim)), WindowPosition(b, k, p, grid, dim));
         }
@@ -64,7 +64,7 @@ internal static class Sam2ImageGraph
         int stride = stage > 0 && stage <= p.QueryPoolStages && j == 0 ? p.QueryStride : 0;
         int heads = p.Heads[stage];
         int d = dimOut / heads;
-        var h = LayerNorm(b, x, w + "layer_norm1", p.Eps);
+        var h = b.LayerNormModule(x, w + "layer_norm1", p.Eps);
         var residual = x;
         int outGrid = stride > 0 ? grid / stride : grid;
         if (dimIn != dimOut)
@@ -83,7 +83,7 @@ internal static class Sam2ImageGraph
         {
             side = window;
             windows = ((grid + window - 1) / window) * ((grid + window - 1) / window);
-            var (into, _) = WindowIndices(grid, window);
+            var (into, _) = WindowLayout.WindowIndices(grid, window);
             var zero = b.Scale(b.Slice(h, 0, 0, 1), 0f);
             h = b.Gather(b.Concat(0, h, zero), k.I32($"win_{window}_{grid}", () => into));
         }
@@ -109,12 +109,12 @@ internal static class Sam2ImageGraph
         var o = b.Linear(b.Reshape(attn, queryRows, dimOut), w + "attn.proj.weight", w + "attn.proj.bias");
         if (window > 0)
         {
-            var back = WindowIndices(outGrid, querySide).Back;
+            var back = WindowLayout.WindowIndices(outGrid, querySide).Back;
             o = b.Gather(o, k.I32($"unwin_{querySide}_{outGrid}", () => back));
         }
 
         x = b.Add(residual, o);
-        var m = LayerNorm(b, x, w + "layer_norm2", p.Eps);
+        var m = b.LayerNormModule(x, w + "layer_norm2", p.Eps);
         m = b.Linear(b.Unary("Gelu", b.Linear(m, w + "mlp.proj_in.weight", w + "mlp.proj_in.bias")), w + "mlp.proj_out.weight", w + "mlp.proj_out.bias");
         return (b.Add(x, m), outGrid);
     }
@@ -128,7 +128,7 @@ internal static class Sam2ImageGraph
         for (int i = n; i >= 0; i--)
         {
             var (rows, grid, dim) = stages[i];
-            var lateral = Conv(b, ToMap(b, rows, grid, dim), $"vision_encoder.neck.convs.{n - i}", 1, 0);
+            var lateral = b.Conv2dModule(ToMap(b, rows, grid, dim), $"vision_encoder.neck.convs.{n - i}", 1, 0);
             if (i == n || Array.IndexOf(p.TopDownLevels, i) < 0)
             {
                 previous = lateral;
@@ -146,8 +146,8 @@ internal static class Sam2ImageGraph
         int embedGrid = stages[n - 1].Grid;
         var embedding = b.Reshape(b.Contiguous(b.Permute(b.Reshape(levels[n - 1], p.NeckSize, (long)embedGrid * embedGrid), 1, 0)), (long)embedGrid * embedGrid, p.NeckSize);
         b.Output(WellKnown.SegmentEmbeddingOutput, b.Add(embedding, b.Reshape(b.Weight("no_memory_embedding"), p.NeckSize)));
-        b.Output(WellKnown.SegmentFeatures0Output, Conv(b, levels[0], "mask_decoder.conv_s0", 1, 0));
-        b.Output(WellKnown.SegmentFeatures1Output, Conv(b, levels[1], "mask_decoder.conv_s1", 1, 0));
+        b.Output(WellKnown.SegmentFeatures0Output, b.Conv2dModule(levels[0], "mask_decoder.conv_s0", 1, 0));
+        b.Output(WellKnown.SegmentFeatures1Output, b.Conv2dModule(levels[1], "mask_decoder.conv_s1", 1, 0));
     }
 
     /// <summary>Rows [grid², C] as a [1, C, grid, grid] map.</summary>
@@ -217,43 +217,4 @@ internal static class Sam2ImageGraph
 
         return m;
     }
-
-    /// <summary>
-    /// For a g × g grid in windows of side s (padded): the source row of each window-major slot (g² = the zero row past the grid) and, per grid row, its slot.
-    /// </summary>
-    private static (int[] Into, int[] Back) WindowIndices(int g, int s)
-    {
-        int perAxis = (g + s - 1) / s;
-        var into = new int[perAxis * perAxis * s * s];
-        var back = new int[g * g];
-        int slot = 0;
-        for (int wy = 0; wy < perAxis; wy++)
-        {
-            for (int wx = 0; wx < perAxis; wx++)
-            {
-                for (int y = 0; y < s; y++)
-                {
-                    for (int x = 0; x < s; x++, slot++)
-                    {
-                        int row = wy * s + y;
-                        int col = wx * s + x;
-                        bool inside = row < g && col < g;
-                        into[slot] = inside ? row * g + col : g * g;
-                        if (inside)
-                        {
-                            back[row * g + col] = slot;
-                        }
-                    }
-                }
-            }
-        }
-
-        return (into, back);
-    }
-
-    private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad)
-        => b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 }

@@ -64,6 +64,7 @@ internal static class LiveTranscriptionApi
             var session = new LiveSession(socket, recognizer, settings, inputFormat, rate, models.MaxLiveTranscriptionDuration, http.RequestAborted)
             {
                 Usage = SharplightRequestFeature.Of(http),
+                BufferPool = ServerBuffers.Pool(http),
                 AudioReportInterval = models.LiveAudioReportInterval,
             };
             var description = settings.Describe();
@@ -75,7 +76,7 @@ internal static class LiveTranscriptionApi
         }
     }
 
-    private static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
+    internal static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
     {
         IReadOnlyList<ISpeechRecognizer> clients;
         IDisposable? lease = null;
