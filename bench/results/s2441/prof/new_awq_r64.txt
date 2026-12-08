@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 5120 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+--- profile batch 64 (greedy)
+GPU time 415.58 ms
+   228.191 ms  54.9%    720x  min    307.0 us  attention →f16 attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    78.283 ms  18.8%    720x  min    106.9 us  matmul2 [4096→12288]x2 q4z_g128 fused[Silu,Mul] native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    40.667 ms   9.8%    720x  min     54.7 us  matmul [12288→4096] q4z_g128 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    25.220 ms   6.1%    720x  min     33.6 us  matmul [4096→4096+1024+1024] q4z_g128 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+    17.043 ms   4.1%     20x  min    847.6 us  matmul [4096→151936] q8_0r native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    16.672 ms   4.0%    720x  min     21.9 us  matmul [4096→4096] q4z_g128 native kquant decode gemm_kq_native T=64,U=64,R=64,empty_runs=0|2,3
+     4.728 ms   1.1%   1440x  min      1.8 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     2.372 ms   0.6%    720x  min      2.4 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     1.284 ms   0.3%    720x  min      0.4 us  matmul2 [4096→12288]x2 q4z_g128 fused[Silu,Mul] f16 range f16_range_fixup T=64,U=64,R=64,empty_runs=0|2,3
+     0.902 ms   0.2%     20x  min     44.8 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     0.129 ms   0.0%     40x  min      2.8 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      1.8 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.039 ms   0.0%     20x  min      1.8 us  matmul [4096→151936] q8_0r x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+profile scale: profiled 20.78 ms GPU per step (mean of 20; min 20.64); unprofiled before 19.80 min / 19.96 median (30 steps), after 20.66 min / 20.67 median (5 steps): profile / unprofiled 1.040 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

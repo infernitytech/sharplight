@@ -1,0 +1,51 @@
+base oss c16 exit 0
+new oss c16 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base oss c512 exit 0
+new oss c512 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q30 c16 exit 0
+new q30 c16 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q30 c512 exit 0
+new q30 c512 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q35 c16 exit 0
+new q35 c16 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q35 c512 exit 0
+new q35 c512 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base e4b c16 exit 0
+new e4b c16 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base e4b c512 exit 0
+new e4b c512 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q8b c16 exit 0
+new q8b c16 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+base q8b c512 exit 0
+new q8b c512 exit 0
+1024 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1024/1024 (100.00 %), max |logit diff| 0.0000
+PPL-DONE
+base_e4b_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 7.44545, PPL 1712.0583 argmax hash 9e6b68e2afed31ac 
+base_e4b_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 7.40982, PPL 1652.1219 argmax hash 8ac33c9ba3603e7 
+base_oss_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 5.72387, PPL 306.0875 argmax hash b3b454d7cf9e14bb 
+base_oss_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 5.72465, PPL 306.3249 argmax hash 530275dadf27733d 
+base_q30_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 2.49165, PPL 12.0812 argmax hash 56ad157ee2071e73 
+base_q30_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 2.49205, PPL 12.0861 argmax hash da02752540747fcf 
+base_q35_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 3.20028, PPL 24.5394 argmax hash 649042efeed2b830 
+base_q35_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 3.20027, PPL 24.5391 argmax hash 226a593b6d101a9d 
+base_q8b_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 2.61954, PPL 13.7294 argmax hash 2c41cd97c6d708cc 
+base_q8b_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 2.61998, PPL 13.7354 argmax hash bca61a82d51e9a6e 
+new_e4b_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 7.44545, PPL 1712.0583 argmax hash 9e6b68e2afed31ac 
+new_e4b_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 7.40982, PPL 1652.1219 argmax hash 8ac33c9ba3603e7 
+new_oss_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 5.72387, PPL 306.0875 argmax hash b3b454d7cf9e14bb 
+new_oss_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 5.72465, PPL 306.3249 argmax hash 530275dadf27733d 
+new_q30_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 2.49165, PPL 12.0812 argmax hash 56ad157ee2071e73 
+new_q30_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 2.49205, PPL 12.0861 argmax hash da02752540747fcf 
+new_q35_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 3.20028, PPL 24.5394 argmax hash 649042efeed2b830 
+new_q35_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 3.20027, PPL 24.5391 argmax hash 226a593b6d101a9d 
+new_q8b_c16: 8 sequences of 512 tokens (4096 tokens of text), steps of 16 rows: 4088 predictions, mean NLL 2.61954, PPL 13.7294 argmax hash 2c41cd97c6d708cc 
+new_q8b_c512: 8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 4088 predictions, mean NLL 2.61998, PPL 13.7354 argmax hash bca61a82d51e9a6e 
