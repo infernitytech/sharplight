@@ -107,6 +107,62 @@ public class SequentialEngineTests
     }
 
     [Fact]
+    public async Task NextTurn_RunsOnTheSessionThatHoldsItsContext()
+    {
+        // #2320: with several sessions, the one whose context the prompt continues takes the request, whichever worker wakes first.
+        var a = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        var b = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        var c = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        foreach (var d in new[] { a, b, c })
+        {
+            d.Script("ok");
+        }
+
+        using var e = Engine([a, b, c]);
+        int[] turn = Req("hello").PromptTokens.ToArray();
+        for (int i = 0; i < 12; i++)
+        {
+            var r = await e.Submit(new GenerationRequest { PromptTokens = turn, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+                TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("ok", r.Text);
+            Assert.Equal(i == 0 ? 0 : turn.Length - T.Prompt(" more").Length, r.Usage.CachedTokens);
+            turn = [.. turn, .. "ok"u8.ToArray().Select(ch => (int)ch), .. T.Prompt(" more")];
+        }
+
+        Assert.Single(new[] { a, b, c }, d => d.Steps.Count > 0);
+    }
+
+    [Fact]
+    public async Task PromptOnly_ComputesThePromptWithoutLogits_AndARepeatedOneNothing()
+    {
+        var d = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        d.Script("ok");
+        using var e = Engine([d]);
+        var prompt = Req("hello") with { PromptOnly = true, MaxTokens = 1 };
+        var r1 = await e.Submit(prompt, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(FinishReason.Length, r1.Finish);
+        Assert.Equal("", r1.Text);
+        Assert.Equal(0, r1.Usage.CompletionTokens);
+        Assert.Equal(0, r1.Usage.CachedTokens);
+        Assert.All(d.Steps, step => Assert.All(step, input => Assert.False(input.Logits)));
+        int steps = d.Steps.Count;
+
+        var r2 = await e.Submit(prompt, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(FinishReason.Length, r2.Finish);
+        Assert.Equal(prompt.PromptTokens.Length, r2.Usage.CachedTokens);
+        Assert.Equal(steps, d.Steps.Count);
+        Assert.Empty(d.Resets);
+
+        // A request that generates continues the prompt: its last token is computed for the logits, which a decoder that only appends cannot
+        // do on the kept context, so the same prompt starts over, and a longer one continues.
+        int[] longer = [.. prompt.PromptTokens.ToArray(), .. T.Prompt(" more")];
+        var r3 = await e.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", r3.Text);
+        Assert.Equal(prompt.PromptTokens.Length, r3.Usage.CachedTokens);
+    }
+
+    [Fact]
     public async Task AnotherPrompt_StartsFromAnEmptyContext()
     {
         var d = new FakeBatchDecoder(1, batches: false, canTruncate: false);
