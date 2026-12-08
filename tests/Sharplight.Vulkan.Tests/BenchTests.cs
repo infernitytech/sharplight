@@ -107,6 +107,84 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// Decode conv1d with an f32 / bf16 window (#2313): the multi-sequence CausalConv1d of Qwen3.8-27B's linear-attention layers (10,240
+    /// channels, 4 taps, SiLU) at 64 one-row runs over 64 slots, the 64-row decode step's form, <c>SHARPLIGHT_BENCH_LAYERS</c> (48) of them
+    /// in a chain. Prints the per-launch min and mean over <c>SHARPLIGHT_BENCH_ITERS</c> (default 2,000) back-to-back runs;
+    /// SHARPLIGHT_BENCH_ROWS overrides the runs.
+    /// </summary>
+    [Theory]
+    [InlineData("f32")]
+    [InlineData("bf16")]
+    public void ConvDecodeState(string stateType)
+    {
+        RequireBenchVulkanOrCuda();
+        const int Channels = 10240, Taps = 4;
+        int rows = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_ROWS") ?? 64;
+        int iters = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_ITERS") ?? 2000;
+        int layers = FeatureToggles.ReadInt("SHARPLIGHT_BENCH_LAYERS") ?? 48;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, Channels);
+        var h = x;
+        for (int l = 0; l < layers; l++)
+        {
+            // A stack as the step has (48 layers: ~0.6 GB of windows and rows, far past L2), so each launch streams from memory.
+            var st = tg.State($"cs{l}", DataType.Get(stateType), StateKind.Recurrent, Taps - 1, Channels);
+            h = tg.B.Emit("CausalConv1d", [h, tg.RandW($"cw{l}", DataType.F32, 1f, Channels, Taps), st], Attributes.From(("activation", "silu")), writes: [st])[0];
+        }
+
+        tg.B.Output("y", h);
+        var g = MultiSequence.Transform(tg.B.Build(), rows).Graph;
+        Value In(string name) => g.Inputs.Single(v => v.Name == name);
+        using var m = CompiledModel.Compile(g, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = rows, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = rows } },
+            DeviceReserveBytes = 0,
+        });
+        var seqRows = new int[rows * 4];
+        var runs = new int[rows * 4];
+        for (int r = 0; r < rows; r++)
+        {
+            seqRows[r * 4] = r;
+            seqRows[r * 4 + 1] = 100;
+            seqRows[r * 4 + 2] = 1;
+            seqRows[r * 4 + 3] = r;
+            runs[r * 4] = r;
+            runs[r * 4 + 1] = r;
+            runs[r * 4 + 2] = 1;
+            runs[r * 4 + 3] = 100;
+        }
+
+        m.SetInput(In("x"), MemoryMarshal.AsBytes(Rnd.F((long)rows * Channels, 1).AsSpan()));
+        m.SetInput(In(MultiSequence.RowsInput), MemoryMarshal.AsBytes(seqRows.AsSpan()));
+        m.SetInput(In("sequence_runs"), MemoryMarshal.AsBytes(runs.AsSpan()));
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Symbols[WellKnown.RunSymbol] = rows;
+        p.Scalars["n_past"] = 100;
+        m.Run(p);
+        var seg = (IProfiledSegment)m.Segments[0];
+        seg.Profile = true;
+        seg.ResetProfile();
+        try
+        {
+            for (int i = 0; i < iters; i++)
+            {
+                m.Run(p);
+            }
+        }
+        finally
+        {
+            seg.Profile = false;
+        }
+
+        foreach (var (key, v) in seg.ProfileData.Where(e => e.Key.Contains("conv1d", StringComparison.Ordinal)))
+        {
+            Console.WriteLine($"BENCH conv1d decode {rows} rows, {stateType} window: {key}: min {v.MinMs * 1000:F2} us, mean {v.Ms / v.Count * 1000:F2} us ({v.Count} launches)");
+        }
+    }
+
+    /// <summary>
     /// ModalScan prefill (#1864): Evo 1 7B's Hyena layer (C = 4096 channels, N = 8 poles) over 1k-32k prompt rows, the sequential scan per channel.
     /// </summary>
     [Fact]

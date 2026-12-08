@@ -22,14 +22,18 @@
 
 #if defined(KERNEL_CONV1D) || defined(KERNEL_CONV1D_TOKENS) || defined(KERNEL_CONV1D_STATE)
 // ---------------------------------------------------------------------------------------------
-// CausalConv1d: x [T, C] (row stride XS), weight [C, KS] f32, state [KS-1, C] f32 (oldest first),
-// y dense [T, C]. One thread per channel; walks tokens sequentially and updates the state.
+// CausalConv1d: x [T, C] (row stride XS), weight [C, KS] f32, state [KS-1, C] f32 (oldest first; or 16-bit, STATE_FMT in
+// state16.slang), y dense [T, C]. One thread per channel; walks tokens sequentially and updates the state.
 // Macros: C, KS, XS, ACT_SILU, HAS_BIAS (optional bias [C] added before the activation)
+// A 16-bit state (#2313) holds the last KS - 1 inputs rounded to its format: every kernel loads x through x_load, which rounds each
+// input to the state format, so a tap reads the same value whether it comes from x or from the carried state (outputs stay
+// independent of how rows are batched; the state stores are exact).
+#include "state16.slang"
 struct ConvParams
 {
     float* x;
     float* w;
-    float* state;
+    STATE_T* state;
     float* y;
     float* bias;
 #if QK_PLANES || QK_ARG
@@ -81,9 +85,9 @@ struct ConvParams
 float x_load(ConvParams p, uint t, uint c)
 {
 #if X16_MIN
-    if (X16_ALL || p.T >= X16_MIN) return bf2f(((uint16_t*)p.x)[uint64_t(t) * C + c]);
+    if (X16_ALL || p.T >= X16_MIN) return state_round(bf2f(((uint16_t*)p.x)[uint64_t(t) * C + c]));
 #endif
-    return p.x[uint64_t(t) * XS + c];
+    return state_round(p.x[uint64_t(t) * XS + c]);
 }
 
 void conv_store(ConvParams p, uint t, uint c, float s)
@@ -107,16 +111,16 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
     if (c >= C) return;
 #if MULTI_SEQ
     int4 run = int4(p.runs[(dtid.z) * 4], p.runs[(dtid.z) * 4 + 1], p.runs[(dtid.z) * 4 + 2], p.runs[(dtid.z) * 4 + 3]);
-    float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
+    STATE_T* state = p.state + uint64_t(run.x) * (KS - 1) * C;
     uint tBeg = uint(run.y), tEnd = uint(run.y + run.z);
     bool fresh = run.w == 0;   // a sequence starting at position 0 starts from zero state
 #else
-    float* state = p.state;
+    STATE_T* state = p.state;
     uint tBeg = 0, tEnd = p.T;
     bool fresh = false;
 #endif
     float win[KS];
-    [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = fresh ? 0.0 : state[uint64_t(j) * C + c];
+    [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = fresh ? 0.0 : state_load(state[uint64_t(j) * C + c]);
     float wk[KS];
     [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
 #if ROLLBACK
@@ -141,14 +145,14 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
     }
     if (tentative)
     {
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = win[j];
+        [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = state_store(win[j]);
     }
 #else
     bool tentative = false;
 #endif
 #if SNAPSHOT
     int snapK = tentative ? 0 : p.snaps[dtid.z * 2];
-    float* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
+    STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
 #endif
 
     for (uint t = tBeg; t < tEnd; t++)
@@ -174,13 +178,13 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #if SNAPSHOT
         if (snapK > 0 && t + 1 == tBeg + uint(snapK))
         {
-            [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = win[j];
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = state_store(win[j]);
         }
 #endif
     }
     if (!tentative)
     {
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = win[j];
+        [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = state_store(win[j]);
     }
 }
 
@@ -202,10 +206,10 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #endif
 
 // Input of channel c at run-local index i (negative: from the carried state, zero for a fresh sequence).
-float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
+float conv_in(ConvParams p, STATE_T* state, uint tBeg, bool fresh, int i, uint c)
 {
     if (i >= 0) return x_load(p, tBeg + uint(i), c);
-    return fresh ? 0.0 : state[uint64_t(KS - 1 + i) * C + c];
+    return fresh ? 0.0 : state_load(state[uint64_t(KS - 1 + i) * C + c]);
 }
 
 // QK_PLANES (#1117): the conv also writes the chunked delta rule's q / k operand planes (chunked.slang's qk scratch, which
@@ -338,7 +342,7 @@ bool conv_arrive(ConvParams p, uint slot, uint tid)
 // The window of run e (table entry) after its first k rows: the new state for k = its row count, a snapshot's for k = snapK.
 void conv_window(ConvParams p, int4 e, int k, uint cc, out float v[KS - 1])
 {
-    float* state = p.state + uint64_t(e.x) * (KS - 1) * C;
+    STATE_T* state = p.state + uint64_t(e.x) * (KS - 1) * C;
     [ForceUnroll] for (int m = 0; m < KS - 1; m++) v[m] = conv_in(p, state, uint(e.y), e.w == 0, k - (KS - 1) + m, cc);
 }
 
@@ -351,8 +355,8 @@ void conv_write_run(ConvParams p, int4 e, uint c, uint cc)
     if (e.z < PAR_MIN) return;   // walked by conv1d
 #endif
     if (c >= C) return;
-    float* state = p.state + uint64_t(e.x) * (KS - 1) * C;
-    [ForceUnroll] for (int m = 0; m < KS - 1; m++) state[uint64_t(m) * C + c] = nv[m];
+    STATE_T* state = p.state + uint64_t(e.x) * (KS - 1) * C;
+    [ForceUnroll] for (int m = 0; m < KS - 1; m++) state[uint64_t(m) * C + c] = state_store(nv[m]);
 }
 #endif
 
@@ -431,7 +435,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
                 [ForceUnroll]
                 for (int m = 0; m < KS - 1; m++)
                 {
-                    float v = p.state[(uint64_t(rr[j].x) * (KS - 1) + m) * C + cc];
+                    float v = state_load(p.state[(uint64_t(rr[j].x) * (KS - 1) + m) * C + cc]);
                     stv[j][m] = rr[j].w == 0 ? 0.0 : v;
                 }
             }
@@ -475,12 +479,12 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             float s = 0;
             if (t < p.T)
             {
-                float* carried = p.state + uint64_t(run.x) * (KS - 1) * C + cc;
+                STATE_T* carried = p.state + uint64_t(run.x) * (KS - 1) * C + cc;
                 for (int j = 0; j < KS; j++)
                 {
                     // Input row t - (KS - 1) + j: x inside the run, else the run's carried state (zero for a fresh sequence).
                     int g = int(t) - (KS - 1) + j;
-                    float v = g >= run.y ? x_load(p, uint(g), cc) : run.w == 0 ? 0.0 : carried[uint64_t(KS - 1 + g - run.y) * C];
+                    float v = g >= run.y ? x_load(p, uint(g), cc) : run.w == 0 ? 0.0 : state_load(carried[uint64_t(KS - 1 + g - run.y) * C]);
                     s = fma(v, wc[j], s);
                 }
             }
@@ -529,12 +533,12 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #endif
             if (written && runStart >= int(r0) && int(t) == runStart + runRows - 1)
             {
-                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSlot) * (KS - 1) + m) * C + c] = in[m + 1];
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSlot) * (KS - 1) + m) * C + c] = state_store(in[m + 1]);
             }
 #if SNAPSHOT
             if (written && runSnap.x > 0 && int(t) == runStart + runSnap.x - 1)
             {
-                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.y) * (KS - 1) + m) * C + c] = in[m + 1];
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.y) * (KS - 1) + m) * C + c] = state_store(in[m + 1]);
             }
 #endif
 #endif   // STATE_FUSED
@@ -567,7 +571,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #if STATE_FUSED
         if (ownTail && c < C)
         {
-            [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(tail.x) * (KS - 1) + m) * C + c] = tailNv[m];
+            [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(tail.x) * (KS - 1) + m) * C + c] = state_store(tailNv[m]);
         }
         // Runs straddling this block's first row (rr[0]) or the next block's: the second block around the boundary writes them.
         // Both conditions are uniform per workgroup (r0 < T too, and no thread of such a workgroup has left).
@@ -595,7 +599,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #endif
     }
 #else
-    float* state = p.state;
+    STATE_T* state = p.state;
     uint tBeg = 0, n = p.T;
     bool fresh = false;
     uint i0 = dtid.y * TOK;
@@ -691,14 +695,14 @@ void conv1d_state(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
     if (c >= C) return;
 #if MULTI_SEQ
     int4 run = int4(p.runs[(dtid.z) * 4], p.runs[(dtid.z) * 4 + 1], p.runs[(dtid.z) * 4 + 2], p.runs[(dtid.z) * 4 + 3]);
-    float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
+    STATE_T* state = p.state + uint64_t(run.x) * (KS - 1) * C;
     uint tBeg = uint(run.y), n = uint(run.z);
     bool fresh = run.w == 0;
 #if PAR_MIN
     if (run.z < PAR_MIN) return;   // walked by conv1d
 #endif
 #else
-    float* state = p.state;
+    STATE_T* state = p.state;
     uint tBeg = 0, n = p.T;
     bool fresh = false;
 #endif
@@ -708,13 +712,13 @@ void conv1d_state(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
     if (snapK > 0)
     {
         // The window after the run's first k rows (read before this thread overwrites its channel of the state).
-        float* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
+        STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, snapK - (KS - 1) + j, c);
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = win[j];
+        [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = state_store(win[j]);
     }
 #endif
     [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, int(n) - (KS - 1) + j, c);
-    [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = win[j];
+    [ForceUnroll] for (int j = 0; j < KS - 1; j++) state[uint64_t(j) * C + c] = state_store(win[j]);
 }
 
 #endif
