@@ -278,6 +278,8 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 #define FMT_FP4_B64 66
 #define FMT_Q8A_G32 67
 #define FMT_Q2S_G128 68
+// Q4_1 codes in groups of 64 (MLX affine 4-bit, group 64), decoded by load8_q4_1_g64 below.
+#define FMT_Q4_1_G64 69
 
 // IQ formats (and NF4, its 16 f32 code values) decode through a lookup grid that lives in a device buffer (GridTables.cs). The lowering prepends its address to the parameter block
 // of every kernel that reads such a weight: those kernels declare `uint* grid` first under HAS_GRID and call GRID_BIND(p) at the start of each entry
@@ -473,6 +475,17 @@ void load8_q4_1(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 2) * 20;
     float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
     uint sub = g & 3, off = (sub & 1) * 8, shift = (sub >> 1) * 4;
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = d * float((uint(blk[4 + off + i]) >> shift) & 0xF) + m;
+}
+
+// Q4_1_G64: block of 64 = { f16 d; f16 m; u8 qs[32] } (36 bytes): two 16-byte runs of Q4_1 codes under one scale and offset, x = d * nibble + m.
+void load8_q4_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
+{
+    uint8_t* blk = base + rowBytes * row + uint64_t(g >> 3) * 36;
+    float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
+    uint sub = g & 7, off = (sub >> 2) * 16 + (sub & 1) * 8, shift = ((sub >> 1) & 1) * 4;
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = d * float((uint(blk[4 + off + i]) >> shift) & 0xF) + m;
@@ -1121,6 +1134,8 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     load8_q6_k(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4_1
     load8_q4_1(base, rowBytes, row, g, v);
+#elif WFMT == FMT_Q4_1_G64
+    load8_q4_1_g64(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q5_0
     load8_q5(base, rowBytes, row, g, false, v);
 #elif WFMT == FMT_Q5_1

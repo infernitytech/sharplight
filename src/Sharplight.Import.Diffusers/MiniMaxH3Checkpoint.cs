@@ -5,7 +5,8 @@ namespace Sharplight.Import.Diffusers;
 
 /// <summary>
 /// A MiniMax H3 transformer as one file in the original names (safetensors, or GGUF with any ggml type): the first / last frame or the
-/// reference checkpoint, with a time embedder or in the pruned form with the time-embedding curve table (<c>adaln_t_table</c>).
+/// reference checkpoint, with a time embedder or in the pruned form with the time-embedding curve table (<c>adaln_t_table</c>). The video
+/// VAE file opens as a <c>minimax_h3</c> source too (<see cref="MiniMaxH3VideoVaeCheckpoint"/>).
 /// </summary>
 internal static class MiniMaxH3Checkpoint
 {
@@ -26,6 +27,11 @@ internal static class MiniMaxH3Checkpoint
         try
         {
             tensors.Add(path);
+            if (MiniMaxH3VideoVaeCheckpoint.IsVideoVae([.. tensors.Tensors.Keys]))
+            {
+                return MiniMaxH3VideoVaeCheckpoint.Open(path, tensors);
+            }
+
             string prefix = TransformerPrefix([.. tensors.Tensors.Keys]) ?? throw new NotSupportedException($"'{path}' is not a MiniMax H3 transformer.");
             var weights = new CanonicalWeights();
             foreach (var (name, weight) in tensors.Tensors)

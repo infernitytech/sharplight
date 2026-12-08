@@ -61,6 +61,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     private readonly long* _latency;
     private readonly double _ticksPerByte;
     private readonly long _latencyTicks;
+    private readonly bool _direct;
     private readonly PriorityQueue<(Pending Read, int Result), long> _held = new();
     /// <summary>When the emulated channel has delivered every read in the ring (Stopwatch ticks).</summary>
     private long _channelFree;
@@ -82,9 +83,10 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         public long Due { get; set; }
     }
 
-    private IoUringExpertReader(int ring, in Parameters p, int depth, int capacity, long latencyNanoseconds, double bytesPerSecond)
+    private IoUringExpertReader(int ring, in Parameters p, int depth, int capacity, long latencyNanoseconds, double bytesPerSecond, bool direct)
     {
         _ring = ring;
+        _direct = direct;
         _capacity = capacity;
         _depth = Math.Clamp(depth, 1, capacity);
         _ticksPerByte = bytesPerSecond > 0 ? Stopwatch.Frequency / bytesPerSecond : 0;
@@ -166,8 +168,12 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     /// <param name="reason">Why it failed, or null.</param>
     /// <param name="latencySeconds">An emulated latency per read (a diagnostic), or 0 for none.</param>
     /// <param name="bytesPerSecond">An emulated bandwidth (a diagnostic), or 0 for none.</param>
+    /// <param name="direct">
+    /// Whether to open the files with <c>O_DIRECT</c>. Tests of an emulated drive turn it off, so that the real drive's reads come from the page
+    /// cache and add nothing to the emulated times (issue #2177).
+    /// </param>
     public static bool TryCreate(int depth, out IoUringExpertReader? reader, out string? reason, double latencySeconds = 0,
-        double bytesPerSecond = 0)
+        double bytesPerSecond = 0, bool direct = true)
     {
         reader = null;
         reason = null;
@@ -206,7 +212,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
         try
         {
             capacity = (int)Math.Min(p.SqEntries / (latency > 0 ? 2u : 1u), (uint)capacity);
-            reader = new IoUringExpertReader((int)fd, p, depth, capacity, latency, bytesPerSecond);
+            reader = new IoUringExpertReader((int)fd, p, depth, capacity, latency, bytesPerSecond, direct);
             return true;
         }
         catch (Exception e)
@@ -218,7 +224,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
     }
 
     /// <inheritdoc/>
-    public IExpertFile Open(string path) => ExpertFileHandle.Open(path, direct: true);
+    public IExpertFile Open(string path) => ExpertFileHandle.Open(path, _direct);
 
     /// <inheritdoc/>
     public ExpertReadBatch Submit(ReadOnlySpan<ExpertRead> reads)
