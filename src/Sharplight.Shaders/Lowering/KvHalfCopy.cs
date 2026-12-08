@@ -42,6 +42,13 @@ internal sealed class KvHalfCopy
     /// <summary>The pairs of <see cref="Expected"/> whose attention took its rows from the copy.</summary>
     public HashSet<(Node Node, int Input)> Taken { get; } = [];
 
+    /// <summary>
+    /// The runtime scalar holding the cache row of the launch's first row when <see cref="Copy"/> is a single sequence's contiguous f16
+    /// KV cache that the store writes in place of the cache write (<c>Y_HALF_RT</c>, #2426, <c>GraphLowerer.SmallMatrixCacheStore</c>);
+    /// null for a copy in the arena.
+    /// </summary>
+    public int? RowSlot { get; init; }
+
     /// <summary>True once a reader turned out to need the f32 rows of the copy's columns (they are then stored too).</summary>
     public bool Failed { get; set; }
 
@@ -83,6 +90,11 @@ internal sealed class KvHalfCopy
             ["Y_HALF"] = mode.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["Y_HALF_C0"] = Column0.ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
+        if (RowSlot is { } slot)
+        {
+            macros["Y_HALF_RT"] = slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         if (HasQueries)
         {
             macros["Y_HALF_F32"] = (queries ? Column0 : KvColumn0).ToString(System.Globalization.CultureInfo.InvariantCulture);

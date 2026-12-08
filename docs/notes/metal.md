@@ -293,6 +293,25 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   f32 cooperative operand gives wrong results at half the speed); f16 probabilities at full precision are as fast, which is what `fm` does.
   Measure a variant on its own first: `bench/s2425/fm_reg.swift` runs the helper straight from attention.slang's prelude against an f64
   reference, `mlx_kernel.swift` MLX's kernel (take the best of ~16 launches: a cold GPU runs short launches up to 3x slower).
+  **f16 rows around the prompt attention** (#2426, benchmarks/2426.md; `PromptAttentionHalfRowsTests`): three stores that replace
+  elementwise launches of a prompt pass, each bit-identical to the launch it replaces and behind its own switch.
+  (1) `fm`'s register form over an f16 value cache stores the o projection's plain f16 rows (`FMR_OH` 1 / 2, `PlanFrag8HalfOutput`,
+  `SHARPLIGHT_ATTN_FM_O_F16=0`; a launch of its own labelled `→f16`): bounded like `fe`'s `O_H16` (weights sum to at most one over f16 V
+  values), so the copy is plain — no range scales, flags or fixup, and the projection's `x→ranged f16` launch is gone. The copy counts
+  as written from 64 rows: steps the register form does not run (several runs, the mixed form) convert after the attention
+  (`EmitDecodeHalfConversion`), smaller steps keep the reader's conversion (now plain `to_f16` into the same rows).
+  (2) The value projection's `gemm_sg` writes the f16 cache rows (`Y_HALF` 2 with `Y_HALF_RT`: the cache row from the runtime scalar,
+  `SmallMatrixCacheStore`, `SHARPLIGHT_SG_CACHE_STORE=0`, label `→f16 cache`): the store-epilogue form with an identity epilogue (as
+  #1837's relative operands) in the unsplit store and in `splitk_reduce`; the cache write's launch runs only at the steps no store
+  served (matvec rows). A member of a multi-output group may take it (the group's launches keep the cache write). The f32 rows are
+  skipped only once `LowerPlainCacheWrite` confirmed that it reads exactly those rows (`KvHalfCopy.Taken` / `HalfOnly`).
+  (3) The query rope stores f16 words of Q · scale where `fm`'s register form reads them (`Q16` in rope.slang's `rope_row` / `main`,
+  `FMR_QH`, `PlanFrag8QueryHalf`, `SHARPLIGHT_ATTN_FM_Q16=0`): CUDA's #1571 mechanism (`QueryHalfPlane`, `AddQueryHalfVariants` — the
+  attention's lowering sets the steps, the rope's variant reads them when selected). The words sit at the row tensor's element
+  strides: **index them through a `half*`**, a `float*` offset is twice as far (both `fm`'s row / head offset and `sl_fmr_run`'s
+  per-SIMD-group offset were wrong at first; only rows from 16 on showed it).
+  `sl_fmr_run` takes the two as constant arguments (`qh`, `omode`), which fold: the standalone kernel stays at 28.4 ps per pair
+  (`bench/s2425/fm_reg.swift`). Qwen3-1.7B, one 2,048-row pass: 384.5 → 375.1 GPU ms (o input conversion 4.61 → 0, `fm` 29.22 → 28.04, q rope + norm 6.74 → 5.56, v cache_write 2.41 → 0, v GEMM +0.06); pp2048 +2.5 % / +2.3 % on Qwen3-1.7B / 4B (benchmarks/2426.md).
   #2277 (benchmarks/2277.md): over a deep cache (2,048 rows x 4K-16K keys) both products are near the `matmul2d` rate (score product ~22,
   P·V ~15 TFLOPS); the cost was the softmax's per-tile cross-lane reductions (8 `WaveReadLaneAt` per row and tile: 1,140 of 3,160 ms on
   Qwen3-1.7B at 16K). `fmt_softmax` keeps a reference per row that moves only when a tile's score passes it by more than `FMT_HEAD`

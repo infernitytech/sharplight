@@ -1056,6 +1056,10 @@ internal sealed partial class GraphLowerer
 
         // #1797: a fused Q / K / V projection read only by bidirectional attention also writes attention's f16 K / V rows from that store.
         var smallKv = smallEpilogue && epilogueCode is not null ? SmallMatrixKvHalfCopy(plan, epilogueCode) : null;
+        // #2426: a value projection read only by its cache write stores the f16 cache rows itself (the store form with the identity epilogue).
+        var cacheStore = epilogue is null && epilogueCode is null && !residualNorm && !invariant && plan.SmallMatrix && !plan.SplitHalf
+            ? SmallMatrixCacheStore(plan) : null;
+        epilogueCode = cacheStore?.Identity ?? epilogueCode;
 
         Func<Bindings, bool> intDotEpilogue = _ => false;
         // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
@@ -1238,6 +1242,12 @@ internal sealed partial class GraphLowerer
 
         var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias, elsewhere) : null;
         _launchCondition = outer;
+        if (cacheStore is { } stored)
+        {
+            _smallMatrixKvCopies.Remove(n);
+            _cacheStores[stored.Write].Served = reduced ?? (_ => false);
+        }
+
         if (columns is not null)
         {
             var dense = plan.Y;

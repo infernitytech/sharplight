@@ -58,6 +58,8 @@ internal sealed partial class GraphLowerer
         var pages = cacheWrite is null ? null : PageTable(cacheWrite, 3);
         var tx = x;
         long H = x.Shape[1];
+        // #2426: the rows as f16 words of Q · scale at the steps whose attention runs fm's register form (set by its lowering).
+        var queryHalf = cacheWrite is null ? PlanFrag8QueryHalf(n, y) : null;
         if (norm is not null || cacheWrite is not null)
         {
             if (norm is not null && normWeight is null)
@@ -86,8 +88,15 @@ internal sealed partial class GraphLowerer
             var weightOrX = normWeight ?? x;
             var factorsOrX = frequencyFactors ?? x;
             var nodes = new[] { norm, n, cacheWrite }.OfType<Node>();
+            List<KernelVariant> rowVariants = [Always(rowKernel, b => new Grid((uint)(Rows(b, tx) * H)))];
+            if (queryHalf is not null)
+            {
+                rowVariants.Insert(0, new KernelVariant(b => queryHalf.Active?.Invoke(b) == true,
+                    Lib("rope.slang", "rope_row", Macros(RopeQueryHalfMacros(fusedMacros, queryHalf))), b => new Grid((uint)(Rows(b, tx) * H))));
+            }
+
             Emit($"rope{(norm is null ? "" : "+norm")}{(cacheWrite is null ? "" : "+cache_write")} {n.Output.Name}", [.. nodes],
-                [Always(rowKernel, b => new Grid((uint)(Rows(b, tx) * H)))],
+                rowVariants,
                 [Pointer(x), Pointer(pos), Pointer(weightOrX), Pointer(y), new PointerArg(_runtime, 0), Pointer(factorsOrX), .. SeqArgs(seq, pages), TokenArg(x)],
                 [.. (normWeight is null ? [x, pos] : (TensorRef[])[x, pos, normWeight]), .. frequencyFactors is null ? [] : (TensorRef[])[frequencyFactors],
                  .. PresentTables(seq, pages)], [y]);
@@ -96,8 +105,15 @@ internal sealed partial class GraphLowerer
 
         long D = x.Shape[2];
         var kernel = Lib("rope.slang", "main", Macros(ropeMacros));
+        List<KernelVariant> variants = [Always(kernel, b => new Grid(Grid.Div(Rows(b, tx) * H * (D / 2), 64)))];
+        if (queryHalf is not null)
+        {
+            variants.Insert(0, new KernelVariant(b => queryHalf.Active?.Invoke(b) == true,
+                Lib("rope.slang", "main", Macros(RopeQueryHalfMacros(ropeMacros, queryHalf))), b => new Grid(Grid.Div(Rows(b, tx) * H * (D / 2), 64))));
+        }
+
         Emit($"rope {n.Output.Name}", [n],
-            [Always(kernel, b => new Grid(Grid.Div(Rows(b, tx) * H * (D / 2), 64)))],
+            variants,
             [Pointer(x), Pointer(pos), Pointer(y), Pointer(frequencyFactors ?? x), TokenArg(x)],
             frequencyFactors is null ? [x, pos] : [x, pos, frequencyFactors], [y]);
     }

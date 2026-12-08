@@ -62,6 +62,22 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
+        if (SoleQueryReader(y) is not { } attention)
+        {
+            return null;
+        }
+
+        var plane = new QueryHalfPlane { Rows = yq, ScaleBits = ScaleMacroBits(F(attention.Attributes.Get("scale", 1f))) };
+        _queryHalfPlanes[attention] = plane;
+        return plane;
+    }
+
+    /// <summary>
+    /// The cached attention that alone reads <paramref name="y"/> in the segment, as its queries only; null when another node reads the
+    /// value or the attention reads it as another input too.
+    /// </summary>
+    private Node? SoleQueryReader(Value y)
+    {
         if (_queryReaders is null)
         {
             _queryReaders = [];
@@ -79,15 +95,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (!_queryReaders.TryGetValue(y, out var readers) || readers.Count != 1 || readers[0] is not { Op.Name: "CachedAttention" } attention
-            || attention.Inputs[0] != y || attention.Inputs.Skip(1).Contains(y))
-        {
-            return null;
-        }
-
-        var plane = new QueryHalfPlane { Rows = yq, ScaleBits = ScaleMacroBits(F(attention.Attributes.Get("scale", 1f))) };
-        _queryHalfPlanes[attention] = plane;
-        return plane;
+        return _queryReaders.TryGetValue(y, out var readers) && readers.Count == 1 && readers[0] is { Op.Name: "CachedAttention" } attention
+               && attention.Inputs[0] == y && !attention.Inputs.Skip(1).Contains(y) ? attention : null;
     }
 
     /// <summary>

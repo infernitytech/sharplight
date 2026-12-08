@@ -24,7 +24,8 @@ struct Prm { int H, qL, kL, nPast; float scale; };
   const int t0 = gid.x * \(groups * 16);
   const int rows = min(\(groups * 16), p.qL - t0);
   sl_fmr_run(Q + size_t(gid.y) * p.qL * 128 + size_t(t0) * 128, 128, rows, K + size_t(gid.y) * p.kL * 128, 128, V + size_t(gid.y) * p.kL * 128, 128,
-      p.nPast + t0 + rows, p.nPast + t0 + 1, int(sg), p.scale, 4.0f, 10 * 0.6931471805599453f, 0, 0.0f, O + size_t(gid.y) * p.qL * 128 + size_t(t0) * 128, 128, qn, sn, an);
+      p.nPast + t0 + rows, p.nPast + t0 + 1, int(sg), p.scale, 4.0f, 10 * 0.6931471805599453f, 0, 0.0f, O + size_t(gid.y) * p.qL * 128 + size_t(t0) * 128, 128,
+      0, (device half*)O, 0, qn, sn, an);   // f32 queries and output rows (no FMR_QH / FMR_OH, #2426)
 }
 """}
 let dev = MTLCreateSystemDefaultDevice()!
