@@ -111,6 +111,14 @@ public sealed class QdqKvHalfCopyTests
             TestContext.Current.SendDiagnosticMessage(all);
             Assert.True(names.Any(n => n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
         }
+
+        // CUDA (#2401): the hand-written int8 GEMM's sliced store writes f32 member rows only, so the copies attention reads are converted
+        // after it (the members' own launches, which convert otherwise, do not run at those batches).
+        if (Gpu.Device.Info.Provider == CudaProvider.ProviderName && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } cudaNames
+            && cudaNames.Any(n => n.Contains("slices", StringComparison.Ordinal) && n.Contains("native mmq", StringComparison.Ordinal)))
+        {
+            Assert.True(cudaNames.Any(n => n.Contains("→f16 k/v rows", StringComparison.Ordinal)), string.Join("; ", cudaNames));
+        }
     }
 
     /// <summary>

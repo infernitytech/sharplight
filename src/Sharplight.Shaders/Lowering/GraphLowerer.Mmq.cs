@@ -345,12 +345,19 @@ internal sealed partial class GraphLowerer
                     EmitNativeMmq(p, quantized, min, max, code);
                     if (code is not null)
                     {
-                        served = b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= min && p.RowCount(b) <= max;
+                        Func<Bindings, bool> nativeServed = b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= min && p.RowCount(b) <= max;
+                        served = nativeServed;
                         foreach (var member in code.MemberUnits ?? [])
                         {
                             // The column members' groups run for the other batches (#1710).
-                            var s = served;
+                            var s = nativeServed;
                             _halvesServed[member] = _halvesServed.TryGetValue(member, out var earlier) ? b => earlier(b) || s(b) : s;
+                            if (_slicedMemberCopies.TryGetValue(member, out var kvCopy))
+                            {
+                                // The f16 K / V copy the Slang GEMM's store plans (#1940): the hand-written GEMM stores only the member's
+                                // f32 rows and its group (which converts them) does not run here, so convert after the GEMM (#2401).
+                                EmitKvHalfConversion(kvCopy, member.Fused!, b => p.RowCount(b) >= min && p.RowCount(b) <= max);
+                            }
                         }
                     }
 
