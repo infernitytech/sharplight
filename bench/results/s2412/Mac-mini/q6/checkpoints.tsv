@@ -1,0 +1,4 @@
+qwen4b-mlx-6bit	sharplight-metal	mlx-community/Qwen3-4B-6bit	-	3.1
+qwen4b-mlx-6bit	mlx-metal	mlx-community/Qwen3-4B-6bit	-	3.1
+qwen8b-mlx-6bit	sharplight-metal	mlx-community/Qwen3-8B-6bit	-	6.2
+qwen8b-mlx-6bit	mlx-metal	mlx-community/Qwen3-8B-6bit	-	6.2

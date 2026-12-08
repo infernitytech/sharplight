@@ -1,0 +1,9 @@
+#!/bin/bash
+# Re-renders docs/benchmarks/2412.md and its charts from bench/results/s2412/Mac-mini/q6 (#2412): bench/s2236's protocol on the
+# MLX 6-bit rows of Qwen3-4B / 8B, Sharplight (q6_1_g64) against mlx-lm; the A/B against q8_1_g64 (q8/, bench/s2412/ab.py) is in notes.md.
+cd "$(dirname "$0")/../.." || exit 1
+python3 bench/s2236/report.py bench/results/s2412/Mac-mini/q6 --md docs/benchmarks/2412.md --svg-dir docs/benchmarks/2412 \
+  --heading "#2412: MLX 6-bit checkpoints as q6_1_g64 on Metal against mlx-lm on the same file, and against the q8_1_g64 read — Qwen3-4B / 8B, decode at depth 0 / 4K / 16K and prefill of 512 / 4K / 16K (Apple M6 Mac mini, 16 GB) (2026-12-08)" \
+  --intro "Speed in **tokens per second** (longer bar = faster), one request at a time, on the Mac mini M6 (16 GB, Metal). Measured 2026-12-08, 18:10-18:54: Sharplight \`79442a51d\`, mlx-lm 0.32.3.dev12 on MLX 0.32.4. Both engines run the same mlx-community safetensors (affine 6-bit, group 64: \`mlx-community/Qwen3-4B-6bit\`, \`Qwen3-8B-6bit\`). Protocol and scripts: \`bench/s2236\` (docs/benchmarks/2236.md), driven by \`bench/s2412/run.sh\`; every cell is the faster of two passes, for both engines alike. Raw results: \`bench/results/s2412/Mac-mini\` (\`q6/\`: the charts below; \`q8/\`: the A/B)." \
+  --intro "**Result.** \`q6_1_g64\` (#2409) is kept. Against the \`q8_1_g64\` read of the same file (\`SHARPLIGHT_MLX_Q6=0\`) decode is 1.28x at depth 0 and 1.17-1.26x at 4K / 16K, both at the DRAM rate, for 21-23 % fewer bytes; prefill is 0.97x at 512 tokens and level at 4K / 16K; perplexity and greedy text are identical. Against mlx-lm on the same file Sharplight is ahead in all 12 cells: decode 1.07-1.09x (as \`q8_1_g64\`: 0.84-0.92x), prefill 1.03-1.26x. Details: [#2412.1](#24121-ab-q6_1_g64-against-q8_1_g64-on-the-same-file)." \
+  --notes bench/s2412/notes.md

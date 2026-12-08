@@ -120,7 +120,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   holds code j's low four bits in nibble j / 32 of ql[j % 32] and its high two in
   bits 2 * (j / 16) of qh[j % 16], so `load8` reads 8 aligned bytes of each; 6-bit weights with f16-exact scales and groups of a multiple
   of 64 take it instead of `q8_1_g64` (24 % fewer bytes); `SHARPLIGHT_MLX_Q6=0` reads them as `q8_1_g64` for A/B runs, BF16-only scales
-  still go to `q8_1b_g64`. CPU: 1.25-1.3x decode per step against `q8_1_g64` (benchmarks/2409.md); Metal against mlx-lm: the `mlx-6bit` rows of bench/s2236 (#2412).
+  still go to `q8_1b_g64`. CPU: 1.25-1.3x decode per step against `q8_1_g64` (benchmarks/2409.md).
+  Metal (M6, #2412, benchmarks/2412.md, bench/s2412): kept. Qwen3-4B / 8B-6bit decode 1.28x of the `q8_1_g64` read at depth 0
+  (1.17-1.26x at 4K / 16K), both readings at the DRAM rate with the generic `load8` (no specialised matvec step needed), prefill 0.97x
+  at 512 tokens and level beyond, same perplexity and text; against mlx-lm on the file 1.07-1.09x decode (as `q8_1_g64` 0.84-0.92x).
 - CPU integer dot of the MLX group-64 forms (#2409): `IntDot.Decode` has `q8_1_g64` / `q8_1b_g64` (codes 0..255 as they are, like Q8_0's
   shifted ones, `HasSmallCodes` false) and `q6_1_g64` (codes below 64). Pitfall: `IntGemm.LayoutOf` took every format whose codes reach
   128 as symmetric around 128 (Q8_0, IQ4_NL / IQ4_XS), which on `sdot` (and its x86 emulation) drops the offsets; formats with a free
