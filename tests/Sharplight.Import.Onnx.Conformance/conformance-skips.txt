@@ -6,3 +6,6 @@
 * test_training_dropout_mask training-mode Dropout draws a random mask; not reproducible
 * test_bitcast_float64_to_int64 unsupported: 64-bit values travel as 32-bit values, so a 64-bit BitCast cannot be exact
 * test_bitcast_int64_to_float64 unsupported: 64-bit values travel as 32-bit values, so a 64-bit BitCast cannot be exact
+* test_image_decoder_decode_jpeg2k_rgb unsupported: images decode through Skia (#2296), which has no JPEG 2000 codec
+* test_image_decoder_decode_pnm_rgb unsupported: images decode through Skia (#2296), which has no Netpbm codec
+* test_image_decoder_decode_tiff_rgb unsupported: images decode through Skia (#2296), which has no TIFF codec
