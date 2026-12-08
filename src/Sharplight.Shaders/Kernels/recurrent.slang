@@ -158,7 +158,11 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
         if (tentative) recOut[uint64_t(t - tBeg) * RW] = win[KS - 1];
 #endif
         float s = 0;
+#if SL_WGSL_LONG_CHAIN(KS)
+        for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);   // rolled: Tint's parser depth (#2166)
+#else
         [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+#endif
 #if HAS_BIAS
         s += p.bias[c];
 #endif
@@ -620,7 +624,11 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             uint t = tBeg + i0 + i;
             win[KS - 1] = xv[i];
             float s = 0;
+#if SL_WGSL_LONG_CHAIN(KS)
+            for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);   // rolled: Tint's parser depth (#2166)
+#else
             [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+#endif
 #if HAS_BIAS
             s += bias;
 #endif

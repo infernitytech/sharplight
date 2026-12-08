@@ -1,0 +1,2 @@
+cutlass gate_up [5120 -> 34816] T=64: best 75.8 us, sustained 36.2 us, energy 11.0 mJ/launch, avg 303 W, clk 2317 MHz, rel err 1.342e-01, 630 TFLOPS sustained
+cutlass down [17408 -> 5120] T=64: best 51.2 us, sustained 30.6 us, energy 0.0 mJ/launch, avg 0 W, clk 2317 MHz, rel err 1.340e-01, 373 TFLOPS sustained

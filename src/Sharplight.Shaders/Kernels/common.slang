@@ -19,6 +19,15 @@
 #define SL_UNIFORM(x) (x)
 #endif
 
+// SL_WGSL_LONG_CHAIN(n): 1 on WGSL when an unrolled accumulation over n steps (r = max(r, a[i]), s = fma(w[i], x[i], s)) is too
+// long for Tint (Chrome's WGSL compiler): Slang folds such a chain into one nested expression, and Tint's parser stops at a
+// recursion depth of ~128 ("maximum parser recursive depth reached", #2166). Kernels keep such loops rolled when it is 1.
+#if SL_TARGET_WGSL
+#define SL_WGSL_LONG_CHAIN(n) ((n) > 32)
+#else
+#define SL_WGSL_LONG_CHAIN(n) 0
+#endif
+
 // SL_NAN / SL_INF: a quiet NaN and +infinity as bit patterns. Tint (Chrome, Edge) evaluates bitcast<f32>(u32(0x7FC00000)) as a constant
 // expression and rejects it ("value nan cannot be represented as 'f32'", likewise inf; WGSL has no NaN constant at all), so
 // wgsl_ptr.slang replaces both there (#2176). Never write asfloat(<non-finite bits>) in a kernel that can reach WGSL: use these, or
