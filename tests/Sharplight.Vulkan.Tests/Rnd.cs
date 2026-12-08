@@ -203,6 +203,11 @@ internal static class Rnd
                 PutHalf(bytes, o, d());
                 PutHalf(bytes, o + 2, -d() * rng.Next(256));
             }
+            else if (t == DataType.Q6_1_G64)
+            {
+                PutHalf(bytes, o, d());
+                PutHalf(bytes, o + 2, -d() * rng.Next(64));
+            }
             else if (t == DataType.Q8_1B_G64)
             {
                 BitConverter.TryWriteBytes(bytes.AsSpan((int)o, 2), BFloat16.FromFloat(d()));

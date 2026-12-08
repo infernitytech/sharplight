@@ -1302,9 +1302,11 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// The media embedding rows of a decoder step on the multimodal decode graph: [batch tokens, width] f32 (the multimodal graph's one extra
-    /// activation of note); 0 without one.
+    /// activation of note); 0 without one. What an engine factory adds per decoder taking media rows to the decoder's estimate without media
+    /// input (<see cref="EstimateFootprint(int, int?, long?, int, bool, int?, int?, bool, int?, bool)"/>), with the towers counted once
+    /// (<see cref="Serving.Hosting.ChatEngineBuilder.MediaFootprint"/>, #2333).
     /// </summary>
-    internal long MediaRowBytes
+    public long MediaRowBytes
     {
         get
         {

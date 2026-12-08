@@ -2347,6 +2347,14 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=0|1|2</c> (#2348, GraphLowerer.Fp8DecodeStoreMaxRows): which decode forms of the dual gate / up FP8 GEMM
+    /// store the readers' E4M3 rows beside their f32 rows instead of leaving them to a quantize_fp8 launch. 0: none; 1: the rows of
+    /// <c>gemm_fp8_decode.cu</c> (up to 16); 2: also <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to 64 rows; slower on the RTX
+    /// 4090, benchmarks/2348.md). Null: 1.
+    /// </summary>
+    public static int? Fp8DecodeStore { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_QSTORE");
+
     /// <summary><c>SHARPLIGHT_NATIVE_FP4=0</c>: keep NVFP4 matmuls off the FP4 GEMM (<c>gemm_fp4_native.cu</c>) where the device has <c>block_scaled_fp4</c>.</summary>
     public static bool NativeFp4 { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4");
 

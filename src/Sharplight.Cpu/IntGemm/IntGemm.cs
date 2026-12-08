@@ -122,7 +122,9 @@ internal static unsafe partial class IntGemm
     public static IntGemmChunkLayout LayoutOf(WeightFormat f, int group, bool signs)
     {
         int center = CodeCenter(f, signs);
-        bool symmetric = center != 0 && center == (IntDot.HasSmallCodes(f) ? SmallCodeCenter(f) : 128);
+        // Codes that reach 128 are centered by 128, which is the zero point of the symmetric ones (Q8_0, IQ4_NL / IQ4_XS) only: the MLX
+        // 8-bit forms (Q8_1_G64 / Q8_1B_G64) have a free offset per block and keep it (#2409).
+        bool symmetric = center != 0 && (IntDot.HasSmallCodes(f) ? center == SmallCodeCenter(f) : center == 128 && !IntDot.HasFreeOffset(f));
         if (!symmetric)
         {
             return IntGemmChunkLayout.Offsets;
