@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Vision;
@@ -16,4 +17,11 @@ internal sealed class ImageSegmenterFactory : ITaskClientFactory
             && model.Description.Components.Any(c => c.Role == ModelComponentRoles.FeatureExtractor);
 
     public ITaskClient Create(TaskModel model) => new ImageSegmenterClient(model);
+
+    /// <summary>The image encoder and the mask decoder at their fixed input sizes, both compiled when the client is created (#2449).</summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+        => new GraphFootprint(model)
+            .Hold(ModelComponentRoles.VisionEncoder, WellKnown.SegmentEncodeGraph)
+            .Hold(ModelComponentRoles.MaskDecoder, WellKnown.SegmentDecodeGraph)
+            .Total;
 }

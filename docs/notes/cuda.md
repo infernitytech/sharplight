@@ -358,7 +358,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   pair (own 2-stage ring, `KQ_WST` = pair stages; activations per superblock; one commit group per step, `KQ_PEVEN` / `KQ_PODD`); K
   splits of Q4Z with K % 512 == 0 always cut at pairs (`KQ_SU`), so both copy forms sum the same ranges. The lowering takes it where the
   pair ring fits and the grid (tiling restricted to pair-fitting tiles) fills the SMs (`NativeKQuantTiling`, `NativeKQuantPairRing`;
-  `SHARPLIGHT_NATIVE_KQ_PAIRS=0`). A deeper pair ring (3) was slower, and so is the pair form on half-filled grids. Note: with one commit
+  `SHARPLIGHT_NATIVE_KQ_PAIRS=0`). A deeper pair ring (3) was slower, and so is the pair form on half-filled grids and on blocks of fewer
+  than 16 superblocks (`NativeKQuantPairMinSteps`, #2430: o [4096 → 4096] at split 2). The compact `q4z_g32c` (KQ_FMT 161) has the pair
+  form too since #2430 (296-byte windows, 4-byte aligned: 20 chunks; `NativeKQuantWindowChunks` sizes the ring like `KQ_WCH`); without it
+  the #2191 rule gave its 16-row dual gate / up 256-row tiles, slower than the stored blocks' pairs (docs/benchmarks/2430.md). Note: with one commit
   group per step, a shallow activation ring caps the weight lookahead (the wait for x(s) also waits for every older weight copy).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`

@@ -214,6 +214,125 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// The device memory a request at the model's default size and frame count holds at its peak (#2449,
+    /// <see cref="VideoDiffusionGeneratorFactory.EstimateFootprint"/>): the text encoders and the transformers (both experts of two-expert models),
+    /// the causal encoder of channel-concatenated conditioning, then the larger of the start image's encoders (released after use) and the VAE
+    /// decoders. Whole-video decoders hold a graph per temporal and spatial tile size; a streamed decoder releases its first-chunk graph before the
+    /// next-chunk graph and each tile size's graphs before the next size's. A streamed decoder that tiles only when full frames do not fit what
+    /// the device has left (<see cref="VideoConfigKeys.DecodeBytesPerPixel"/>) counts its tiles: the least the request needs (CogVideoX's full
+    /// 720 × 480 chunk takes ~26 GB). Keep in step with <see cref="GenerateStreamingAsync"/>; models that hold one stage at a time hold less.
+    /// </summary>
+    internal ModelFootprint EstimateFootprint()
+    {
+        var run = Plan(VideoGenerationOptions.Default);
+        var sum = new GraphFootprint(_model).Hold(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode);
+        if (_secondTokenizer is not null)
+        {
+            sum.Hold(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2);
+        }
+
+        sum.Hold(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, run.Dimensions);
+        if (_boundaryTimestep is not null)
+        {
+            sum.Hold(VideoDiffusionGraphs.SecondTransformerRole, VideoDiffusionGraphs.Denoise2, run.Dimensions);
+        }
+
+        if (_conditionChannels > 0)
+        {
+            sum.Hold(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions);
+            if (DenoiseRun(run).LatentFrames > 1)
+            {
+                sum.Hold(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncodeNext, run.Dimensions);
+            }
+        }
+
+        var stages = new List<List<(string, string, IReadOnlyDictionary<string, long>?)>>();
+        if ((_firstFrameConditioning || _imageLatentConcat) && _conditionChannels == 0)
+        {
+            stages.Add([(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, run.Dimensions)]);
+        }
+
+        if (_imageEncoder)
+        {
+            stages.Add([(ModelComponentRoles.VisionEncoder, VideoDiffusionGraphs.ImageEncode, null)]);
+        }
+
+        stages.AddRange(DecodeStages(run));
+        return sum.Largest(stages).Total;
+    }
+
+    /// <summary>The decoder graphs of <see cref="EstimateFootprint"/>, as stages released one after the other (see there).</summary>
+    private IEnumerable<List<(string, string, IReadOnlyDictionary<string, long>?)>> DecodeStages(VideoRun run)
+    {
+        if (_wholeVideoDecoder)
+        {
+            // DecodeWhole / DecodeTiled / DecodeVolume: one graph per latent frame count and tile size, all kept.
+            var counts = new SortedSet<int>();
+            if (_tileFrames > 0 && _tileStride > 0 && run.LatentFrames > _tileFrames)
+            {
+                for (int start = 0; start < run.LatentFrames; start += _tileStride)
+                {
+                    counts.Add(Math.Min(_tileFrames + 1, run.LatentFrames - start));
+                }
+            }
+            else
+            {
+                counts.Add(run.LatentFrames);
+            }
+
+            var sizes = run.TiledDecode != false && ExceedsTile(run)
+                ? TileLayout(run).SelectMany(row => row).Select(t => (t.Height, t.Width)).Distinct().ToList()
+                : [(run.LatentHeight, run.LatentWidth)];
+            var stage = new List<(string, string, IReadOnlyDictionary<string, long>?)>();
+            foreach (int count in counts)
+            {
+                foreach (var (height, width) in sizes)
+                {
+                    stage.Add((ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecode, new Dictionary<string, long>
+                    {
+                        [VideoDiffusionGraphs.FramesDimension] = count,
+                        [VideoDiffusionGraphs.Height] = height * _spatialDownscale,
+                        [VideoDiffusionGraphs.Width] = width * _spatialDownscale,
+                    }));
+                }
+            }
+
+            yield return stage;
+            yield break;
+        }
+
+        int firstChunk = run.LatentFrames - _decodeChunkFrames * (Math.Max(run.LatentFrames / _decodeChunkFrames, 1) - 1);
+        bool next = run.LatentFrames > firstChunk;
+        bool tiled = ExceedsTile(run) && (run.TiledDecode == true || (run.TiledDecode is null && _decodeBytesPerPixel > 0));
+        if (!tiled)
+        {
+            // The first-chunk graph is released after the first chunk, before the next-chunk graph compiles.
+            yield return [(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeFirst, run.Dimensions)];
+            if (next)
+            {
+                yield return [(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeNext, run.Dimensions)];
+            }
+
+            yield break;
+        }
+
+        // DecodeStreamedTiles: each tile size's two graphs, released before the next size's.
+        foreach (var (height, width) in TileLayout(run).SelectMany(row => row).Select(t => (t.Height, t.Width)).Distinct())
+        {
+            var dimensions = new Dictionary<string, long>
+            {
+                [VideoDiffusionGraphs.FramesDimension] = run.LatentFrames,
+                [VideoDiffusionGraphs.Height] = height * _spatialDownscale,
+                [VideoDiffusionGraphs.Width] = width * _spatialDownscale,
+                [VideoDiffusionGraphs.DecodeTileDimension] = 1,
+            };
+            yield return next
+                ? [(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeFirst, dimensions), (ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeNext, dimensions)]
+                : [(ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeFirst, dimensions)];
+        }
+    }
+
     /// <inheritdoc/>
     public async Task<VideoGenerationResult> GenerateAsync(VideoGenerationRequest request, VideoGenerationOptions? options = null,
         CancellationToken cancellationToken = default)

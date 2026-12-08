@@ -26,7 +26,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         _model = model;
         var config = model.Description.Component(ModelComponentRoles.VisionEncoder).Config;
         Scale = config["scale"].GetInt32();
-        _multiple = config["multiple"].GetInt32();
+        _multiple = Multiple(model);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -65,7 +65,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     /// </remarks>
     public Task PrepareAsync(CancellationToken cancellationToken = default)
     {
-        int side = RoundUp(ImageUpscalingOptions.DefaultTileSize + (2 * ImageUpscalingOptions.DefaultTilePadding), _multiple);
+        int side = PreparedSide(_multiple);
         cancellationToken.ThrowIfCancellationRequested();
         return Task.Run(() =>
         {
@@ -226,16 +226,25 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             dropped?.Dispose();
         }
 
-        var dimensions = new Dictionary<string, long>
-        {
-            [WellKnown.UpscaleWidthDimension] = width,
-            [WellKnown.UpscaleHeightDimension] = height,
-        };
-        var compiled = _model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.UpscaleGraph, null, dimensions, cancellationToken);
+        var compiled = _model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.UpscaleGraph, null, Dimensions(width, height), cancellationToken);
         _compiled[(width, height)] = compiled;
         _order.Enqueue((width, height));
         return compiled;
     }
+
+    /// <summary>The side of the default tile window <see cref="PrepareAsync"/> compiles for <paramref name="model"/>.</summary>
+    internal static int PreparedSide(TaskModel model) => PreparedSide(Multiple(model));
+
+    /// <summary>The fixed sizes of the upscale graph for an input of <paramref name="width"/> × <paramref name="height"/>.</summary>
+    internal static Dictionary<string, long> Dimensions(int width, int height) => new()
+    {
+        [WellKnown.UpscaleWidthDimension] = width,
+        [WellKnown.UpscaleHeightDimension] = height,
+    };
+
+    private static int PreparedSide(int multiple) => RoundUp(ImageUpscalingOptions.DefaultTileSize + (2 * ImageUpscalingOptions.DefaultTilePadding), multiple);
+
+    private static int Multiple(TaskModel model) => model.Description.Component(ModelComponentRoles.VisionEncoder).Config["multiple"].GetInt32();
 
     private static int RoundUp(int value, int multiple) => (value + multiple - 1) / multiple * multiple;
 

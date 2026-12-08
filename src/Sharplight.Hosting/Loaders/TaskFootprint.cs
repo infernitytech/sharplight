@@ -9,12 +9,20 @@ namespace Sharplight.Hosting.Loaders;
 /// Footprints of task models whose client factory sizes them from their graphs (<see cref="ITaskClientFactory.EstimateFootprint"/>, #2446):
 /// an image generator's activations follow its native image size and the denoiser's width, which a share of the files misses (SDXL base at
 /// 1024² holds 9.6 GB of compilations against 6.3 GB from its files; FLUX.1-schnell counted its T5 encoder's 3.4 GB at 25 % for activations it
-/// does not have). Other kinds, and models whose definition does not load, keep <see cref="FileFootprint"/>.
+/// does not have). Video generators (#2449) follow frames × width × height, upscalers their tile window and segmenters their input size the same
+/// way. Other kinds, factories without an estimate and models whose definition does not load keep <see cref="FileFootprint"/>.
 /// </summary>
 internal static class TaskFootprint
 {
     /// <summary>The task kinds sized from their graphs: loading the definition to size the model costs 0.1-0.4 s, so only where it pays.</summary>
-    private static readonly HashSet<string> s_graphSized = new(StringComparer.Ordinal) { ModelKinds.ImageGeneration };
+    private static readonly HashSet<string> s_graphSized = new(StringComparer.Ordinal)
+    {
+        ModelKinds.ImageGeneration,
+        ModelKinds.VideoGeneration,
+        ModelKinds.ImageUpscaling,
+        ModelKinds.ImageSegmentation,
+        ModelKinds.SemanticSegmentation,
+    };
 
     /// <summary>
     /// The footprint of <paramref name="clients"/> clients of task kind <paramref name="task"/> over the model of <paramref name="options"/>

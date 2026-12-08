@@ -116,6 +116,8 @@ public sealed class Q4zCompactWeightTests
     [InlineData(300, "generated")]
     [InlineData(40, "int8")]
     [InlineData(300, "int8")]
+    [InlineData(16, "wide")]
+    [InlineData(64, "wide")]
     public void CompactMatricesMatchTheStoredBlocks(int rows, string kernels)
     {
         var provider = new CudaProvider();
@@ -125,7 +127,7 @@ public sealed class Q4zCompactWeightTests
         IComputeDevice Open()
         {
             var options = new DeviceOptions();
-            if (kernels != "native")
+            if (kernels is not ("native" or "wide"))
             {
                 options.DisabledFeatures.Add(DeviceFeatures.NativeGemmKQuant);
                 options.DisabledFeatures.Add(DeviceFeatures.NativeGemmInt8);
@@ -139,9 +141,12 @@ public sealed class Q4zCompactWeightTests
             return provider.OpenDevice(info, options);
         }
 
+        // "wide": the K-quant decode GEMM on Qwen3-8B's hidden size and a [4096 → 8192] gate / up, whose dual form and K split 2 down
+        // [8192 → 4096] stream 16 superblocks per block over grids of 128 blocks or more: superblock-pair copies (KQ_SS 2, #2430) on the RTX 4090.
+        var (hidden, ffn) = kernels == "wide" ? (4096, 8192) : (Hidden, Ffn);
         var launches = new List<string>();
-        var compact = Run(Open(), rows, compact: true, launches, int8: kernels == "int8");
-        var stored = Run(Open(), rows, compact: false, int8: kernels == "int8");
+        var compact = Run(Open(), rows, compact: true, launches, int8: kernels == "int8", width: hidden, ffnRows: ffn);
+        var stored = Run(Open(), rows, compact: false, int8: kernels == "int8", width: hidden, ffnRows: ffn);
         if (kernels == "int8")
         {
             Assert.Contains(launches, l => l.Contains("q4z_g32c", StringComparison.Ordinal) && l.Contains(" mmq ", StringComparison.Ordinal));
@@ -157,7 +162,7 @@ public sealed class Q4zCompactWeightTests
         }
 
         var cpuProvider = new Cpu.CpuProvider();
-        var cpu = Run(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, compact: false);
+        var cpu = Run(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, compact: false, width: hidden, ffnRows: ffn);
         for (int o = 0; o < cpu.Length; o++)
         {
             double scale = cpu[o].Max(MathF.Abs);
@@ -189,9 +194,11 @@ public sealed class Q4zCompactWeightTests
 
     /// <summary>
     /// Outputs q, k, v, the SiLU-gated hidden row and down of one layer over Q4Z_G32 matrices with integer zero points. With
-    /// <paramref name="compact"/> false every matrix is also gathered from (another reader), which keeps its stored blocks.
+    /// <paramref name="compact"/> false every matrix is also gathered from (another reader), which keeps its stored blocks. <paramref name="width"/>:
+    /// the model width, <paramref name="ffnRows"/>: gate / up rows.
     /// </summary>
-    private static float[][] Run(IComputeDevice device, int rows, bool compact, List<string>? launches = null, bool int8 = false)
+    private static float[][] Run(IComputeDevice device, int rows, bool compact, List<string>? launches = null, bool int8 = false, int width = Hidden,
+        int ffnRows = Ffn)
     {
         using (device)
         {
@@ -213,13 +220,13 @@ public sealed class Q4zCompactWeightTests
                 return w;
             }
 
-            var x = tg.B.RmsNorm(tg.InF("x", TG.T, Hidden), tg.W("norm", DataType.F32, new Shape(Hidden), Rnd.WeightBytes(DataType.F32, Hidden, 60, 1f)), 1e-6f);
-            tg.B.Output("q", tg.B.MatMul(x, W("wq", 1024, Hidden, 71)));
-            tg.B.Output("k", tg.B.MatMul(x, W("wk", 256, Hidden, 72)));
-            tg.B.Output("v", tg.B.MatMul(x, W("wv", 256, Hidden, 73)));
-            var hidden = tg.B.Mul(tg.B.Silu(tg.B.MatMul(x, W("gate", Ffn, Hidden, 75))), tg.B.MatMul(x, W("up", Ffn, Hidden, 76)));
+            var x = tg.B.RmsNorm(tg.InF("x", TG.T, width), tg.W("norm", DataType.F32, new Shape(width), Rnd.WeightBytes(DataType.F32, width, 60, 1f)), 1e-6f);
+            tg.B.Output("q", tg.B.MatMul(x, W("wq", 1024, width, 71)));
+            tg.B.Output("k", tg.B.MatMul(x, W("wk", 256, width, 72)));
+            tg.B.Output("v", tg.B.MatMul(x, W("wv", 256, width, 73)));
+            var hidden = tg.B.Mul(tg.B.Silu(tg.B.MatMul(x, W("gate", ffnRows, width, 75))), tg.B.MatMul(x, W("up", ffnRows, width, 76)));
             tg.B.Output("hidden", hidden);
-            tg.B.Output("down", tg.B.MatMul(hidden, W("down", Hidden, Ffn, 77)));
+            tg.B.Output("down", tg.B.MatMul(hidden, W("down", width, ffnRows, 77)));
             var graph = tg.B.Build();
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
@@ -231,7 +238,7 @@ public sealed class Q4zCompactWeightTests
                 },
                 DeviceReserveBytes = 0,
             });
-            var input = new float[rows * Hidden];
+            var input = new float[rows * width];
             for (int i = 0; i < input.Length; i++)
             {
                 input[i] = MathF.Sin(i * 0.37f) + 0.3f * MathF.Cos(i * 0.011f);
@@ -264,7 +271,7 @@ public sealed class Q4zCompactWeightTests
             }
 
             string[] names = ["q", "k", "v", "hidden", "down"];
-            int[] widths = [1024, 256, 256, Ffn, Hidden];
+            int[] widths = [1024, 256, 256, ffnRows, width];
             var outputs = new float[names.Length][];
             for (int i = 0; i < names.Length; i++)
             {

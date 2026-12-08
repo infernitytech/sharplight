@@ -337,7 +337,7 @@ internal sealed partial class GraphLowerer
                 }
             }
 
-            variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - first))));
+            variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - first))));
             EmitAttentionLaunch(look, variants, lookPart ?? plan.Output, first, split: lookPart is not null, lookahead: lookahead, readsPart: converted);
         }
     }
@@ -569,12 +569,12 @@ internal sealed partial class GraphLowerer
 
             if (slices == 1)
             {
-                variants.Add(Always(scalarKernel, b => new Grid((uint)plan.HQ, (uint)Rows(b, q))));
+                variants.Add(Always(scalarKernel, b => Grid.Rows(plan.HQ, Rows(b, q))));
             }
             else
             {
                 variants.Add(new KernelVariant(b => Rows(b, q) > firstRow, scalarKernel,
-                    b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - firstRow))));
+                    b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - firstRow))));
             }
 
             AttentionFp4Store? fp4 = null;
@@ -2112,7 +2112,7 @@ internal sealed partial class GraphLowerer
         {
             var mixedMacros = new Dictionary<string, string>(macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
             // No blocks where the flash half has none (no run can be long, see SkipWithoutLongRuns).
-            variants.Add(SkipWithoutLongRuns(new KernelVariant(mixedWhen, Lib("attention.slang", "combine", mixedMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))), q, runs));
+            variants.Add(SkipWithoutLongRuns(new KernelVariant(mixedWhen, Lib("attention.slang", "combine", mixedMacros), b => Grid.Rows(plan.HQ, Rows(b, q))), q, runs));
         }
 
         if (!causal && mixedWhen is null && codes is null && AttentionHalfCopy(plan, flashRows) is { } copy)
@@ -2122,7 +2122,7 @@ internal sealed partial class GraphLowerer
             return;
         }
 
-        variants.Add(new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))));
+        variants.Add(new KernelVariant(when, Lib("attention.slang", "combine", macros), b => Grid.Rows(plan.HQ, Rows(b, q))));
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node], variants, args, [part, .. PresentTables(seq, runs)], [o]);
     }
 
@@ -2136,7 +2136,7 @@ internal sealed partial class GraphLowerer
         }
 
         var q = plan.Q;
-        return new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)));
+        return new KernelVariant(when, Lib("attention.slang", "combine", macros), b => Grid.Rows(plan.HQ, Rows(b, q)));
     }
 
     /// <summary>
@@ -2593,7 +2593,7 @@ internal sealed partial class GraphLowerer
     private void EmitDisentangledFlashAttention(AttentionPlan plan)
     {
         var q = plan.Q;
-        var scalar = Always(Lib("attention.slang", "main", plan.Macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)));
+        var scalar = Always(Lib("attention.slang", "main", plan.Macros), b => Grid.Rows(plan.HQ, Rows(b, q)));
         if (EncoderFlash(plan))
         {
             EmitAttentionLaunch(plan, [FlashVariant(plan, keySplits: 1), scalar], plan.Output, 0, split: false);
@@ -2686,7 +2686,7 @@ internal sealed partial class GraphLowerer
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
-            var variant = new KernelVariant(b => Rows(b, q) > first, kernel, b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - first)));
+            var variant = new KernelVariant(b => Rows(b, q) > first, kernel, b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - first)));
             EmitAttentionLaunch(plan, [variant], plan.Output, first, split: false);
         }
     }
@@ -2698,7 +2698,7 @@ internal sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) <= SplitRowsOf(plan), Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [new KernelVariant(b => Rows(b, q) <= SplitRowsOf(plan), Lib("attention.slang", "combine", splitMacros), b => Grid.Rows(plan.HQ, Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
             sinks is null ? [part] : [part, sinks], [o]);
     }
@@ -2786,7 +2786,7 @@ internal sealed partial class GraphLowerer
                 : runSplit ? (uint)decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) : 1));
         KernelVariant? combine = runSplit
             ? new KernelVariant(b => when(b) && decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) > 1, Lib("attention.slang", "decode_combine", decodeMacros),
-                b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))
+                b => Grid.Rows(plan.HQ, Rows(b, q)))
             : null;
         if (NativeFlashAttention(plan))
         {
@@ -2950,7 +2950,7 @@ internal sealed partial class GraphLowerer
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
             [new KernelVariant(stores is null ? combines : b => combines(b) && !stores(b),
                 Lib("attention.slang", "decode_combine", decode.Macros),
-                b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+                b => Grid.Rows(plan.HQ, Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
             [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);
         if (half is null || stores is null)
@@ -2961,7 +2961,7 @@ internal sealed partial class GraphLowerer
         Emit($"attention {plan.Node.Output.Name} combine →f16", [plan.Node],
             [new KernelVariant(b => combines(b) && stores(b),
                 Lib("attention.slang", "decode_combine", new Dictionary<string, string>(decode.Macros) { ["DC_H16"] = "1" }),
-                b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+                b => Grid.Rows(plan.HQ, Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), Pointer(half.Copy), TokenArg(q)],
             [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o, half.Copy]);
     }

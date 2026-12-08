@@ -14,7 +14,11 @@ namespace Sharplight.Hosting.Tests;
 /// </summary>
 public sealed class TaskModelFootprintTests
 {
-    private static readonly string TinySd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/sd/tiny-random-sd/diffusers");
+    private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models");
+    private static readonly string TinySd = Path.Combine(Models, "sd/tiny-random-sd/diffusers");
+    private static readonly string TinyWan = Path.Combine(Models, "video/tiny-random-wan/t2v/diffusers");
+    private static readonly string Mask2Former = Path.Combine(Models, "vision/mask2former-swin-tiny-ade-semantic");
+    private static readonly string Sam2 = Path.Combine(Models, "vision/slm/sam2.1-hiera-tiny.slm");
 
     [Fact]
     public void LinkedFilesCountTheirTargets()
@@ -72,8 +76,75 @@ public sealed class TaskModelFootprintTests
         Assert.Equal(2 * one.Value.ActivationBytes, two.ActivationBytes);
 
         // Kinds without a graph estimate keep the file sizes.
-        Assert.Null(TaskFootprint.FromGraphs(ModelKinds.SpeechRecognition, options, null, services, 1, token));
+        Assert.Null(TaskFootprint.FromGraphs(ModelKinds.ObjectDetection, options, null, services, 1, token));
         Assert.Null(TaskFootprint.FromGraphs(null, options, null, services, 1, token));
+    }
+
+    [Fact]
+    public void VideoGeneratorsAreSizedFromTheGraphsOfADefaultRequest()
+    {
+        Assert.SkipUnless(Directory.Exists(TinyWan), "tiny-random-wan t2v missing");
+        using var services = new ServiceCollection().AddSharplight().BuildServiceProvider();
+        var options = TaskLoadOptions.ForKind(ModelKinds.VideoGeneration);
+        options.ModelPath = TinyWan;
+        var token = TestContext.Current.CancellationToken;
+
+        var one = TaskFootprint.FromGraphs(ModelKinds.VideoGeneration, options, null, services, 1, token);
+        Assert.NotNull(one);
+
+        // The text encoder and the transformer at the default size and frame count, plus the VAE decoder of that video: each its own arena.
+        using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
+        using (var generator = new VideoGeneration.VideoDiffusionGenerator(model))
+        {
+            Assert.Equal(generator.EstimateFootprint(), one.Value);
+        }
+
+        var text = model.EstimateComponent(ModelComponentRoles.TextEncoder, VideoGeneration.VideoDiffusionGraphs.TextEncode);
+        var transformer = model.EstimateComponent(ModelComponentRoles.Transformer, VideoGeneration.VideoDiffusionGraphs.Denoise);
+        Assert.True(one.Value.ActivationBytes + one.Value.StateBytes > text.ActivationBytes + text.StateBytes + transformer.ActivationBytes + transformer.StateBytes,
+            $"{one.Value} counts no decoder");
+        Assert.True(one.Value.WeightBytes >= text.WeightBytes + transformer.WeightBytes, one.Value.ToString());
+
+        // Two clients: the activations twice, the weights once.
+        var two = TaskFootprint.FromGraphs(ModelKinds.VideoGeneration, options, null, services, 2, token)!.Value;
+        Assert.Equal(one.Value.WeightBytes, two.WeightBytes);
+        Assert.Equal(2 * one.Value.ActivationBytes, two.ActivationBytes);
+    }
+
+    [Fact]
+    public void GraphsThatShareABackboneCountItsWeightsOnce()
+    {
+        Assert.SkipUnless(Directory.Exists(Mask2Former), "mask2former-swin-tiny-ade-semantic missing");
+        using var services = new ServiceCollection().AddSharplight().BuildServiceProvider();
+        var options = TaskLoadOptions.ForKind(ModelKinds.SemanticSegmentation);
+        options.ModelPath = Mask2Former;
+        var token = TestContext.Current.CancellationToken;
+        var hosted = TaskFootprint.FromGraphs(ModelKinds.SemanticSegmentation, options, null, services, 1, token);
+        Assert.NotNull(hosted);
+
+        // The universal segmenter holds the semantic and the query graph over one backbone.
+        using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
+        var semantic = model.EstimateComponent(ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph);
+        var queries = model.EstimateComponent(ModelComponentRoles.VisionEncoder, WellKnown.SegmentQueriesGraph);
+        // The union of their weights: the backbone once, the few weights only one graph reads on top.
+        Assert.InRange(hosted.Value.WeightBytes, Math.Max(semantic.WeightBytes, queries.WeightBytes), Math.Max(semantic.WeightBytes, queries.WeightBytes) + (1 << 20));
+        Assert.Equal(semantic.ActivationBytes + queries.ActivationBytes, hosted.Value.ActivationBytes);
+    }
+
+    [Fact]
+    public void PromptableSegmentersCountTheEncoderAndTheDecoder()
+    {
+        Assert.SkipUnless(File.Exists(Sam2), "sam2.1-hiera-tiny.slm missing");
+        using var services = new ServiceCollection().AddSharplight().BuildServiceProvider();
+        var options = TaskLoadOptions.ForKind(ModelKinds.ImageSegmentation);
+        options.ModelPath = Sam2;
+        var token = TestContext.Current.CancellationToken;
+        var hosted = TaskFootprint.FromGraphs(ModelKinds.ImageSegmentation, options, null, services, 1, token);
+        Assert.NotNull(hosted);
+        using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
+        var encoder = model.EstimateComponent(ModelComponentRoles.VisionEncoder, WellKnown.SegmentEncodeGraph);
+        var decoder = model.EstimateComponent(ModelComponentRoles.MaskDecoder, WellKnown.SegmentDecodeGraph);
+        Assert.Equal(encoder.Total + decoder.Total, hosted.Value.Total);
     }
 
     [Fact]

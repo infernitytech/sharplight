@@ -91,8 +91,8 @@ internal sealed partial class GraphLowerer
             => Lib("attention.slang", "combine", new Dictionary<string, string>(macros) { ["O_F16"] = mode.ToString(CultureInfo.InvariantCulture) });
         Emit($"attention {value.Name} combine f16 copy", [plan.Node],
             [
-                new KernelVariant(b => when(b) && Rows(b, q) < skipFrom, Combine(1), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))),
-                new KernelVariant(b => when(b) && Rows(b, q) >= skipFrom, Combine(2), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))),
+                new KernelVariant(b => when(b) && Rows(b, q) < skipFrom, Combine(1), b => Grid.Rows(plan.HQ, Rows(b, q))),
+                new KernelVariant(b => when(b) && Rows(b, q) >= skipFrom, Combine(2), b => Grid.Rows(plan.HQ, Rows(b, q))),
             ],
             [Pointer(part), Pointer(o), Pointer(o), Pointer(copy.Half), Pointer(copy.Flags), TokenArg(q)],
             [part], [o, copy.Half, copy.Flags]);

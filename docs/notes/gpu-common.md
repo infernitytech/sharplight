@@ -592,3 +592,8 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   values took ~270 µs on one workgroup. A max and a min of the same value over the same axes (DynamicQuantizeLinear's pair) are one
   lowering unit (#1726, `FoldMinMaxReduces`: the earlier unit absorbs the later one): when they split, `reduce_minmax` reads x once into
   both partial rows and a second `reduce_minmax` (MM_PAIR) writes both outputs (`SHARPLIGHT_MINMAX_REDUCE=0` off).
+- Grid limits (#2467): CUDA allows 2^31 - 1 workgroups along x but only 65,535 along y and z (many Vulkan devices too; WebGPU folds its own
+  grids, `WgslGridFold`). A kernel with one workgroup per row on y must fold: `Grid.Rows(x, rows)` puts rows past 65,535 into z and the
+  kernel reads `FOLDED_ROW(gid)` (attention.slang: `main` without SPLITS, `combine`, `decode_combine`) and returns past its row count.
+  Video transformers reach this at default sizes (Wan 1280x720x81: 75,600 rows); `LongRowsAttentionTests` covers 70,000 / 119,056 rows.
+  Not folded yet: `fa_mqa` (rows on y), the batched forms' z (sequences × key ranges).
