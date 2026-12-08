@@ -119,7 +119,7 @@ internal static partial class WgslSlotSpecialization
             }
 
             int open = SkipSpace(wgsl, label.Index + label.Length);
-            int close = open < wgsl.Length && wgsl[open] == '{' ? ClosingBrace(wgsl, open) : -1;
+            int close = open < wgsl.Length && wgsl[open] == '{' ? WgslBrackets.ClosingBrace(wgsl, open) : -1;
             if (close < 0)
             {
                 return wgsl;
@@ -379,25 +379,6 @@ internal static partial class WgslSlotSpecialization
         }
 
         return true;
-    }
-
-    // The matching '}' of the brace at `open`, or -1.
-    private static int ClosingBrace(string text, int open)
-    {
-        int depth = 0;
-        for (int i = open; i < text.Length; i++)
-        {
-            if (text[i] == '{')
-            {
-                depth++;
-            }
-            else if (text[i] == '}' && --depth == 0)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     // The slot of a slot variable name sl_wgK_N.
