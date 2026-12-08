@@ -11,7 +11,8 @@ namespace Sharplight.Cuda.Tests;
 /// stage 128-value K blocks in gemm_cm2's tiles of up to 64 rows (<c>GraphLowerer.InvariantDeepK</c>), while the 128-row tiles and the
 /// in-workgroup slices keep 64-value blocks. The MMAs chain in K order either way, so a row must come out bit-identical alone (deep blocks)
 /// and in a large batch (64-value blocks). Plain compiles on Ada and Blackwell take the deep blocks too (#1657, #1690, <c>GraphLowerer.PlainDeepK</c>): bf16 rows
-/// of 17-64-row batches (gemm_cm2's 32- / 48- / 64-row tiles) match those of 200- / 300-row batches (gemm_f16_native, the same K order).
+/// of 17-64-row batches (gemm_cm2's 32- / 48- / 64-row tiles, or gemm_f16_native's unsplit K-split decode form where its tiles fill half the SMs,
+/// #2101 / #2423) match those of 200- / 300-row batches (gemm_f16_native, the same K order).
 /// </summary>
 public sealed class BatchInvariantHeadTests
 {
@@ -119,8 +120,11 @@ public sealed class BatchInvariantHeadTests
         }
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", launches.Where(l => l.Contains("gemm_cm2", StringComparison.Ordinal)).Distinct()));
+        // Plain compiles may serve the 17-64-row batches on gemm_f16_native's unsplit K-split decode form instead (#2101: where its decode
+        // tiles fill half the SMs, as this head's on the RTX 4090), which chains the whole K like the prompt form (#2423).
         string first = batchInvariant ? "T=1: " : "T=17: ";
-        Assert.Contains(launches, l => l.StartsWith(first, StringComparison.Ordinal) && l.Contains("gemm_cm2", StringComparison.Ordinal));
+        Assert.Contains(launches, l => l.StartsWith(first, StringComparison.Ordinal) && (l.Contains("gemm_cm2", StringComparison.Ordinal)
+            || (!batchInvariant && l.Contains("gemm_f16_native", StringComparison.Ordinal))));
     }
 
     [Theory]
