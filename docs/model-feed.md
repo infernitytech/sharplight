@@ -449,11 +449,22 @@ The official sets (`feed-sets.json`, #2041), most capable first:
 Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
 captioner check reads). The manifest takes `vision` from the catalog entry's tag only when the built package has the tower (a
 `vision_encode` graph, `CatalogPackageInspection.HasVisionTower`, #2080), so a chat package built without one never claims it. Of the
-Gemma 4 packages, the QAT Q4_0 ones carry the tower (Google's mmproj file, a catalog companion since #2080); those built from safetensors
-do not (the Hugging Face importer drops Gemma 4's vision tower). `rag-gpu-large` therefore captions with Gemma 4 E4B QAT, which also
-answers (one package, downloaded once). `rag-gpu-medium` keeps Ministral 3 3B Q4_K_M as captioner: Gemma 4 E4B QAT with its tower
-(7.5 GB) as a required component would take the set's required memory from 14.1 to about 17.3 GB, past its 12-16 GB class; Gemma 4 E4B
-stays its optional answering model.
+Gemma 4 packages, the QAT Q4_0 ones carry the tower (Google's mmproj file, a catalog companion since #2080), and since #2136 those built from
+safetensors do too (the tower at source precision, BF16, also in the Q4_K_M / Q6_K / Q8_0 mixes). `rag-gpu-large` captions with Gemma 4 E4B QAT,
+which also answers (one package, downloaded once; a server registers one hosted model per package, so the two roles share one loaded copy).
+`rag-gpu-medium` keeps Ministral 3 3B Q4_K_M as captioner (#2153, RTX 4090, the set's five required models loaded together with one slot,
+4K context and the node's 2,560 image tokens; captions of 92 RAG evaluation images and video keyframes scored blind, 0-3):
+
+| Captioner | Required memory (manifests) | Measured, all five loaded | Caption score | Made-up details | Quotes with an error |
+|---|---|---|---|---|---|
+| **Ministral 3 3B Q4_K_M** | 14.2 GB | 14.0 GiB | 2.29 | 21 of 92 | 17 |
+| Gemma 4 E2B Q4_K_M | 14.0 GB | 14.4 GiB | 2.17 | 8 | 2 |
+| Gemma 4 E4B QAT Q4_0 | 17.4 GB | 18.0 GiB | 2.37 | 5 | 28 |
+
+Gemma 4 E2B fits the class but captions worse (screencasts 1.92 vs 2.38, scanned pages 2.53 vs 2.93; it invents less, mostly on the nature
+clip); Gemma 4 E4B captions about as well and invents least (its errors are small misspellings in the many quotes it makes) but needs about 4 GB more than the class allows. Installing the optional answering
+model changes the balance (Ministral + Gemma 4 E4B: two models, about 23 GiB; Gemma 4 E4B for both roles: 18.0 GiB), which a 24 GB GPU can choose by
+hand. Details: Sharplight Server's docs/rag-evaluation.md, "Captioner of rag-gpu-medium".
 
 The embedding, reranker and OCR models are published as the publishers' own weights (F32 / BF16, quality tier `reference`, the catalog's
 verification), no re-quantization.
