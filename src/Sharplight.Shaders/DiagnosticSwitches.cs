@@ -2200,6 +2200,13 @@ internal static class DiagnosticSwitches
     public static int? NativeF16DecodeSlices { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_DECODE_SLICES");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_F16_SLICES_RANGE_FIX=0</c>) keeps the <c>f16_range_fixup</c> launch after a K-split decode f16 GEMM that writes a
+    /// row-ranged f16 copy of its store epilogue's output (Gemma 4's per-layer-input gate), instead of the launch's last tile completing the
+    /// flagged rows itself (#2362, <c>gemm_f16_native.cu</c>'s <c>H_EPI_F16_FIX</c>).
+    /// </summary>
+    public static bool NativeF16SlicesRangeFix { get; } = IsNotZero("SHARPLIGHT_F16_SLICES_RANGE_FIX");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
     /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
     /// </summary>

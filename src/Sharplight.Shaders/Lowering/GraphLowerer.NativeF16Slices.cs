@@ -120,6 +120,16 @@ internal sealed partial class GraphLowerer
             epilogueArgs = [.. epilogueReads.Select(a => Pointer(a))];
         }
 
+        // #2362: the K split's last tile completes the ranged copy's flagged rows itself (no f16_range_fixup launch after it).
+        long sliceTiles = Grid.Div(p.N, NativeF16SliceColumns);
+        bool fixInLaunch = slices > 1 && reduceHalf?.Flags is not null && DiagnosticSwitches.NativeF16SlicesRangeFix
+                           && reduceHalf.Output.Buffer == y.Buffer && reduceHalf.Output.ByteOffset == y.ByteOffset && reduceHalf.Copy.ByteOffset % 4 == 0;
+        if (fixInLaunch)
+        {
+            extra["H_EPI_F16_FIX"] = sliceTiles.ToString(inv);
+            extra["H_EPI_F16_FIX_RS"] = _rangeScales[reduceHalf!.Copy].ToString(inv) + "ull";
+        }
+
         Func<Bindings, bool> when = b => serves(b) && NativeF16SliceRows(p, p.RowCount(b));
         KernelVariant Variant(Func<Bindings, bool> served, IReadOnlyDictionary<string, string> macros)
             => NativeF16DecodeVariant(p.N, p.K, served, p.RowCount, bias is not null, rangeScales, macros, columns: NativeF16SliceColumnsFor(p, slices),
@@ -150,11 +160,11 @@ internal sealed partial class GraphLowerer
         TensorRef[] splitWrites = [];
         if (slices > 1)
         {
-            long tiles = Grid.Div(p.N, NativeF16SliceColumns);
-            long bytes = tiles * slices * NativeF16DecodeTileRows * NativeF16SliceColumns * 4;
+            long bytes = sliceTiles * slices * NativeF16DecodeTileRows * NativeF16SliceColumns * 4;
             var scratch = SplitScratch(bytes);
             var partial = new TensorRef(scratch, 0, DataType.F32, [bytes / 4], [1], null);
-            var arrivals = SplitArrivals(tiles);
+            // One count per tile, and with the fix-up in the launch one for the tiles' stores after them.
+            var arrivals = SplitArrivals(fixInLaunch ? sliceTiles + 1 : sliceTiles);
             splitArgs = [new PointerArg(scratch, 0), Pointer(arrivals)];
             splitWrites = [partial, arrivals];
         }
@@ -173,7 +183,7 @@ internal sealed partial class GraphLowerer
             SkipAlso(skip, served);
         }
 
-        if (reduceHalf is { Flags: { } flags })
+        if (reduceHalf is { Flags: { } flags } && !fixInLaunch)
         {
             // The copy's flagged rows (values reaching 2^15) after the store.
             EmitRangeFixup(label, nodes, reduceHalf.Output, reduceHalf.Copy, flags, p.N, b => p.RowCount(b), TokenArg(p.X, p.RowsPerLead), served, fromHalf: true);

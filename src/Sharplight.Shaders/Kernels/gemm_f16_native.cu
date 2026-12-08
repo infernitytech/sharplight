@@ -37,7 +37,9 @@
 // GEMM's to_f16_ranged launch reading the f32 rows back. With H_EPI_F16_RANGE the copy is row-ranged (common.slang, f16_range_scale)
 // and written unscaled: rows with a value of 2^15 or more raise rflags[t] to the bits of their largest magnitude (atomic max), and
 // f16_range_fixup (FIXUP_FROM_HALF) completes them after this launch. H_EPI_F16 2 (every reader takes the copy): y keeps only the
-// values whose f16 reaches 2^15 (those the fixup reads), the other f32 stores are left out.
+// values whose f16 reaches 2^15 (those the fixup reads), the other f32 stores are left out. H_EPI_F16_FIX (with H_DKS, #2362): that
+// fix-up runs at the end of this launch instead: the tiles' last blocks count their finished stores in flags[H_EPI_F16_FIX] and the
+// last of them completes the flagged rows and writes every row's scale word (byte H_EPI_F16_FIX_RS of y16).
 //
 // Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
 // even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
@@ -201,6 +203,9 @@
 #endif
 #if H_EPI_F16 && !defined(H_EPI1)
 #error "gemm_f16_native: H_EPI_F16 is for H_EPI1"
+#endif
+#if defined(H_EPI_F16_FIX) && (H_DKS < 2 || !H_EPI_F16 || !defined(H_EPI_F16_RANGE))
+#error "gemm_f16_native: H_EPI_F16_FIX is for the K split's ranged f16 copy"
 #endif
 #if H_CFG == 0
 #define H_BM 128
@@ -450,6 +455,16 @@ static __device__ __forceinline__ h_u32 h_f2h(float x)
     asm("{ .reg .b16 t; cvt.rn.f16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
     return r;
 }
+
+#ifdef H_EPI_F16_FIX
+// f16 -> f32 (exact).
+static __device__ __forceinline__ float h_h2f(unsigned short x)
+{
+    float r;
+    asm("{ cvt.f32.f16 %0, %1; }" : "=f"(r) : "h"(x));
+    return r;
+}
+#endif
 
 // Predicated atomic max (no per-lane branch: h_st2).
 static __device__ __forceinline__ void h_redmax(h_u32* a, h_u32 v, bool live)
@@ -1530,4 +1545,65 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
             }
         }
     }
+
+#if H_DKS > 1 && defined(H_EPI_F16_FIX)
+    {
+        // The copy's range fix-up in the launch (#2362): after its store, every tile's last block counts itself in flags[H_EPI_F16_FIX]
+        // (zero before the launch); the last to arrive resets the count and completes the flagged rows as f16_range_fixup
+        // (FIXUP_FROM_HALF) did in a launch of its own after this one: rows with a flag are scaled from their f16 values (those reaching
+        // 2^15 from y), every row gets its scale word (at byte H_EPI_F16_FIX_RS of y16) and the flags are cleared.
+        __shared__ h_u32 hFixLast;
+        __threadfence();
+        __syncthreads();
+        if (tid == 0)
+        {
+            const bool last = atomicAdd(p.flags + H_EPI_F16_FIX, 1u) + 1 == gridDim.x * gridDim.y;
+            if (last)
+            {
+                p.flags[H_EPI_F16_FIX] = 0;
+            }
+            hFixLast = last ? 1u : 0u;
+        }
+        __syncthreads();
+        if (hFixLast == 0)
+        {
+            return;
+        }
+
+        __threadfence();
+        for (h_u32 t = warp; t < p.T; t += H_THREADS / 32)
+        {
+            const h_u32 flag = __ldcg(p.rflags + t);
+            h_u32* word = (h_u32*)((unsigned char*)p.y16 + H_EPI_F16_FIX_RS + (h_u64)t * 4);
+            if (flag == 0)
+            {
+                if (lane == 0)
+                {
+                    *word = 0u;
+                }
+                continue;
+            }
+
+            // f16_range_scale of the row's largest magnitude (from 2^15 on: split_scale, a power of two).
+            const float s = __uint_as_float((h_u32)min(max(268 - (int)((flag >> 23) & 0xffu), 1), 253) << 23);
+            unsigned short* yh = p.y16 + (h_u64)t * Y_STRIDE;
+            const float* yr = p.y + (h_u64)t * Y_STRIDE;
+            for (h_u32 c = lane * 2; c < N; c += 64)
+            {
+                const h_u32 pair = __ldcg((const unsigned int*)(yh + c));
+                float v0 = h_h2f((unsigned short)(pair & 0xffffu));
+                float v1 = h_h2f((unsigned short)(pair >> 16));
+                v0 = fabsf(v0) >= 32768.0f ? __ldcg(yr + c) : v0;
+                v1 = fabsf(v1) >= 32768.0f ? __ldcg(yr + c + 1) : v1;
+                *(unsigned int*)(yh + c) = h_f2h(v0 * s) | (h_f2h(v1 * s) << 16);
+            }
+
+            if (lane == 0)
+            {
+                *word = s == 1.0f ? 0u : __float_as_uint(1.0f / s);
+                p.rflags[t] = 0u;
+            }
+        }
+    }
+#endif
 }
