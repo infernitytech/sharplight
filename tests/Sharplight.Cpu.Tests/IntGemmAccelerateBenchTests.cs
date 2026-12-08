@@ -99,7 +99,7 @@ public class IntGemmAccelerateBenchTests
         var shapes = new (int N, int K, string Tail)[] { (3072, 768, "gelu"), (2304, 768, ""), (768, 768, "residual"), (4096, 1024, "gelu"), (1024, 4096, "residual") };
         int saved = MatMulOp.IntGemmAccelerateShare;
         int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
-        int savedSme = DynamicInt8MatMulOp.SmeShare;
+        int savedSme = DynamicInt8MatMulOp.NativeShare;
         DynamicInt8MatMulOp.SmallRowsShare = 100;   // the listed share at every row count
         try
         {
@@ -133,7 +133,7 @@ public class IntGemmAccelerateBenchTests
                         for (int f = 0; f < forms.Length; f++)
                         {
                             MatMulOp.IntGemmAccelerateShare = forms[f].Acc;
-                            DynamicInt8MatMulOp.SmeShare = forms[f].Sme;
+                            DynamicInt8MatMulOp.NativeShare = forms[f].Sme;
                             model.Run(p);   // warm (f32 copy on the first)
                             long t0 = Stopwatch.GetTimestamp();
                             model.Run(p);
@@ -149,7 +149,7 @@ public class IntGemmAccelerateBenchTests
         {
             MatMulOp.IntGemmAccelerateShare = saved;
             DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
-            DynamicInt8MatMulOp.SmeShare = savedSme;
+            DynamicInt8MatMulOp.NativeShare = savedSme;
         }
     }
 
