@@ -98,11 +98,11 @@ export interface ModelOptions {
   kvType?: string;
   /** Vision projector / speech model file next to the model; default the one found next to it. */
   projector?: string;
-  /** Tokens of the KV pool all slots share; 0 = every slot's full context. */
+  /** KV budget of a batching engine (the open sequential engine ignores it); 0 = every slot's full context. */
   kvTokens?: number;
   /** Tokens per sequence; 0 = 4096. */
   contextLength?: number;
-  /** Sequences served at once; 0 = 4. */
+  /** Concurrent requests (independent sessions, the rest queued; fixed at load); 0 = 1. */
   slots?: number;
   /** Prompt tokens per step; 0 = automatic. */
   batchTokens?: number;

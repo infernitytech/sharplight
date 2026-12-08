@@ -90,7 +90,8 @@ Rules:
 
 - **Errors** are `sharplight::Error` (`status()`, `what()`), thrown by every call that fails, also for a string with a NUL character before the call.
 - **Handles** (`Engine`, `Model`, `Cancellation`) are shared: copies refer to the same object, which is released with the last copy. A model
-  keeps its engine alive. Every member may be called from any thread at the same time; concurrent chats are batched over the model's slots.
+  keeps its engine alive. Every member may be called from any thread at the same time; concurrent chats run one per slot (an
+  independent session; one slot by default) and the rest wait in order.
 - **Callbacks** run one at a time on the calling thread (progress: on engine threads; sessions: their callbacks on an engine thread). What they receive is borrowed: copy what you keep.
   An exception thrown in a callback skips its later calls and is rethrown once the C call returned (it does not stop the call: cancel a
   `Cancellation` for that). A log callback's exceptions are swallowed. Callbacks must not call the engine (only `Cancellation::cancel`).

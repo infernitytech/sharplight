@@ -228,7 +228,7 @@ export class Model {
   }
 
   /**
-   * Prefills the prompt prefix that requests starting with these messages share into the prefix cache, without an answer.
+   * Prefills the prompt prefix that requests starting with these messages share into an idle session's context, without an answer.
    * @param {Array<string | import('../index.js').Message>} messages
    * @param {import('../index.js').ChatOptions} [options] the json schema / object and thinking settings the later requests use
    */
