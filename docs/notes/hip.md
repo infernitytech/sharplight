@@ -146,4 +146,4 @@ No agent machine has ROCm or an AMD GPU. AMD's ROCm SDK pip packages carry `liba
     dotnet run --project tests/Sharplight.Hip.Tests -c Release --no-build
 
 Without hiprtc the hiprtc tests skip (no evidence). With the runtime but no GPU, `hipInit` returns `hipErrorNoDevice` (100) and the provider
-reports "no AMD GPU". The whole suite with hiprtc takes ~2 min on fedora-ws (ROCm 7.13; HipCodeTests 141 → ~110 s with the per-kernel prelude, #2078).
+reports "no AMD GPU". The whole suite with hiprtc takes ~5 min on fedora-ws (ROCm 7.13); HipCodeTests ~4-5 min since the WMMA forms (307 → 243 s with the per-kernel prelude, #2078).
