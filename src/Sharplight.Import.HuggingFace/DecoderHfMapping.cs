@@ -406,9 +406,12 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
 
             if (extended)
             {
+                bool mlxLayout = false;
                 if (IsGemma4(c.ModelType))
                 {
-                    name = MlxVlmName(name);
+                    string transformersName = MlxVlmName(name);
+                    mlxLayout = transformersName != name;
+                    name = transformersName;
                 }
 
                 if (IsGemma4(c.ModelType) && Gemma4VisionHfMapping.IsVisionTensor(name) && Gemma4VisionHfMapping.HasTower(c))
@@ -417,6 +420,21 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
                     if (Gemma4VisionHfMapping.MapVisionTensor(c, name, w) is { } vision)
                     {
                         collector.Add(vision);
+                    }
+                    else
+                    {
+                        collector.AddUnmapped(name);
+                    }
+
+                    continue;
+                }
+
+                if (IsGemma4(c.ModelType) && Gemma4AudioHfMapping.IsAudioTensor(name) && Gemma4AudioHfMapping.HasTower(c))
+                {
+                    // The Gemma 4 audio towers (#2154), the same canonical towers as the gemma4a / gemma4ua mmproj.
+                    if (Gemma4AudioHfMapping.MapAudioTensor(c, name, w, mlxLayout) is { } audio)
+                    {
+                        collector.Add(audio);
                     }
                     else
                     {

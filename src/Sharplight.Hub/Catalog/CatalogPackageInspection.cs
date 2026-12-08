@@ -27,4 +27,10 @@ public sealed record CatalogPackageInspection(string Name, string Kind, string? 
     /// take images (#2080).
     /// </summary>
     public bool? HasVisionTower { get; init; }
+
+    /// <summary>
+    /// Whether the package carries a chat audio tower (an <c>audio_encode</c> graph), or <see langword="null"/> when not inspected; as
+    /// <see cref="HasVisionTower"/> for the <c>audio</c> capability (#2154).
+    /// </summary>
+    public bool? HasAudioTower { get; init; }
 }
