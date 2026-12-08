@@ -24,7 +24,7 @@ import sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_TITLES = {"qwen27b": "Qwen3.8-27B (dense)", "e4b": "Gemma 4 E4B-it"}
+MODEL_TITLES = {"qwen27b": "Qwen3.8-27B (dense)", "e4b": "Gemma 4 E4B-it", "qwen4": "Qwen4-35B-A3B (MoE)"}
 FAMILY_TITLES = {"q4": "4-bit", "8bit": "8-bit (Q8_0 / FP8)", "nvfp4": "NVFP4"}
 ENGINE_ORDER = ["sharplight-cuda", "llama-cuda", "vllm", "sharplight-vulkan", "llama-vulkan", "vllm-vulkan",
                 "sharplight-metal", "llama-metal", "vllm-metal"]
