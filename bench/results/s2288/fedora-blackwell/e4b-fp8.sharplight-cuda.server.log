@@ -1,0 +1,10 @@
+[load] lower segment 0: 788 ms (1681 launches, 683 buffers)
+[load] upload segment 0: 3439 ms, 0.34 GB; Runtime 0.0 MiB, Activations 305.6 MiB, Input 7.4 MiB, Output 2.7 MiB
+[load] kernels segment 0: waited 2246 ms for 99 kernels; slang CompileStatistics { Compiled = 387, CompileTime = 00:01:46.2637587 }; nvrtc 488 kernels 143840 ms; 559 linked, 0 cubins cached, 2855 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'vision_encode': 70187 MiB available, 22430 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] lower segment 0: 516 ms (1919 launches, 780 buffers)
+[load] upload segment 0: 8634 ms, 0.62 GB; Runtime 0.0 MiB, Activations 341.1 MiB, Input 2.0 MiB, Output 7.4 MiB
+[load] kernels segment 0: waited 2028 ms for 177 kernels; slang CompileStatistics { Compiled = 540, CompileTime = 00:02:18.5614696 }; nvrtc 665 kernels 192336 ms; 736 linked, 0 cubins cached, 3473 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'audio_encode': 69240 MiB available, 23370 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Model 'gemma-4-E4B-it-FP8-dynamic' loaded in 47019 ms (estimated 23783 MiB, resident 23369 MiB).
+Serving ~/models/s1292/gemma-4-E4B-it-FP8-dynamic with the batching engine on http://127.0.0.1:18452
