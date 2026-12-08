@@ -1,0 +1,1 @@
+foreign mean max secs: 0.0 0 80; mean host load 1.9
