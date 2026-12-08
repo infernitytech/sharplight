@@ -29,6 +29,9 @@ internal static unsafe partial class IntDot
             case WeightFormat.Q4_1:
                 DecodeQ4(src, nb, u, a, b, hasMin: true);
                 break;
+            case WeightFormat.Q4_1_G64:
+                DecodeQ4_1G64(src, nb, u, a, b);
+                break;
             case WeightFormat.Q5_0:
                 DecodeQ5(src, nb, u, a, b, hasMin: false);
                 break;
@@ -110,6 +113,25 @@ internal static unsafe partial class IntDot
             (q & mask).Store(u);
             Vector128.ShiftRightLogical(q, 4).Store(u + 16);
             SetBlock(a, b, d, hasMin ? Quant.H(p + 2) : -8f * d);
+        }
+    }
+
+    /// <summary>Q4_1_G64 { f16 d; f16 m; u8 qs[32] }: two 16-byte runs of Q4_1 codes under one scale and offset (value d * q + m).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DecodeQ4_1G64(byte* p, long nb, byte* u, float* a, float* b)
+    {
+        var mask = Vector128.Create((byte)0x0F);
+        for (long blk = 0; blk < nb; blk++, p += 36)
+        {
+            float d = Quant.H(p);
+            float m = Quant.H(p + 2);
+            for (int run = 0; run < 2; run++, u += 32, a += 2, b += 2)
+            {
+                var q = Vector128.Load(p + 4 + 16 * run);
+                (q & mask).Store(u);
+                Vector128.ShiftRightLogical(q, 4).Store(u + 16);
+                SetBlock(a, b, d, m);
+            }
         }
     }
 
