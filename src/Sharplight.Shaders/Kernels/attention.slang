@@ -2228,7 +2228,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // FM_TM (#854; DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 matrix units): the same attention with
 // both products as tensor operations over threadgroup tiles, run by all 8 SIMD-groups of a workgroup of FM_TQ queries
 // (as llama.cpp's fa_tensor). Per tile of FM_BK keys: K staged as f16 (any KV_FMT, as above), S = Q·Kᵀ into threadgroup memory (f32),
-// the online softmax on S there (each row owned by FMT_LPR lanes of one SIMD-group, which keep its running maximum and sum), P stored
+// the online softmax on S there (each row owned by FMT_LPR lanes of one SIMD-group, which keep its reference and their sums, fmt_softmax), P stored
 // as f16 next to the row factors, V staged into K's buffer, then the accumulators rescaled by their row factors and O += P·V on a
 // cooperative tensor whose elements (FMT_CAP per thread) are carried in a thread array between tiles (as gemm_sg GEMM_TM). Queries are
 // scaled by SCALE before their f16 rounding, P sums its unrounded values: the same arithmetic as the simdgroup form, other sum orders.
@@ -2240,7 +2240,8 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // at head size 512): an f16 copy of Q·SCALE that each workgroup writes into the scratch (p.part + FM_QOFF halves, [T, HQ, FM_DP]) first.
 // FMT_KVDEV (#910): no K / V staging, the products read f16 tiles from device memory (rows HKV·D / HKV·VRS apart, tensor extents clipped
 // to the tile's keys): an f16 cache itself (contiguous, or paged in blocks of whole tiles), or with FMT_KVCONV the f16 copy fm_kv16 wrote
-// of a quantized cache. Two barriers per tile, and 32-key tiles (16 keys while K / V are staged).
+// of a quantized cache. Two barriers per tile, and 32-key tiles (16 keys while K / V are staged; 64 for staged queries up to head size
+// 128, #2277).
 #ifndef FM_TQ
 #define FM_TQ 32
 #endif
@@ -2716,7 +2717,17 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #endif
 
 // The online softmax of a score tile (fmS, keys j0 ..): each lane's rows over its FMT_CPL columns, P into fmP, the row factors into fmR.
-void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], bool rowValid[FMT_IT], uint rowBeg[FMT_IT], uint rowEnd[FMT_IT],
+// #2277: a row's reference m is not its running maximum. It moves (to the row's maximum, the accumulators rescaled by the row factor) only
+// when a score of the tile passes it by more than FMT_HEAD, which one any-lane test per pass finds; otherwise the tile needs no cross-lane
+// reduction, no rescale exponential and the row factor is 1. P is stored as exp(s - m) · 2^FMT_PBITS: at most e^FMT_HEAD · 2^FMT_PBITS
+// (below the f16 maximum), and normal f16 values down to 2^-(14 + FMT_PBITS) of the reference (2^-14 of the maximum before). Each lane
+// sums its own columns into l (same scale; the caller adds the row's lanes up once after the last tile). `open`: every key of the tile is
+// visible to every row of the block (the cached keys of a prompt pass), so no per-element mask.
+// Qwen3-1.7B, 16,384-token prefill in 2,048-row passes on the M6: the softmax 1,140 of 3,160 ms of attention before.
+#define FMT_HEAD 4.0
+#define FMT_PBITS 10
+#define FMT_PLN (FMT_PBITS * 0.6931471805599453)
+void fmt_softmax(uint j0, bool open, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], bool rowValid[FMT_IT], uint rowBeg[FMT_IT], uint rowEnd[FMT_IT],
                  inout float m[FMT_IT], inout float l[FMT_IT])
 {
     uint cl = lane % FMT_LPR;
@@ -2733,25 +2744,41 @@ void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], 
             uint j = j0 + col;
             float sc = fmS[r][col];
             [ForceUnroll] for (uint g = 1; g < FMT_QKS; g++) sc += fmS[g * FM_BQ + r][col];
-            s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? sc * qScale : -1e30;
+            s[c] = open || (rowValid[it] && j < rowEnd[it] && j >= rowBeg[it]) ? sc * qScale : -1e30;
             mx = max(mx, s[c]);
         }
-        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
-        float mNew = max(m[it], mx);
-        float corr = exp(m[it] - mNew);
+        float corr = 1.0;
+        if (WaveActiveAnyTrue(mx > m[it] + FMT_HEAD))
+        {
+            [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
+            float mNew = max(m[it], mx);
+            corr = exp(m[it] - mNew);
+            l[it] *= corr;
+            m[it] = mNew;
+        }
+        float mb = m[it] - FMT_PLN;
         float ps = 0;
         [ForceUnroll]
         for (uint c = 0; c < FMT_CPL; c++)
         {
-            float pe = s[c] > -1e29 ? exp(s[c] - mNew) : 0.0;
+            float pe = s[c] > -1e29 ? exp(s[c] - mb) : 0.0;
             ps += pe;
             fmP[r][cl + c * FMT_LPR] = half(pe);
         }
-        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) ps += WaveReadLaneAt(ps, lane ^ o);
-        l[it] = l[it] * corr + ps;
-        m[it] = mNew;
+        l[it] += ps;
         if (cl == 0) fmR[sg][r - sg * FMT_RPS] = corr;
     }
+}
+
+// Whether every key of tile j0 is visible to every row of block t0 (rows see keys [0, nPast + t + 1) and more with a lookahead): never
+// with a window.
+bool fmt_open(uint j0, uint nPast, uint t0)
+{
+#if WINDOW
+    return false;
+#else
+    return j0 + FM_BK <= nPast + t0 + 1;
+#endif
 }
 
 [shader("compute")]
@@ -2881,7 +2908,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fmt_qk_kd(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D));
 #endif
         GroupMemoryBarrierWithGroupSync();   // scores visible; the previous tile's P·V done with P and the row factors
-        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
+        fmt_softmax(j0, fmt_open(j0, nPast, t0), sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
         GroupMemoryBarrierWithGroupSync();
         fmt_pv_vd(fmP, FMT_VPTR(row), int(HKV * VRS), keys, int(DV), fmKV, fmR, acc);
     }
@@ -2913,7 +2940,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
         GroupMemoryBarrierWithGroupSync();   // scores visible, K no longer needed
 
-        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
+        fmt_softmax(j0, fmt_open(j0, nPast, t0), sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
 
 #if FMT_PF
         fmt_stage(kvr, FM_KVD, tid);
@@ -2936,11 +2963,12 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     for (uint it = 0; it < FMT_IT; it++)
     {
         float f = 1.0;
+        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) l[it] += WaveReadLaneAt(l[it], lane ^ o);   // the row's lanes summed their own columns
 #if HAS_SINKS
         {
             float sk = p.sinks[h], mf = max(m[it], sk);
             f = exp(m[it] - mf);
-            l[it] = l[it] * f + exp(sk - mf);
+            l[it] = l[it] * f + exp(sk - mf + FMT_PLN);
         }
 #endif
         if (cl == 0) fmR[sg][rowOf[it] - sg * FMT_RPS] = l[it] > 0 ? f / l[it] : 0.0;

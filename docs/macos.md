@@ -983,6 +983,15 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   256-column products. Apple M6, profiled attention of a pp2048 (q8_0 cache, benchmarks/1217.md): Gemma 4 12B 232 → 158 ms (head-size-512
   layers 14.0 → 6.4 ms, 256: 2.70 → 2.50), Gemma 4 E4B 47 → 32 ms, Llama-3.1-8B 134 → 126 ms. `SHARPLIGHT_ATTN_FM_TM_QKS=n` sets the
   slices (1 = one product).
+- **`fm`'s softmax without per-tile reductions (#2277).** Over a deep cache the two products already ran near the `matmul2d` rate; the
+  online softmax between them cost as much as either (Qwen3-1.7B, 16,384-token prefill in 2,048-row passes: 1,140 of 3,160 ms of
+  attention), mostly in the cross-lane reductions of each row's maximum and sum per tile. A row now keeps a reference instead of its
+  running maximum: it moves (to the row's maximum, with the accumulators rescaled) only when a score of the tile passes it by more than
+  e^4, which one `simd_any` per pass finds. Otherwise a tile needs no reduction and no rescale. P is stored as exp(s - reference) · 2^10
+  (at most e^4 · 2^10, below the f16 maximum; normal f16 values reach 2^-24 of the reference, 2^-14 of the maximum before), each lane
+  sums its own columns, and the row's lanes add up once after the last tile. Tiles whose keys every row of the block sees (the cached
+  keys of a prompt pass) skip the causal mask. With that, 32 staged queries take 64-key tiles up to head size 128. Attention of that
+  prefill 3,160 → 2,060 ms, 52 → 31 ms per 1,000 cached tokens per pass (mlx-lm on the same file: 32); benchmarks/2277.md.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over

@@ -1,0 +1,15 @@
+qwen17b-mlx-4bit sharplight-metal 0	3389	605	8003	1	904	904	0	0	6	
+qwen17b-mlx-4bit sharplight-metal 512	3446	604	8113	1	904	904	0	0	6	
+qwen17b-mlx-4bit sharplight-metal 4096	3865	604	7688	1	904	904	0	0	12	
+qwen17b-mlx-4bit sharplight-metal 16384	5188	604	6285	1	904	904	0	0	45	
+qwen17b-mlx-4bit mlx-metal	6623	595	5579	1	904	904	0	0	35	
+qwen4b-mlx-4bit sharplight-metal 0	4906	577	5209	1	896	896	0	0	12	
+qwen4b-mlx-4bit sharplight-metal 512	5005	543	5397	1	896	896	0	0	16	
+qwen4b-mlx-4bit sharplight-metal 4096	5492	592	4794	1	896	888	0	1	31	
+qwen4b-mlx-4bit sharplight-metal 16384	7272	1368	3644	1	888	872	0	20	125	
+qwen4b-mlx-4bit mlx-metal	8774	1235	3088	1	872	872	0	2	80	
+qwen8b-mlx-4bit sharplight-metal 0	7509	6132	3129	1	864	864	0	8	22	
+qwen8b-mlx-4bit sharplight-metal 512	7576	2178	3238	1	864	864	0	3	21	
+qwen8b-mlx-4bit sharplight-metal 4096	8099	3096	2928	1	864	864	0	59	48	
+qwen8b-mlx-4bit sharplight-metal 16384	9791	4457	1913	1	864	864	0	149	180	
+qwen8b-mlx-4bit mlx-metal	10840	6453	2166	2	864	1434	120743	344	134	
