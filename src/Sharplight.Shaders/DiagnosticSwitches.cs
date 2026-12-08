@@ -358,6 +358,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool RopeQueryHalf { get; } = IsNotZero("SHARPLIGHT_ROPE_Q16");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ROPE_QKV_VNORM=0</c>) keeps a weight-less RmsNorm of the value rows (Gemma 4's v_norm) a launch of its own instead of
+    /// normalizing the value rows in the merged <c>rope_qkv</c> launch (#2349, <c>NORM_V</c>).
+    /// </summary>
+    public static bool RopeQkvValueNorm { get; } = IsNotZero("SHARPLIGHT_ROPE_QKV_VNORM");
+
     /// <summary>Names the attention layers whose ropes and cache writes stay separate launches, and why (<c>SHARPLIGHT_ROPE_QKV_DEBUG=1</c>).</summary>
     public static bool RopeQkvDebug { get; } = ReadBool("SHARPLIGHT_ROPE_QKV_DEBUG") is true;
 
@@ -1039,6 +1045,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool GemmScaledCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SCALED_COPY");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NORM_COMPLETE_RANGE=0</c>) keeps the matmul readers' own <c>to_f16_ranged</c> launch for unbounded values of a row
+    /// norm launch (a post-norm's residual sum) that only f16-weight GEMMs read, instead of the norm writing the complete row-ranged f16 copy
+    /// from its registers (#2349, <c>RowNormKernelSource.CompleteRangedHalfOutputs</c>).
+    /// </summary>
+    public static bool NormCompleteRangedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_COMPLETE_RANGE");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 
@@ -1550,6 +1563,13 @@ internal static class DiagnosticSwitches
     /// conversion to the projection.
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
+
+    /// <summary>
+    /// True (default) when split-K decoding on the hand-written CUDA kernel over f16 caches writes the plain f16 copy of its output that the
+    /// o projection's f16 GEMM reads (<c>O_H16</c> in attn_decode_native.cu's direct store, <c>DC_H16</c> in <c>decode_combine</c>, #2370);
+    /// <c>SHARPLIGHT_ATTN_DECODE_F16_COPY=0</c> leaves the conversion to the projection.
+    /// </summary>
+    public static bool AttentionDecodeHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_F16_COPY");
 
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
@@ -2191,6 +2211,13 @@ internal static class DiagnosticSwitches
     public static int? NativeF16DecodeSlices { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_DECODE_SLICES");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_F16_SLICES_RANGE_FIX=0</c>) keeps the <c>f16_range_fixup</c> launch after a K-split decode f16 GEMM that writes a
+    /// row-ranged f16 copy of its store epilogue's output (Gemma 4's per-layer-input gate), instead of the launch's last tile completing the
+    /// flagged rows itself (#2362, <c>gemm_f16_native.cu</c>'s <c>H_EPI_F16_FIX</c>).
+    /// </summary>
+    public static bool NativeF16SlicesRangeFix { get; } = IsNotZero("SHARPLIGHT_F16_SLICES_RANGE_FIX");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
     /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
     /// </summary>
@@ -2337,6 +2364,14 @@ internal static class DiagnosticSwitches
     /// extra wave (<c>GraphLowerer.Fp8StoreServes</c>, #1779), from 1,536 rows under batch-invariant serving (#1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=0|1|2</c> (#2348, GraphLowerer.Fp8DecodeStoreMaxRows): which decode forms of the dual gate / up FP8 GEMM
+    /// store the readers' E4M3 rows beside their f32 rows instead of leaving them to a quantize_fp8 launch. 0: none; 1: the rows of
+    /// <c>gemm_fp8_decode.cu</c> (up to 16); 2: also <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to 64 rows; slower on the RTX
+    /// 4090, benchmarks/2348.md). Null: 1.
+    /// </summary>
+    public static int? Fp8DecodeStore { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_QSTORE");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4=0</c>: keep NVFP4 matmuls off the FP4 GEMM (<c>gemm_fp4_native.cu</c>) where the device has <c>block_scaled_fp4</c>.</summary>
     public static bool NativeFp4 { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4");

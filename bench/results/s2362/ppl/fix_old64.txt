@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+sequence 0: 255 tokens, mean NLL 5.14948, PPL 172.3419
+sequence 1: 255 tokens, mean NLL 6.21100, PPL 498.2002
+sequence 2: 255 tokens, mean NLL 4.84900, PPL 127.6133
+sequence 3: 255 tokens, mean NLL 5.97882, PPL 394.9750
+sequence 4: 255 tokens, mean NLL 5.99797, PPL 402.6108
+sequence 5: 255 tokens, mean NLL 6.62244, PPL 751.7750
+sequence 6: 255 tokens, mean NLL 7.18424, PPL 1318.4923
+sequence 7: 255 tokens, mean NLL 6.65104, PPL 773.5911
+sequence 8: 255 tokens, mean NLL 6.90902, PPL 1001.2704
+sequence 9: 255 tokens, mean NLL 6.71641, PPL 825.8511
+sequence 10: 255 tokens, mean NLL 6.59848, PPL 733.9754
+sequence 11: 255 tokens, mean NLL 6.32175, PPL 556.5435
+sequence 12: 255 tokens, mean NLL 7.95640, PPL 2853.7670
+sequence 13: 255 tokens, mean NLL 6.25353, PPL 519.8466
+sequence 14: 255 tokens, mean NLL 5.51885, PPL 249.3484
+sequence 15: 255 tokens, mean NLL 7.02360, PPL 1122.8204
+16 sequences of 512 tokens (8192 tokens of text), steps of 64 rows: 4080 predictions, mean NLL 6.37138, PPL 584.8630
+step ms (mean over sequences 2..16, by depth): 17.8 18.1 18.4 19.7 20.0 18.8 19.1 19.7; sum 151.5 ms
+argmax hash 6d9fc70b00d3db13

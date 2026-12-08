@@ -85,6 +85,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- E4M3 rows from the FP8 decode GEMMs (#2348, docs/benchmarks/2348.md, `bench/results/s2348`): the dual gate / up pair's decode forms store the
+  down projection's E4M3 rows beside their f32 rows (`F8D_QSTORE` / `F8N_QSTORE`, `GraphLowerer.Fp8DecodeStoreMaxRows`; launch label `e4m3 out
+  decode`), so the readers' quantize_fp8 launch goes. A 128-value scale group spans 2-8 decode tiles, so every block counts itself in a
+  per-group counter (`fp8_group_store.cu`, prepended to the kernel source; counters `const:fp8-qstore-arrivals`, reset by the completing
+  block) and the completing block reads the group's f32 rows back from L2 and quantizes them with quantize_fp8's arithmetic: bit for bit its
+  codes and scales (`Fp8DecodeStoreTests`, which compares against the same graph with gate · up as a segment output). Default only on
+  `gemm_fp8_decode.cu`'s rows (9-16): its many small blocks per SM hide each block's fence + counter round trip. `gemm_fp8_native.cu`'s
+  decode tiles and tail split (`SHARPLIGHT_FP8_DECODE_QSTORE=2`) run one or two blocks per SM in waves, and that round trip delays every
+  wave: slower than the separate launch on the RTX 4090. The completing block must issue all its row loads before quantizing any (a
+  per-row load loop cost the 64-row pair +6 µs).
 - Groups after a Q8_0 LM head (#2102, docs/benchmarks/2102.md; Gemma's logit soft cap `cap · tanh(logits / cap)`): folded for the
   hand-written int8 GEMM's store (`NativeMmqEpilogueWeights`), they are also applied by the Slang int8 GEMM's store on CUDA (`MmqEpilogueSource`
   for block-scaled products, the rows below the hand-written GEMM's: 33-127 on Blackwell; `SHARPLIGHT_MMQ_CUDA_EPILOGUE=0` off) and by
@@ -108,6 +118,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   ranged copy in the producer's last-arriving block costs ~2.5 µs per launch even with no flagged row (fence + counter + flag reads after
   every other block: a serial tail, the same without the fence), more than the fixup launch (~1.5 µs). A second producer of the same value
   (the dual gemm_cm2 at prompt steps) joins the first one's copy (`ProducerHalfCopy`, written steps OR-ed).
+- Decode attention writes the o projection's plain f16 copy (#2370, docs/benchmarks/2370.md; `GraphLowerer.AttentionDecodeHalf.cs`): over
+  f16 caches the output is a convex combination of f16 V values, so the copy is plain f16 (`ProducerHalfCopy(..., bounded: true)`), written by
+  `attn_decode_native.cu`'s direct store (`O_H16`) and `decode_combine` (`DC_H16`) in launches of their own (one more pointer), and counted as
+  written for every step of up to the decode plan's `MaxRows` rows: the steps of that size that run flash attention instead (prompt chunks of
+  a multi-sequence step) convert after the attention (`attention … x→f16`, plain `to_f16`). Stores only at the row counts some reader takes the
+  copy (`_copyReaders`, after lowering): a K-quant projection reads q8_1 below its `gemm_kq_native` rows. Not for the generic `decode`, the
+  fused combine, per-run (batch-invariant) plans or sliced launches. `SHARPLIGHT_ATTN_DECODE_F16_COPY=0` keeps the projection's conversion.
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
@@ -417,6 +434,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`LowerRopeIntoCache`) wherever the merged launch is not taken. The merged bytes equal `cache_write_q`'s: `FusionTests.Fp8CacheFromRopeQkvMatchesCacheWriteQ`
   compares the attention output bit for bit against a graph whose key rows have a second reader (which keeps the launches separate).
 
+- `rope_qkv` also takes a weight-less RmsNorm of the value rows (Gemma 4's `v_norm`, #2349, `NORM_V`, `SHARPLIGHT_ROPE_QKV_VNORM`).
 - CUDA device loss (#668, #690): sticky results (`CudaApi.LeavesContextUnusable`) throw `DeviceLostException`; on the RTX PRO 6000 (driver 610.57)
   they poison the GPU for the whole process (no retain / `cuCtxCreate` succeeds again, also after `cuDevicePrimaryCtxReset`), so `CudaDevice`'s
   reopen resets once and then fails with the loss ("restart the process"); devices opened before a reset (`CudaDevice.ContextReset`) throw the

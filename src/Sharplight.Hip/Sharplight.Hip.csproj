@@ -4,6 +4,15 @@
     <PackageTags>$(PackageTags);hip;rocm;amd</PackageTags>
     <!-- Not published until the provider runs models (docs/notes/hip.md). -->
     <IsPackable>false</IsPackable>
+    <!-- The hiprtc compile worker (#2399, native/sharplight_hiprtc: one C file, no ROCm needed): Linux hosts build their own into
+         native/sharplight_hiprtc/out/<rid>/ and copy it next to the output (runtimes/<rid>/native/ without a runtime identifier, flat
+         with one). Without it kernels compile in process. SharplightHiprtcWorkerBuild=false skips the build. -->
+    <_SharplightHiprtcRid Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">linux-x64</_SharplightHiprtcRid>
+    <_SharplightHiprtcRid Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">linux-arm64</_SharplightHiprtcRid>
+    <SharplightHiprtcSource>$(MSBuildThisFileDirectory)../../native/sharplight_hiprtc/</SharplightHiprtcSource>
+    <SharplightHiprtcWorker>$(SharplightHiprtcSource)out/$(_SharplightHiprtcRid)/sharplight-hiprtc</SharplightHiprtcWorker>
+    <_SharplightHiprtcLink>runtimes/$(_SharplightHiprtcRid)/native/sharplight-hiprtc</_SharplightHiprtcLink>
+    <_SharplightHiprtcLink Condition="'$(RuntimeIdentifier)' == '$(_SharplightHiprtcRid)'">sharplight-hiprtc</_SharplightHiprtcLink>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
@@ -13,4 +22,18 @@
     <!-- Its declaration index: each kernel gets only the declarations it reaches (#2078). -->
     <EmbeddedResource Include="Prelude/hip_prelude.index" LogicalName="Sharplight.Hip.hip_prelude.index" />
   </ItemGroup>
+  <ItemGroup Condition="'$(_SharplightHiprtcRid)' != '' And Exists('$(SharplightHiprtcWorker)') And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == '$(_SharplightHiprtcRid)')">
+    <None Include="$(SharplightHiprtcWorker)" Link="$(_SharplightHiprtcLink)" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildSharplightHiprtcWorker" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems"
+          Condition="'$(SharplightHiprtcWorkerBuild)' != 'false' And '$(_SharplightHiprtcRid)' != '' And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == '$(_SharplightHiprtcRid)')"
+          Inputs="$(SharplightHiprtcSource)src/sharplight_hiprtc.c;$(SharplightHiprtcSource)build.sh" Outputs="$(SharplightHiprtcWorker)">
+    <Exec Command="bash &quot;$(SharplightHiprtcSource)build.sh&quot; $(_SharplightHiprtcRid)" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_SharplightHiprtcExit" />
+    </Exec>
+    <Message Importance="high" Condition="'$(_SharplightHiprtcExit)' != '0'" Text="Sharplight.Hip: native/sharplight_hiprtc/build.sh failed (exit $(_SharplightHiprtcExit)); kernels compile in process (no hiprtc worker)." />
+    <ItemGroup Condition="'$(_SharplightHiprtcExit)' == '0' And '@(None->WithMetadataValue('Link', '$(_SharplightHiprtcLink)'))' == ''">
+      <None Include="$(SharplightHiprtcWorker)" Link="$(_SharplightHiprtcLink)" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

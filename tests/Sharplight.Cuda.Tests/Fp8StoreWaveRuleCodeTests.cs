@@ -14,7 +14,8 @@ namespace Sharplight.Cuda.Tests;
 /// #1779: in plain compiles the dual gate / up FP8 pair stores down's E4M3 rows (<c>QOUT</c> of <c>gemm_fp8_tma.cu</c>) only at the steps
 /// whose tile-pair walk takes no costly extra wave (<c>GraphLowerer.Fp8StoreServes</c>), a set of row counts that is not one range. At
 /// every step exactly one of the store and the f32 dual form must run, and down's quantize_fp8 must run exactly where the store does not
-/// (else down reads stale or unwritten E4M3 rows). Checked row by row for Qwen3-8B's MLP on Blackwell SM counts; lowered through NVRTC
+/// (else down reads stale or unwritten E4M3 rows); since #2348 the decode forms' store (<c>GraphLowerer.Fp8DecodeStoreMaxRows</c>) counts as
+/// one of the pair's forms and as a writer of those rows. Checked row by row for Qwen3-8B's MLP on Blackwell SM counts; lowered through NVRTC
 /// without a device.
 /// </summary>
 public sealed class Fp8StoreWaveRuleCodeTests
@@ -53,7 +54,11 @@ public sealed class Fp8StoreWaveRuleCodeTests
         });
 
         string all = string.Join("; ", program.Launches.Select(l => l.Name));
-        var store = program.Launches.Where(l => l.Name.Contains("matmul2", StringComparison.Ordinal) && l.Name.Contains("e4m3 out", StringComparison.Ordinal)).ToList();
+        // The prompt tiles' store (QOUT), and since #2348 the decode forms' store (gemm_fp8_decode.cu's rows: "e4m3 out decode").
+        static bool DecodeStore(string name) => name.Contains("e4m3 out decode", StringComparison.Ordinal) || name.Contains("tail-split e4m3 out", StringComparison.Ordinal);
+        var store = program.Launches.Where(l => l.Name.Contains("matmul2", StringComparison.Ordinal) && l.Name.Contains("e4m3 out", StringComparison.Ordinal)
+            && !DecodeStore(l.Name)).ToList();
+        var decodeStore = program.Launches.Where(l => l.Name.Contains("matmul2", StringComparison.Ordinal) && DecodeStore(l.Name)).ToList();
         var dual = program.Launches.Where(l => l.Name.Contains("matmul2", StringComparison.Ordinal) && !l.Name.Contains("e4m3 out", StringComparison.Ordinal)
             && !l.Name.Contains("x→", StringComparison.Ordinal)).ToList();
         var downQuantize = program.Launches.Where(l => l.Name.Contains($"[{Inner}→{K}]", StringComparison.Ordinal) && l.Name.EndsWith("x→fp8", StringComparison.Ordinal)).ToList();
@@ -82,15 +87,18 @@ public sealed class Fp8StoreWaveRuleCodeTests
         {
             var bindings = new Bindings(new Dictionary<string, long> { ["T"] = rows });
             bool storeRuns = store.Any(l => l.Variants.Any(v => v.When(bindings)));
+            bool decodeStoreRuns = decodeStore.Any(l => l.Variants.Any(v => v.When(bindings)));
             bool dualRuns = dual.Any(l => l.Variants.Any(v => v.When(bindings)));
             bool quantizes = downQuantize.Any(l => l.Variants.Any(v => v.When(bindings)));
             bool downReadsCodes = downFp8.Any(l => l.Variants.Any(v => v.When(bindings)));
-            // Down's FP8 GEMM reads E4M3 rows that exactly one of the store and quantize_fp8 wrote at this step.
-            bool codesWrong = downReadsCodes ? storeRuns == quantizes : storeRuns;
-            if (storeRuns == dualRuns || codesWrong || (storeRuns && !Expected(rows)) || (rows > 512 && Expected(rows) && !storeRuns))
+            // Exactly one form of the pair runs, and down's FP8 GEMM reads E4M3 rows that exactly one of the stores and quantize_fp8 wrote.
+            bool written = storeRuns || decodeStoreRuns;
+            bool codesWrong = downReadsCodes ? written == quantizes : written;
+            int forms = (storeRuns ? 1 : 0) + (decodeStoreRuns ? 1 : 0) + (dualRuns ? 1 : 0);
+            if (forms != 1 || codesWrong || (storeRuns && !Expected(rows)) || (rows > 512 && Expected(rows) && !storeRuns) || (decodeStoreRuns && rows > 64))
             {
                 failures.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{rows} rows: store {storeRuns}, f32 dual {dualRuns}, down fp8 {downReadsCodes}, down quantize_fp8 {quantizes}, rule {Expected(rows)}"));
+                    $"{rows} rows: store {storeRuns}, decode store {decodeStoreRuns}, f32 dual {dualRuns}, down fp8 {downReadsCodes}, down quantize_fp8 {quantizes}, rule {Expected(rows)}"));
             }
 
             if (storeRuns)

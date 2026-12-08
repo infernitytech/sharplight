@@ -29,7 +29,7 @@ internal sealed class RowNormKernelSource
     private int Parts => ReductionLanes > Threads ? ReductionLanes / Threads : 1;
 
     /// <summary>Unrolling (all loads issued first) is used up to this many elements per thread.</summary>
-    private const long MaxUnrolledIterations = 32;
+    public const long MaxUnrolledIterations = 32;
 
     /// <summary>
     /// Rows per workgroup of the subgroup-row layout (#1215), or 0 for one workgroup per row. Each 32-lane subgroup owns one row, lane l
@@ -102,6 +102,16 @@ internal sealed class RowNormKernelSource
     /// store of its own.
     /// </summary>
     public IReadOnlyDictionary<int, (int Source, int Flags, long Group)> RangedHalfOutputs { get; init; } = new Dictionary<int, (int, int, long)>();
+
+    /// <summary>
+    /// Pass-2 f16 outputs (by index) that are complete row-ranged copies (common.slang, <c>f16_range_scale</c>) of an unbounded value
+    /// (#2349: the residual sum a Gemma 4 layer's per-layer-input gate GEMM reads): pass 2 keeps the row's values in registers, the row's
+    /// largest magnitude is reduced across the workgroup, then the values are stored times the row's range scale and thread 0 stores the
+    /// scale word at byte offset <c>ScaleOffset</c> of the output (row r's word at ScaleOffset + 4 r), all while the Slang condition
+    /// <c>Guard</c> on <c>p.rows</c> holds: the bytes <c>to_f16_ranged</c> writes, without flags or a fixup launch. Needs the unrolled
+    /// one-workgroup-per-row form (no subgroup rows) and subgroup operations.
+    /// </summary>
+    public IReadOnlyDictionary<int, (long ScaleOffset, string Guard)> CompleteRangedHalfOutputs { get; init; } = new Dictionary<int, (long, string)>();
 
     /// <summary>
     /// A pass-2 output (by index) that receives the value as E4M3 activation rows of the fp8 GEMM (per row: the codes, then one
@@ -247,6 +257,11 @@ internal sealed class RowNormKernelSource
             throw new InvalidOperationException($"Row norm: no split rows for {_rowLength}-value rows next to other quantized rows or without subgroup operations.");
         }
 
+        if (CompleteRangedHalfOutputs.Count > 0 && (!_unroll || SubgroupRows > 0 || !UseSubgroupOps))
+        {
+            throw new InvalidOperationException($"Row norm: no complete ranged f16 copy of {_rowLength}-value rows on {Threads} threads.");
+        }
+
         if (Parts > 1 && (ReductionLanes % Threads != 0 || SubgroupRows > 0 || !UseSubgroupOps))
         {
             throw new InvalidOperationException($"Row norm: no {ReductionLanes}-lane reduction order on {Threads} threads.");
@@ -335,11 +350,17 @@ internal sealed class RowNormKernelSource
             _sb.AppendLine($"  float qv[{_iterations}];");
         }
 
+        foreach (int c in CompleteRangedHalfOutputs.Keys)
+        {
+            _sb.AppendLine($"  float rc{c}[{_iterations}]; float rcm{c} = 0;");
+        }
+
         AppendPass(second: true);
         AppendFp8Quantization();
         AppendQ8Quantization();
         AppendFp4Quantization();
         AppendSplitRows();
+        AppendCompleteRangedHalves();
         _sb.AppendLine("}");
         return _sb.ToString();
     }
@@ -585,6 +606,33 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("    }");
         _sb.AppendLine($"    if (lt.x == 0) sr[{split.Halves * k / 2}u] = asuint(1.0 / s);");
         _sb.AppendLine("  }");
+    }
+
+    /// <summary>
+    /// The stores of <see cref="CompleteRangedHalfOutputs"/> from the values pass 2 left in registers (<c>rc</c>, largest magnitude <c>rcm</c>
+    /// per thread): the row maximum as <c>f16_range_row</c> forms it (a maximum, so in any order), the scaled f16 values, the scale word.
+    /// </summary>
+    private void AppendCompleteRangedHalves()
+    {
+        foreach (var (c, (scaleOffset, guard)) in CompleteRangedHalfOutputs)
+        {
+            int output = Pass1Outputs.Count + c;
+            _sb.AppendLine($"  if ({guard}) {{");
+            // Every thread has read red (the norm's sums) and any earlier copy's maxima before it is reused.
+            _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+            _sb.AppendLine($"    float rm{c} = wave_max_f(rcm{c});");
+            _sb.AppendLine($"    uint rl{c} = WaveGetLaneCount();");
+            _sb.AppendLine($"    if (wave_first_lane()) red[lt.x / rl{c}] = rm{c};");
+            _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+            _sb.AppendLine($"    rm{c} = 0; for (uint w = 0; w < {Threads}u / rl{c}; w++) rm{c} = max(rm{c}, red[w]);");
+            _sb.AppendLine($"    float rs{c} = f16_range_scale(rm{c});");
+            var body = new StringBuilder();
+            AppendIndices("    ", body);
+            body.AppendLine($"    p.out{output}[{ElementwiseCodegen.Offset(Pass2Outputs[c].Ref, Shape)}] = f2h(rc{c}[j] * rs{c});");
+            AppendUnrolledLoop(body.ToString());
+            _sb.AppendLine($"    if (lt.x == 0) *(uint*)((uint8_t*)p.out{output} + {scaleOffset}ull + uint64_t(row) * 4u) = rs{c} == 1.0 ? 0u : asuint(1.0 / rs{c});");
+            _sb.AppendLine("  }");
+        }
     }
 
     /// <summary>The load expression of input <paramref name="i"/> (see <see cref="Bf16Inputs"/>).</summary>
@@ -922,6 +970,12 @@ internal sealed class RowNormKernelSource
                 }
 
                 sb.AppendLine($"    if ({q8.Guard}) qrow[i + (i >> 5)] = {expression};");
+                continue;
+            }
+
+            if (CompleteRangedHalfOutputs.ContainsKey(i))
+            {
+                sb.AppendLine($"    rc{i}[j] = {expression}; rcm{i} = max(rcm{i}, abs(rc{i}[j]));");
                 continue;
             }
 

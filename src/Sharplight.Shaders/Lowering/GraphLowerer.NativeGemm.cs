@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -262,10 +263,26 @@ internal sealed partial class GraphLowerer
     /// (<c>F8N_SLICES</c>; the 128-row tiles on <c>gemm_fp8_tma.cu</c> where it has the slice form, <see cref="NativeFp8TmaSlices"/>, else on
     /// <c>gemm_fp8_native.cu</c>; the decode form's tiles above <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows); the rows up to that
     /// are left to the split launch of <see cref="EmitNativeFp8SplitDecode"/> (no variants for them here).
+    /// <paramref name="qcap"/> above 0 (#2348, <see cref="Fp8DecodeStoreMaxRows"/>; dual only): only the decode forms' variants (rows up to
+    /// <see cref="NativeFp8DecodeFormMaxRows"/>), storing the E4M3 rows of their outputs (dense scale copy of that many rows) beside the f32 rows.
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
-        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false, int kSplit = 1, ResidualBf16Rows res16 = default)
+        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false, int kSplit = 1, ResidualBf16Rows res16 = default,
+        long qcap = 0)
     {
         bool dual = dualEpilogue is not null;
+        if (qcap > 0 && (!dual || residual || y16Min > 0 || kSplit > 1 || streamK is not null))
+        {
+            throw new InvalidOperationException("The FP8 decode forms store E4M3 rows only in the plain dual form.");
+        }
+
+        Dictionary<string, string>? nativeStore = null, decodeStore = null;
+        if (qcap > 0)
+        {
+            string cap = qcap.ToString(CultureInfo.InvariantCulture);
+            nativeStore = new() { ["F8N_QSTORE"] = "1", ["QCAP"] = cap };
+            decodeStore = new() { ["F8D_QSTORE"] = "1", ["QCAP"] = cap };
+        }
+
         if (residual && (dual || y16Min > 0 || minRows <= NativeFp8DecodeFormMaxRows))
         {
             throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
@@ -292,7 +309,7 @@ internal sealed partial class GraphLowerer
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
-        var used = NativeFp8UsedTiles(n, k, minRows, maxRows, dual, tensorCopies, Decode);
+        var used = qcap > 0 ? new SortedSet<int>() : NativeFp8UsedTiles(n, k, minRows, maxRows, dual, tensorCopies, Decode);
         var variants = used.SelectMany(tileRows =>
         {
             bool Serves(Bindings b) => rows(b) >= minRows && !Decode(rows(b)) && NativeFp8TileRows(rows(b), n, k, dual, tensorCopies) == tileRows;
@@ -330,21 +347,22 @@ internal sealed partial class GraphLowerer
         }
         else if (decodeForm && streamK is not true)
         {
-            variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows));
+            variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows,
+                nativeStore));
             bool streaming = UseFp8DecodeKernel(n, k);
             bool Streams(long r) => streaming && r <= Fp8DecodeKernelMaxRows;
             int deep = NativeFp8DeepStages(decodeColumns);
             bool Deep(long r) => deep > 0 && r <= NativeFp8DeepMaxRows;
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
-                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)) && !Deep(rows(b)), rows));
+                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)) && !Deep(rows(b)), rows, nativeStore));
             if (deep > 0 && !Streams(Math.Min(NativeFp8DeepMaxRows, NativeFp8ShortTileMaxRows)))
             {
                 variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
-                    b => rows(b) >= minRows && Decode(rows(b)) && Deep(rows(b)) && !Streams(rows(b)), rows, stages: deep));
+                    b => rows(b) >= minRows && Decode(rows(b)) && Deep(rows(b)) && !Streams(rows(b)), rows, nativeStore, stages: deep));
             }
             if (streaming)
             {
-                variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows));
+                variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows, decodeStore));
             }
         }
 
@@ -465,7 +483,9 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (stages == 0 && tileRows == 64 && columns != NativeFp8Tile && extra is null && NativeFp8TwoBlockDecode(n / (dual ? columns / 2 : columns)))
+        // The plain tiles and their E4M3 row store (#2348), not the K splits, slices or multi-output forms.
+        bool plain = extra is null || extra.Keys.All(key => key is "F8N_QSTORE" or "QCAP");
+        if (stages == 0 && tileRows == 64 && columns != NativeFp8Tile && plain && NativeFp8TwoBlockDecode(n / (dual ? columns / 2 : columns)))
         {
             stages = NativeFp8TwoBlockStages;
         }
@@ -479,7 +499,7 @@ internal sealed partial class GraphLowerer
             stages = NativeFp8DecodeStages(tileRows);
         }
 
-        var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
+        var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", Fp8GroupStorePrefix(macros, dualEpilogue ?? ""), "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         if (y16Min > 0)
         {
@@ -617,7 +637,7 @@ internal sealed partial class GraphLowerer
             macros["F8D_L2"] = l2.ToString(CultureInfo.InvariantCulture);
         }
 
-        var kernel = _compiler.CompileCuda("gemm_fp8_decode.cu", dualEpilogue?.Replace("F8N_EPI2", "F8D_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp8_decode",
+        var kernel = _compiler.CompileCuda("gemm_fp8_decode.cu", Fp8GroupStorePrefix(macros, dualEpilogue?.Replace("F8N_EPI2", "F8D_EPI2", StringComparison.Ordinal) ?? ""), "gemm_fp8_decode",
             32 * split * rowTilesPerBlock, sharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         uint tiles = (uint)(rowTiles / rowTilesPerBlock);
         return new KernelVariant(serves, kernel, _ => new Grid(tiles));
@@ -693,15 +713,70 @@ internal sealed partial class GraphLowerer
         // Batch-invariant serving (#1697): the store's codes and scales are quantize_fp8's on the same f32 outputs (f8n_qscale / f8n_e4m3 =
         // e4m3_group_scale / e4m3_code; a group's maximum does not depend on the order it is taken in), and every tile form sums the
         // outputs alike, so the decode rows' quantize_fp8 and the prompt rows' store agree bit for bit.
-        if (min <= 0 || (BatchInvariantGemmForms && !DiagnosticSwitches.BatchInvariantFp8Store) || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
-            || y.Buffer != _arena || RootOf(output) != output || _fp8Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
-            || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp8)
+        if (min <= 0 || (BatchInvariantGemmForms && !DiagnosticSwitches.BatchInvariantFp8Store) || !(Fp8BlockScaled || NativeFp8CopyWarpgroup)
+            || !Fp8StorableOutput(output, y, n, cudaEpilogue))
         {
             return long.MaxValue;
         }
 
         return Math.Max(min, NativeGemmMinRows);
     }
+
+    /// <summary>
+    /// True when the dual FP8 pair's output <paramref name="output"/> (f32 rows <paramref name="y"/> of <paramref name="n"/> values) may be
+    /// stored as its readers' E4M3 rows (<see cref="Fp8StoreMinRows"/>, <see cref="Fp8DecodeStoreMaxRows"/>): a CUDA epilogue, dense f32 rows in
+    /// the arena, n a multiple of 128, no other copy registered, not a segment output, and FP8 GEMMs as its only readers.
+    /// </summary>
+    private bool Fp8StorableOutput([NotNullWhen(true)] Value? output, TensorRef y, long n, [NotNullWhen(true)] string? cudaEpilogue)
+        => output is not null && cudaEpilogue is not null && n % 128 == 0 && y.Type == DataType.F32 && y.IsDense && y.Buffer == _arena
+            && RootOf(output) == output && !_fp8Copies.ContainsKey(output) && !_seg.Outputs.Any(o => RootOf(o) == output)
+            && PrefillCopyCode(output, n)?.Code == ActivationCode.Fp8;
+
+    /// <summary>
+    /// Most rows at which the decode forms of the dual FP8 pair of [<paramref name="n"/>, <paramref name="k"/>] store their readers' E4M3 rows
+    /// beside the f32 rows (#2348, benchmarks/2348.md; <c>F8N_QSTORE</c> / <c>F8D_QSTORE</c>, <c>fp8_group_store.cu</c>), 0 for none: the block
+    /// completing a 128-value group quantizes it from the f32 rows it reads back from L2, so the codes and scales are quantize_fp8's bit for
+    /// bit and the readers' quantize_fp8 launch goes. By default the rows of <c>gemm_fp8_decode.cu</c> (<see cref="Fp8DecodeKernelMaxRows"/>),
+    /// whose small blocks share the SMs and hide each block's arrival (Gemma 4 E4B FP8 on the RTX 4090 at 16 rows: the pair +1.2 µs, down's
+    /// quantize_fp8 -1.8 µs per layer); <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to <see cref="NativeFp8DecodeFormMaxRows"/>,
+    /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=2</c>) run one or two blocks per SM in waves, where each block's fence and counter round trip delays
+    /// the next wave (64 rows: the pair +3.8 µs against -2.5 µs). Not under batch-invariant serving nor without the decode form; the output
+    /// conditions of <see cref="Fp8StorableOutput"/>. <c>SHARPLIGHT_FP8_DECODE_QSTORE=0</c> turns it off.
+    /// </summary>
+    private long Fp8DecodeStoreMaxRows(Value? output, TensorRef y, long n, long k, string? cudaEpilogue)
+    {
+        int mode = DiagnosticSwitches.Fp8DecodeStore ?? 1;
+        if (mode <= 0 || BatchInvariantGemmForms || NativeFp8DecodeColumns == NativeFp8Tile || !Fp8StorableOutput(output, y, n, cudaEpilogue))
+        {
+            return 0;
+        }
+
+        return mode >= 2 ? NativeFp8DecodeFormMaxRows : UseFp8DecodeKernel(n, k) ? Fp8DecodeKernelMaxRows : 0;
+    }
+
+    private BufferDecl? _fp8StoreArrivals;
+
+    /// <summary>
+    /// The decode store's group counters (<see cref="Fp8DecodeStoreMaxRows"/>) for outputs of <paramref name="n"/> values: one u32 per 128-value
+    /// group, zero at load; the block completing a group resets its counter, so the launches (one after the other) share the buffer.
+    /// </summary>
+    private TensorRef Fp8StoreArrivals(long n)
+    {
+        long bytes = Math.Max(16, n / 128 * 4);
+        if (_fp8StoreArrivals is not { } buffer || buffer.Bytes < bytes)
+        {
+            buffer = _fp8StoreArrivals = NewBuffer(BufferKind.Weight, "const:fp8-qstore-arrivals", bytes, init: new byte[bytes]);
+        }
+
+        return new TensorRef(buffer, 0, DataType.U32, [bytes / 4], [1], null);
+    }
+
+    /// <summary>
+    /// The CUDA source placed in front of an FP8 decode kernel compiled with the E4M3 row store (<c>F8N_QSTORE</c> / <c>F8D_QSTORE</c> in
+    /// <paramref name="macros"/>, see <see cref="Fp8DecodeStoreMaxRows"/>): <c>fp8_group_store.cu</c>, then <paramref name="prefix"/>.
+    /// </summary>
+    private static string Fp8GroupStorePrefix(IReadOnlyDictionary<string, string> macros, string prefix)
+        => macros.ContainsKey("F8N_QSTORE") || macros.ContainsKey("F8D_QSTORE") ? KernelLibrary.ReadSource("fp8_group_store.cu") + "\n" + prefix : prefix;
 
     /// <summary>
     /// Waves of the dual FP8 pair's f32 walk from which its E4M3 store (<see cref="Fp8StoreMinRows"/>) pays even where the tile-pair walk
