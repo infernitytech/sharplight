@@ -10,7 +10,7 @@ Agent notes for `src/Sharplight.Hip` (#2065, first part). User-facing state: doc
   `HipCodeGenerator`, compile-only `HipProfileDevice`). `CompilePortableAsync` compiles whole models for RDNA targets without a GPU.
 - What does not: running anything. `CheckAvailability` is always unavailable (its reason lists runtime, hiprtc and GPUs), `OpenDevice` throws
   `NotSupportedException`, the project is not packable and no host registers it. Next steps: #2075 (HipDevice / HipSegment, execution),
-  #2077 (wave64 / CDNA), #2399 (hiprtc in parallel processes; per-kernel prelude: #2078); matrix cores: WMMA forms done (#2076, below), native WMMA layout #2391, CDNA MFMA #2392.
+  #2077 (wave64 / CDNA), hiprtc in worker processes (#2399), per-kernel prelude (#2078); matrix cores: WMMA forms done (#2076, below), native WMMA layout #2391, CDNA MFMA #2392.
 - Targets: RDNA (wave32: gfx10xx / gfx11xx / gfx12xx) and CDNA (AMD Instinct, wave64: gfx908 / gfx90a / gfx942 / gfx950, #2034); code
   target `hsaco_<gfx>`, subgroup 32, 64 KiB LDS. The kernels' CUDA forms (`SL_TARGET_CUDA` in common.slang etc.) assume 32-lane warps;
   on wave64 they run as **two logical 32-lane warps per wavefront** (see "Wave64" below). Older GCN (gfx906 and before) is unsupported
@@ -57,8 +57,29 @@ each kernel's `.text` / `.rodata` must equal the whole prelude's (the code objec
 (HIP workload with the WMMA forms of #2076, the #402 Parakeet Vulkan dump through census.sh, a CUDA dump) are equal on gfx1100 and gfx942 (239 / 261 of 448 files compile there). Numbers: docs/benchmarks/2078.md.
 
 - hiprtc compiles **one program at a time per process** (comgr's lock): 8 threads take as long as one, 8 processes 6.7x less.
-  `HiprtcTranslator.Compile` locks around `hiprtcCompileProgram` (so `Statistics.Time` is compile time, not waiting). Parallel
-  compiles need processes: #2399.
+  The in-process path (`HiprtcTranslator.CompileInProcess`) locks around `hiprtcCompileProgram` (so `Statistics.Time` is compile time,
+  not waiting); parallel compiles run in worker processes (#2399, below).
+### Worker processes (#2399)
+
+`HiprtcTranslator.Compile` sends each kernel to `HiprtcWorkerPool.Shared`: up to `HipProviderOptions.CompileProcesses` (else
+`SHARPLIGHT_HIP_COMPILE_PROCESSES`, else logical processors / 2; 0 = in process) processes of `sharplight-hiprtc`, one compile per
+worker at a time. Kernel compilation itself runs on `SHARPLIGHT_COMPILE_THREADS` threads (≤ 8 by default), which bounds the busy workers.
+
+- The worker is C (`native/sharplight_hiprtc/src/sharplight_hiprtc.c`, protocol in its header comment): `sharplight-hiprtc <libhiprtc path>`
+  dlopens the file this process loaded (`HipLibraries.RtcPath`), so `SHARPLIGHT_HIP_RUNTIME_DIR` / `RuntimeDirectory` apply unchanged;
+  environment (`AMD_COMGR_CACHE`, ...) is inherited. Not .NET: the engine also runs as NativeAOT / C API without `dotnet`.
+- Build: Sharplight.Hip.csproj runs `native/sharplight_hiprtc/build.sh` on Linux x64 / arm64 hosts (cc, no ROCm needed) into
+  `native/sharplight_hiprtc/out/<rid>/` and copies it to `runtimes/<rid>/native/` of the output (flat with a runtime identifier);
+  `HiprtcWorkerPool.FindWorker` looks in `AppContext.BaseDirectory` and there. `SharplightHiprtcWorkerBuild=false` skips the build.
+  Windows has no worker yet (in-process compiles).
+- Lifetime: workers start when a compile finds none idle, end after `SHARPLIGHT_COMPILE_IDLE_MS` (5 s) idle, on `TrimCompilers` and at
+  process exit, and on stdin EOF (parent gone). No worker program / hiprtc path / a worker that fails to start → the pool turns itself off
+  for the process (`Statistics.Disabled`) and kernels compile in process. A worker that dies mid-compile is replaced and the kernel retried
+  once; a second death fails the kernel (`KernelCompilationException`) rather than retrying a crashing source inside the host.
+- Rejections come back with hiprtc's whole log and are filtered as in process, so `KernelCompilationException` messages are unchanged.
+  `HiprtcTranslator.Statistics.Time` adds the workers' round trips (≈ compile time), `HiprtcWorkerPool.Statistics` counts workers and
+  their compiles; `HiprtcWorkerPoolTests` covers equality with the in-process code object, logs, concurrency and a killed worker.
+
 - `-O2` / `-O1` instead of `-O3` change nothing measurable in compile time; hiprtc does not link device code (`-fgpu-rdc` is off).
 - comgr caches code objects in `~/.cache/comgr` (on by default, keyed by the LLVM input): set `AMD_COMGR_CACHE=0` when timing.
 

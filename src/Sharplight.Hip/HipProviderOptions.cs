@@ -10,4 +10,15 @@ public sealed class HipProviderOptions
     /// <see cref="InvalidOperationException"/>. Without it the variable <c>SHARPLIGHT_HIP_RUNTIME_DIR</c> applies.
     /// </summary>
     public string? RuntimeDirectory { get; set; }
+
+    /// <summary>
+    /// The most hiprtc worker processes kernels compile in (#2399: hiprtc compiles one kernel at a time per process), 0 to compile
+    /// in this process, or <see langword="null"/> (default) for <c>SHARPLIGHT_HIP_COMPILE_PROCESSES</c>, else half the logical
+    /// processors. Workers start on demand, run the <c>sharplight-hiprtc</c> program shipped next to Sharplight.Hip (Linux), load the
+    /// same hiprtc as this process and end after a few idle seconds; without the program the kernels compile in this process. The
+    /// setting is process-wide (the last provider constructed with a value wins); kernel compilation threads
+    /// (<c>SHARPLIGHT_COMPILE_THREADS</c>) bound the workers busy at once.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The provider is constructed with a negative value.</exception>
+    public int? CompileProcesses { get; set; }
 }

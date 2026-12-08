@@ -22,6 +22,7 @@ internal static class HipLibraries
     private static bool s_registered;
     private static bool s_resolved;
     private static string? s_runtimeDirectory;
+    private static volatile string? s_rtcPath;
 
     /// <summary>Sets the directory searched first; throws when the libraries were already searched with another one.</summary>
     /// <param name="runtimeDirectory">The directory, or null to keep the default search.</param>
@@ -68,14 +69,28 @@ internal static class HipLibraries
         ? ["hiprtc0700.dll", "hiprtc0605.dll", "hiprtc0604.dll", "hiprtc0603.dll", "hiprtc0602.dll", "hiprtc0601.dll", "hiprtc0600.dll"]
         : ["libhiprtc.so.7", "libhiprtc.so.6", "libhiprtc.so"];
 
-    private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath) => name switch
-    {
-        Runtime => LoadFirst(RuntimeNames),
-        Rtc => LoadFirst(RtcNames),
-        _ => 0,
-    };
+    /// <summary>
+    /// The path (or, from the loader's default search, the file name) hiprtc was loaded from, or null before the first hiprtc call or
+    /// without hiprtc. The compile workers load the same file (<see cref="HiprtcWorkerPool"/>).
+    /// </summary>
+    public static string? RtcPath => s_rtcPath;
 
-    private static nint LoadFirst(string[] names)
+    private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        switch (name)
+        {
+            case Runtime:
+                return LoadFirst(RuntimeNames, out _);
+            case Rtc:
+                nint handle = LoadFirst(RtcNames, out string? path);
+                s_rtcPath = path;
+                return handle;
+            default:
+                return 0;
+        }
+    }
+
+    private static nint LoadFirst(string[] names, out string? loaded)
     {
         foreach (string? directory in Directories().Append(null))
         {
@@ -84,11 +99,13 @@ internal static class HipLibraries
                 string path = directory is null ? name : Path.Combine(directory, name);
                 if ((directory is null || File.Exists(path)) && NativeLibrary.TryLoad(path, out nint handle))
                 {
+                    loaded = path;
                     return handle;
                 }
             }
         }
 
+        loaded = null;
         return 0;
     }
 

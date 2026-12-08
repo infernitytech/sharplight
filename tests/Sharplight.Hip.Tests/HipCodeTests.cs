@@ -33,7 +33,9 @@ public sealed class HipCodeTests
         Assert.All(portable.Entries.Values, code => HipTestEnvironment.AssertAmdGpuElf(HipTestEnvironment.CodeObject(code.Span)));
         // Every kernel compiled with its prelude selection (#2078), none needed the whole prelude.
         var (kernels, time, wholePrelude) = HiprtcTranslator.Statistics;
-        TestContext.Current.SendDiagnosticMessage($"hiprtc so far in this process: {kernels} kernels in {time.TotalSeconds:F1} s ({time.TotalMilliseconds / Math.Max(kernels, 1):F0} ms each)");
+        var (started, inWorkers, disabled) = HiprtcWorkerPool.Shared.Statistics;
+        TestContext.Current.SendDiagnosticMessage($"hiprtc so far in this process: {kernels} kernels in {time.TotalSeconds:F1} s ({time.TotalMilliseconds / Math.Max(kernels, 1):F0} ms each), " +
+            $"{inWorkers} in {started} worker processes started{(disabled is null ? "" : " (workers off: " + disabled + ")")}");
         Assert.Equal(0, wholePrelude);
     }
 
