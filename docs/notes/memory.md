@@ -47,6 +47,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Vulkan (#405, §206): the same paths where the device imports host memory (`HostMemoryImports.TryImport(committed: true)` for the slot pools).
   The fill loop is `StreamedDiskBanks.Fill`, shared with CUDA; it runs on the model's own thread, not a worker, because two layers' chunks at once
   would exhaust a pool. fedora-ws has Qwen3.6-35B-A3B UD-Q4_K_M in `~/models/gguf/Qwen3.6-35B-A3B/`.
+  Streamed-weight memory ownership (#2322): `CompiledModel._residentIn` says whose weights each memory holds, and before another segment
+  copies into it `Displace` sets the holder's `IStreamedSegment.WeightsResident` to false, which must end a copy the holder started that
+  no execution consumed (Vulkan waits for its worker task, CUDA's copies are ordered on the upload stream). The load-time copy of a
+  memory's last segment is such a copy: without that, Vulkan's first pass after a load could run layer 0 on the last layer's experts
+  (seen once on MoltenVK CI; `StreamedWeightMemoryTests` in Cpu.Tests replays the order with simulated devices).
   Round 17 (#406, §230): `SHARPLIGHT_EXPERT_READER=io_uring` + `_READ_LIMIT_MBPS` paces the ring (agrees with the threads' emulation). The CPU
   segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
   persist between runs, transient `TRef.P` is null until the first `Execute`. Layout: `CpuArenaPacker` (best fit; buffers >= 16 MB on the most

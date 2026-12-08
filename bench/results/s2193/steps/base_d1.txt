@@ -1,0 +1,30 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 42.4 | 693 / 0 | 24.01 / 24.47, 23.82; mean 24.51 ± 0.23 |
+--- profile batch 1 (greedy)
+GPU time 434.94 ms
+   177.141 ms  40.7%   1280x  min    115.3 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    81.488 ms  18.7%   1280x  min     58.5 us  matmul [17408→5120] f8e4m3_b128g matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    61.889 ms  14.2%    960x  min     54.9 us  matmul [5120→10240+6144] f8e4m3_b128g matvec_sk matvec_sk_multi T=1,U=1,R=1,empty_runs=0|2,3
+    41.526 ms   9.5%   1280x  min     22.5 us  matmul [6144→5120] f8e4m3_b128g matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    22.637 ms   5.2%    320x  min     48.5 us  matmul [5120→12288+1024+1024] f8e4m3_b128g matvec_sk matvec_sk_multi T=1,U=1,R=1,empty_runs=0|2,3
+    16.631 ms   3.8%     20x  min    822.5 us  matmul [5120→248320] q8_0r matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+     8.937 ms   2.1%   2560x  min      2.4 us  fused[Add]+RmsNorm main T=1,U=1,R=1,empty_runs=0|2,3
+     7.076 ms   1.6%    960x  min      5.6 us  delta_rule delta_rule T=1,U=1,R=1,empty_runs=0|2,3
+     3.474 ms   0.8%    960x  min      2.6 us  matmul [5120→96] f16 matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+     2.800 ms   0.6%    960x  min      1.6 us  RmsNorm+fused[Silu,Mul] main T=1,U=1,R=1,empty_runs=0|2,3
+     2.574 ms   0.6%    960x  min      2.2 us  conv1d conv1d T=1,U=1,R=1,empty_runs=0|2,3
+     2.390 ms   0.5%    320x  min      5.3 us  attention attn_decode_native T=1,U=1,R=1,empty_runs=0|2,3
+     1.877 ms   0.4%    320x  min      5.2 us  rope+qkv+cache_write rope_qkv T=1,U=1,R=1,empty_runs=0|2,3
+     1.810 ms   0.4%    960x  min      1.5 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=1,U=1,R=1,empty_runs=0|2,3
+     1.052 ms   0.2%     20x  min     50.1 us  sample sample T=1,U=1,R=1,empty_runs=0|2,3
+     1.021 ms   0.2%    320x  min      2.8 us  attention combine decode_combine T=1,U=1,R=1,empty_runs=0|2,3
+     0.488 ms   0.1%    320x  min      1.2 us  fused[Sigmoid,Mul] main T=1,U=1,R=1,empty_runs=0|2,3
+     0.081 ms   0.0%     40x  min      1.8 us  gather gather T=1,U=1,R=1,empty_runs=0|2,3
+     0.044 ms   0.0%     20x  min      2.1 us  RmsNorm main T=1,U=1,R=1,empty_runs=0|2,3
+
+profile scale: profiled 21.75 ms GPU per step (mean of 20; min 21.10); unprofiled before 23.82 min / 24.19 median (20 steps), after 23.14 min / 23.91 median (5 steps): profile / unprofiled 0.902 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

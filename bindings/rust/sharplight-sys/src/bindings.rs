@@ -1302,10 +1302,12 @@ pub struct sharplight_image_generation_info {
     pub sampler: *const ::std::os::raw::c_char,
     pub control_mode_count: usize,
     pub control_modes: *const i32,
+    pub size_multiple: i32,
+    pub reserved: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of sharplight_image_generation_info"][::std::mem::size_of::<sharplight_image_generation_info>() - 64usize];
+    ["Size of sharplight_image_generation_info"][::std::mem::size_of::<sharplight_image_generation_info>() - 72usize];
     ["Alignment of sharplight_image_generation_info"][::std::mem::align_of::<sharplight_image_generation_info>() - 8usize];
     ["Offset of field: sharplight_image_generation_info::struct_size"]
         [::std::mem::offset_of!(sharplight_image_generation_info, struct_size) - 0usize];
@@ -1330,6 +1332,10 @@ const _: () = {
         [::std::mem::offset_of!(sharplight_image_generation_info, control_mode_count) - 48usize];
     ["Offset of field: sharplight_image_generation_info::control_modes"]
         [::std::mem::offset_of!(sharplight_image_generation_info, control_modes) - 56usize];
+    ["Offset of field: sharplight_image_generation_info::size_multiple"]
+        [::std::mem::offset_of!(sharplight_image_generation_info, size_multiple) - 64usize];
+    ["Offset of field: sharplight_image_generation_info::reserved"]
+        [::std::mem::offset_of!(sharplight_image_generation_info, reserved) - 68usize];
 };
 pub const SHARPLIGHT_VIDEO_DYNAMIC_GUIDANCE: _bindgen_ty_25 = 4;
 pub const SHARPLIGHT_VIDEO_NO_DYNAMIC_GUIDANCE: _bindgen_ty_25 = 8;

@@ -252,9 +252,15 @@ public sealed class Fp8GemmTests
     /// run the register-streaming <c>gemm_fp8_decode.cu</c> (K split over 4-8 warps by shape, two or four weight fragments per warp:
     /// four for N = 4096, K = 1024), 17-64 rows the decode form of
     /// <c>gemm_fp8_native.cu</c> (33-64 rows of products whose column tiles fill less than a wave: its K-split launch, #1943); with exactly representable activations they must match the f32 reference (to f16 rounding: the
-    /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x).
+    /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x). 2-8 rows (#2193): the skinny GEMM's rows run
+    /// <c>gemm_fp8_decode.cu</c> on one token fragment, through the warps' cp.async rings where K % 1024 == 0 (K = 1024: one stage per warp,
+    /// K = 2048: two), with register loads at K = 1536.
     /// </summary>
     [Theory]
+    [InlineData(3, 256, 1024)]
+    [InlineData(5, 1024, 2048)]
+    [InlineData(8, 4096, 1024)]
+    [InlineData(6, 384, 1536)]
     [InlineData(9, 256, 1536)]
     [InlineData(12, 384, 1024)]
     [InlineData(16, 256, 3072)]
@@ -276,10 +282,13 @@ public sealed class Fp8GemmTests
     /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>). N = 12288 (384 tiles of 32 outputs) runs the tail split of #1958 where the tiles leave a short
     /// last wave (RTX 5090: 340 whole tiles, 44 in two K slices, for both the 32-row tiles at 24 rows and the 64-row tiles at 48 / 64).
     /// N = 6144 / 10240 (192 / 320 tiles) at 33-64 rows: the 64-row tiles' two-stage ring, two blocks per SM, where their blocks fill one to
-    /// two waves (#2027; RTX 5090 and 4090: N = 6144, RTX 5090: N = 10240).
+    /// two waves (#2027; RTX 5090 and 4090: N = 6144, RTX 5090: N = 10240). 2-8 rows (#2193): the dual form of <c>gemm_fp8_decode.cu</c> on one
+    /// token fragment, through the warps' cp.async rings (K = 1024).
     /// </summary>
     [Theory]
+    [InlineData(2, 2048)]
     [InlineData(4, 384)]
+    [InlineData(8, 2048)]
     [InlineData(9, 384)]
     [InlineData(16, 384)]
     [InlineData(24, 384)]
@@ -310,8 +319,11 @@ public sealed class Fp8GemmTests
     /// A q / k / v group of grouped E4M3 weights at decode sizes: on CUDA one multi-output launch over the concatenated weight rows
     /// (9-16 rows the multi-output form of <c>gemm_fp8_decode.cu</c>, each warp in one member's matrix, four weight fragments per warp
     /// for q = 4096; 17-32 rows the 32-row token tiles of <c>gemm_fp8_native.cu</c>), exact activations, so every output matches the oracle.
+    /// 2-8 rows (#2193): each member on the one-fragment <c>gemm_fp8_decode.cu</c> launch, all reading one E4M3 copy of x.
     /// </summary>
     [Theory]
+    [InlineData(3, 4096)]
+    [InlineData(8, 1024)]
     [InlineData(9, 4096)]
     [InlineData(16, 4096)]
     [InlineData(16, 1024)]

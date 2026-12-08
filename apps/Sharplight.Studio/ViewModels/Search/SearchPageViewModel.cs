@@ -699,13 +699,13 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         return passages;
     }
 
-    /// <summary>A page image as PNG (the chat's decoder reads fewer formats than the index; PDF pages rendered again), or null when the file is gone or unreadable.</summary>
+    /// <summary>A page image as PNG (the chat's decoder reads fewer formats than the index; PDF and Office pages rendered again), or null when the file is gone or unreadable.</summary>
     private static ImageContent? ReadPage(SearchHitRecord hit)
     {
         string path = hit.File;
         if (hit.PageImage)
         {
-            return PdfPageRenderer.TryRender(path, hit.Page) is { } rendered ? new ImageContent(ImageFiles.ToPng(rendered), "image/png") : null;
+            return DocumentPages.TryRender(path, hit.Page) is { } rendered ? new ImageContent(ImageFiles.ToPng(rendered), "image/png") : null;
         }
 
         try

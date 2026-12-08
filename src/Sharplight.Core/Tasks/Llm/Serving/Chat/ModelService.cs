@@ -228,20 +228,25 @@ public sealed class ModelService
         string text;
         if (chatTemplate is null)
         {
+            if (r.ContinueFinalMessage)
+            {
+                throw new EngineException("This model has no chat template, so it cannot continue the final message.", "invalid_request");
+            }
+
             text = FallbackPrompt(msgs);
         }
         else
         {
             try
             {
-                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+                text = Render(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools);
             }
             catch (TemplateRaisedException) when (effortAdded)
             {
                 // The template rejects that effort (Qwen3.8 takes xhigh / medium / low only, Qwen4 xhigh / high / low): render with the template's
                 // default effort as before #1394, rather than failing a request that names an OpenAI effort. Model-side steering still gets it.
                 ctx!.Remove("reasoning_effort");
-                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+                text = Render(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools);
             }
         }
         if (images.Count > 0)
@@ -252,10 +257,33 @@ public sealed class ModelService
 
         return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start))
         {
+            ContinuesText = r.ContinueFinalMessage,
             Images = [.. images.Select(p => DecodeImage(p.Image))],
             Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
             Videos = [.. videos.Select(p => DecodeVideo(p.Video))],
         };
+    }
+
+    /// <summary>
+    /// The prompt of a chat request: a new assistant turn after the messages, or the last (assistant) message continued (#2281,
+    /// <see cref="ChatRequest.ContinueFinalMessage"/>; a request that cannot be continued fails with code <c>invalid_request</c>).
+    /// </summary>
+    private static string Render(ChatTemplate template, List<Templating.ChatMessage> msgs, bool continueFinal, Dictionary<string, object?>? ctx,
+        IReadOnlyList<ToolDefinition>? tools)
+    {
+        if (!continueFinal)
+        {
+            return template.Render(msgs, addGenerationPrompt: true, ctx, tools);
+        }
+
+        try
+        {
+            return template.RenderContinuation(msgs, ctx, tools);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw new EngineException(e.Message, "invalid_request");
+        }
     }
 
     /// <summary>
@@ -519,6 +547,7 @@ public sealed class ModelService
             ToolCallFormats = useTools ? _formats : [],
             ToolNames = useTools ? names : [],
             StartsInReasoning = prompt.StartsInReasoning,
+            ContinuesText = prompt.ContinuesText,
             ReasoningStart = _reasoning.Start,
             ReasoningEnd = _reasoning.End,
             ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
@@ -617,7 +646,7 @@ public sealed class ModelService
         _ = BuildConstraint(probe, full);
         var request = new GenerationRequest
         {
-            PromptTokens = full.Tokens[..common], Sampling = SamplingOptions.Greedy, MaxTokens = 1, Priority = prefix.Priority, Tenant = prefix.Tenant,
+            PromptTokens = full.Tokens[..common], Sampling = SamplingOptions.Greedy, MaxTokens = 1, PromptOnly = true, Priority = prefix.Priority, Tenant = prefix.Tenant,
             CachePartition = prefix.CachePartition, CacheSalt = prefix.CacheSalt, Timeout = prefix.Timeout, QueueTimeout = prefix.QueueTimeout,
             ReasoningEffort = ReasoningEffort(prefix),
         };
@@ -713,8 +742,10 @@ public sealed class ModelService
         bool forced = useTools && r.ToolChoice.Mode is ToolChoiceMode.Required or ToolChoiceMode.Function;
         bool strict = useTools && r.ToolChoice.Mode == ToolChoiceMode.Auto && r.Tools.Any(t => t.Strict);
         var format = r.ResponseFormat;
-        // Only a template-specific format tells which syntax to enforce (an unknown template lists all of them).
-        var callFormat = _formats.Count == 1 ? _formats[0] : null;
+        // Only a template-specific format tells which syntax the model writes by itself (an unknown template lists all of them, and the parser
+        // reads each): strict tools are enforced in that syntax only. A forced call has to be made whatever the template says, so a template
+        // that names no syntax gets the first listed one (#2320: SmolLM2's template renders no tools; its forced call was free text).
+        var callFormat = _formats.Count == 1 || (forced && _formats.Count > 1) ? _formats[0] : null;
         if (format is null && !(callFormat is not null && (forced || strict)))
         {
             return null;

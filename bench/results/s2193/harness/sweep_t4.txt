@@ -1,0 +1,2016 @@
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=272: min 133.1 us mean 137.0 us, 1381 GB/s (min); back to back 133.5 us, 1377 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=1088: min 132.7 us mean 134.7 us, 1385 GB/s (min); back to back 132.0 us, 1393 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=752: min 137.2 us mean 141.2 us, 1340 GB/s (min); back to back 138.4 us, 1328 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.0938 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=564: min 155.6 us mean 157.8 us, 1181 GB/s (min); back to back 154.7 us, 1189 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=136: min 122.4 us mean 124.7 us, 1502 GB/s (min); back to back 122.9 us, 1495 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=544: min 127.0 us mean 129.5 us, 1448 GB/s (min); back to back 127.9 us, 1437 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=544: min 129.0 us mean 131.8 us, 1425 GB/s (min); back to back 129.5 us, 1419 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.0938 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=188: min 118.8 us mean 120.3 us, 1548 GB/s (min); back to back 117.0 us, 1571 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=544: min 122.4 us mean 124.1 us, 1502 GB/s (min); back to back 122.6 us, 1499 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=272: min 120.8 us mean 124.2 us, 1521 GB/s (min); back to back 123.9 us, 1483 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=564: min 118.3 us mean 120.0 us, 1554 GB/s (min); back to back 118.7 us, 1549 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=188: min 118.1 us mean 120.0 us, 1556 GB/s (min); back to back 117.7 us, 1562 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=188: min 116.3 us mean 118.4 us, 1581 GB/s (min); back to back 114.7 us, 1603 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 441895 GB/s (min); back to back 0.5 us, 370622 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.7 us, 478720 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=376: min 124.9 us mean 128.3 us, 1471 GB/s (min); back to back 125.2 us, 1468 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=188: min 124.5 us mean 128.0 us, 1476 GB/s (min); back to back 125.6 us, 1464 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=376: min 118.8 us mean 120.6 us, 1548 GB/s (min); back to back 117.0 us, 1571 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=188: min 118.2 us mean 120.6 us, 1555 GB/s (min); back to back 117.4 us, 1565 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=188: min 116.7 us mean 119.1 us, 1575 GB/s (min); back to back 116.7 us, 1576 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=376: min 124.9 us mean 128.1 us, 1471 GB/s (min); back to back 127.0 us, 1447 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=188: min 126.3 us mean 128.4 us, 1456 GB/s (min); back to back 125.6 us, 1464 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=188: min 122.5 us mean 125.1 us, 1501 GB/s (min); back to back 120.8 us, 1522 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.7 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.8 us, 478720 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=376: min 118.8 us mean 121.4 us, 1548 GB/s (min); back to back 118.4 us, 1552 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=188: min 118.4 us mean 121.1 us, 1553 GB/s (min); back to back 119.3 us, 1541 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=376: min 116.3 us mean 118.5 us, 1581 GB/s (min); back to back 115.4 us, 1592 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=188: min 116.7 us mean 119.5 us, 1575 GB/s (min); back to back 116.2 us, 1582 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=188: min 116.2 us mean 118.6 us, 1582 GB/s (min); back to back 115.6 us, 1590 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=188: min 118.8 us mean 122.4 us, 1548 GB/s (min); back to back 117.9 us, 1559 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=188: min 116.7 us mean 118.6 us, 1575 GB/s (min); back to back 116.7 us, 1576 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=188: min 118.2 us mean 120.3 us, 1555 GB/s (min); back to back 119.1 us, 1543 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=188: min 118.8 us mean 120.3 us, 1548 GB/s (min); back to back 117.2 us, 1568 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=188: min 118.8 us mean 120.0 us, 1548 GB/s (min); back to back 117.7 us, 1562 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=188: min 116.7 us mean 118.7 us, 1575 GB/s (min); back to back 115.9 us, 1586 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=272: min 122.5 us mean 123.7 us, 1501 GB/s (min); back to back 122.7 us, 1499 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=136: min 122.4 us mean 124.2 us, 1501 GB/s (min); back to back 123.1 us, 1494 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=188: min 118.8 us mean 120.9 us, 1548 GB/s (min); back to back 118.8 us, 1548 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 1.1 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.8 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=188: min 124.9 us mean 127.1 us, 1471 GB/s (min); back to back 127.4 us, 1443 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=188: min 118.8 us mean 120.9 us, 1548 GB/s (min); back to back 121.3 us, 1516 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=188: min 124.9 us mean 127.5 us, 1471 GB/s (min); back to back 128.3 us, 1433 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 478720 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=188: min 120.3 us mean 122.8 us, 1528 GB/s (min); back to back 119.8 us, 1534 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=188: min 116.7 us mean 118.5 us, 1575 GB/s (min); back to back 116.4 us, 1580 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=272: min 133.1 us mean 135.4 us, 1381 GB/s (min); back to back 134.4 us, 1367 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=1088: min 133.1 us mean 134.9 us, 1381 GB/s (min); back to back 132.6 us, 1386 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=1088: min 139.3 us mean 141.2 us, 1320 GB/s (min); back to back 140.1 us, 1312 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.0938 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=1088: min 155.6 us mean 157.6 us, 1181 GB/s (min); back to back 154.7 us, 1188 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=136: min 122.3 us mean 124.8 us, 1503 GB/s (min); back to back 123.1 us, 1493 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=544: min 128.2 us mean 129.5 us, 1434 GB/s (min); back to back 128.3 us, 1433 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=544: min 130.2 us mean 131.4 us, 1412 GB/s (min); back to back 130.4 us, 1410 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.0938 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=544: min 118.8 us mean 119.4 us, 1548 GB/s (min); back to back 117.0 us, 1571 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=544: min 122.5 us mean 124.6 us, 1501 GB/s (min); back to back 122.9 us, 1496 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=272: min 122.9 us mean 124.2 us, 1496 GB/s (min); back to back 122.4 us, 1502 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=1088: min 116.7 us mean 119.0 us, 1575 GB/s (min); back to back 118.0 us, 1558 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=544: min 116.7 us mean 119.4 us, 1575 GB/s (min); back to back 117.7 us, 1562 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=272: min 0.4 us mean 0.5 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=1088: min 116.7 us mean 117.5 us, 1575 GB/s (min); back to back 115.5 us, 1592 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=544: min 0.4 us mean 0.4 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=1088: min 0.4 us mean 0.7 us, 478720 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=544: min 122.9 us mean 124.7 us, 1496 GB/s (min); back to back 123.5 us, 1489 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=272: min 124.9 us mean 125.4 us, 1471 GB/s (min); back to back 123.7 us, 1486 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=1088: min 116.7 us mean 119.0 us, 1575 GB/s (min); back to back 117.8 us, 1561 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=544: min 118.2 us mean 119.2 us, 1555 GB/s (min); back to back 117.8 us, 1561 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=1088: min 116.7 us mean 118.3 us, 1575 GB/s (min); back to back 116.0 us, 1585 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=544: min 122.9 us mean 125.0 us, 1496 GB/s (min); back to back 123.8 us, 1485 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=272: min 122.9 us mean 125.4 us, 1496 GB/s (min); back to back 124.1 us, 1481 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=1088: min 122.8 us mean 124.0 us, 1496 GB/s (min); back to back 121.5 us, 1513 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=544: min 0.4 us mean 1.3 us, 441895 GB/s (min); back to back 0.6 us, 284858 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=1088: min 0.4 us mean 0.5 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=544: min 118.8 us mean 120.4 us, 1548 GB/s (min); back to back 117.6 us, 1563 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=272: min 118.3 us mean 119.8 us, 1553 GB/s (min); back to back 118.1 us, 1556 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=1088: min 116.7 us mean 117.6 us, 1575 GB/s (min); back to back 115.2 us, 1596 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=544: min 116.7 us mean 117.4 us, 1575 GB/s (min); back to back 115.3 us, 1594 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=1088: min 116.7 us mean 117.4 us, 1575 GB/s (min); back to back 115.6 us, 1591 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=544: min 118.8 us mean 119.7 us, 1548 GB/s (min); back to back 117.8 us, 1560 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=1088: min 116.7 us mean 118.6 us, 1575 GB/s (min); back to back 115.7 us, 1589 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=544: min 118.3 us mean 119.7 us, 1554 GB/s (min); back to back 117.4 us, 1566 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=1088: min 118.3 us mean 119.2 us, 1553 GB/s (min); back to back 116.4 us, 1580 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=544: min 118.8 us mean 119.2 us, 1548 GB/s (min); back to back 117.2 us, 1569 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=1088: min 116.7 us mean 118.7 us, 1575 GB/s (min); back to back 116.1 us, 1583 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=272: min 122.5 us mean 123.4 us, 1501 GB/s (min); back to back 123.0 us, 1494 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=136: min 122.5 us mean 124.1 us, 1501 GB/s (min); back to back 122.1 us, 1505 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=544: min 118.8 us mean 120.7 us, 1548 GB/s (min); back to back 118.2 us, 1555 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=272: min 0.4 us mean 0.5 us, 478720 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=544: min 0.4 us mean 0.6 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=272: min 124.9 us mean 126.5 us, 1471 GB/s (min); back to back 125.7 us, 1463 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=544: min 118.8 us mean 120.1 us, 1548 GB/s (min); back to back 118.5 us, 1551 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=272: min 124.9 us mean 126.4 us, 1471 GB/s (min); back to back 125.5 us, 1465 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 2.91e+05 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=544: min 0.4 us mean 0.4 us, 441895 GB/s (min); back to back 0.1 us, 2461988 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.0469 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=272: min 120.3 us mean 121.5 us, 1528 GB/s (min); back to back 119.3 us, 1541 GB/s
+== 5120,17408,1,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.125 of max 2.91e+05
+T=  4 K= 5120 N=17408 dual=1 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=544: min 116.7 us mean 118.7 us, 1575 GB/s (min); back to back 117.1 us, 1570 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=40: min 145.4 us mean 147.0 us, 632 GB/s (min); back to back 143.4 us, 641 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=160: min 67.6 us mean 68.7 us, 1360 GB/s (min); back to back 66.7 us, 1377 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=160: min 61.4 us mean 63.7 us, 1497 GB/s (min); back to back 60.1 us, 1529 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=160: min 65.0 us mean 65.5 us, 1414 GB/s (min); back to back 62.7 us, 1467 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=20: min 116.3 us mean 117.6 us, 790 GB/s (min); back to back 115.6 us, 795 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=80: min 71.7 us mean 75.0 us, 1282 GB/s (min); back to back 70.8 us, 1297 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=80: min 63.1 us mean 64.4 us, 1457 GB/s (min); back to back 61.9 us, 1485 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=80: min 61.0 us mean 61.6 us, 1506 GB/s (min); back to back 59.3 us, 1551 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=80: min 92.2 us mean 94.1 us, 997 GB/s (min); back to back 92.1 us, 998 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=40: min 94.2 us mean 94.5 us, 976 GB/s (min); back to back 92.7 us, 992 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=160: min 69.2 us mean 70.0 us, 1328 GB/s (min); back to back 68.1 us, 1350 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=80: min 67.6 us mean 69.3 us, 1360 GB/s (min); back to back 67.5 us, 1362 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 153874 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=160: min 61.4 us mean 63.8 us, 1496 GB/s (min); back to back 60.2 us, 1527 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 220948 GB/s (min); back to back 0.6 us, 152513 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 220948 GB/s (min); back to back 0.6 us, 153874 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=80: min 93.6 us mean 94.7 us, 982 GB/s (min); back to back 92.9 us, 990 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=40: min 94.2 us mean 95.4 us, 976 GB/s (min); back to back 93.2 us, 986 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=160: min 69.6 us mean 71.2 us, 1320 GB/s (min); back to back 68.9 us, 1335 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=80: min 69.6 us mean 70.6 us, 1320 GB/s (min); back to back 68.7 us, 1338 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=160: min 63.1 us mean 63.8 us, 1457 GB/s (min); back to back 60.7 us, 1514 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=80: min 94.2 us mean 95.9 us, 976 GB/s (min); back to back 93.3 us, 985 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=40: min 94.2 us mean 96.5 us, 976 GB/s (min); back to back 93.9 us, 979 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=160: min 69.6 us mean 70.9 us, 1320 GB/s (min); back to back 68.7 us, 1337 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 220948 GB/s (min); back to back 0.6 us, 158838 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 239360 GB/s (min); back to back 0.6 us, 158109 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=80: min 67.2 us mean 68.4 us, 1368 GB/s (min); back to back 66.4 us, 1384 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=40: min 67.6 us mean 68.9 us, 1360 GB/s (min); back to back 66.7 us, 1379 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=160: min 61.4 us mean 62.3 us, 1497 GB/s (min); back to back 60.4 us, 1521 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=80: min 61.0 us mean 62.2 us, 1507 GB/s (min); back to back 59.8 us, 1537 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=160: min 59.4 us mean 61.3 us, 1548 GB/s (min); back to back 58.6 us, 1568 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=80: min 67.6 us mean 68.4 us, 1360 GB/s (min); back to back 66.5 us, 1382 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=160: min 61.0 us mean 61.6 us, 1507 GB/s (min); back to back 60.4 us, 1522 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=80: min 67.6 us mean 68.4 us, 1360 GB/s (min); back to back 66.7 us, 1379 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=160: min 61.4 us mean 62.0 us, 1497 GB/s (min); back to back 60.7 us, 1514 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=80: min 63.4 us mean 64.3 us, 1451 GB/s (min); back to back 62.2 us, 1477 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=160: min 61.4 us mean 62.0 us, 1497 GB/s (min); back to back 60.3 us, 1523 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=40: min 97.3 us mean 98.3 us, 945 GB/s (min); back to back 96.7 us, 950 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=20: min 104.4 us mean 107.0 us, 880 GB/s (min); back to back 104.9 us, 876 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=80: min 69.2 us mean 70.8 us, 1328 GB/s (min); back to back 69.2 us, 1329 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 153874 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 239360 GB/s (min); back to back 0.6 us, 155261 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=40: min 97.9 us mean 99.8 us, 939 GB/s (min); back to back 98.1 us, 937 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=80: min 69.6 us mean 71.0 us, 1320 GB/s (min); back to back 69.5 us, 1322 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=40: min 96.3 us mean 98.4 us, 955 GB/s (min); back to back 96.7 us, 951 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 153874 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=40: min 81.5 us mean 82.0 us, 1128 GB/s (min); back to back 80.3 us, 1145 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=80: min 63.5 us mean 63.7 us, 1448 GB/s (min); back to back 61.7 us, 1489 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=40: min 145.4 us mean 148.0 us, 632 GB/s (min); back to back 144.3 us, 637 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=160: min 67.6 us mean 68.9 us, 1361 GB/s (min); back to back 66.5 us, 1383 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=160: min 61.4 us mean 63.4 us, 1496 GB/s (min); back to back 60.7 us, 1514 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=160: min 63.5 us mean 65.5 us, 1448 GB/s (min); back to back 62.8 us, 1463 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=20: min 116.7 us mean 117.4 us, 788 GB/s (min); back to back 116.2 us, 791 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=80: min 71.4 us mean 73.0 us, 1287 GB/s (min); back to back 70.9 us, 1296 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=80: min 63.5 us mean 64.6 us, 1448 GB/s (min); back to back 62.1 us, 1481 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=80: min 61.0 us mean 61.7 us, 1506 GB/s (min); back to back 59.3 us, 1549 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=80: min 92.2 us mean 94.2 us, 997 GB/s (min); back to back 92.4 us, 995 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=40: min 92.2 us mean 94.5 us, 997 GB/s (min); back to back 92.5 us, 994 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=160: min 69.6 us mean 70.3 us, 1320 GB/s (min); back to back 68.1 us, 1350 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=80: min 67.6 us mean 69.5 us, 1360 GB/s (min); back to back 67.6 us, 1360 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=40: min 0.4 us mean 0.5 us, 239360 GB/s (min); back to back 0.6 us, 144823 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=160: min 63.1 us mean 63.8 us, 1457 GB/s (min); back to back 59.9 us, 1534 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=80: min 0.4 us mean 0.4 us, 239360 GB/s (min); back to back 0.6 us, 151841 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.4 us, 239360 GB/s (min); back to back 0.6 us, 148568 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=80: min 94.2 us mean 95.0 us, 976 GB/s (min); back to back 93.0 us, 989 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=40: min 93.7 us mean 95.5 us, 981 GB/s (min); back to back 93.3 us, 985 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=160: min 69.6 us mean 71.3 us, 1320 GB/s (min); back to back 68.9 us, 1334 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=80: min 69.6 us mean 70.8 us, 1320 GB/s (min); back to back 68.5 us, 1341 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=160: min 61.4 us mean 63.8 us, 1497 GB/s (min); back to back 60.8 us, 1511 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=80: min 94.2 us mean 96.3 us, 976 GB/s (min); back to back 93.1 us, 987 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=40: min 94.2 us mean 95.9 us, 976 GB/s (min); back to back 93.4 us, 984 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=160: min 69.6 us mean 71.0 us, 1320 GB/s (min); back to back 68.5 us, 1342 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=80: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 147298 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.5 us, 239360 GB/s (min); back to back 0.6 us, 149860 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=80: min 67.6 us mean 68.3 us, 1360 GB/s (min); back to back 66.1 us, 1389 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=40: min 67.6 us mean 68.3 us, 1360 GB/s (min); back to back 66.5 us, 1381 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=160: min 61.4 us mean 62.1 us, 1497 GB/s (min); back to back 60.2 us, 1528 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=80: min 61.0 us mean 62.1 us, 1506 GB/s (min); back to back 59.7 us, 1540 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=160: min 59.4 us mean 61.3 us, 1548 GB/s (min); back to back 58.8 us, 1564 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=80: min 67.6 us mean 68.7 us, 1360 GB/s (min); back to back 66.8 us, 1376 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=160: min 60.9 us mean 62.7 us, 1509 GB/s (min); back to back 60.2 us, 1526 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=80: min 67.2 us mean 68.3 us, 1368 GB/s (min); back to back 66.5 us, 1381 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=160: min 61.4 us mean 62.2 us, 1497 GB/s (min); back to back 60.7 us, 1514 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=80: min 63.5 us mean 64.5 us, 1448 GB/s (min); back to back 62.0 us, 1482 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=160: min 61.4 us mean 62.4 us, 1497 GB/s (min); back to back 60.5 us, 1520 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=40: min 96.3 us mean 98.1 us, 955 GB/s (min); back to back 96.4 us, 954 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=20: min 106.5 us mean 107.2 us, 863 GB/s (min); back to back 104.8 us, 877 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=80: min 69.2 us mean 70.6 us, 1328 GB/s (min); back to back 69.4 us, 1325 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=40: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 151841 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=80: min 0.4 us mean 0.5 us, 220948 GB/s (min); back to back 0.6 us, 149860 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=40: min 98.3 us mean 99.4 us, 935 GB/s (min); back to back 98.2 us, 936 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=80: min 69.6 us mean 71.2 us, 1320 GB/s (min); back to back 69.6 us, 1320 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=40: min 96.3 us mean 98.2 us, 955 GB/s (min); back to back 96.4 us, 954 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.7e+03 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=80: min 0.4 us mean 0.4 us, 220948 GB/s (min); back to back 0.6 us, 146050 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000366 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=40: min 81.5 us mean 81.9 us, 1128 GB/s (min); back to back 80.4 us, 1143 GB/s
+== 17408,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000732 of max 1.7e+03
+T=  4 K=17408 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=80: min 61.4 us mean 63.4 us, 1497 GB/s (min); back to back 61.7 us, 1489 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=80: min 54.9 us mean 55.6 us, 985 GB/s (min); back to back 53.2 us, 1016 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=320: min 38.3 us mean 39.0 us, 1413 GB/s (min); back to back 37.3 us, 1450 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=320: min 38.2 us mean 39.0 us, 1414 GB/s (min); back to back 36.6 us, 1476 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=320: min 44.5 us mean 45.5 us, 1215 GB/s (min); back to back 43.0 us, 1256 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=40: min 44.6 us mean 45.2 us, 1211 GB/s (min); back to back 42.5 us, 1273 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=160: min 38.5 us mean 39.1 us, 1404 GB/s (min); back to back 37.0 us, 1460 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=160: min 36.8 us mean 38.1 us, 1468 GB/s (min); back to back 35.6 us, 1518 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=160: min 36.3 us mean 37.3 us, 1490 GB/s (min); back to back 35.2 us, 1538 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=160: min 42.6 us mean 43.1 us, 1269 GB/s (min); back to back 40.5 us, 1334 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=80: min 42.6 us mean 43.0 us, 1269 GB/s (min); back to back 40.7 us, 1329 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=320: min 38.5 us mean 38.9 us, 1404 GB/s (min); back to back 36.6 us, 1478 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=160: min 36.8 us mean 38.7 us, 1468 GB/s (min); back to back 36.7 us, 1472 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 129969 GB/s (min); back to back 0.2 us, 270336 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=188: min 36.3 us mean 37.6 us, 1490 GB/s (min); back to back 35.1 us, 1538 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.5 us, 106937 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 140800 GB/s (min); back to back 0.2 us, 228324 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=160: min 43.0 us mean 43.2 us, 1258 GB/s (min); back to back 40.8 us, 1326 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=80: min 42.1 us mean 43.3 us, 1284 GB/s (min); back to back 41.0 us, 1317 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=320: min 38.3 us mean 39.1 us, 1410 GB/s (min); back to back 36.9 us, 1465 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=160: min 38.0 us mean 38.8 us, 1421 GB/s (min); back to back 36.8 us, 1469 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=188: min 36.8 us mean 38.4 us, 1468 GB/s (min); back to back 35.3 us, 1534 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=160: min 43.0 us mean 43.8 us, 1257 GB/s (min); back to back 41.0 us, 1319 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=80: min 43.0 us mean 43.5 us, 1257 GB/s (min); back to back 41.3 us, 1309 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=188: min 40.4 us mean 40.9 us, 1338 GB/s (min); back to back 38.4 us, 1409 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 241371 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 129969 GB/s (min); back to back 0.2 us, 318792 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=160: min 38.5 us mean 39.4 us, 1406 GB/s (min); back to back 36.9 us, 1464 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=80: min 38.5 us mean 39.3 us, 1404 GB/s (min); back to back 37.1 us, 1457 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=320: min 36.8 us mean 37.3 us, 1468 GB/s (min); back to back 35.4 us, 1529 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=160: min 36.8 us mean 38.7 us, 1468 GB/s (min); back to back 35.5 us, 1525 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=188: min 36.4 us mean 37.7 us, 1485 GB/s (min); back to back 35.2 us, 1537 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=160: min 38.8 us mean 39.6 us, 1392 GB/s (min); back to back 37.4 us, 1444 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=188: min 36.8 us mean 38.6 us, 1468 GB/s (min); back to back 36.0 us, 1504 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=160: min 38.9 us mean 40.0 us, 1391 GB/s (min); back to back 37.7 us, 1433 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=188: min 38.4 us mean 39.0 us, 1409 GB/s (min); back to back 36.2 us, 1493 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=160: min 38.5 us mean 39.0 us, 1406 GB/s (min); back to back 37.0 us, 1461 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=188: min 38.4 us mean 38.9 us, 1408 GB/s (min); back to back 36.5 us, 1483 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=80: min 42.6 us mean 43.6 us, 1269 GB/s (min); back to back 41.2 us, 1313 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=40: min 42.9 us mean 43.5 us, 1261 GB/s (min); back to back 41.1 us, 1316 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=160: min 38.9 us mean 39.0 us, 1391 GB/s (min); back to back 37.1 us, 1457 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 288821 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 129969 GB/s (min); back to back 0.2 us, 244870 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=80: min 43.0 us mean 43.7 us, 1257 GB/s (min); back to back 41.5 us, 1304 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=160: min 38.5 us mean 39.2 us, 1406 GB/s (min); back to back 37.1 us, 1458 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=80: min 42.6 us mean 43.5 us, 1269 GB/s (min); back to back 41.5 us, 1304 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 140800 GB/s (min); back to back 0.2 us, 234667 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=80: min 40.9 us mean 41.0 us, 1321 GB/s (min); back to back 38.8 us, 1395 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=160: min 38.5 us mean 38.9 us, 1404 GB/s (min); back to back 36.4 us, 1486 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=80: min 55.3 us mean 56.1 us, 978 GB/s (min); back to back 53.1 us, 1019 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=320: min 38.4 us mean 38.9 us, 1407 GB/s (min); back to back 37.0 us, 1460 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=320: min 38.5 us mean 39.0 us, 1406 GB/s (min); back to back 36.7 us, 1474 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=320: min 44.6 us mean 45.2 us, 1211 GB/s (min); back to back 42.7 us, 1267 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=40: min 43.0 us mean 44.9 us, 1257 GB/s (min); back to back 42.3 us, 1277 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=160: min 38.5 us mean 39.1 us, 1406 GB/s (min); back to back 37.2 us, 1452 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=160: min 36.8 us mean 38.2 us, 1468 GB/s (min); back to back 35.7 us, 1516 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=160: min 36.3 us mean 37.0 us, 1491 GB/s (min); back to back 35.2 us, 1534 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=160: min 42.6 us mean 43.0 us, 1269 GB/s (min); back to back 40.8 us, 1324 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=80: min 42.6 us mean 43.0 us, 1269 GB/s (min); back to back 40.6 us, 1333 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=320: min 38.4 us mean 39.0 us, 1408 GB/s (min); back to back 36.5 us, 1481 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=160: min 38.4 us mean 38.9 us, 1408 GB/s (min); back to back 36.4 us, 1485 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=80: min 0.4 us mean 0.7 us, 129969 GB/s (min); back to back 0.2 us, 229878 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=320: min 36.4 us mean 37.7 us, 1483 GB/s (min); back to back 35.4 us, 1528 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=160: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 241371 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=320: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 225280 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=160: min 43.0 us mean 43.4 us, 1257 GB/s (min); back to back 41.0 us, 1318 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=80: min 42.6 us mean 43.3 us, 1269 GB/s (min); back to back 41.0 us, 1318 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=320: min 38.4 us mean 38.9 us, 1409 GB/s (min); back to back 36.9 us, 1465 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=160: min 38.8 us mean 39.0 us, 1392 GB/s (min); back to back 36.8 us, 1470 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=320: min 36.8 us mean 38.6 us, 1468 GB/s (min); back to back 35.6 us, 1517 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=160: min 42.5 us mean 43.7 us, 1272 GB/s (min); back to back 41.1 us, 1317 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=80: min 43.0 us mean 43.7 us, 1257 GB/s (min); back to back 41.3 us, 1310 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=320: min 38.9 us mean 40.9 us, 1389 GB/s (min); back to back 38.0 us, 1421 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=160: min 0.4 us mean 0.4 us, 129969 GB/s (min); back to back 0.2 us, 236308 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=320: min 0.4 us mean 0.4 us, 129969 GB/s (min); back to back 0.2 us, 222316 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=160: min 38.4 us mean 39.0 us, 1409 GB/s (min); back to back 37.1 us, 1456 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=80: min 38.5 us mean 39.3 us, 1406 GB/s (min); back to back 37.0 us, 1461 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=320: min 36.4 us mean 37.3 us, 1485 GB/s (min); back to back 35.4 us, 1526 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=160: min 36.8 us mean 38.0 us, 1468 GB/s (min); back to back 35.2 us, 1536 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=320: min 36.8 us mean 37.7 us, 1468 GB/s (min); back to back 35.0 us, 1546 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=160: min 38.9 us mean 39.6 us, 1391 GB/s (min); back to back 37.4 us, 1445 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=320: min 38.9 us mean 38.9 us, 1391 GB/s (min); back to back 35.9 us, 1507 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=160: min 38.9 us mean 39.7 us, 1391 GB/s (min); back to back 37.7 us, 1432 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=320: min 38.9 us mean 39.3 us, 1391 GB/s (min); back to back 36.3 us, 1489 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=160: min 38.5 us mean 39.2 us, 1404 GB/s (min); back to back 37.0 us, 1460 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=320: min 38.9 us mean 38.9 us, 1391 GB/s (min); back to back 36.4 us, 1485 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=80: min 43.0 us mean 43.4 us, 1257 GB/s (min); back to back 41.0 us, 1318 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=40: min 42.1 us mean 43.5 us, 1283 GB/s (min); back to back 41.2 us, 1313 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=160: min 38.1 us mean 38.9 us, 1417 GB/s (min); back to back 36.9 us, 1464 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=80: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 239660 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.7 us, 129969 GB/s (min); back to back 0.3 us, 209888 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=80: min 43.0 us mean 43.8 us, 1257 GB/s (min); back to back 41.6 us, 1301 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=160: min 38.5 us mean 39.2 us, 1404 GB/s (min); back to back 37.3 us, 1448 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=80: min 42.6 us mean 43.8 us, 1269 GB/s (min); back to back 41.5 us, 1301 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.5 us, 129969 GB/s (min); back to back 0.2 us, 237972 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=80: min 40.5 us mean 41.0 us, 1334 GB/s (min); back to back 38.8 us, 1393 GB/s
+== 5120,10240,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=10240 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=160: min 38.4 us mean 38.8 us, 1409 GB/s (min); back to back 36.4 us, 1484 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=48: min 44.3 us mean 45.0 us, 733 GB/s (min); back to back 42.7 us, 760 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=192: min 26.1 us mean 26.6 us, 1244 GB/s (min); back to back 23.8 us, 1364 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=192: min 24.2 us mean 24.5 us, 1343 GB/s (min); back to back 22.9 us, 1414 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=192: min 26.2 us mean 26.9 us, 1238 GB/s (min); back to back 24.6 us, 1317 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=24: min 36.8 us mean 37.8 us, 881 GB/s (min); back to back 35.6 us, 912 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=96: min 25.1 us mean 26.5 us, 1293 GB/s (min); back to back 24.2 us, 1341 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=96: min 24.1 us mean 24.5 us, 1346 GB/s (min); back to back 22.4 us, 1451 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=96: min 24.5 us mean 24.6 us, 1322 GB/s (min); back to back 21.8 us, 1489 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=96: min 28.6 us mean 29.1 us, 1133 GB/s (min); back to back 27.8 us, 1165 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=48: min 28.6 us mean 29.7 us, 1133 GB/s (min); back to back 28.1 us, 1155 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=192: min 24.5 us mean 26.2 us, 1322 GB/s (min); back to back 23.4 us, 1384 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=96: min 24.5 us mean 25.5 us, 1322 GB/s (min); back to back 23.3 us, 1390 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.5 us, 60576 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=188: min 28.3 us mean 28.8 us, 1148 GB/s (min); back to back 27.0 us, 1202 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.7 us, 77982 GB/s (min); back to back 0.6 us, 58919 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.5 us, 60153 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=96: min 28.6 us mean 30.4 us, 1133 GB/s (min); back to back 28.2 us, 1151 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=48: min 29.7 us mean 30.6 us, 1094 GB/s (min); back to back 28.3 us, 1146 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=192: min 25.9 us mean 26.6 us, 1253 GB/s (min); back to back 23.7 us, 1368 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=96: min 24.5 us mean 26.3 us, 1322 GB/s (min); back to back 23.6 us, 1376 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=188: min 28.7 us mean 29.9 us, 1131 GB/s (min); back to back 27.4 us, 1185 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=96: min 28.6 us mean 30.5 us, 1133 GB/s (min); back to back 28.3 us, 1145 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=48: min 30.2 us mean 30.7 us, 1075 GB/s (min); back to back 28.6 us, 1135 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=188: min 34.8 us mean 34.9 us, 932 GB/s (min); back to back 32.7 us, 993 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 71808 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.5 us, 62555 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=96: min 26.2 us mean 26.8 us, 1239 GB/s (min); back to back 23.8 us, 1361 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=48: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 23.9 us, 1360 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=192: min 24.1 us mean 24.7 us, 1345 GB/s (min); back to back 22.3 us, 1456 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=96: min 24.1 us mean 25.4 us, 1345 GB/s (min); back to back 22.3 us, 1455 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=188: min 26.2 us mean 27.5 us, 1238 GB/s (min); back to back 25.2 us, 1288 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=96: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 24.1 us, 1345 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=188: min 30.3 us mean 30.9 us, 1070 GB/s (min); back to back 27.8 us, 1166 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=96: min 26.2 us mean 27.4 us, 1239 GB/s (min); back to back 24.3 us, 1333 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=188: min 30.2 us mean 31.4 us, 1074 GB/s (min); back to back 28.4 us, 1144 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=96: min 26.6 us mean 27.3 us, 1220 GB/s (min); back to back 23.9 us, 1356 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=188: min 28.7 us mean 30.1 us, 1131 GB/s (min); back to back 27.8 us, 1168 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=48: min 30.3 us mean 31.0 us, 1072 GB/s (min); back to back 29.0 us, 1117 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=24: min 34.0 us mean 35.8 us, 955 GB/s (min); back to back 32.7 us, 992 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=96: min 24.5 us mean 26.5 us, 1322 GB/s (min); back to back 23.8 us, 1363 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 62442 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 62442 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=48: min 30.7 us mean 31.2 us, 1057 GB/s (min); back to back 29.7 us, 1092 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=96: min 24.6 us mean 26.5 us, 1320 GB/s (min); back to back 23.9 us, 1355 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=48: min 30.3 us mean 30.7 us, 1070 GB/s (min); back to back 29.3 us, 1108 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 61222 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=48: min 28.1 us mean 28.6 us, 1153 GB/s (min); back to back 26.2 us, 1237 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=96: min 24.5 us mean 26.0 us, 1322 GB/s (min); back to back 23.6 us, 1376 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=48: min 43.0 us mean 44.9 us, 754 GB/s (min); back to back 42.6 us, 762 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=192: min 26.1 us mean 26.6 us, 1244 GB/s (min); back to back 24.0 us, 1353 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=192: min 24.2 us mean 24.8 us, 1343 GB/s (min); back to back 22.9 us, 1418 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=192: min 26.1 us mean 27.0 us, 1242 GB/s (min); back to back 24.6 us, 1317 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=24: min 36.8 us mean 38.0 us, 881 GB/s (min); back to back 35.6 us, 910 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=96: min 25.8 us mean 26.5 us, 1256 GB/s (min); back to back 24.1 us, 1348 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=96: min 24.1 us mean 24.5 us, 1345 GB/s (min); back to back 22.2 us, 1464 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=96: min 24.1 us mean 24.5 us, 1348 GB/s (min); back to back 22.0 us, 1477 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=96: min 28.6 us mean 28.9 us, 1134 GB/s (min); back to back 27.9 us, 1165 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=48: min 28.6 us mean 29.7 us, 1133 GB/s (min); back to back 28.0 us, 1157 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=192: min 24.5 us mean 25.7 us, 1322 GB/s (min); back to back 23.5 us, 1383 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=96: min 24.5 us mean 25.1 us, 1322 GB/s (min); back to back 23.3 us, 1389 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=48: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 61440 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=192: min 28.2 us mean 28.6 us, 1149 GB/s (min); back to back 26.2 us, 1240 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=96: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 59530 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=192: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 60153 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=96: min 28.6 us mean 30.3 us, 1133 GB/s (min); back to back 28.2 us, 1152 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=48: min 29.7 us mean 30.6 us, 1094 GB/s (min); back to back 28.4 us, 1143 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=192: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 23.8 us, 1363 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=96: min 24.6 us mean 26.5 us, 1320 GB/s (min); back to back 23.6 us, 1372 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=192: min 28.3 us mean 29.1 us, 1148 GB/s (min); back to back 26.6 us, 1220 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=96: min 28.6 us mean 30.3 us, 1133 GB/s (min); back to back 28.3 us, 1145 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=48: min 30.3 us mean 30.7 us, 1070 GB/s (min); back to back 28.5 us, 1140 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=192: min 32.8 us mean 34.3 us, 990 GB/s (min); back to back 31.3 us, 1038 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=96: min 0.4 us mean 0.6 us, 84480 GB/s (min); back to back 0.5 us, 61993 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=192: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.5 us, 59223 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=96: min 25.6 us mean 26.8 us, 1267 GB/s (min); back to back 23.8 us, 1363 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=48: min 25.1 us mean 26.5 us, 1295 GB/s (min); back to back 23.9 us, 1360 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=192: min 24.1 us mean 25.0 us, 1345 GB/s (min); back to back 22.3 us, 1453 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=96: min 24.2 us mean 24.8 us, 1343 GB/s (min); back to back 22.2 us, 1461 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=192: min 25.9 us mean 26.6 us, 1252 GB/s (min); back to back 24.6 us, 1320 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=96: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 24.2 us, 1342 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=192: min 28.7 us mean 30.9 us, 1131 GB/s (min); back to back 26.6 us, 1219 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=96: min 26.2 us mean 26.7 us, 1239 GB/s (min); back to back 24.5 us, 1327 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=192: min 30.1 us mean 30.7 us, 1078 GB/s (min); back to back 26.8 us, 1213 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=96: min 26.6 us mean 27.2 us, 1220 GB/s (min); back to back 23.8 us, 1362 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=192: min 28.7 us mean 28.7 us, 1131 GB/s (min); back to back 26.4 us, 1230 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=48: min 30.3 us mean 31.2 us, 1070 GB/s (min); back to back 29.0 us, 1119 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=24: min 34.4 us mean 35.0 us, 943 GB/s (min); back to back 32.8 us, 988 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=96: min 24.5 us mean 26.1 us, 1322 GB/s (min); back to back 23.8 us, 1361 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=48: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 59223 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=96: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.6 us, 58027 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=48: min 30.7 us mean 31.7 us, 1057 GB/s (min); back to back 29.7 us, 1093 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=96: min 25.9 us mean 26.5 us, 1252 GB/s (min); back to back 24.0 us, 1351 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=48: min 30.3 us mean 30.7 us, 1072 GB/s (min); back to back 29.3 us, 1108 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1e+03 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=96: min 0.4 us mean 1.2 us, 77982 GB/s (min); back to back 0.5 us, 61993 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000153 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=48: min 28.0 us mean 28.7 us, 1159 GB/s (min); back to back 26.3 us, 1234 GB/s
+== 5120,6144,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1e+03
+T=  4 K= 5120 N= 6144 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=96: min 24.5 us mean 25.6 us, 1322 GB/s (min); back to back 23.6 us, 1376 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=40: min 50.3 us mean 51.3 us, 645 GB/s (min); back to back 48.7 us, 666 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=160: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 24.7 us, 1311 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=160: min 24.5 us mean 24.7 us, 1322 GB/s (min); back to back 22.6 us, 1433 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=160: min 28.2 us mean 28.7 us, 1152 GB/s (min); back to back 25.8 us, 1256 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=20: min 42.5 us mean 43.1 us, 763 GB/s (min); back to back 41.3 us, 786 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=80: min 26.2 us mean 26.9 us, 1238 GB/s (min); back to back 25.1 us, 1293 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=80: min 24.1 us mean 24.5 us, 1345 GB/s (min); back to back 22.7 us, 1428 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=80: min 24.5 us mean 24.6 us, 1322 GB/s (min); back to back 22.1 us, 1470 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=80: min 32.3 us mean 32.7 us, 1006 GB/s (min); back to back 30.4 us, 1067 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=40: min 32.4 us mean 32.9 us, 1003 GB/s (min); back to back 30.9 us, 1051 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=160: min 26.2 us mean 26.7 us, 1239 GB/s (min); back to back 24.5 us, 1324 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=80: min 26.6 us mean 26.6 us, 1220 GB/s (min); back to back 24.5 us, 1321 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.6 us, 58719 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=160: min 23.7 us mean 24.5 us, 1366 GB/s (min); back to back 22.1 us, 1470 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 61222 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.7 us, 77982 GB/s (min); back to back 0.5 us, 63128 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=80: min 32.4 us mean 33.0 us, 1003 GB/s (min); back to back 30.6 us, 1059 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=40: min 32.7 us mean 33.5 us, 991 GB/s (min); back to back 31.2 us, 1039 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=160: min 26.0 us mean 26.7 us, 1250 GB/s (min); back to back 24.8 us, 1307 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=80: min 26.2 us mean 26.7 us, 1238 GB/s (min); back to back 24.7 us, 1315 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=160: min 23.9 us mean 24.5 us, 1355 GB/s (min); back to back 22.4 us, 1447 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=80: min 32.4 us mean 32.7 us, 1003 GB/s (min); back to back 30.9 us, 1051 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=40: min 32.7 us mean 33.7 us, 991 GB/s (min); back to back 31.6 us, 1027 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=160: min 26.0 us mean 26.6 us, 1248 GB/s (min); back to back 24.8 us, 1311 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 84480 GB/s (min); back to back 0.5 us, 60683 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 77982 GB/s (min); back to back 0.5 us, 61113 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=80: min 26.2 us mean 26.7 us, 1239 GB/s (min); back to back 24.4 us, 1330 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=40: min 26.1 us mean 26.6 us, 1244 GB/s (min); back to back 24.5 us, 1326 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=160: min 24.2 us mean 24.9 us, 1343 GB/s (min); back to back 22.8 us, 1426 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=80: min 24.1 us mean 24.8 us, 1345 GB/s (min); back to back 22.8 us, 1421 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=160: min 23.7 us mean 24.5 us, 1370 GB/s (min); back to back 21.9 us, 1482 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=80: min 26.2 us mean 27.1 us, 1239 GB/s (min); back to back 24.6 us, 1316 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=160: min 24.5 us mean 25.0 us, 1322 GB/s (min); back to back 23.1 us, 1402 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=80: min 26.2 us mean 26.8 us, 1239 GB/s (min); back to back 24.8 us, 1306 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=160: min 24.5 us mean 25.5 us, 1322 GB/s (min); back to back 23.6 us, 1375 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=80: min 26.1 us mean 26.6 us, 1242 GB/s (min); back to back 24.1 us, 1344 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=160: min 24.5 us mean 26.4 us, 1322 GB/s (min); back to back 23.6 us, 1373 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=40: min 34.8 us mean 34.9 us, 933 GB/s (min); back to back 33.1 us, 980 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=20: min 38.4 us mean 39.0 us, 844 GB/s (min); back to back 37.1 us, 875 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=80: min 26.2 us mean 26.8 us, 1239 GB/s (min); back to back 25.0 us, 1297 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 61331 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 1.1 us, 77982 GB/s (min); back to back 0.5 us, 61993 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=40: min 34.8 us mean 36.5 us, 933 GB/s (min); back to back 34.1 us, 951 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=80: min 26.1 us mean 26.7 us, 1242 GB/s (min); back to back 25.1 us, 1291 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=40: min 34.4 us mean 35.0 us, 944 GB/s (min); back to back 33.1 us, 979 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 84480 GB/s (min); back to back 0.5 us, 62216 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=40: min 30.7 us mean 32.1 us, 1057 GB/s (min); back to back 29.8 us, 1090 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=80: min 26.1 us mean 26.6 us, 1244 GB/s (min); back to back 24.3 us, 1334 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=40: min 50.8 us mean 51.4 us, 639 GB/s (min); back to back 48.6 us, 667 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=160: min 26.2 us mean 26.6 us, 1238 GB/s (min); back to back 24.6 us, 1318 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=160: min 24.5 us mean 25.0 us, 1322 GB/s (min); back to back 22.7 us, 1426 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=160: min 28.6 us mean 29.5 us, 1133 GB/s (min); back to back 25.9 us, 1254 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=20: min 42.6 us mean 43.1 us, 762 GB/s (min); back to back 41.1 us, 789 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=80: min 26.2 us mean 27.3 us, 1239 GB/s (min); back to back 25.3 us, 1280 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=80: min 24.0 us mean 24.5 us, 1350 GB/s (min); back to back 22.8 us, 1426 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=80: min 24.1 us mean 24.5 us, 1348 GB/s (min); back to back 22.0 us, 1474 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=80: min 32.4 us mean 32.8 us, 1003 GB/s (min); back to back 30.3 us, 1070 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=40: min 32.3 us mean 32.9 us, 1006 GB/s (min); back to back 30.9 us, 1049 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=160: min 26.2 us mean 26.6 us, 1238 GB/s (min); back to back 24.6 us, 1318 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=80: min 26.2 us mean 26.7 us, 1239 GB/s (min); back to back 24.4 us, 1328 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=40: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.6 us, 58420 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=160: min 24.5 us mean 24.7 us, 1322 GB/s (min); back to back 22.1 us, 1465 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=80: min 0.4 us mean 0.6 us, 77982 GB/s (min); back to back 0.6 us, 56597 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.6 us, 84480 GB/s (min); back to back 0.6 us, 58420 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=80: min 32.8 us mean 33.0 us, 990 GB/s (min); back to back 30.6 us, 1060 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=40: min 32.7 us mean 33.6 us, 991 GB/s (min); back to back 31.3 us, 1037 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=160: min 26.2 us mean 26.8 us, 1238 GB/s (min); back to back 24.8 us, 1310 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=80: min 26.2 us mean 26.8 us, 1239 GB/s (min); back to back 24.8 us, 1309 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=160: min 24.1 us mean 24.7 us, 1345 GB/s (min); back to back 22.4 us, 1446 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=80: min 32.4 us mean 32.9 us, 1003 GB/s (min); back to back 30.9 us, 1049 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=40: min 32.7 us mean 33.7 us, 991 GB/s (min); back to back 31.5 us, 1029 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=160: min 26.2 us mean 26.8 us, 1239 GB/s (min); back to back 24.9 us, 1301 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=80: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.6 us, 56972 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=160: min 0.4 us mean 0.5 us, 77982 GB/s (min); back to back 0.5 us, 62329 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=80: min 26.1 us mean 26.6 us, 1244 GB/s (min); back to back 24.4 us, 1331 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=40: min 26.2 us mean 27.3 us, 1238 GB/s (min); back to back 24.5 us, 1323 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=160: min 24.5 us mean 25.6 us, 1322 GB/s (min); back to back 22.9 us, 1417 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=80: min 24.5 us mean 25.5 us, 1322 GB/s (min); back to back 22.9 us, 1415 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=160: min 24.0 us mean 24.8 us, 1350 GB/s (min); back to back 21.8 us, 1486 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=80: min 25.9 us mean 26.9 us, 1253 GB/s (min); back to back 24.7 us, 1312 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=160: min 24.5 us mean 25.2 us, 1322 GB/s (min); back to back 23.2 us, 1398 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=80: min 26.0 us mean 27.0 us, 1245 GB/s (min); back to back 24.9 us, 1304 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=160: min 24.5 us mean 25.7 us, 1322 GB/s (min); back to back 23.7 us, 1372 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=80: min 26.2 us mean 26.6 us, 1239 GB/s (min); back to back 24.0 us, 1353 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=160: min 24.6 us mean 26.4 us, 1320 GB/s (min); back to back 23.6 us, 1374 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=40: min 34.4 us mean 35.3 us, 944 GB/s (min); back to back 33.1 us, 981 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=20: min 38.4 us mean 39.4 us, 846 GB/s (min); back to back 37.1 us, 874 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=80: min 26.2 us mean 26.7 us, 1238 GB/s (min); back to back 24.9 us, 1300 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=40: min 0.4 us mean 0.4 us, 77982 GB/s (min); back to back 0.5 us, 59122 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=80: min 0.4 us mean 0.6 us, 77982 GB/s (min); back to back 0.6 us, 58619 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=40: min 34.8 us mean 36.7 us, 933 GB/s (min); back to back 34.1 us, 952 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=80: min 26.2 us mean 26.7 us, 1238 GB/s (min); back to back 25.0 us, 1295 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=40: min 34.2 us mean 34.9 us, 949 GB/s (min); back to back 33.2 us, 978 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.05e+03 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=80: min 0.4 us mean 0.4 us, 84480 GB/s (min); back to back 0.6 us, 58125 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=40: min 30.7 us mean 31.8 us, 1056 GB/s (min); back to back 29.8 us, 1090 GB/s
+== 6144,5120,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.05e+03
+T=  4 K= 6144 N= 5120 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=80: min 26.2 us mean 26.6 us, 1238 GB/s (min); back to back 24.2 us, 1339 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=96: min 61.4 us mean 61.5 us, 1057 GB/s (min); back to back 59.3 us, 1094 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=384: min 45.0 us mean 46.1 us, 1441 GB/s (min); back to back 43.7 us, 1485 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=384: min 47.1 us mean 49.3 us, 1377 GB/s (min); back to back 46.2 us, 1405 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=384: min 57.3 us mean 57.5 us, 1131 GB/s (min); back to back 55.1 us, 1177 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=48: min 50.5 us mean 51.2 us, 1286 GB/s (min); back to back 48.8 us, 1329 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=192: min 46.8 us mean 48.3 us, 1385 GB/s (min); back to back 45.9 us, 1413 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=192: min 48.7 us mean 49.6 us, 1331 GB/s (min); back to back 47.4 us, 1368 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=188: min 49.2 us mean 49.2 us, 1320 GB/s (min); back to back 46.4 us, 1400 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=192: min 48.3 us mean 49.1 us, 1345 GB/s (min); back to back 47.6 us, 1362 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=96: min 48.7 us mean 49.3 us, 1331 GB/s (min); back to back 46.9 us, 1384 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=384: min 44.5 us mean 45.2 us, 1458 GB/s (min); back to back 43.1 us, 1504 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=188: min 53.2 us mean 55.1 us, 1218 GB/s (min); back to back 52.6 us, 1234 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 117638 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=188: min 47.1 us mean 48.8 us, 1377 GB/s (min); back to back 46.5 us, 1396 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 109770 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 155963 GB/s (min); back to back 0.5 us, 118855 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=192: min 49.2 us mean 49.2 us, 1320 GB/s (min); back to back 47.7 us, 1361 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=96: min 48.7 us mean 49.3 us, 1331 GB/s (min); back to back 47.4 us, 1370 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=376: min 53.2 us mean 55.0 us, 1218 GB/s (min); back to back 52.2 us, 1244 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=188: min 54.9 us mean 55.9 us, 1182 GB/s (min); back to back 53.9 us, 1204 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=188: min 48.7 us mean 49.6 us, 1331 GB/s (min); back to back 46.5 us, 1395 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=192: min 48.5 us mean 49.4 us, 1337 GB/s (min); back to back 47.9 us, 1355 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=96: min 48.6 us mean 49.4 us, 1336 GB/s (min); back to back 47.7 us, 1360 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=188: min 54.9 us mean 55.4 us, 1182 GB/s (min); back to back 53.0 us, 1224 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 155963 GB/s (min); back to back 0.5 us, 124883 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 113381 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=192: min 45.1 us mean 46.9 us, 1440 GB/s (min); back to back 43.9 us, 1478 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=96: min 46.7 us mean 47.1 us, 1390 GB/s (min); back to back 43.4 us, 1494 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=376: min 47.1 us mean 48.7 us, 1377 GB/s (min); back to back 46.2 us, 1405 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=188: min 48.7 us mean 50.0 us, 1331 GB/s (min); back to back 48.4 us, 1342 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=188: min 45.1 us mean 46.3 us, 1440 GB/s (min); back to back 44.3 us, 1465 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=188: min 55.3 us mean 57.1 us, 1173 GB/s (min); back to back 54.2 us, 1198 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=188: min 49.2 us mean 50.1 us, 1320 GB/s (min); back to back 47.4 us, 1368 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=188: min 55.3 us mean 56.9 us, 1173 GB/s (min); back to back 54.2 us, 1197 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=188: min 49.2 us mean 50.9 us, 1320 GB/s (min); back to back 48.0 us, 1352 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=188: min 52.8 us mean 54.2 us, 1228 GB/s (min); back to back 51.7 us, 1256 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=188: min 47.1 us mean 49.2 us, 1377 GB/s (min); back to back 47.2 us, 1375 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=96: min 48.7 us mean 49.6 us, 1331 GB/s (min); back to back 47.9 us, 1355 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=48: min 49.2 us mean 49.8 us, 1320 GB/s (min); back to back 47.8 us, 1359 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=188: min 55.3 us mean 57.3 us, 1173 GB/s (min); back to back 54.9 us, 1181 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 155963 GB/s (min); back to back 0.5 us, 121366 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 155963 GB/s (min); back to back 0.6 us, 116840 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=96: min 49.2 us mean 50.4 us, 1320 GB/s (min); back to back 48.3 us, 1343 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=188: min 55.3 us mean 57.2 us, 1173 GB/s (min); back to back 55.1 us, 1178 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=96: min 49.2 us mean 49.8 us, 1320 GB/s (min); back to back 48.4 us, 1341 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 155963 GB/s (min); back to back 0.6 us, 117638 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=96: min 47.1 us mean 47.4 us, 1377 GB/s (min); back to back 45.6 us, 1423 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=188: min 53.2 us mean 54.4 us, 1218 GB/s (min); back to back 52.4 us, 1238 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=96: min 61.0 us mean 61.5 us, 1063 GB/s (min); back to back 59.5 us, 1091 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=384: min 44.6 us mean 46.0 us, 1454 GB/s (min); back to back 43.9 us, 1476 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=384: min 47.1 us mean 49.2 us, 1377 GB/s (min); back to back 46.3 us, 1400 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=384: min 56.9 us mean 57.4 us, 1140 GB/s (min); back to back 55.2 us, 1176 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=48: min 51.2 us mean 51.2 us, 1267 GB/s (min); back to back 48.6 us, 1336 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=192: min 47.1 us mean 48.0 us, 1378 GB/s (min); back to back 45.7 us, 1419 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=192: min 48.7 us mean 49.5 us, 1331 GB/s (min); back to back 47.4 us, 1368 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000275 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=192: min 47.1 us mean 48.8 us, 1377 GB/s (min); back to back 45.9 us, 1413 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=192: min 48.7 us mean 49.1 us, 1331 GB/s (min); back to back 47.2 us, 1376 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=96: min 49.2 us mean 49.2 us, 1320 GB/s (min); back to back 47.2 us, 1375 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=384: min 44.5 us mean 45.5 us, 1458 GB/s (min); back to back 43.4 us, 1495 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=192: min 52.8 us mean 53.4 us, 1228 GB/s (min); back to back 51.2 us, 1266 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=96: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 114511 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=384: min 46.5 us mean 47.7 us, 1394 GB/s (min); back to back 45.2 us, 1435 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=192: min 0.4 us mean 0.4 us, 155963 GB/s (min); back to back 0.6 us, 113381 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=384: min 0.4 us mean 0.6 us, 155963 GB/s (min); back to back 0.6 us, 113009 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=192: min 49.1 us mean 49.2 us, 1321 GB/s (min); back to back 47.7 us, 1359 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=96: min 48.7 us mean 49.3 us, 1331 GB/s (min); back to back 47.5 us, 1367 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=384: min 52.8 us mean 53.3 us, 1228 GB/s (min); back to back 50.6 us, 1282 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=192: min 53.2 us mean 53.8 us, 1218 GB/s (min); back to back 51.9 us, 1251 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=384: min 48.7 us mean 49.1 us, 1331 GB/s (min); back to back 45.9 us, 1412 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=192: min 49.2 us mean 49.6 us, 1320 GB/s (min); back to back 47.9 us, 1353 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=96: min 48.6 us mean 49.4 us, 1334 GB/s (min); back to back 47.8 us, 1356 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=384: min 53.2 us mean 54.6 us, 1218 GB/s (min); back to back 51.3 us, 1264 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=192: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 109422 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=384: min 0.4 us mean 0.4 us, 155963 GB/s (min); back to back 0.6 us, 112273 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=192: min 45.1 us mean 46.9 us, 1440 GB/s (min); back to back 43.9 us, 1478 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=96: min 46.7 us mean 47.1 us, 1390 GB/s (min); back to back 43.6 us, 1489 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=384: min 47.1 us mean 48.4 us, 1378 GB/s (min); back to back 45.8 us, 1416 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=192: min 48.7 us mean 49.3 us, 1331 GB/s (min); back to back 47.4 us, 1368 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000244 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=384: min 45.1 us mean 45.2 us, 1440 GB/s (min); back to back 43.3 us, 1498 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=192: min 53.2 us mean 55.0 us, 1218 GB/s (min); back to back 52.5 us, 1236 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=384: min 47.1 us mean 48.9 us, 1377 GB/s (min); back to back 45.8 us, 1417 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=192: min 53.2 us mean 54.3 us, 1218 GB/s (min); back to back 51.9 us, 1249 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=384: min 48.7 us mean 49.1 us, 1331 GB/s (min); back to back 45.8 us, 1416 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=192: min 52.8 us mean 53.4 us, 1230 GB/s (min); back to back 51.0 us, 1272 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=384: min 46.5 us mean 48.1 us, 1395 GB/s (min); back to back 45.6 us, 1423 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=96: min 48.7 us mean 49.5 us, 1331 GB/s (min); back to back 47.6 us, 1363 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=48: min 49.1 us mean 49.7 us, 1321 GB/s (min); back to back 47.8 us, 1358 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=192: min 54.5 us mean 55.6 us, 1190 GB/s (min); back to back 53.1 us, 1222 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=96: min 0.4 us mean 0.4 us, 155963 GB/s (min); back to back 0.6 us, 110829 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=192: min 0.4 us mean 0.6 us, 155963 GB/s (min); back to back 0.6 us, 110121 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=96: min 49.2 us mean 50.3 us, 1320 GB/s (min); back to back 48.4 us, 1341 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=192: min 53.2 us mean 55.2 us, 1218 GB/s (min); back to back 52.9 us, 1227 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=96: min 49.2 us mean 50.4 us, 1320 GB/s (min); back to back 48.3 us, 1342 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 1.13e+03 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=192: min 0.4 us mean 0.5 us, 155963 GB/s (min); back to back 0.6 us, 113755 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=96: min 47.1 us mean 47.3 us, 1377 GB/s (min); back to back 45.4 us, 1431 GB/s
+== 5120,12288,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000305 of max 1.13e+03
+T=  4 K= 5120 N=12288 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=192: min 51.2 us mean 53.2 us, 1267 GB/s (min); back to back 50.8 us, 1277 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=8: min 36.9 us mean 38.2 us, 147 GB/s (min); back to back 35.6 us, 152 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=32: min 13.6 us mean 14.7 us, 397 GB/s (min); back to back 11.8 us, 458 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=32: min 9.5 us mean 10.1 us, 571 GB/s (min); back to back 7.4 us, 731 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=32: min 11.4 us mean 12.1 us, 475 GB/s (min); back to back 9.5 us, 572 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=4: min 34.0 us mean 35.2 us, 159 GB/s (min); back to back 33.0 us, 164 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=16: min 17.5 us mean 18.2 us, 309 GB/s (min); back to back 16.1 us, 337 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=16: min 11.9 us mean 12.8 us, 455 GB/s (min); back to back 10.6 us, 512 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=16: min 9.4 us mean 10.0 us, 577 GB/s (min); back to back 7.7 us, 705 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=16: min 22.5 us mean 23.8 us, 240 GB/s (min); back to back 21.4 us, 253 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=8: min 24.6 us mean 25.2 us, 220 GB/s (min); back to back 23.1 us, 234 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=32: min 13.8 us mean 14.3 us, 392 GB/s (min); back to back 11.6 us, 466 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=16: min 13.8 us mean 14.7 us, 391 GB/s (min); back to back 12.4 us, 436 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 12997 GB/s (min); back to back 0.5 us, 11421 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=32: min 9.5 us mean 10.3 us, 571 GB/s (min); back to back 7.5 us, 719 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 12997 GB/s (min); back to back 0.5 us, 11230 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 14080 GB/s (min); back to back 0.5 us, 11057 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=16: min 23.8 us mean 24.6 us, 227 GB/s (min); back to back 21.8 us, 248 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=8: min 24.6 us mean 25.9 us, 220 GB/s (min); back to back 23.4 us, 231 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=32: min 13.8 us mean 14.4 us, 391 GB/s (min); back to back 12.1 us, 447 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=16: min 14.3 us mean 15.2 us, 378 GB/s (min); back to back 13.1 us, 414 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=32: min 9.4 us mean 10.2 us, 573 GB/s (min); back to back 7.7 us, 698 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=16: min 23.6 us mean 24.5 us, 229 GB/s (min); back to back 21.8 us, 248 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=8: min 24.6 us mean 26.3 us, 220 GB/s (min); back to back 23.7 us, 228 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=32: min 13.4 us mean 14.4 us, 402 GB/s (min); back to back 11.5 us, 471 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.6 us, 12997 GB/s (min); back to back 0.5 us, 11020 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 11042 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=16: min 15.7 us mean 16.5 us, 344 GB/s (min); back to back 13.8 us, 390 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=8: min 19.6 us mean 20.5 us, 277 GB/s (min); back to back 17.7 us, 305 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=32: min 9.6 us mean 10.4 us, 565 GB/s (min); back to back 8.0 us, 676 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=16: min 11.4 us mean 12.5 us, 476 GB/s (min); back to back 9.6 us, 563 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=32: min 7.7 us mean 8.4 us, 704 GB/s (min); back to back 6.1 us, 890 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=16: min 15.5 us mean 16.6 us, 348 GB/s (min); back to back 14.0 us, 385 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=32: min 9.5 us mean 10.1 us, 569 GB/s (min); back to back 8.0 us, 676 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=16: min 15.5 us mean 16.4 us, 350 GB/s (min); back to back 13.6 us, 399 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=32: min 9.5 us mean 10.2 us, 569 GB/s (min); back to back 7.9 us, 686 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=16: min 13.4 us mean 14.1 us, 402 GB/s (min); back to back 12.0 us, 449 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=32: min 9.7 us mean 10.6 us, 558 GB/s (min); back to back 7.7 us, 700 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=8: min 27.7 us mean 28.8 us, 195 GB/s (min); back to back 26.3 us, 206 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=4: min 28.7 us mean 30.9 us, 189 GB/s (min); back to back 28.2 us, 192 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=16: min 15.5 us mean 16.6 us, 349 GB/s (min); back to back 14.3 us, 379 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 10902 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.4 us, 14080 GB/s (min); back to back 0.5 us, 11111 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=8: min 28.3 us mean 29.5 us, 191 GB/s (min); back to back 26.8 us, 202 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=16: min 15.7 us mean 16.3 us, 345 GB/s (min); back to back 14.0 us, 386 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=8: min 28.0 us mean 28.5 us, 193 GB/s (min); back to back 25.8 us, 209 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=0: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 11452 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=8: min 24.6 us mean 26.1 us, 220 GB/s (min); back to back 23.4 us, 231 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=16: min 14.3 us mean 15.1 us, 377 GB/s (min); back to back 12.5 us, 433 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=0 grid=8: min 36.4 us mean 37.4 us, 148 GB/s (min); back to back 35.5 us, 153 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=0 grid=32: min 13.5 us mean 14.6 us, 399 GB/s (min); back to back 11.8 us, 458 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=0 grid=32: min 9.5 us mean 10.4 us, 571 GB/s (min); back to back 7.4 us, 730 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=0 grid=32: min 11.4 us mean 12.0 us, 476 GB/s (min); back to back 9.5 us, 572 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=0 grid=4: min 34.3 us mean 35.4 us, 158 GB/s (min); back to back 33.0 us, 164 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=0 grid=16: min 17.5 us mean 18.5 us, 308 GB/s (min); back to back 16.1 us, 337 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=0 grid=16: min 11.8 us mean 12.6 us, 459 GB/s (min); back to back 10.6 us, 510 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=8:-DF8D_RT=1:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=8 RT=1 D=1 smem=0 grid=16: min 9.3 us mean 10.0 us, 581 GB/s (min); back to back 7.7 us, 706 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=25088 grid=16: min 22.5 us mean 24.2 us, 240 GB/s (min); back to back 21.4 us, 252 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=50176 grid=8: min 24.6 us mean 25.0 us, 220 GB/s (min); back to back 23.0 us, 235 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=25088 grid=32: min 13.8 us mean 15.0 us, 391 GB/s (min); back to back 11.6 us, 466 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=50176 grid=16: min 13.8 us mean 14.7 us, 391 GB/s (min); back to back 12.4 us, 437 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=4 D=1 smem=100352 grid=8: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 10580 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=50176 grid=32: min 9.6 us mean 10.1 us, 565 GB/s (min); back to back 7.5 us, 716 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=2 D=1 smem=100352 grid=16: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 10550 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=8:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=8 RT=1 D=1 smem=100352 grid=32: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 10311 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=37632 grid=16: min 23.6 us mean 24.4 us, 229 GB/s (min); back to back 21.8 us, 248 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=75264 grid=8: min 24.6 us mean 25.8 us, 220 GB/s (min); back to back 23.4 us, 231 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=37632 grid=32: min 13.8 us mean 14.5 us, 391 GB/s (min); back to back 12.1 us, 447 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=75264 grid=16: min 14.3 us mean 15.4 us, 377 GB/s (min); back to back 13.1 us, 414 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=75264 grid=32: min 9.3 us mean 10.1 us, 581 GB/s (min); back to back 7.7 us, 698 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=50176 grid=16: min 23.6 us mean 24.2 us, 229 GB/s (min); back to back 21.8 us, 248 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=100352 grid=8: min 24.5 us mean 26.1 us, 220 GB/s (min); back to back 23.6 us, 229 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=50176 grid=32: min 12.7 us mean 14.3 us, 426 GB/s (min); back to back 11.5 us, 471 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=100352 grid=16: min 0.4 us mean 0.4 us, 14080 GB/s (min); back to back 0.5 us, 10282 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=100352 grid=32: min 0.4 us mean 0.5 us, 14080 GB/s (min); back to back 0.5 us, 10517 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=41984 grid=16: min 15.8 us mean 16.7 us, 341 GB/s (min); back to back 13.8 us, 390 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=4 D=1 smem=83968 grid=8: min 18.5 us mean 20.3 us, 293 GB/s (min); back to back 17.8 us, 304 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=41984 grid=32: min 9.5 us mean 10.3 us, 567 GB/s (min); back to back 8.0 us, 676 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=2 D=1 smem=83968 grid=16: min 11.4 us mean 12.3 us, 475 GB/s (min); back to back 9.6 us, 563 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=4 RT=1 D=1 smem=83968 grid=32: min 7.7 us mean 8.4 us, 704 GB/s (min); back to back 6.1 us, 891 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=62976 grid=16: min 15.6 us mean 16.8 us, 346 GB/s (min); back to back 14.0 us, 386 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=62976 grid=32: min 9.5 us mean 10.2 us, 571 GB/s (min); back to back 8.0 us, 675 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=83968 grid=16: min 15.6 us mean 16.4 us, 348 GB/s (min); back to back 13.6 us, 398 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=83968 grid=32: min 9.3 us mean 10.0 us, 581 GB/s (min); back to back 7.9 us, 686 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=1 RT=2 D=1 smem=75776 grid=16: min 13.8 us mean 14.6 us, 391 GB/s (min); back to back 12.0 us, 449 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=2:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=4:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=2 KS=2 RT=1 D=1 smem=75776 grid=32: min 9.3 us mean 10.3 us, 581 GB/s (min); back to back 7.7 us, 699 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=50176 grid=8: min 27.8 us mean 28.7 us, 194 GB/s (min); back to back 26.3 us, 206 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=4:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=4 D=1 smem=100352 grid=4: min 30.2 us mean 31.1 us, 179 GB/s (min); back to back 28.2 us, 192 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=50176 grid=16: min 15.6 us mean 16.7 us, 346 GB/s (min); back to back 14.2 us, 380 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=2 D=1 smem=100352 grid=8: min 0.4 us mean 0.5 us, 12997 GB/s (min); back to back 0.5 us, 10210 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=4:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=4 RT=1 D=1 smem=100352 grid=16: min 0.4 us mean 0.4 us, 12997 GB/s (min); back to back 0.5 us, 10885 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=75264 grid=8: min 28.3 us mean 29.4 us, 191 GB/s (min); back to back 26.9 us, 201 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=3:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=75264 grid=16: min 15.6 us mean 16.4 us, 346 GB/s (min); back to back 14.0 us, 386 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=100352 grid=8: min 27.9 us mean 28.7 us, 194 GB/s (min); back to back 25.9 us, 209 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=1:-DF8D_STAGES=4:-DUNCAPPED
+  check T=4: max err 953 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=100352 grid=16: min 0.4 us mean 0.6 us, 12997 GB/s (min); back to back 0.5 us, 10311 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=1:-DF8D_RT=2:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000122 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=1 RT=2 D=1 smem=83968 grid=8: min 24.6 us mean 25.9 us, 220 GB/s (min); back to back 23.4 us, 231 GB/s
+== 5120,1024,0,4,-DF8D_NT=1:-DF8D_RF=4:-DF8D_KS=2:-DF8D_RT=1:-DF8D_SMEM=1:-DF8D_SB=2:-DF8D_STAGES=2:-DUNCAPPED
+  check T=4: max err 0.000183 of max 953
+T=  4 K= 5120 N= 1024 dual=0 NT=1 RF=4 KS=2 RT=1 D=1 smem=83968 grid=16: min 13.8 us mean 14.6 us, 391 GB/s (min); back to back 12.5 us, 433 GB/s

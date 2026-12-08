@@ -13,7 +13,10 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// checkpointed, so a cancelled or crashed run resumes where it stopped: the next run finds the finished files unchanged. A model that encodes
 /// page images (<see cref="ISearchEncoder.EncodesImages"/>) also indexes the image files, one vector set per file, and indexes PDFs by
 /// their rendered pages (one vector set per page, <see cref="IndexedChunk.IsPageImage"/>) where PDFium is available
-/// (<see cref="PdfPageRenderer"/>); without it PDFs are indexed by their text.
+/// (<see cref="PdfPageRenderer"/>); without it PDFs are indexed by their text. Word-processing documents and presentations (DOCX, PPTX, ODT, ODP,
+/// DOC, PPT, RTF) are indexed by their pages the same way where LibreOffice is installed too (<see cref="OfficePageConverter"/>, #2171): their
+/// layout carries meaning their text loses. Formats the parser does not read (ODT, ODP, DOC, PPT, RTF) are only listed then; a conversion that
+/// fails leaves a format the parser reads indexed by its text.
 /// </summary>
 /// <param name="parser">Reads the documents.</param>
 internal sealed class SearchIndexer(IDocumentParser parser)
@@ -27,8 +30,11 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     /// <summary>The largest image file indexed.</summary>
     public const long MaxImageBytes = 64L << 20;
 
-    /// <summary>The most pages of one PDF indexed as images.</summary>
+    /// <summary>The most pages of one PDF (or converted document) indexed as images.</summary>
     public const int MaxPdfPages = 500;
+
+    /// <summary>The largest document indexed only by its pages (a format the parser does not read, converted by LibreOffice).</summary>
+    public const long MaxConvertedBytes = 256L << 20;
 
     /// <summary>The longest text of a rendered page kept as its passage (shown in the results, matched by keyword searches).</summary>
     public const int MaxPageTextCharacters = 4000;
@@ -111,7 +117,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                 var (path, relative, info) = disk[i];
                 bool known = state.TryGetValue(relative, out var old);
 
-                // A PDF indexed by its text before (an older index, or PDFium was missing then) is rendered now.
+                // A PDF or document indexed by its text before (an older index, or PDFium / LibreOffice was missing then) is rendered now.
                 bool stale = known && old.File.Error.Length == 0 && WantsPageImages(encoder, path) && !old.Chunks.Any(chunk => chunk.IsPageImage);
                 if (known && !stale && old.File.Size == info.Length && old.File.ModifiedTicks == info.LastWriteTimeUtc.Ticks)
                 {
@@ -171,7 +177,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     {
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
         return [.. Directory.EnumerateFiles(folder, "*", options)
-            .Where(path => parser.CanParse(path) || (images && ImageFiles.IsImage(path)))
+            .Where(path => parser.CanParse(path) || (images && (ImageFiles.IsImage(path) || (OfficePageConverter.IsConvertible(path) && DocumentPages.CanRender(path)))))
             .Select(path => (Path: path, Relative: Relative(folder, path)))
             .Where(entry => !entry.Relative.Split('/').SkipLast(1).Any(s_skippedFolders.Contains))
             .Order(Comparer<(string Path, string Relative)>.Create((a, b) => string.CompareOrdinal(a.Relative, b.Relative)))
@@ -179,15 +185,16 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             .Select(entry => (entry.Path, entry.Relative, new FileInfo(entry.Path)))];
     }
 
-    /// <summary>Whether <paramref name="path"/> is indexed by its rendered pages: a PDF, a model that encodes page images and PDFium on this machine.</summary>
-    private static bool WantsPageImages(ISearchEncoder encoder, string path) => encoder.EncodesImages && PdfPageRenderer.IsPdf(path) && PdfPageRenderer.IsAvailable;
+    /// <summary>Whether <paramref name="path"/> is indexed by its rendered pages: a model that encodes page images, and a PDF with PDFium on this machine
+    /// or a document or presentation with PDFium and LibreOffice (<see cref="DocumentPages.CanRender"/>).</summary>
+    private static bool WantsPageImages(ISearchEncoder encoder, string path) => encoder.EncodesImages && DocumentPages.CanRender(path);
 
     private async Task<(IndexedFile File, List<IndexedChunk> Chunks, bool Reembedded)> IndexFileAsync(string path, string relative, FileInfo info, (IndexedFile File, List<IndexedChunk> Chunks)? old,
         ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, Action<int, int> pageReport, CancellationToken cancellationToken)
     {
         long ticks = info.LastWriteTimeUtc.Ticks;
         bool isImage = encoder.EncodesImages && ImageFiles.IsImage(path);
-        long maxBytes = isImage ? MaxImageBytes : parser.MaxBytes(path);
+        long maxBytes = isImage ? MaxImageBytes : parser.CanParse(path) ? parser.MaxBytes(path) : MaxConvertedBytes;
         if (info.Length > maxBytes)
         {
             return (new IndexedFile(relative, info.Length, ticks, "", $"Larger than {maxBytes >> 20} MB"), [], false);
@@ -211,8 +218,21 @@ internal sealed class SearchIndexer(IDocumentParser parser)
 
             if (WantsPageImages(encoder, path))
             {
-                var pages = await IndexPagesAsync(path, encoder, pageReport, cancellationToken).ConfigureAwait(false);
-                return (new IndexedFile(relative, info.Length, ticks, hash), pages, true);
+                string? pdf = null;
+                try
+                {
+                    pdf = await DocumentPages.PdfAsync(path, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception failure) when ((failure is IOException or InvalidDataException) && !PdfPageRenderer.IsPdf(path) && parser.CanParse(path))
+                {
+                    // LibreOffice cannot convert it: the parser still reads its text (below).
+                }
+
+                if (pdf is not null)
+                {
+                    var pages = await IndexPagesAsync(path, pdf, encoder, pageReport, cancellationToken).ConfigureAwait(false);
+                    return (new IndexedFile(relative, info.Length, ticks, hash), pages, true);
+                }
             }
 
             var sections = await Task.Run(() => parser.Parse(path, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -243,10 +263,15 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     }
 
     /// <summary>Renders the pages of a PDF and encodes each as an image; a page's passage text is its extracted text, or the file name.</summary>
-    private async Task<List<IndexedChunk>> IndexPagesAsync(string path, ISearchEncoder encoder, Action<int, int> pageReport, CancellationToken cancellationToken)
+    /// <param name="path">The indexed file (a PDF, or a document converted to <paramref name="pdf"/>).</param>
+    /// <param name="pdf">The PDF holding the file's pages.</param>
+    /// <param name="encoder">The visual model.</param>
+    /// <param name="pageReport">Progress (page, pages).</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    private async Task<List<IndexedChunk>> IndexPagesAsync(string path, string pdf, ISearchEncoder encoder, Action<int, int> pageReport, CancellationToken cancellationToken)
     {
-        var texts = await Task.Run(() => PageTexts(path, cancellationToken), cancellationToken).ConfigureAwait(false);
-        using var document = await Task.Run(() => PdfPageRenderer.Open(path), cancellationToken).ConfigureAwait(false);
+        var texts = await Task.Run(() => PageTexts(pdf, cancellationToken), cancellationToken).ConfigureAwait(false);
+        using var document = await Task.Run(() => PdfPageRenderer.Open(pdf), cancellationToken).ConfigureAwait(false);
         int count = Math.Min(document.PageCount, MaxPdfPages);
         var chunks = new List<IndexedChunk>(count);
         for (int index = 0; index < count; index++)

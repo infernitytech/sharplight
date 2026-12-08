@@ -75,6 +75,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   only ~1 µs over its copies (67.3 of 68.1 µs at 64 rows). A copy warp with full / empty mbarriers and deeper rings measured no gain: what is left to
   the 62 µs read ceiling is the stream's ramp and tail, not the overlap. The harness's gains shrink in the step, where the previous launch's
   tail hides part of each block's ring fill (programmatic dependent launch).
+- FP8 rows 2-8 and row-contiguous weight streams (#2193, docs/benchmarks/2193.md, `bench/results/s2193`): the skinny GEMM's rows of block-scaled
+  E4M3 weights run `gemm_fp8_decode.cu` on one 8-token fragment over quantize_fp8's rows (`GraphLowerer.SkinnyFp8.cs`, inside `EmitSkinnyGemm`,
+  so the row routing is unchanged; single rows stay on the matvec over f32 x; `SHARPLIGHT_FP8_SKINNY_DECODE=0` off). Its one-fragment launches
+  stream the weights through a cp.async ring per warp (`F8D_SMEM`, 2 fragments x split 4 x 2-block stages x 2 stages, `Fp8DecodeStreamed`;
+  `SHARPLIGHT_FP8_DECODE_STREAM=0` keeps register loads): each copy instruction reads 256 contiguous bytes of two rows, and the lanes read
+  the same fragment words back from shared memory, so the bits do not change. **Read-pattern finding:** copy-only on the RTX PRO 6000, warp
+  loads of 64 bytes from each of 8 rows 5 KB apart (the MMA fragment pattern) read at 1.26-1.32 TB/s, 512-byte pieces of one row at
+  1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
+  gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
+  at 1 row, so nothing here helps single-stream decode by more than ~2 %.
 - Narrow f16 decode products (#1960, docs/benchmarks/1960.md): f16 products whose decode-form tiles fill less than half the SMs
   (`UseNativeF16Decode` refuses them; Gemma 4's per-layer-input gate [2560 → 256] and projection [256 → 2560]) run at 9-64 rows on the
   decode form's K-split (`H_DKS`, `GraphLowerer.NativeF16Slices.cs`): 32-column tiles in slices of at least 4 K steps that fit one wave,
@@ -139,7 +149,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   invariant loads or under a launch condition. The sigmoid is Slang's on CUDA bit for bit (`exp` → `ex2.approx` of x · −log2 e, `rcp.rn`):
   outputs are identical with `SHARPLIGHT_ATTN_GATE=0`. The gate loads come from L2 but sit at the end of every block (on the critical path of
   a < 1-wave causal grid): one-at-a-time loads cost ~9 µs per Qwen3.5-0.8B layer, batches of 8 fragments loaded ahead (`FN_GB`) ~4 µs; an L2
-  prefetch at block start gains nothing (the rows are already in L2).
+  prefetch at block start gains nothing (the rows are already in L2). Qwen3.8-27B-FP8 on the RTX PRO 6000 (#1862, 2.04-wave grid):
+  launch means 313 vs 280 + 40 µs per layer, step -0.4 to -0.9 ms, bit-exact; compare this kernel's means or the step, not its minima
+  (the plain launch has a rare fast mode that makes the fused one look slower by minima). No size rule: the fold wins at 0.75 and 2.04 waves.
 - Attention-written FP4 rows (#1276, docs/benchmarks/1276.md): from 65 rows the prompt attention (`attn_prefill_native.cu`'s `FN_F4OUT`,
   then `fp4_rescale.cu`) writes the o projection's FP4 rows when every reader of the attention output is the FP4 GEMM (found through the
   `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
@@ -263,6 +275,19 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   brings the tile's weight global scales with its last stage (stages 76 bytes per row: `NativeFp4ResidentShared(weightScales)` must match). Tried without gain: mixed / even tile heights, cost-weighted
   block ranges, one copy cursor per ping-pong ring, L2 keep policies for multi-tile experts. Measure kernel ideas with `bench/results/s1426/harness`
   (`bench/results/s1953/harness` adds `ROUTE=balanced` / `TILEH` / `EVEN` / `DISTINCT` routings: the padding-free bound and tile costs).
+  #1954 (docs/benchmarks/1954.md): the resident-row store's quad transpose cost more than its stores. `F4_YT` permutes the weight rows of each
+  B fragment (`F4_BR` / `F4_JC`), so a lane's accumulators are consecutive columns. Any permutation of a fragment's B rows gives the same
+  bits; the price is ldmatrix bank conflicts, since a fragment's rows share swizzle bits (1: 4-way, 2: 2-way; 2 is the default). Generated
+  epilogues with per-slot tables also emit `NM_EPI1R` / `NM_EPI_ROW` (`MoeEpilogueWriter.SingleRows`), loaded once per routing tile
+  (`F4_EPIROW`). Shared memory (96.4 of 99 KB) leaves no room for a staged TMA store, and three groups or 64 × 64 warp tiles spill.
+  Harness: `bench/results/s1954/harness` (`EPIR=1` for the per-row form).
+  #1965 (docs/benchmarks/1965.md): what the harness-vs-balanced gap is. The copy pipeline alone is ~81 µs under both routings (DRAM-bound
+  weights); partial routing tiles cost by count because each weight tile's 6 K steps cycle through a 4-stage ring per group, so a tile with
+  few products waits on the ring's turnaround (release fence, refill, landing). Anything that shortens that loop helps (`F4_RLOADS`: release
+  after the last fragment loads, −2 µs of 113); skipping partial tiles' work (fragments, warps, epilogue rows), row-balanced warp splits, per-step
+  resident-row release, cost-weighted ranges and pairing releases did not. The consumer-side `fence.proxy.async` must stay (§348); a
+  producer-side one is not a substitute. Harness: `bench/results/s1965/harness` (`ROUTE=shuffled`, `WARM`, `NOREADER`; experiment code in
+  `experiments.patch`).
 
 - Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the
@@ -326,6 +351,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   tail acquires, continues the same MMA chain (bit-identical, row-invariant) and drops the partial with `discard.global.L2` (without it the
   dirty partials go to DRAM). Splits only at 1-9 whole rounds with >= 30 % of the last round idle; `SHARPLIGHT_NATIVE_FP4_SK=0` turns it off.
   A tail waiting on a flag deadlocks if its head never saves: never disable the save alone in an ablation.
+  Since #1986 (docs/benchmarks/1986.md) the lowering compiles `F4_SK` only into the variant for row counts that split (`Fp4StreamKSplits`,
+  the kernel's condition); unsplit rows take the same tile with `F4_SKARGS` only. The tail compiled in costs 1-23 % where it does not split.
+  The wide-tile choice counts a split as 0.4 round (`SHARPLIGHT_NATIVE_FP4_SK_COST`), the dual form's choice whole rounds only.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.
@@ -383,7 +411,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
 
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; #390 §223 had 96 above 128 SMs until #612's tail skip made 65 win there too, #610 benchmarks/610.md; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down

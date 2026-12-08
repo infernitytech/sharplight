@@ -3,8 +3,8 @@ using Sharplight.Runtime;
 namespace Sharplight.ImageCodecs;
 
 /// <summary>
-/// The <see cref="IImageDecoder"/> over <see cref="ImageCodec"/> (JPEG, JPEG 2000, WebP, Netpbm, TIFF bit-exact with Pillow; PNG, BMP, GIF, PSD,
-/// TGA through StbImageSharp): what <c>services.AddImageCodecs()</c> registers, so the hosts decode image inputs (chat image parts, visual document
+/// The <see cref="IImageDecoder"/> over <see cref="ImageCodec"/> (Skia: JPEG, PNG, WebP, GIF, BMP, ICO, WBMP; JPEG and WebP bit-exact with Pillow)
+/// : what <c>services.AddImageCodecs()</c> registers, so the hosts decode image inputs (chat image parts, visual document
 /// embeddings) and the CPU provider runs the IR <c>ImageDecode</c> op without depending on the codecs themselves (#933, #1055). Stateless and thread safe.
 /// </summary>
 public sealed class ImageCodecDecoder : IImageDecoder

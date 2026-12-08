@@ -1,7 +1,7 @@
 namespace Sharplight.WebGpu.Tests;
 
 /// <summary>
-/// The WGSL passes that specialize a kernel for one launch (#2132): read-only slots, plain word access and constant pointer slots, on WGSL
+/// The WGSL passes that specialize a kernel for one launch (#2132): read-only slots, plain word access, constant pointer slots, unused slots (#2188) and folded grids, on WGSL
 /// shaped like Slang's output for the pointer prelude (Kernels/wgsl_ptr.slang). Whether the results compile is checked by the kernel suite
 /// on the WebGPU provider (<c>SHARPLIGHT_TEST_PROVIDER=webgpu</c>).
 /// </summary>
@@ -160,23 +160,98 @@ public sealed class WgslSlotSpecializationTests
         Assert.True(WgslGridFold.TryApply(kernel, out string wgsl));
 
         Assert.Contains("fn main(@builtin(workgroup_id) sl_fold_wg : vec3<u32>, @builtin(local_invocation_id) sl_fold_lid : vec3<u32>)", wgsl, StringComparison.Ordinal);
-        Assert.Contains("let sl_fold_x : u32 = sl_params_Params_0_0[61u];", wgsl, StringComparison.Ordinal);
-        Assert.Contains("let gid_0 : vec3<u32> = vec3<u32>(sl_fold_wg.x + (sl_fold_wg.y % sl_fold_n) * sl_fold_w, sl_fold_wg.y / sl_fold_n, sl_fold_wg.z);", wgsl,
+        Assert.Contains("let sl_fold_x : u32 = sl_params_Params_0_0[59u];", wgsl, StringComparison.Ordinal);
+        Assert.Contains("let sl_fold_h : u32 = sl_params_Params_0_0[63u];", wgsl, StringComparison.Ordinal);
+        Assert.Contains("let sl_fold_l : u32 = sl_fold_wg.x + sl_fold_w * (sl_fold_wg.y + sl_fold_h * sl_fold_wg.z);", wgsl, StringComparison.Ordinal);
+        Assert.Contains("if (sl_fold_l >= sl_fold_x * sl_fold_y * sl_fold_z) { return; }", wgsl, StringComparison.Ordinal);
+        Assert.Contains("let gid_0 : vec3<u32> = vec3<u32>(sl_fold_l % sl_fold_x, (sl_fold_l / sl_fold_x) % sl_fold_y, sl_fold_l / (sl_fold_x * sl_fold_y));", wgsl,
             StringComparison.Ordinal);
-        Assert.Contains("if (gid_0.x >= sl_fold_x) { return; }", wgsl, StringComparison.Ordinal);
         Assert.Contains("let dtid_0 : vec3<u32> = gid_0 * vec3<u32>(64, 1, 1) + sl_fold_lid;", wgsl, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData(65_535u, 65_535u, 1u)]
-    [InlineData(75_968u, 37_984u, 2u)]
-    [InlineData(131_071u, 43_691u, 3u)]
-    public void GridFoldSplitsXIntoPieces(uint x, uint width, uint pieces)
+    [InlineData(75_968u, 1u, 1u, 37_984u, 2u, 1u)]
+    [InlineData(131_071u, 1u, 1u, 43_691u, 3u, 1u)]
+    [InlineData(75_968u, 2u, 1u, 50_646u, 3u, 1u)]
+    [InlineData(64u, 100_000u, 1u, 65_307u, 98u, 1u)]
+    [InlineData(1u, 1u, 70_000u, 35_000u, 2u, 1u)]
+    [InlineData(65_535u, 32_768u, 2u, 65_535u, 32_768u, 2u)]
+    public void GridFoldCoversTheGridWithinTheLimit(uint x, uint y, uint z, uint width, uint height, uint depth)
     {
-        var (w, n) = WgslGridFold.Split(x, 65_535);
+        var split = WgslGridFold.Split(x, y, z, 65_535);
 
-        Assert.Equal((width, pieces), (w, n));
-        Assert.True((ulong)w * n >= x);
-        Assert.True(w <= 65_535);
+        Assert.Equal((width, height, depth), split);
+        Assert.True((ulong)width * height * depth >= (ulong)x * y * z);
+    }
+
+    [Fact]
+    public void GridFoldRefusesGridsBeyondThirtyTwoBits()
+    {
+        Assert.Null(WgslGridFold.Split(65_536, 65_536, 1, 65_535));
+    }
+
+    // Folding the linear workgroup index back gives every workgroup of the grid exactly once.
+    [Theory]
+    [InlineData(7u, 5u, 1u, 4u)]
+    [InlineData(3u, 4u, 5u, 4u)]
+    [InlineData(1u, 9u, 2u, 3u)]
+    [InlineData(10u, 1u, 1u, 3u)]
+    public void GridFoldVisitsEveryWorkgroupOnce(uint x, uint y, uint z, uint max)
+    {
+        var (w, h, d) = WgslGridFold.Split(x, y, z, max)!.Value;
+        var seen = new HashSet<(uint, uint, uint)>();
+        for (uint wz = 0; wz < d; wz++)
+        {
+            for (uint wy = 0; wy < h; wy++)
+            {
+                for (uint wx = 0; wx < w; wx++)
+                {
+                    uint l = wx + w * (wy + h * wz);
+                    if (l < x * y * z)
+                    {
+                        Assert.True(seen.Add((l % x, l / x % y, l / (x * y))));
+                    }
+                }
+            }
+        }
+
+        Assert.Equal((int)(x * y * z), seen.Count);
+        Assert.True(w <= max && h <= max && d <= max);
+    }
+
+    [Fact]
+    public void UnusedSlotsAreRemoved()
+    {
+        string wgsl = WgslSlotSpecialization.DropUnusedSlots(Kernel, 1, out bool applied);
+
+        Assert.True(applied);
+        Assert.DoesNotContain("sl_wg1_0", wgsl, StringComparison.Ordinal);
+        Assert.DoesNotContain("case u32(1)", wgsl, StringComparison.Ordinal);
+        Assert.Contains("var _S3 : u32 = atomicLoad(&(sl_wg0_0[w_0]));", wgsl, StringComparison.Ordinal);
+        Assert.Contains("atomicStore(&(sl_wg0_0[w_1]), v_2);", wgsl, StringComparison.Ordinal);
+        Assert.Contains("default :", wgsl, StringComparison.Ordinal);
+
+        // The other passes still apply to what is left.
+        Assert.True(WgslSlotSpecialization.PlainAccess(wgsl, out bool plain) is not null && plain);
+    }
+
+    [Fact]
+    public void AllSlotsUsedLeavesTheKernel()
+    {
+        string wgsl = WgslSlotSpecialization.DropUnusedSlots(Kernel, 2, out bool applied);
+
+        Assert.False(applied);
+        Assert.Equal(Kernel, wgsl);
+    }
+
+    [Fact]
+    public void SlotUsedOutsideItsSwitchCaseIsKept()
+    {
+        string kernel = Kernel.Replace("sl_wg_store_0(_S7,", "var _S10 : u32 = arrayLength(&sl_wg1_0);\n    sl_wg_store_0(_S7,", StringComparison.Ordinal);
+
+        string wgsl = WgslSlotSpecialization.DropUnusedSlots(kernel, 1, out bool applied);
+
+        Assert.False(applied);
+        Assert.Equal(kernel, wgsl);
     }
 }

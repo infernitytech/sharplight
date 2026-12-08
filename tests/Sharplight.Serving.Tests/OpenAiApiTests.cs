@@ -217,6 +217,27 @@ public class OpenAiApiTests
     }
 
     [Fact]
+    public async Task ChatCompletion_ContinueFinalMessage_ContinuesTheAssistantPrefix()
+    {
+        // #2281 (vLLM's continue_final_message): the prompt ends with the unfinished answer, without its end of turn or a new assistant turn.
+        await using var h = await ApiHost.Create();
+        h.Decoder.Script(" Paris.");
+        var (st, b) = await h.PostJson("/v1/chat/completions",
+            """{"model":"m","messages":[{"role":"user","content":"Capital of France?"},{"role":"assistant","content":"The capital is\u0001"}],"temperature":0,"continue_final_message":true}""");
+        Assert.Equal(HttpStatusCode.OK, st);
+        var prompt = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 256).Select(t => (byte)t)]);
+        // (The decoder's context also holds the scripted answer's tokens after the prompt.)
+        Assert.Contains("<|im_start|>user\nCapital of France?<|im_end|>\n<|im_start|>assistant\nThe capital is\u0001 Pa", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("<|im_end|>\n<|im_start|>assistant\n\u0001", prompt, StringComparison.Ordinal);
+        Assert.Equal(" Paris.", b.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString());
+
+        // Only an assistant message with text can be continued.
+        var (bad, e) = await h.PostJson("/v1/chat/completions", Hi + ",\"continue_final_message\":true}");
+        Assert.Equal(HttpStatusCode.BadRequest, bad);
+        Assert.Contains("assistant", e.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
     public async Task Completions_NonStreaming_Streaming_Echo()
     {
         await using var h = await ApiHost.Create();

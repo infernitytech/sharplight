@@ -58,6 +58,61 @@ public sealed class StatefulTests
         => CachedAttention(cacheType, D, D, Hq, Hkv, [2048, 2048, 2048, 2048, 700, 1, 300], 12288);
 
     /// <summary>
+    /// Scores that drift along the cache (#2277): Metal's <c>fm</c> keeps a reference per row for its online softmax and moves it only when a
+    /// tile's score passes it by more than its headroom, so KV head 0's keys rise slowly (the maximum creeps up inside the headroom, then
+    /// the reference jumps), head 1's fall (the reference stays at the first keys and later probabilities sink far below it), and every
+    /// 97th key spikes by <paramref name="spike"/>; two prompt steps (tiles of cached keys, then the causal ones) and a decode row.
+    /// </summary>
+    [Theory]
+    [InlineData(128, 0.02f, 9f)]
+    [InlineData(128, 0.05f, 0f)]
+    [InlineData(64, 0.008f, 5f)]
+    [InlineData(256, 0.05f, 9f)]
+    public void CachedAttentionDriftingScores(int D, float rate, float spike)
+    {
+        Gpu.Require();
+        int Hq = 8, Hkv = 2, ctx = 1280;
+        int[] chunks = [600, 600, 1];
+        float scale = 1f / MathF.Sqrt(D);
+        int total = chunks.Sum();
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki); tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, scale));
+        // q = noise + 1 and k = 0.3 noise + drift / sqrt(D) per element: a score is about the key's drift.
+        var q = Rnd.F(total * Hq * D, 1).Select(x => x + 1f).ToArray();
+        var k = Rnd.F(total * Hkv * D, 2);
+        var v = Rnd.F(total * Hkv * D, 3);
+        for (int j = 0; j < total; j++)
+        {
+            for (int h = 0; h < Hkv; h++)
+            {
+                float drift = (h == 0 ? rate : -rate) * j + (j % 97 == 96 ? spike : 0f);
+                for (int d = 0; d < D; d++)
+                {
+                    int i = (j * Hkv + h) * D + d;
+                    k[i] = 0.3f * k[i] + drift * scale;
+                }
+            }
+        }
+
+        var steps = new List<Step>();
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            steps.Add(new Step(c, past, (qi, q[(past * Hq * D)..((past + c) * Hq * D)]), (ki, k[(past * Hkv * D)..((past + c) * Hkv * D)]), (vi, v[(past * Hkv * D)..((past + c) * Hkv * D)])));
+            past += c;
+        }
+
+        Diff.Check("CachedAttention.drift", tg.B.Build(), steps, atol: 1e-3, rtol: 1e-2, maxTokens: chunks.Max(), ctx: ctx, what: $"D={D} rate={rate} spike={spike}");
+    }
+
+    /// <summary>
     /// Decode steps of a few rows over ~3000 keys with many KV heads: each row's keys split into a few ranges (decode_split_keys:
     /// from the key count, at most the workgroup target's count), merged by the combine.
     /// </summary>

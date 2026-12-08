@@ -1,0 +1,62 @@
+loadavg 13.67 15.56 11.44 8/4945 236326
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 144 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 60.7 ms; recorded True replayed False record 13.9 submit 0.1 wait 40.7 gpu 55.3
+[run 2] 0+2048x1: 50.6 ms; recorded False replayed True record 0.0 submit 6.3 wait 43.2 gpu 43.3
+[run 3] 0+2048x1: 44.3 ms; recorded False replayed True record 0.0 submit 0.1 wait 43.3 gpu 43.3
+[run 4] 0+2048x1: 46.0 ms; recorded False replayed True record 0.0 submit 0.1 wait 45.0 gpu 45.0
+| 0 | 2048 (1) | 60.7 | 400 / 0 | 47.75 / 47.90, 47.48; mean 47.88 ± 0.10 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 469.52 ms
+   182.464 ms  38.9%    360x  min    490.4 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    85.707 ms  18.3%    360x  min    209.8 us  matmul [12288→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    71.023 ms  15.1%    360x  min    178.0 us  attention fp4 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    45.367 ms   9.7%    360x  min    110.2 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    32.549 ms   6.9%    360x  min     86.8 us  matmul [4096→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    28.147 ms   6.0%    720x  min     17.7 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    15.659 ms   3.3%    360x  min     38.8 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     4.310 ms   0.9%     10x  min    420.9 us  matmul [4096→151936] q8_0r matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     2.167 ms   0.5%    360x  min      5.4 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     0.956 ms   0.2%    360x  min      2.3 us  attention fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     0.538 ms   0.1%     20x  min      2.1 us  gather gather T=2048,U=1,R=1,empty_runs=0|2,3
+     0.341 ms   0.1%     10x  min     33.8 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+     0.294 ms   0.1%     10x  min     28.5 us  sample sample T=2048,U=1,R=1,empty_runs=0|2,3
+
+profile scale: profiled 46.95 ms GPU per step (mean of 10; min 45.71); unprofiled before 47.48 min / 47.65 median (6 steps), after 46.89 min / 47.50 median (5 steps): profile / unprofiled 0.986 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s
+loadavg 7.79 12.36 10.83 9/4955 238294
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 144 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 51.2 ms; recorded True replayed False record 4.9 submit 0.1 wait 42.2 gpu 47.4
+[run 2] 0+2048x1: 50.9 ms; recorded False replayed True record 0.0 submit 5.8 wait 44.2 gpu 43.9
+[run 3] 0+2048x1: 45.0 ms; recorded False replayed True record 0.0 submit 0.1 wait 43.8 gpu 43.8
+[run 4] 0+2048x1: 46.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 45.3 gpu 45.3
+| 0 | 2048 (1) | 51.2 | 400 / 0 | 48.24 / 48.61, 48.16; mean 48.50 ± 0.16 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 477.90 ms
+   185.783 ms  38.9%    360x  min    500.0 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    87.268 ms  18.3%    360x  min    211.2 us  matmul [12288→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    72.144 ms  15.1%    360x  min    181.4 us  attention fp4 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    46.160 ms   9.7%    360x  min    110.0 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    33.134 ms   6.9%    360x  min     87.8 us  matmul [4096→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    28.708 ms   6.0%    720x  min     18.2 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    15.907 ms   3.3%    360x  min     39.2 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     4.417 ms   0.9%     10x  min    429.2 us  matmul [4096→151936] q8_0r matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     2.210 ms   0.5%    360x  min      5.8 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     0.995 ms   0.2%    360x  min      2.5 us  attention fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     0.532 ms   0.1%     20x  min      1.9 us  gather gather T=2048,U=1,R=1,empty_runs=0|2,3
+     0.340 ms   0.1%     10x  min     33.7 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+     0.299 ms   0.1%     10x  min     28.9 us  sample sample T=2048,U=1,R=1,empty_runs=0|2,3
+
+profile scale: profiled 47.79 ms GPU per step (mean of 10; min 46.71); unprofiled before 48.16 min / 48.39 median (6 steps), after 47.89 min / 48.48 median (5 steps): profile / unprofiled 0.988 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

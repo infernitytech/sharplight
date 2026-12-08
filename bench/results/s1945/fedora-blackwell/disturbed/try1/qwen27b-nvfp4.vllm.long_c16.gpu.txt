@@ -1,0 +1,6 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 96565 MiB, 300.02 W, 2077 MHz, 13365 MHz, 88, P1
+3766, kwin_wayland, 693 MiB
+12143, chrome
+1758581, code
+3726735, VLLM::EngineCore, 91604 MiB
+3747962, Sharplight.Embeddings.

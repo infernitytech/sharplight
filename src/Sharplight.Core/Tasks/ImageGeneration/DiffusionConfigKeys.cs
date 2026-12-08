@@ -13,6 +13,12 @@ public static class DiffusionConfigKeys
     /// <summary>Model: native image height in pixels.</summary>
     public const string Height = "height";
 
+    /// <summary>
+    /// Model: what a requested width and height must be a multiple of, in pixels (the VAE downscale times the transformer's patch size, or
+    /// times the UNet's downsampling; default: the VAE's <see cref="Downscale"/>). <see cref="ImageGenerationCapabilities.SizeMultiple"/> reports it.
+    /// </summary>
+    public const string SizeMultiple = "sizeMultiple";
+
     /// <summary>Model: default number of denoising steps (default 25).</summary>
     public const string Steps = "steps";
 

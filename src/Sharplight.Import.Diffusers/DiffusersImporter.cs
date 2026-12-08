@@ -60,7 +60,7 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             || kind == ChromaConfig.Architecture || kind == ZImageConfig.Architecture || kind == WanConfig.Architecture || kind == HunyuanVideoFolder.Architecture || kind == LtxFolder.Architecture
             || kind == CogVideoXFolder.Architecture
             || kind == QwenImageConfig.Architecture || kind == QwenImage21Config.Architecture || kind == Flux2Config.Architecture
-            || kind == Krea2Config.Architecture || kind == ControlNetCheckpoint.Architecture;
+            || kind == Krea2Config.Architecture || kind == ControlNetCheckpoint.Architecture || kind == MiniMaxH3Config.Architecture;
         if (family is not null && !supported)
         {
             throw new NotSupportedException($"Not supported yet: {family}. Sharplight generates images with the Stable Diffusion UNet models "
@@ -80,6 +80,7 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             TinyAutoencoderCheckpoint.Architecture => TinyAutoencoderCheckpoint.Open(path, torch),
             ControlNetCheckpoint.Architecture => ControlNetCheckpoint.Open(path, torch),
             WanConfig.Architecture => WanCheckpoint.Open(path, torch),
+            MiniMaxH3Config.Architecture => MiniMaxH3Checkpoint.Open(path, torch),
             HunyuanVideoFolder.Architecture => HunyuanVideoCheckpoint.Open(path, torch),
             CogVideoXFolder.Architecture => CogVideoXCheckpoint.Open(path, torch),
             LtxFolder.Architecture => LtxCheckpoint.Open(path, torch),

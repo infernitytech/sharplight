@@ -55,6 +55,17 @@ public sealed class ServingChatClient : IChatClient
     /// </summary>
     public const string ResponseFormatHintProperty = "sharplight.response_format_hint";
 
+    /// <summary>
+    /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool, the name vLLM and HF transformers use) continuing the last message, an unfinished
+    /// assistant answer, instead of answering after it (#2281, <see cref="Sharplight.Llm.Serving.Chat.ChatRequest.ContinueFinalMessage"/>): the response
+    /// is the text that follows the message's text. <see cref="SharplightChatClient"/> takes it too.
+    /// </summary>
+    public const string ContinueFinalMessageProperty = "continue_final_message";
+
+    /// <summary>Whether <paramref name="options"/> ask to continue the final message (<see cref="ContinueFinalMessageProperty"/>).</summary>
+    internal static bool ContinuesFinalMessage(ChatOptions? options)
+        => options?.AdditionalProperties?.TryGetValue(ContinueFinalMessageProperty, out var flag) == true && flag is true;
+
     // Tool results go into the prompt: compact, unlike AIJsonUtilities.DefaultOptions (indented).
     private static readonly JsonSerializerOptions CompactJson = new(AIJsonUtilities.DefaultOptions) { WriteIndented = false };
 
@@ -283,6 +294,7 @@ public sealed class ServingChatClient : IChatClient
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
             Reasoning = Reasoning(options) ?? _options.DefaultReasoning,
+            ContinueFinalMessage = ContinuesFinalMessage(options),
         };
     }
 

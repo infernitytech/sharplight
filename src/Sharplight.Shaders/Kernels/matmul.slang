@@ -1711,8 +1711,20 @@ void gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #define WBN 128
 #define WBK 16
 
+#if SL_TARGET_METAL
+// Scalar tiles in MSL (#2182): the staging stores one value per thread, and neighbouring threads' values share a float4. Stores of
+// different components of one threadgroup vector from different threads lose writes on Apple GPUs (docs/notes/metal.md "Threadgroup
+// vectors"; every output of the forced kernel was wrong on the M6), so the vector type stays off the shared tiles there.
+groupshared float wX[2][WBK][WBM];
+groupshared float wW[2][WBK][WBN];
+#define WIDE_AT(tile_, r_) tile_[r_]
+#define WIDE_GET4(tile_, q_) float4(tile_[(q_) * 4], tile_[(q_) * 4 + 1], tile_[(q_) * 4 + 2], tile_[(q_) * 4 + 3])
+#else
 groupshared float4 wX[2][WBK][WBM / 4];
 groupshared float4 wW[2][WBK][WBN / 4];
+#define WIDE_AT(tile_, r_) tile_[(r_) >> 2][(r_) & 3]
+#define WIDE_GET4(tile_, q_) tile_[q_]
+#endif
 
 #if WFMT == FMT_F32
 // f32 weights: thread loads float4 j of the step for tile rows tid / 4 + 64 j, K quad tid % 4: four threads read one row's
@@ -1739,7 +1751,7 @@ void wide_stage(uint buf, uint tid, float xv[8], float wv[8])
     for (uint j = 0; j < 2; j++)
     {
         uint r = tid / 4 + 64 * j;
-        [ForceUnroll] for (uint c = 0; c < 4; c++) { wX[buf][q * 4 + c][r >> 2][r & 3] = xv[j * 4 + c]; wW[buf][q * 4 + c][r >> 2][r & 3] = wv[j * 4 + c]; }
+        [ForceUnroll] for (uint c = 0; c < 4; c++) { WIDE_AT(wX[buf][q * 4 + c], r) = xv[j * 4 + c]; WIDE_AT(wW[buf][q * 4 + c], r) = wv[j * 4 + c]; }
     }
 }
 #else
@@ -1761,7 +1773,7 @@ void wide_fetch(Params p, uint t0, uint n0, uint k0, uint tid, out float xv[8], 
 void wide_stage(uint buf, uint tid, float xv[8], float wv[8])
 {
     uint r = tid % 128, gq = tid / 128;
-    [ForceUnroll] for (int i = 0; i < 8; i++) { wX[buf][gq * 8 + i][r >> 2][r & 3] = xv[i]; wW[buf][gq * 8 + i][r >> 2][r & 3] = wv[i]; }
+    [ForceUnroll] for (int i = 0; i < 8; i++) { WIDE_AT(wX[buf][gq * 8 + i], r) = xv[i]; WIDE_AT(wW[buf][gq * 8 + i], r) = wv[i]; }
 }
 #endif
 
@@ -1807,8 +1819,8 @@ void gemm_wide(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         [ForceUnroll]                                                                                        \
         for (int kk = 0; kk < WBK; kk++)                                                                     \
         {                                                                                                    \
-            float4 a0 = wX[CUR][kk][ty], a1 = wX[CUR][kk][16 + ty];                                          \
-            float4 b0 = wW[CUR][kk][tx], b1 = wW[CUR][kk][16 + tx];                                          \
+            float4 a0 = WIDE_GET4(wX[CUR][kk], ty), a1 = WIDE_GET4(wX[CUR][kk], 16 + ty);                    \
+            float4 b0 = WIDE_GET4(wW[CUR][kk], tx), b1 = WIDE_GET4(wW[CUR][kk], 16 + tx);                    \
             float a[8] = { a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w };                                 \
             float b[8] = { b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w };                                 \
             [ForceUnroll] for (int i = 0; i < 8; i++) [ForceUnroll] for (int j = 0; j < 8; j++) acc[i][j] += a[i] * b[j]; \
@@ -4226,7 +4238,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #if ACC_PROBE
     if (!accLayoutOk)
     {
-        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(asfloat(0x7FC00000u));
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(SL_NAN);
     }
 #endif
     #undef ACC_PROBE

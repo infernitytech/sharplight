@@ -68,6 +68,10 @@ internal sealed class InferenceSession : IDisposable
     private readonly int[] _runBuf = new int[4];
     private readonly int _wrapRows;            // window-only ring layout with wrapping: cache positions move back by multiples of this
     private readonly int _window;
+    private readonly bool _truncates;          // every state is a KV cache addressed by position (TruncatesExactly)
+    private readonly int _ringRows;            // rows of the window-sized caches' ring (0: every cache has a row per position)
+    private readonly int _ringWindow;          // keys a query of a window layer sees
+    private int _highWater;                    // rows written since the last reset (the ring holds the last _ringRows positions below it)
 
     /// <summary>Number of logits per step (the model's vocabulary size).</summary>
     public int VocabSize { get; }
@@ -158,11 +162,18 @@ internal sealed class InferenceSession : IDisposable
     /// <param name="maxLogitsRows">
     /// The most rows of one pass whose logits <see cref="ProcessRows"/> returns (the graph compiled with the <c>R</c> symbol bounded by it, #1972); 1: the last row only.
     /// </param>
+    /// <param name="truncates">
+    /// Whether the end of the context can be dropped exactly (<see cref="TruncatesExactly"/> of the model's graph, before its paged form): see <see cref="CanTruncate"/>.
+    /// </param>
     internal InferenceSession(CompiledModel compiled, CompiledModel? encoder = null, int decoderStartToken = 0, int textPositionAxes = WellKnown.DefaultTextPositionAxes,
-        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null, bool wrapCachePositions = false, int maxLogitsRows = 1)
+        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null, bool wrapCachePositions = false, int maxLogitsRows = 1,
+        bool truncates = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLogitsRows, 1);
         _maxLogitsRows = maxLogitsRows;
+        _truncates = truncates;
+        _ringRows = kvLayout?.WindowRows ?? 0;
+        _ringWindow = kvLayout?.Window ?? 0;
         _outRow = new int[maxLogitsRows];
         if (wrapCachePositions)
         {
@@ -234,8 +245,106 @@ internal sealed class InferenceSession : IDisposable
         _compiled.ResetState();
         Position = 0;
         RopePosition = 0;
+        _highWater = 0;
         _pendingSource.Clear();
         _encodedRows = 0;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="graph"/> (a model's decode graph, before its paged form) keeps nothing but KV caches addressed by position: every
+    /// state is a cache with a row per position, written by <c>CacheWrite</c> at <see cref="WellKnown.PastScalar"/> and read by causal
+    /// <c>CachedAttention</c> only, which sees the rows below the pass's positions. Rows after a position then never change what the rows before it
+    /// hold, so a context ends where its position counter says. Not for recurrent state (Mamba, RWKV, gated delta nets, causal convolutions),
+    /// compressed or pooled caches, chunked or selecting attention, key indexers and bidirectional runs, whose earlier rows depend on later ones
+    /// or on a running state.
+    /// </summary>
+    internal static bool TruncatesExactly(ComputeGraph graph)
+    {
+        foreach (var n in graph.Nodes)
+        {
+            bool stateful = n.Writes.Length > 0;
+            foreach (var v in n.Inputs)
+            {
+                if (v.Kind != ValueKind.State)
+                {
+                    continue;
+                }
+
+                stateful = true;
+                if (!MultiSequence.IsKvState(v.State!) || v.State!.Compression > 1)
+                {
+                    return false;
+                }
+            }
+
+            if (!stateful)
+            {
+                continue;
+            }
+
+            var a = n.Attributes;
+            string offset = a.Get("offset", WellKnown.PastScalar);
+            bool exact = n.Op.Name switch
+            {
+                "CacheWrite" => offset == WellKnown.PastScalar && !a.Has("compression"),
+                // The layers that compute only the pruned rows (#1317) write no state and read the caches below their rows' positions.
+                "CachedAttention" => (offset == WellKnown.PastScalar || offset == WellKnown.PrunedPastScalar) && a.Get("causal", true) && a.Get("chunk", 0) == 0
+                    && !a.Get("selection", false) && !a.Has("compression"),
+                _ => false,
+            };
+            if (!exact)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <see cref="Truncate"/> can keep the start of a context: the graph's state is position-addressed KV caches only
+    /// (<see cref="TruncatesExactly"/>), the model is not encoder-decoder (its context starts with the encoded source) and the session does not
+    /// wrap its cache positions (<see cref="WrapsCachePositions"/>). Otherwise a context can only be reset.
+    /// </summary>
+    public bool CanTruncate => _truncates && _encoder is null && _wrapRows == 0;
+
+    /// <summary>
+    /// Shortens the context to its first <paramref name="length"/> rows, so the next pass continues after them and computes what a context that
+    /// never held the dropped rows computes. Nothing is copied or cleared: the caches are addressed by position, and a pass overwrites the rows
+    /// from its first position on before any query reads them. Where that is not exact the context is reset instead (read the result):
+    /// without <see cref="CanTruncate"/>; when <see cref="RopePosition"/> differs from <see cref="Position"/> (image spans fed with their own
+    /// positions through <see cref="Process(MultimodalPrompt, IReadOnlyList{float[]})"/>, whose rope position per row the session does not record;
+    /// prompts of <see cref="Serving.SessionBatchDecoder"/> keep both equal); and with window-sized caches (<see cref="SessionKvLayout"/>) when a
+    /// key the window before <paramref name="length"/> sees has been overwritten: the ring holds the last <see cref="SessionKvLayout.WindowRows"/>
+    /// positions written since the last reset.
+    /// </summary>
+    /// <param name="length">Rows to keep: 0 .. <see cref="Position"/>.</param>
+    /// <returns>The rows kept: <paramref name="length"/>, or 0 after a reset.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> is negative or above <see cref="Position"/>.</exception>
+    public int Truncate(int length)
+    {
+        if ((uint)length > (uint)Position)
+        {
+            throw new ArgumentOutOfRangeException(nameof(length), length, $"0 .. {Position} rows.");
+        }
+
+        if (length == Position)
+        {
+            return length;
+        }
+
+        // Position q's ring row is intact while position q + ring was never written; the next query (at `length`) sees the keys from
+        // length - window + 1 on (one more is checked, whichever end the window counts).
+        bool held = _ringRows == 0 || Math.Max(0, length - _ringWindow) + _ringRows >= _highWater;
+        if (length == 0 || !CanTruncate || RopePosition != Position || !held)
+        {
+            Reset();
+            return 0;
+        }
+
+        Position = length;
+        RopePosition = length;
+        return length;
     }
 
     /// <summary>
@@ -585,6 +694,7 @@ internal sealed class InferenceSession : IDisposable
 
         _compiled.Run(_run);
         Position += T;
+        _highWater = Math.Max(_highWater, Position);
         if (sample)
         {
             _compiled.GetOutput<int>(SamplingHead.TokensOutput, _sampledToken);

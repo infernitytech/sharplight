@@ -560,6 +560,9 @@ void wkv7_chunk_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     for (uint e = tid; e < N * BV; e += NTS)
     {
         uint k = e % N, cc = e / N;
+        // Threads e, e + N, ... store the components of one shared float4: wrong in MSL on Apple GPUs (docs/notes/metal.md "Threadgroup
+        // vectors", #2182). The chunked form does not run there (its 48 KB of shared memory exceed their 32 KB, WkvChunkable): store one
+        // whole vector per thread before letting it.
         cS[k * BV4 + cc / 4][cc % 4] = fresh ? 0.0 : state_load(st[cc * N + k]);
     }
 #if SNAPSHOT

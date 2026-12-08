@@ -1,0 +1,391 @@
+diff --git a/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu b/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
+index c8a74210f..c5b430a14 100644
+--- a/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
++++ b/src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu
+@@ -363,6 +363,17 @@ typedef unsigned long long f4n_u64;
+ #ifndef F4_EPIROW
+ #define F4_EPIROW 1
+ #endif
++// F4_RBAL (#1965, F4_EROWS with F4_FSKIP and two warp rows): a routing tile's 16-row fragments are split evenly over the two warp rows
++// (the first ceil(f / 2) of its f fragments to warp row 0, the rest to warp row 1) instead of rows 0-63 / 64-127, so a partial tile's
++// products run on all four of the group's warps (sub-partitions) instead of only warp row 0's two up to 64 rows. A full tile keeps
++// rows 0-63 / 64-127. Every output is the same product of the same operands: the same bits.
++#ifndef F4_RBAL
++#define F4_RBAL 0
++#endif
++#if F4_RBAL && !(F4_EROWS && F4_FSKIP && F4_WM == 2 && F4_TM == 64)
++#undef F4_RBAL
++#define F4_RBAL 0
++#endif
+ #if F4_EPIROW && !(F4_EROWS && defined(NM_EPI1R))
+ #undef F4_EPIROW
+ #define F4_EPIROW 0
+@@ -927,8 +938,50 @@ static __device__ __forceinline__ F4nTile f4n_tile(const F4nParams& p, f4n_u32 i
+ #define F4_SMEM_ALIGN 128
+ #endif
+ 
++#ifdef XEXP_TIMES
++__device__ unsigned long long xexp_t[4 * 1024];
++#endif
++#ifdef XEXP_FOLLOW
++__device__ f4n_u32 xexp_prog[256];
++#endif
++#ifdef XEXP_COSTW
++// Experiment: the first tile id of block b of G when every id of routing tile rt costs XEXP_COSTW + ceil(rows / 16) units.
++static __device__ __forceinline__ f4n_u32 xexp_pos(const F4nParams& p, f4n_u32 gx, f4n_u32 gy, f4n_u32 b, f4n_u32 G, f4n_u32 lane)
++{
++    if (b == 0) return 0;
++    if (b >= G) return gx * gy;
++    auto cost = [&](f4n_u32 rt) { return rt < gx ? XEXP_COSTW + (p.route[3 + 3 * rt] + 15) / 16 : 0u; };
++    f4n_u32 tot = 0;
++    for (f4n_u32 i = lane; i < gx; i += 32) tot += cost(i);
++    for (int o = 16; o; o >>= 1) tot += __shfl_xor_sync(0xFFFFFFFFu, tot, o);
++    const unsigned long long target = (unsigned long long)tot * gy * b / G;
++    unsigned long long before = 0;
++    for (f4n_u32 base = 0; base < gx; base += 32)
++    {
++        const f4n_u32 c = cost(base + lane);
++        unsigned long long sc = (unsigned long long)c * gy;
++        for (int o = 1; o < 32; o <<= 1) { const unsigned long long v = __shfl_up_sync(0xFFFFFFFFu, sc, o); if (lane >= o) sc += v; }
++        const unsigned long long last = __shfl_sync(0xFFFFFFFFu, sc, 31);
++        if (before + last > target)
++        {
++            const unsigned m = __ballot_sync(0xFFFFFFFFu, before + sc > target);
++            const int l = __ffs(m) - 1;
++            const unsigned long long incl = __shfl_sync(0xFFFFFFFFu, sc, l);
++            const f4n_u32 cl = __shfl_sync(0xFFFFFFFFu, c, l);
++            const unsigned long long excl = before + incl - (unsigned long long)cl * gy;
++            return (base + l) * gy + (f4n_u32)((target - excl + cl - 1) / cl);
++        }
++        before += last;
++    }
++    return gx * gy;
++}
++#endif
+ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_native(F4_PARAM p)
+ {
++#ifdef XEXP_TIMES
++    unsigned long long xt0; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(xt0));
++    f4n_u32 xfull = 0, xrows = 0;
++#endif
+     extern __shared__ __align__(F4_SMEM_ALIGN) f4n_u8 smem[];
+     const f4n_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+     // The warp's position in its group's tile (F4_PP: groups of F4_GWARPS warps, group pg).
+@@ -942,8 +995,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+     const f4n_u32 gx = p.route[0], gy = (N + F4_BOUT - 1) / F4_BOUT, tiles = gx * gy;
+ #if F4_ARES
+     // A range of consecutive ids per block (whole routing tiles' weight tiles, so the block's activation rows change rarely).
++#ifdef XEXP_COSTW
++    const f4n_u32 stride = 1, tend = xexp_pos(p, gx, gy, blockIdx.x + 1, gridDim.x, lane);
++    f4n_u32 cid = xexp_pos(p, gx, gy, blockIdx.x, gridDim.x, lane);
++#else
+     const f4n_u32 stride = 1, tend = (f4n_u32)((f4n_u64)tiles * (blockIdx.x + 1) / gridDim.x);
+     f4n_u32 cid = (f4n_u32)((f4n_u64)tiles * blockIdx.x / gridDim.x);
++#endif
+ #else
+     const f4n_u32 stride = gridDim.x, tend = tiles;
+     f4n_u32 cid = blockIdx.x;
+@@ -1458,6 +1516,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+         f4n_u32 xrt = ~0u, changes = 0;
+         auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t, f4n_u32 li) {
+             const f4n_u32 bar = full + s * 8, rt = lid / gy;
++#ifdef XEXP_NOGATHER
++            if (kb == 0 && rt != xrt && li > 0) { if (XEXP_NOGATHER == 1) f4n_bar_wait(afree, changes & 1); changes++; xrt = rt; }
++#endif
+             if (kb == 0 && rt != xrt)
+             {
+                 if (li > 0)
+@@ -1541,6 +1602,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+             if (u >= F4_SG)
+             {
+                 f4n_bar_wait(empty + s * 8, (u / F4_SG - 1) & 1);
++#if XEXP_PFENCE == 1
++                asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++#endif
+             }
+ #else
+             const f4n_u32 s = li % F4_STAGES;
+@@ -1548,6 +1612,24 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+             {
+                 f4n_bar_wait(empty + s * 8, (li / F4_STAGES - 1) & 1);
+             }
++#endif
++#ifdef XEXP_FOLLOW
++            if (lane == 0 && lkb == 0)
++            {
++                const f4n_u32 rt = lid / gy, w = lid % gy;
++                volatile f4n_u32* prog = xexp_prog + lt.expert;
++                if (rt > 0 && p.route[1 + 3 * (rt - 1)] == lt.expert)
++                {
++                    unsigned spins = 0;
++                    const f4n_u32 wt = min(w + XEXP_FOLLOW, gy - 1);
++                    while (!((*prog >> wt) & 1u) && spins < 200000) { __nanosleep(64); spins++; }
++                }
++                else
++                {
++                    atomicOr((f4n_u32*)prog, 1u << w);
++                }
++            }
++            __syncwarp();
+ #endif
+             if (lane == 0)
+             {
+@@ -1665,9 +1747,21 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+     // F4_FSKIP (#1426, the grouped form): a warp skips the products of its 16-row fragments past the routing tile's rows (warp-uniform:
+     // the tile's row count and the warp's rows), whose outputs are never stored; the partial routing tiles of each expert (Qwen3-30B-A3B
+     // at 2,048 tokens: ~40 % of the 128-row tiles' rows) then cost their rows' products only, in steps of 16.
+-#if F4_MOE && F4_FSKIP
++#if F4_RBAL
++    // F4_RBAL: the warp's first row and the end of its rows in the current routing tile (set with each tile).
++    f4n_u32 wr0 = wm * F4_TM, wlim = F4_BM;
++    auto rbal = [&]() {
++        const f4n_u32 h = (ct.rows + 31) / 32 * 16;
++        wr0 = wm ? h : 0u;
++        wlim = wm ? ct.rows : min(h, ct.rows);
++    };
++#define F4_WR0 wr0
++#define F4_ROWS16(i) (wr0 + (i) * 16 < wlim)
++#elif F4_MOE && F4_FSKIP
++#define F4_WR0 (wm * F4_TM)
+ #define F4_ROWS16(i) (wm * F4_TM + (i) * 16 < ct.rows)
+ #else
++#define F4_WR0 (wm * F4_TM)
+ #define F4_ROWS16(i) true
+ #endif
+     // The products of step ckb of the current tile ct from stage st.
+@@ -1724,6 +1818,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+ #pragma unroll
+         for (int kk = 0; kk < F4_KS / 64; kk++)
+         {
++#ifdef XEXP_WSKIP
++          if (F4_ROWS16(0)) {
++#endif
+             f4n_u32 b[F4_FN][3];
+ #if F4_WP
+             // ldmatrix.x4 per two fragments: matrices (fragment j, chunk lo / hi), (fragment j + 1, lo / hi); lanes 8m..8m + 7 address
+@@ -1767,11 +1864,14 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+ #pragma unroll
+             for (int i = 0; i < F4_FM; i++)
+             {
+-                f4n_u32 r = wm * F4_TM + i * 16 + (lane & 15);
++#ifdef XEXP_ASKIP
++                if (!F4_ROWS16(i)) { a[i][0] = a[i][1] = a[i][2] = a[i][3] = scaleA[i] = 0; continue; }
++#endif
++                f4n_u32 r = F4_WR0 + i * 16 + (lane & 15);
+ #if F4_TMA
+                 // The codes as copied: 64-byte rows whose 16-byte chunks the 64-byte swizzle XORs with bits 1-2 of the row.
+                 f4n_ldsm4(sa + r * 64 + (((kk * 2 + (lane >> 4)) ^ ((r >> 1) & 3u)) << 4), a[i]);
+-                scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 8 + kk * 4);
++                scaleA[i] = f4n_lds(sx + (F4_WR0 + i * 16 + g + (c4 & 1) * 8) * 8 + kk * 4);
+ #elif F4_XS16
+                 f4n_ldsm4(sa + f4n_swz(r, kk * 2 + (lane >> 4)), a[i]);
+                 scaleA[i] = f4n_lds(sx + (kk >> 1) * (F4_BM * 8) + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 8 + (kk & 1) * 4);
+@@ -1780,6 +1880,64 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
+ #endif
+             }
++#ifdef XEXP_EARLY
++#if F4_TMA
++            if (kk == F4_KS / 64 - 1)
++            {
++                // The warp has issued the products of its last fragments of the stage. Its reads (generic proxy) are ordered before the
++                // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
++                // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
++                // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
++                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553). Measured
++                // and not kept (#1564, docs/benchmarks/1564.md): releasing after the last fragment loads, CUTLASS's named barrier over the
++                // computing warps with one arrive (1-3 % slower), loading the next stage's fragments before the last products (2-3 % slower).
++#if F4_EWS
++                // F4_EWS: the tile's last step: this lane's weight rows' global scales from the stage, before its release.
++                if (ckb == nk - 1)
++                {
++#pragma unroll
++                    for (int j = 0; j < F4_FN; j++)
++                    {
++                        const f4n_u32 c = wn * F4_TN + F4_JC(j);
++                        asm volatile("ld.shared.v2.f32 {%0, %1}, [%2];\n" : "=f"(wsr[j][0]), "=f"(wsr[j][1]) : "r"(sb + F4_BN * F4_BROW + c * 4));
++                    }
++                }
++#endif
++#ifdef XEXP_F2
++                if ((ckb & 1) == 0)
++                {
++                    // released with the next step
++                }
++                else
++                {
++                    __syncwarp();
++                    if (lane == 0)
++                    {
++                        const f4n_u32 st0 = st / F4_SG * F4_SG, prev = st0 + (st - st0 + F4_SG - 1) % F4_SG;
++                        asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + prev * 8) : "memory");
++                        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory");
++                    }
++                }
++                if (false)
++#endif
++                {
++                __syncwarp();
++                if (lane == 0)
++                {
++#if defined(XEXP_F0)
++                    if (ckb != 0) asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++#elif defined(XEXP_FR)
++                    asm volatile(XEXP_FR ::: "memory");
++#elif !defined(XEXP_PFENCE)
++                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++#endif
++                    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory");
++                }
++                }
++            }
++#endif
++#endif
+ #pragma unroll
+             for (int i = 0; i < F4_FM; i++)
+             {
+@@ -1793,6 +1951,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+                     f4n_mma_acc(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
+                 }
+             }
++#ifdef XEXP_WSKIP
++          }
++#endif
++#ifndef XEXP_EARLY
+ #if F4_TMA
+             if (kk == F4_KS / 64 - 1)
+             {
+@@ -1815,13 +1977,40 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+                     }
+                 }
+ #endif
++#ifdef XEXP_F2
++                if ((ckb & 1) == 0)
++                {
++                    // released with the next step
++                }
++                else
++                {
++                    __syncwarp();
++                    if (lane == 0)
++                    {
++                        const f4n_u32 st0 = st / F4_SG * F4_SG, prev = st0 + (st - st0 + F4_SG - 1) % F4_SG;
++                        asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + prev * 8) : "memory");
++                        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory");
++                    }
++                }
++                if (false)
++#endif
++                {
+                 __syncwarp();
+                 if (lane == 0)
+                 {
++#if defined(XEXP_F0)
++                    if (ckb != 0) asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++#elif defined(XEXP_FR)
++                    asm volatile(XEXP_FR ::: "memory");
++#elif !defined(XEXP_PFENCE)
+                     asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++#endif
+                     asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory");
+                 }
++                }
+             }
++#endif
+ #endif
+         }
+ 
+@@ -1851,8 +2040,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+ #pragma unroll
+         for (int q = 0; q < F4_YR; q++)
+         {
+-            const f4n_u32 r = wm * F4_TM + (q / 2) * 16 + g + (q % 2) * 8;
++            const f4n_u32 r = F4_WR0 + (q / 2) * 16 + g + (q % 2) * 8;
++#if F4_RBAL
++            // F4_RBAL: rows past the warp's own (the other warp row's) store nothing.
++            rt[q] = r < wlim ? yrow(ct, r) : ~0u;
++#else
+             rt[q] = yrow(ct, r);
++#endif
+             rg[q] = f4n_xscale(p.x, xrow(ct, r));
+ #if F4_EPIROW
+             const f4n_u32 t = rt[q] != ~0u ? rt[q] : 0u;
+@@ -1979,21 +2173,27 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+                 wv[j] = f4n_bf16x2(v0, v1);
+             }
+         };
+-#if F4_EROWS
++#if F4_EROWS && !defined(XEXP_INL)
+         f4n_u32 wq[F4_YR][F4_FN];
+ #pragma unroll
+         for (int q = 0; q < F4_YR; q++)
+         {
++#ifdef XEXP_ESKIPV
++            if (!F4_ROWS16(q / 2)) continue;
++#endif
+             rowvalues(q, wq[q]);
+         }
+ #endif
+ #pragma unroll
+         for (int q = 0; q < F4_YR; q++)
+         {
++#ifdef XEXP_ESKIP
++            if (!F4_ROWS16(q / 2)) continue;
++#endif
+             const bool live = rt[q] != ~0u;
+             const f4n_u32 t = rt[q] != ~0u ? rt[q] : 0u;
+             f4n_u16* yh = (f4n_u16*)ct.yb + (f4n_u64)t * ct.ys;
+-#if F4_EROWS
++#if F4_EROWS && !defined(XEXP_INL)
+             const f4n_u32* wv = wq[q];
+ #else
+             f4n_u32 wv[F4_FN];
+@@ -2157,6 +2357,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+     {
+         const f4n_u32 jr = id - lo;
+         ct = f4n_moe_tile(p, id, gx, gy);
++#ifdef XEXP_TIMES
++        xfull += ct.rows == F4_BM; xrows += ct.rows;
++#endif
++#if F4_RBAL
++        rbal();
++#endif
+         if (jr >= 1 && id / gy != (id - 1) / gy)
+         {
+             releaseRows();
+@@ -2166,12 +2372,18 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+             // Step u of the group's own ring (F4_SG stages from stage pg * F4_SG).
+             const f4n_u32 u = jr / F4_PP * nk + k, st = pg * F4_SG + u % F4_SG;
+             f4n_bar_wait(full + st * 8, (u / F4_SG) & 1);
++#ifdef XEXP_NOPROD
++            if (ct.rows < XEXP_NOPROD) { __syncwarp(); if (lane == 0) asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory"); continue; }
++#endif
+             products(st, k);
+         }
+         if (id + 1 < tend && (id + 1) / gy != id / gy)
+         {
+             releaseRows();
+         }
++#ifdef XEXP_NOSTORE
++        if (ct.rows >= XEXP_NOSTORE)
++#endif
+         store();
+ #pragma unroll
+         for (int i = 0; i < F4_FM; i++)
+@@ -2187,6 +2399,14 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
+             }
+         }
+     }
++#ifdef XEXP_TIMES
++    if (lane == 0 && (warp == 0 || warp == F4_GWARPS))
++    {
++        unsigned long long xt1; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(xt1));
++        if (warp == 0) { xexp_t[4 * blockIdx.x] = xt0; xexp_t[4 * blockIdx.x + 2] = ((unsigned long long)(tend - lo) << 32) | xfull; xexp_t[4 * blockIdx.x + 3] = xrows; }
++        atomicMax(&xexp_t[4 * blockIdx.x + 1], xt1);
++    }
++#endif
+ 
+ #elif F4_SK
+     // F4_SK: a head's raw accumulators into this block's slot of skw (one float4 per quad and thread, coalesced), then the warp's flag; a

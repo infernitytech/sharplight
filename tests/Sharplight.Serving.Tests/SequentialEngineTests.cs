@@ -90,6 +90,33 @@ public class SequentialEngineTests
     }
 
     [Fact]
+    public async Task TwoSessions_RequestsSubmittedBeforeAnyWorkerLooks_RunSideBySide()
+    {
+        // #2352: both requests wait before a worker sees the queue. A worker that looks at the head first and leaves it to the session it prefers
+        // must be woken again when that session takes it, or the second request waits for the first to end (here: forever, it never ends).
+        for (int i = 0; i < 20; i++)
+        {
+            var a = new FakeBatchDecoder(1, batches: false) { StepDelay = TimeSpan.FromMilliseconds(1) };
+            var b = new FakeBatchDecoder(1, batches: false) { StepDelay = TimeSpan.FromMilliseconds(1) };
+            a.Script("x", loop: true);
+            b.Script("x", loop: true);
+            using var e = Engine([a, b], new ChatModelOptions { MaxConcurrentRequests = 2 });
+            GenerationHandle first, second;
+            lock (e.Gate)
+            {
+                first = e.Submit(Req("p0", max: 1_000_000), TestContext.Current.CancellationToken);
+                second = e.Submit(Req("p1", max: 1_000_000), TestContext.Current.CancellationToken);
+            }
+
+            Assert.True(await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 2), $"run {i}: the second request did not start");
+            first.Cancel();
+            second.Cancel();
+            Assert.Equal(FinishReason.Cancelled, (await first.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+            Assert.Equal(FinishReason.Cancelled, (await second.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        }
+    }
+
+    [Fact]
     public async Task NextTurn_ContinuesTheSessionsContext()
     {
         var d = new FakeBatchDecoder(1, batches: false, canTruncate: false);
@@ -104,6 +131,115 @@ public class SequentialEngineTests
             TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("ok", r2.Text);
         Assert.Equal(first.PromptTokens.Length + 2, r2.Usage.CachedTokens);
+    }
+
+    [Fact]
+    public async Task NextTurn_RunsOnTheSessionThatHoldsItsContext()
+    {
+        // #2320: with several sessions, the one whose context the prompt continues takes the request, whichever worker wakes first.
+        var a = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        var b = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        var c = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        foreach (var d in new[] { a, b, c })
+        {
+            d.Script("ok");
+        }
+
+        using var e = Engine([a, b, c]);
+        int[] turn = Req("hello").PromptTokens.ToArray();
+        for (int i = 0; i < 12; i++)
+        {
+            var r = await e.Submit(new GenerationRequest { PromptTokens = turn, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+                TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("ok", r.Text);
+            Assert.Equal(i == 0 ? 0 : turn.Length - T.Prompt(" more").Length, r.Usage.CachedTokens);
+            turn = [.. turn, .. "ok"u8.ToArray().Select(ch => (int)ch), .. T.Prompt(" more")];
+        }
+
+        Assert.Single(new[] { a, b, c }, d => d.Steps.Count > 0);
+    }
+
+    [Fact]
+    public async Task PromptOnly_ComputesThePromptWithoutLogits_AndARepeatedOneNothing()
+    {
+        var d = new FakeBatchDecoder(1, batches: false, canTruncate: false);
+        d.Script("ok");
+        using var e = Engine([d]);
+        var prompt = Req("hello") with { PromptOnly = true, MaxTokens = 1 };
+        var r1 = await e.Submit(prompt, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(FinishReason.Length, r1.Finish);
+        Assert.Equal("", r1.Text);
+        Assert.Equal(0, r1.Usage.CompletionTokens);
+        Assert.Equal(0, r1.Usage.CachedTokens);
+        Assert.All(d.Steps, step => Assert.All(step, input => Assert.False(input.Logits)));
+        int steps = d.Steps.Count;
+
+        var r2 = await e.Submit(prompt, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(FinishReason.Length, r2.Finish);
+        Assert.Equal(prompt.PromptTokens.Length, r2.Usage.CachedTokens);
+        Assert.Equal(steps, d.Steps.Count);
+        Assert.Empty(d.Resets);
+
+        // A request that generates continues the prompt: its last token is computed for the logits, which a decoder that only appends cannot
+        // do on the kept context, so the same prompt starts over, and a longer one continues.
+        int[] longer = [.. prompt.PromptTokens.ToArray(), .. T.Prompt(" more")];
+        var r3 = await e.Submit(new GenerationRequest { PromptTokens = longer, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", r3.Text);
+        Assert.Equal(prompt.PromptTokens.Length, r3.Usage.CachedTokens);
+    }
+
+    [Fact]
+    public async Task TruncatingSession_KeepsTheCommonStart_OfTheSamePromptAndOfAnotherConversation()
+    {
+        var d = new FakeBatchDecoder(1, batches: false, canTruncate: true);
+        d.Script("ok");
+        using var e = Engine([d]);
+        var first = Req("hello");
+        int n = first.PromptTokens.Length;
+        await e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        // The same prompt again (#2345): everything but its last token, which is computed for the logits.
+        var again = await e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", again.Text);
+        Assert.Equal(n - 1, again.Usage.CachedTokens);
+        Assert.Equal((0, n - 1), d.Truncations[^1]);
+        // Another prompt with the same start, on a context that holds the first one's answer.
+        int[] other = [.. first.PromptTokens.ToArray().AsSpan(0, 3), 77, FakeBatchDecoder.Marker];
+        var r = await e.Submit(new GenerationRequest { PromptTokens = other, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", r.Text);
+        Assert.Equal(3, r.Usage.CachedTokens);
+        Assert.Equal(other, d.Context(0).Take(other.Length));
+        Assert.Empty(d.Resets);
+    }
+
+    [Fact]
+    public async Task TruncationThatKeepsLess_ComputesThePromptFromWhatTheDecoderKept()
+    {
+        var d = new FakeBatchDecoder(1, batches: false, canTruncate: true);
+        d.Script("ok");
+        using var e = Engine([d]);
+        var first = Req("hello there");
+        int n = first.PromptTokens.Length;
+        await e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        // A decoder may keep less than asked (a paged block's start; a session whose window ring no longer holds the keys starts over).
+        d.TruncateKeeps = length => Math.Min(length, 2);
+        var partly = await e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", partly.Text);
+        Assert.Equal(2, partly.Usage.CachedTokens);
+        Assert.Equal(first.PromptTokens.ToArray(), d.Context(0).Take(n));
+
+        d.TruncateKeeps = _ => 0;
+        var none = await e.Submit(first, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("ok", none.Text);
+        Assert.Equal(0, none.Usage.CachedTokens);
+        Assert.Equal(first.PromptTokens.ToArray(), d.Context(0).Take(n));
+        // The next turn continues the recomputed context.
+        d.TruncateKeeps = null;
+        int[] turn = [.. first.PromptTokens.ToArray(), .. "ok"u8.ToArray().Select(c => (int)c), .. T.Prompt(" more")];
+        var next = await e.Submit(new GenerationRequest { PromptTokens = turn, MaxTokens = 10, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(n + 2, next.Usage.CachedTokens);
     }
 
     [Fact]

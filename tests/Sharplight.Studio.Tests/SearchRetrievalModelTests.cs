@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Embeddings;
 using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
@@ -428,6 +429,121 @@ public sealed class SearchRetrievalModelTests
         await RunAsync(reopened, reopened.IndexCommand);
         Assert.Equal(6, colpali.Images);
         Assert.Equal(3, SearchIndexStore.Load(store)!.Chunks.Count(chunk => chunk.IsPageImage));
+    }
+
+    [Fact]
+    public async Task AVisualModel_IndexesPresentationAndDocumentPagesAsImages_ThroughLibreOffice()
+    {
+        Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
+        Assert.SkipUnless(OfficePageConverter.IsAvailable, "LibreOffice is not installed");
+        using var services = new TestServices();
+        // Not the user's cache folder (the default is the storage layout of the process).
+        using var pages = new PageCache(Path.Combine(services.Directory, "pages"));
+        var colpali = new FakeVisualDocumentEmbedder();
+        services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = colpali } });
+        string folder = Path.Combine(services.Directory, "docs");
+        Directory.CreateDirectory(folder);
+        // A deck written by python-pptx (two title-and-content slides): LibreOffice wants a slide master and layouts, which DocumentFixtures.Pptx leaves out.
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "slides.pptx"), Path.Combine(folder, "deck.pptx"));
+        DocumentFixtures.Docx(Path.Combine(folder, "memo.docx"), "Harbour schedule", "The ship leaves at noon.");
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(3, colpali.Images);
+
+        string store = SearchIndexStore.PathFor(services.Services.Pages.DirectoryFor("search"), folder);
+        var stored = SearchIndexStore.Load(store)!;
+        Assert.All(stored.Chunks, chunk => Assert.True(chunk.IsPageImage));
+        var slides = stored.Chunks.Where(chunk => chunk.File.EndsWith("deck.pptx", StringComparison.Ordinal)).ToList();
+        Assert.Equal([1, 2], slides.Select(chunk => chunk.Page));
+        Assert.Contains("Volcano eruptions", slides[0].Text, StringComparison.Ordinal);
+        Assert.Contains("Tax returns", slides[1].Text, StringComparison.Ordinal);
+        var memo = Assert.Single(stored.Chunks, chunk => chunk.File.EndsWith("memo.docx", StringComparison.Ordinal));
+        Assert.Contains("ship leaves", memo.Text, StringComparison.Ordinal);
+
+        // The slide's text is found by keyword; the hit is a slide image with a thumbnail rendered from the cached conversion.
+        page.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Keyword });
+        page.Query = "volcano";
+        await RunAsync(page, page.SearchCommand);
+        var hit = Assert.Single(page.Results);
+        Assert.True(hit.Hit.PageImage);
+        Assert.Equal("slide 1", hit.Location);
+        await hit.LoadThumbnailAsync(action => action());
+        Assert.NotNull(hit.Thumbnail);
+        Assert.True(File.Exists(OfficePageConverter.CachePath(Path.Combine(folder, "deck.pptx"))));
+
+        // Unchanged files are kept; a changed one is converted again.
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(3, colpali.Images);
+        string memoPath = Path.Combine(folder, "memo.docx");
+        DocumentFixtures.Docx(memoPath, "Glacier retreat", "The ice moved back.");
+        File.SetLastWriteTimeUtc(memoPath, DateTime.UtcNow.AddMinutes(1));
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(4, colpali.Images);
+        Assert.Contains("ice moved back", SearchIndexStore.Load(store)!.Chunks.Single(chunk => chunk.File == memoPath).Text, StringComparison.Ordinal);
+
+        // A deck LibreOffice cannot convert (no slide master; LibreOffice 26.2 refuses it) keeps its text, and the failure is remembered.
+        string plain = Path.Combine(folder, "plain.pptx");
+        DocumentFixtures.Pptx(plain, "Coral reefs");
+        await RunAsync(page, page.IndexCommand);
+        var plainChunks = SearchIndexStore.Load(store)!.Chunks.Where(chunk => chunk.File == plain).ToList();
+        Assert.NotEmpty(plainChunks);
+        if (!plainChunks.Any(chunk => chunk.IsPageImage))
+        {
+            Assert.Equal(4, colpali.Images);
+            Assert.Contains("Coral reefs", plainChunks[0].Text, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.ChangeExtension(OfficePageConverter.CachePath(plain), ".failed")));
+            await Assert.ThrowsAsync<InvalidDataException>(() => OfficePageConverter.ConvertAsync(plain, TestContext.Current.CancellationToken));
+        }
+    }
+
+    [Fact]
+    public void OfficePageConverter_KeepsItsProfileInTheCacheFolder_AndDeletesThoseOfEndedProcesses()
+    {
+        using var services = new TestServices();
+        // The default follows the storage layout (#2343), not the temp folder.
+        Assert.EndsWith(Path.Combine("studio", "pages"), OfficePageConverter.CacheDirectory, StringComparison.Ordinal);
+        string cache = Path.Combine(services.Directory, "pages");
+        using (new PageCache(cache))
+        {
+            string ended = Path.Combine(cache, "libreoffice-profile-999999999");
+            string other = Path.Combine(cache, "libreoffice-profile-notes");
+            Directory.CreateDirectory(Path.Combine(ended, "user"));
+            Directory.CreateDirectory(other);
+
+            string profile = OfficePageConverter.Profile();
+            Assert.Equal(Path.Combine(cache, "libreoffice-profile-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture)), profile);
+            Assert.Contains("DisableMacrosExecution", File.ReadAllText(Path.Combine(profile, "user", "registrymodifications.xcu")), StringComparison.Ordinal);
+            Assert.False(Directory.Exists(ended));
+            Assert.True(Directory.Exists(other));
+            Assert.Equal(profile, OfficePageConverter.Profile());
+        }
+    }
+
+    // Points the converter's cache at a folder of the test, and back afterwards.
+    private sealed class PageCache : IDisposable
+    {
+        private readonly string _before = OfficePageConverter.CacheDirectory;
+
+        public PageCache(string directory) => OfficePageConverter.CacheDirectory = directory;
+
+        public void Dispose() => OfficePageConverter.CacheDirectory = _before;
+    }
+
+    [Fact]
+    public void OfficePageConverter_ConvertsDocumentsAndPresentations_NotSpreadsheets()
+    {
+        Assert.True(OfficePageConverter.IsConvertible("a/b.PPTX"));
+        Assert.True(OfficePageConverter.IsConvertible("b.odt"));
+        Assert.True(OfficePageConverter.IsConvertible("b.doc"));
+        Assert.False(OfficePageConverter.IsConvertible("b.xlsx"));
+        Assert.False(OfficePageConverter.IsConvertible("b.pdf"));
+        Assert.True(OfficePageConverter.IsPresentation("b.odp"));
+        Assert.False(OfficePageConverter.IsPresentation("b.docx"));
+        Assert.Null(OfficePageConverter.Locate(OfficePageConverter.Disabled));
+        Assert.Null(OfficePageConverter.Locate(Path.Combine(Path.GetTempPath(), "no-such-soffice")));
+        Assert.Equal("slide 2", LocationLabel.For("deck.odp", 2, 0, ""));
     }
 
     [Fact]

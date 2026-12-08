@@ -120,6 +120,9 @@ internal static class Env
     /// <summary>The tiny random Wan pipelines (tools/make-tiny-wan.py: t2v, ti2v).</summary>
     public static readonly string TinyWan = Path.Combine(Home, "models/video/tiny-random-wan");
 
+    /// <summary>The tiny random MiniMax H3 transformers and their diffusers references (tools/make-tiny-minimax-h3.py).</summary>
+    public static readonly string TinyMiniMaxH3 = Path.Combine(Home, "models/video/tiny-random-minimax-h3");
+
     /// <summary>The video models' folder (SHARPLIGHT_VIDEO_ROOT overrides it, e.g. with a copy on a local disk).</summary>
     public static readonly string VideoRoot = Environment.GetEnvironmentVariable("SHARPLIGHT_VIDEO_ROOT") is { Length: > 0 } videoRoot
         ? videoRoot

@@ -774,12 +774,13 @@ static void check_chat(sharplight_model *model) {
     snprintf(first, sizeof(first), "%s", result->text);
     sharplight_free(result);
 
-    /* Again (its whole prompt may come from the cache now, whose other row counts may flip a near tie, so the text can differ); without the
-       schema hint the answer still matches the schema (the grammar enforces it). */
+    /* Again. The session that answered holds the prompt and its answer; it drops the answer and keeps the prompt up to its last token, which
+       is computed for the logits (#2345; SmolLM2's state is KV caches only), so the text is the first one's unless the other row count of the
+       prefill flips a near tie. Without the schema hint the answer still matches the schema (the grammar enforces it). */
     request.on_text = NULL;
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
     print_result("chat again", result);
-    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens);
+    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens && result->cached_tokens < result->prompt_tokens);
     printf("same text as the first: %s\n", strcmp(result->text, first) == 0 ? "yes" : "no");
     sharplight_free(result);
     request.flags = SHARPLIGHT_CHAT_NO_SCHEMA_HINT;
@@ -1595,7 +1596,7 @@ static void check_generation_arguments(sharplight_engine *engine, const char *he
     EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
     uint8_t *rgb = disc_pixels(16, 16, 3);
     sharplight_image image = make_image(16, 16, SHARPLIGHT_PIXEL_RGB8, rgb);
-    sharplight_image small = make_image(8, 8, SHARPLIGHT_PIXEL_RGB8, rgb);
+    sharplight_image small_image = make_image(8, 8, SHARPLIGHT_PIXEL_RGB8, rgb);
 
     /* Image generation. */
     sharplight_image_generation_result *images = (sharplight_image_generation_result *)1;
@@ -1623,7 +1624,7 @@ static void check_generation_arguments(sharplight_engine *engine, const char *he
     options.mask = &image; /* a mask without an image */
     EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.image = &image;
-    options.mask = &small; /* of another size */
+    options.mask = &small_image; /* of another size */
     EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.mask = NULL;
     sharplight_image broken = image;
@@ -1670,7 +1671,7 @@ static void check_generation_arguments(sharplight_engine *engine, const char *he
     EXPECT(sharplight_model_get_video_generation_info(model, &video_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
 
     /* Video enhancement. */
-    sharplight_image frames[2] = {image, small};
+    sharplight_image frames[2] = {image, small_image};
     sharplight_video_enhancement_options enhance_options = SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT;
     EXPECT(sharplight_model_enhance_video(model, frames, 1, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_STATE);
     EXPECT(sharplight_model_enhance_video(model, frames, 0, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
@@ -1693,7 +1694,7 @@ static void check_generation_arguments(sharplight_engine *engine, const char *he
     view.side = 9;
     EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     view.side = SHARPLIGHT_SIDE_FRONT;
-    view.foreground = &small; /* of another size */
+    view.foreground = &small_image; /* of another size */
     EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     view.foreground = NULL;
     mesh_options.flags = SHARPLIGHT_MESH_REMOVE_BACKGROUND | SHARPLIGHT_MESH_KEEP_BACKGROUND;
@@ -2147,11 +2148,11 @@ static void check_embedding(sharplight_engine *engine, const char *path) {
     CHECK(result->count == 3 && result->dimensions > 0 && (int32_t)result->dimensions == info_dimensions);
     CHECK(result->total_tokens > 0 && result->token_counts[0] > 0);
     uint32_t n = result->dimensions;
-    double close = cosine(result->embeddings, result->embeddings + n, n);
-    double far = cosine(result->embeddings, result->embeddings + 2 * n, n);
+    double near_score = cosine(result->embeddings, result->embeddings + n, n);
+    double far_score = cosine(result->embeddings, result->embeddings + 2 * n, n);
     printf("embeddings: %u dimensions, %llu tokens, cos(cat, cat) %.3f, cos(cat, stocks) %.3f, %.0f ms\n", n,
-           (unsigned long long)result->total_tokens, close, far, result->total_ms);
-    CHECK(close > far);
+           (unsigned long long)result->total_tokens, near_score, far_score, result->total_ms);
+    CHECK(near_score > far_score);
     float first_value = result->embeddings[0];
     uint64_t first_tokens = result->total_tokens;
     sharplight_free(result);
@@ -3376,11 +3377,11 @@ static void check_multi_vector(sharplight_engine *engine, const char *path) {
     for (size_t i = 0; i < 3; i++) {
         CHECK(result->offsets[i + 1] > result->offsets[i] && result->token_counts[i] > 0);
     }
-    double close = max_sim(result, 0, 1);
-    double far = max_sim(result, 0, 2);
+    double near_score = max_sim(result, 0, 1);
+    double far_score = max_sim(result, 0, 2);
     printf("multi-vector: %u dimensions, %zu rows, MaxSim(capital, Paris) %.3f, MaxSim(capital, bananas) %.3f, %.0f ms\n", result->dimensions,
-           (size_t)result->offsets[3], close, far, result->total_ms);
-    CHECK(close > far);
+           (size_t)result->offsets[3], near_score, far_score, result->total_ms);
+    CHECK(near_score > far_score);
     sharplight_free(result);
 
     sharplight_multi_vector_options options = SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT;
@@ -3425,11 +3426,11 @@ static void check_sparse(sharplight_engine *engine, const char *path) {
             CHECK(k == result->offsets[i] || result->indices[k] > result->indices[k - 1]);
         }
     }
-    double close = sparse_dot(result, 0, 1);
-    double far = sparse_dot(result, 0, 2);
+    double near_score = sparse_dot(result, 0, 1);
+    double far_score = sparse_dot(result, 0, 2);
     printf("sparse: vocabulary %u, %zu entries, dot(capital, Paris) %.3f, dot(capital, bananas) %.3f, %.0f ms\n", result->vocabulary_size,
-           (size_t)result->offsets[3], close, far, result->total_ms);
-    CHECK(close > far);
+           (size_t)result->offsets[3], near_score, far_score, result->total_ms);
+    CHECK(near_score > far_score);
     sharplight_free(result);
 
     sharplight_sparse_embedding_options options = SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT;

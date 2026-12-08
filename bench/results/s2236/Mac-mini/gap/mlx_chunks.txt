@@ -1,0 +1,10 @@
+# bench/s2236/mlx_chunks.py <model> [--chunk C --tokens 8C] (mlx-lm 0.32.3.dev12, MLX 0.32.4, Mac mini M6, 2026-12-08): best ms per chunk by depth
+mlx-community/Qwen3-1.7B-4bit --chunk 512 --tokens 4096
+depth ms: 0:91.8 512:98.1 1024:100.6 1536:104.6 2048:110.6 2560:114.6 3072:119.6 3584:127.7
+total 868 ms = 4720 tok/s; fit ms = 91.5 + 9.45 * depth/1000; depth-0 chunk x 8 = 735 ms, rest 133 ms
+mlx-community/Qwen3-1.7B-4bit --chunk 2048 --tokens 16384
+depth ms: 0:402.4 2048:471.1 4096:539.4 6144:605.4 8192:673.9 10240:725.1 12288:790.1 14336:855.8
+total 5063 ms = 3236 tok/s; fit ms = 408.2 + 31.36 * depth/1000; depth-0 chunk x 8 = 3219 ms, rest 1844 ms
+mlx-community/Qwen3-4B-4bit --chunk 2048 --tokens 16384 --reps 2
+depth ms: 0:1029.9 2048:1189.4 4096:1353.6 6144:1512.1 8192:1676.7 10240:1839.3 12288:2000.0 14336:2162.5
+total 12763 ms = 1284 tok/s; fit ms = 1028.6 + 79.08 * depth/1000; depth-0 chunk x 8 = 8239 ms, rest 4524 ms

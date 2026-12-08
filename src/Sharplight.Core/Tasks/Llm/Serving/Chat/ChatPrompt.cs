@@ -6,6 +6,9 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <summary>A rendered and tokenized chat prompt; <see cref="Images"/> are the decoded images of its image placeholders, in order.</summary>
 internal sealed record ChatPrompt(string Text, int[] Tokens, bool StartsInReasoning)
 {
+    /// <summary>The prompt ends with the text of an unfinished answer that the output continues (#2281, <see cref="ChatRequest.ContinueFinalMessage"/>).</summary>
+    public bool ContinuesText { get; init; }
+
     /// <summary>The images of the prompt's placeholders, in order (empty for a text prompt).</summary>
     public IReadOnlyList<RgbImage> Images { get; init; } = [];
 

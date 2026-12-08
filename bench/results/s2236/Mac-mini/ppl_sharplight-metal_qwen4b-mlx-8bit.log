@@ -1,0 +1,8 @@
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+sequence 0: 1023 tokens, mean NLL 2.27623, PPL 9.7399
+sequence 1: 1023 tokens, mean NLL 2.74623, PPL 15.5838
+sequence 2: 1023 tokens, mean NLL 2.57901, PPL 13.1841
+sequence 3: 1023 tokens, mean NLL 2.56637, PPL 13.0185
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 4092 predictions, mean NLL 2.54196, PPL 12.7046
+step ms (mean over sequences 2..4, by depth): 1482.3; sum 1482.3 ms
+argmax hash 9b62e7bddb8cd692

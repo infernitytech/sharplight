@@ -13,6 +13,9 @@ internal sealed partial class FrameSpeechRecognizer
     private SpeechEncoder? _windowEncoder;
     private LiveFrontEnd? _frontEnd;
 
+    /// <summary>The attention chunk (rows) of native cache-aware live streams (tests), or <see langword="null"/> for the one nearest the update interval.</summary>
+    internal int? LiveChunkRows { get; set; }
+
     /// <summary>Receives the bytes each native live step allocated on its thread (tests, #1547), or <see langword="null"/>.</summary>
     internal Action<long>? LiveStepAllocated { get; set; }
 
@@ -183,7 +186,8 @@ internal sealed partial class FrameSpeechRecognizer
             _encoder = encoder;
             _prompt = prompt;
             _words = new LiveWords(owner, options);
-            encoder.Reset();
+            encoder.Reset(owner.LiveChunkRows ?? ConformerStreamEncoder.ChooseChunkRows(encoder.ChunkChoices, (options.Live ?? new LiveTranscriptionOptions()).UpdateInterval,
+                (double)owner._settings.RowFrames * owner._features.HopLength / owner.SampleRate));
             owner._transducer!.Reset(owner._settings.Blank);
         }
 

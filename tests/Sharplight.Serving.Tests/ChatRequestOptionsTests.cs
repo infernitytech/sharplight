@@ -97,6 +97,31 @@ public class ChatRequestOptionsTests
 
     private static string TemplateFile(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Templates", name));
 
+    /// <summary>
+    /// #2320: a template that names no tool-call syntax (the fake host's, SmolLM2's) lists every format for the parser; a forced call is
+    /// enforced in the first of them all the same, strict tools on a free answer are not (the model's own syntax is unknown).
+    /// </summary>
+    [Fact]
+    public async Task ForcedToolCall_IsEnforced_OnATemplateWithoutAToolCallSyntax()
+    {
+        await using var h = await ApiHost.Create();
+        var weather = new ToolSpec("weather", "Weather of a city", """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""");
+        var time = new ToolSpec("time", "Time of a city", """{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""") { Strict = true };
+        foreach (var choice in new[] { ToolChoice.Required, ToolChoice.Function("time") })
+        {
+            var request = new ChatRequest { Messages = Messages, Tools = [weather, time], ToolChoice = choice };
+            var constraint = Assert.IsType<GrammarConstraint>(h.Model.BuildConstraint(request, h.Model.BuildPrompt(request)));
+            var runtime = new GrammarRuntime(constraint.Grammar);
+            GrammarState After(string text) => runtime.Advance(runtime.Initial, System.Text.Encoding.UTF8.GetBytes(text));
+            Assert.True(After("""<tool_call>{"name": "time", "arguments": {"city": "Rome"}}</tool_call>""").Accepting);
+            Assert.Equal(runtime.Dead, After("It is"));
+            Assert.Equal(choice.Mode == ToolChoiceMode.Function, After("""<tool_call>{"name": "weather""") == runtime.Dead);
+        }
+
+        var free = new ChatRequest { Messages = Messages, Tools = [weather, time] };
+        Assert.Null(h.Model.BuildConstraint(free, h.Model.BuildPrompt(free)));
+    }
+
     [Fact]
     public async Task ToolChoiceFunction_OffersOnlyThatTool()
     {

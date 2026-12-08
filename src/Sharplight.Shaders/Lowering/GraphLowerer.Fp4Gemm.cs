@@ -549,16 +549,35 @@ internal sealed partial class GraphLowerer
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
                 bool wideSplits = streamK && Fp4StreamKTile(wide.Bm, dual);
-                variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits)));
+                // The dual form's choice counts whole rounds (#1986): its split gains ~1 % (RTX PRO 6000 Max-Q, [4096 -> 12288] x 2 at 2,048 rows
+                // 517 -> 511 µs), and where counting it moved the form onto the wide tile, the 128-row tile was faster (1,152 rows 294 vs 327,
+                // 1,920 rows 482 vs 520 µs per layer).
+                Tile(wide, true, wideSplits, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits && !dual));
             }
 
-            variants.Add(Variant(tile, tma, b => rows(b) >= from && rows(b) <= to));
+            Tile(tile, tma, streamK && tma && Fp4StreamKTile(tile.Bm, dual), b => rows(b) >= from && rows(b) <= to);
             low = high + 1;
         }
 
         return [.. variants];
 
-        KernelVariant Variant((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, Func<Bindings, bool> when)
+        // #1986: a tile with the stream-K tail runs it only at the row counts where the schedule splits (Fp4StreamKSplits); at the others the
+        // same tile without the tail (F4_SK compiled in cost 2-6 % there: RTX PRO 6000 Max-Q, dual [4096 -> 12288] x 2 at 3,584 rows 881 ->
+        // 903 µs, the 128-row [12288 -> 4096] at 2,048 rows 235 -> 250 µs; docs/benchmarks/1986.md).
+        void Tile((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool tail, Func<Bindings, bool> when)
+        {
+            if (!tail)
+            {
+                variants.Add(Variant(tile, tma, false, when));
+                return;
+            }
+
+            long weightTiles = Grid.Div(n, dual ? tile.Bn / 2 : tile.Bn), blocks = Math.Max(1L, _opt.ComputeUnits) * tile.MinBlocks;
+            variants.Add(Variant(tile, tma, true, b => when(b) && Fp4StreamKSplits(Grid.Div(rows(b), tile.Bm) * weightTiles, blocks)));
+            variants.Add(Variant(tile, tma, false, when));
+        }
+
+        KernelVariant Variant((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool tail, Func<Bindings, bool> when)
         {
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
             // A producer warpgroup instead of one copy warp (F4_WG) on every dense tensor-copy tile (#1340).
@@ -579,7 +598,7 @@ internal sealed partial class GraphLowerer
             if (streamK)
             {
                 macros["F4_SKARGS"] = "1";
-                if (tma && Fp4StreamKTile(tile.Bm, dual))
+                if (tail)
                 {
                     macros["F4_SK"] = "1";
                 }
@@ -991,6 +1010,23 @@ internal sealed partial class GraphLowerer
                 if (epilogueRows)
                 {
                     macros["F4_EROWS"] = "1";
+                }
+
+                if (!DiagnosticSwitches.NativeFp4MoeRowOperands)
+                {
+                    macros["F4_EPIROW"] = "0";
+                }
+
+                // The weight stages are released after their last fragment loads (F4_RLOADS, the kernel's default for these forms, #1965).
+                if (!DiagnosticSwitches.NativeFp4MoeEarlyRelease)
+                {
+                    macros["F4_RLOADS"] = "0";
+                }
+
+                // A lane's accumulators as consecutive columns of the bf16 rows, stored without the quad's transpose (F4_YT, #1954).
+                if (bf16Y && DiagnosticSwitches.NativeFp4Bf16Vector && DiagnosticSwitches.NativeFp4MoeLaneColumns > 0)
+                {
+                    macros["F4_YT"] = DiagnosticSwitches.NativeFp4MoeLaneColumns.ToString(CultureInfo.InvariantCulture);
                 }
             }
 

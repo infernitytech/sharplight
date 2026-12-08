@@ -67,8 +67,14 @@ public sealed class InspectorArtifactCheckGpuTests
 
         TestContext.Current.SendDiagnosticMessage(Describe("check", artifacts));
         Assert.True(artifacts.HasChecked);
-        var device = Assert.Single(artifacts.Devices, d => d.Provider == "vulkan" && d.HasStale && d.Device.Contains(gpu.Name, StringComparison.Ordinal));
-        Assert.Contains("1 stale", device.Summary, StringComparison.Ordinal);
+        // One row per Vulkan device: on a host with several GPUs of this model (fedora-ws, 2x RTX 4090, #2152) each shows the set stale.
+        var devices = artifacts.Devices.Where(d => d.Provider == "vulkan" && d.Device.Contains(gpu.Name, StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(devices);
+        Assert.All(devices, d =>
+        {
+            Assert.True(d.HasStale);
+            Assert.Contains("1 stale", d.Summary, StringComparison.Ordinal);
+        });
         var stale = artifacts.Sets.Single(s => s.Id == staleId);
         Assert.True(stale.IsStale);
         Assert.StartsWith("Stale on ", stale.MachineStatus, StringComparison.Ordinal);
@@ -93,7 +99,9 @@ public sealed class InspectorArtifactCheckGpuTests
         Assert.StartsWith("Removed 1 stale artifact set; the file shrank by", after.CheckStatus, StringComparison.Ordinal);
         Assert.True(new FileInfo(path).Length < before);
         Assert.DoesNotContain(ModelPackage.Inspect(path).ArtifactSets, s => s.Id == staleId);
-        Assert.False(Assert.Single(after.Devices, d => d.Provider == "vulkan" && d.Device.Contains(gpu.Name, StringComparison.Ordinal)).HasStale);
+        var afterDevices = after.Devices.Where(d => d.Provider == "vulkan" && d.Device.Contains(gpu.Name, StringComparison.Ordinal)).ToList();
+        Assert.Equal(devices.Count, afterDevices.Count);
+        Assert.All(afterDevices, d => Assert.False(d.HasStale));
     }
 
     /// <summary>
