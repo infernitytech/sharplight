@@ -15,6 +15,7 @@ internal sealed class MiniMaxH3CompanionAdapter : DiffusionCompanionAdapter
     {
         [AuxiliaryRoles.Vae] = Part("vae"),
         [AuxiliaryRoles.AudioVae] = Part("audio_vae"),
+        [AuxiliaryRoles.TextEncoder] = LanguageModel(MiniMaxH3Adapter.TextEncoderPrefix, "text_encoder_source", "decoder"),
     };
 
     /// <inheritdoc/>

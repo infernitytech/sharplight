@@ -360,6 +360,18 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
+        => MapWeightViews(c, tensors
+            .Where(t => !t.Key.EndsWith("rotary_emb.inv_freq", StringComparison.Ordinal))
+            .ToDictionary(t => t.Key, t => t.Value.ToWeightInfo(), StringComparer.Ordinal));
+
+    /// <summary>
+    /// Canonical weights of tensors in Hugging Face names that come from another container than safetensors shards (a GGUF file in
+    /// transformers' names, as MiniMax H3's metadata-free Qwen3-VL text encoder); see
+    /// <see cref="MapWeights(HfConfig, IReadOnlyDictionary{string, SafetensorsTensor}, HuggingFaceImportOptions)"/>.
+    /// </summary>
+    /// <param name="c">The (possibly synthesized) configuration.</param>
+    /// <param name="tensors">The tensors by Hugging Face name, as weight views.</param>
+    public static IReadOnlyDictionary<string, WeightInfo> MapWeightViews(HfConfig c, IReadOnlyDictionary<string, WeightInfo> tensors)
     {
         bool extended = IsGemma4OrMuse(c.ModelType);
         bool gemma = IsGemma(c.ModelType) || extended;
@@ -381,7 +393,7 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            var w = tensor.ToWeightInfo();
+            var w = tensor;
             if (c.ModelType == "gemma3")
             {
                 if (Gemma3TextName(name) is not { } textName)
