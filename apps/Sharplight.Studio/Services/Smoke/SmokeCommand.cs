@@ -64,7 +64,7 @@ internal static class SmokeCommand
         EngineToggles.Apply(settings.Current, log);
         using var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton(logs)
             .AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed()
-            .AddSharplight().AddStudioProviders().BuildServiceProvider();
+            .AddSharplight().AddStudioProviders(settings.Current.WebGpuProvider).BuildServiceProvider();
         var engine = EngineServices.From(container);
         using var runtime = new EngineModelRuntime(engine, () => settings.Current.Residency, null, () => settings.Current.UseCompilationCache,
             logs.CreateLogger<EngineModelRuntime>(), cpuThreads: () => settings.Current.CpuThreads > 0 ? settings.Current.CpuThreads : null);

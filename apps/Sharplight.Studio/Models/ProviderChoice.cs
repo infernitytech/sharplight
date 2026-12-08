@@ -11,4 +11,9 @@ internal enum ProviderChoice
 
     /// <summary>The CUDA provider; Vulkan when CUDA cannot be used on this machine.</summary>
     Cuda,
+
+    /// <summary>
+    /// The WebGPU provider (experimental, opt-in: <see cref="AppSettings.WebGpuProvider"/>, #2185); Vulkan when WebGPU cannot be used on this machine.
+    /// </summary>
+    WebGpu,
 }

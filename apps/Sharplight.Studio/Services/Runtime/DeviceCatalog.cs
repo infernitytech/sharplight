@@ -7,7 +7,8 @@ namespace Sharplight.Studio.Services.Runtime;
 /// <summary>
 /// Lists the devices of the available execution providers, GPUs first (discrete before integrated ones) and otherwise in the catalog's preference order (on Apple silicon
 /// the Metal device ahead of the same GPU through Vulkan / MoltenVK where an app bundles it, on NVIDIA GPUs Vulkan ahead of CUDA), so the first entry is the default
-/// device. A GPU that several providers list (the same UUID) gets one entry per provider, marked with the provider's title.
+/// device. A GPU that several providers list (the same UUID; WebGPU adapters by name, <see cref="PairWebGpuAdapters"/>) gets one entry per provider,
+/// marked with the provider's title.
 /// </summary>
 internal static class DeviceCatalog
 {
@@ -59,6 +60,8 @@ internal static class DeviceCatalog
             }
         }
 
+        PairWebGpuAdapters(found);
+
         // A GPU listed by more than one provider is told apart by the provider's title.
         var shared = found.Where(entry => entry.Option.GpuKey is not null).GroupBy(entry => entry.Option.GpuKey).Where(group => group.Count() > 1)
             .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
@@ -95,6 +98,57 @@ internal static class DeviceCatalog
         string name = $"{info.Vendor}:{info.Name}";
         counts[name] = counts.TryGetValue(name, out int seen) ? seen + 1 : 0;
         return string.Create(CultureInfo.InvariantCulture, $"{name}#{counts[name]}");
+    }
+
+    /// <summary>
+    /// Gives each WebGPU adapter (#2185) the GPU key of the device it runs on: webgpu.h reports no UUID, so an adapter would otherwise
+    /// count as a GPU of its own beside the same GPU's Vulkan (or Metal) entry. The n-th WebGPU adapter of a name takes the key of the
+    /// n-th device of that name of the provider of its backend (<c>webgpu_backend</c>: Vulkan, Metal), else of the first other provider
+    /// that lists the name (D3D12 adapters: Vulkan); both enumerate the system's devices in the same order. Adapters without a match
+    /// keep their own key.
+    /// </summary>
+    /// <param name="found">The discovered entries, changed in place.</param>
+    internal static void PairWebGpuAdapters(List<(ComputeDeviceOption Option, IExecutionProvider Provider, DeviceInfo Info)> found)
+    {
+        var keys = new Dictionary<(string Provider, string Name), List<string>>();
+        var providers = new List<string>();
+        foreach (var entry in found)
+        {
+            if (entry.Option.GpuKey is not { } key || entry.Option.Provider == ProviderTitles.WebGpu)
+            {
+                continue;
+            }
+
+            if (!keys.TryGetValue((entry.Option.Provider, entry.Info.Name), out var list))
+            {
+                keys[(entry.Option.Provider, entry.Info.Name)] = list = [];
+            }
+
+            list.Add(key);
+            if (!providers.Contains(entry.Option.Provider))
+            {
+                providers.Add(entry.Option.Provider);
+            }
+        }
+
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < found.Count; i++)
+        {
+            var entry = found[i];
+            if (entry.Option.Provider != ProviderTitles.WebGpu || entry.Option.GpuKey is null || DeviceInfo.NormalizeUuid(entry.Info.Uuid) is not null)
+            {
+                continue;
+            }
+
+            int nth = seen[entry.Info.Name] = seen.TryGetValue(entry.Info.Name, out int count) ? count + 1 : 0;
+            string backend = entry.Info.Capabilities.TryGetValue("webgpu_backend", out var value) ? value.ToLowerInvariant() : "";
+            string? provider = keys.ContainsKey((backend, entry.Info.Name)) ? backend
+                : providers.FirstOrDefault(candidate => keys.ContainsKey((candidate, entry.Info.Name)));
+            if (provider is not null && keys[(provider, entry.Info.Name)] is { } matches && nth < matches.Count)
+            {
+                found[i] = (entry.Option with { GpuKey = matches[nth] }, entry.Provider, entry.Info);
+            }
+        }
     }
 
     /// <summary>Why a CUDA device cannot be used (its driver is older than the PTX the shipped compiler emits), or null.</summary>
