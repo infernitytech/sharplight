@@ -51,7 +51,7 @@
                 <ListBox Grid.Column="1" Classes="plain" ItemsSource="{Binding Accents}" SelectedItem="{Binding Accent}">
                   <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
-                      <StackPanel Orientation="Horizontal" Spacing="4" />
+                      <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
                     </ItemsPanelTemplate>
                   </ListBox.ItemsPanel>
                   <ListBox.ItemTemplate>
