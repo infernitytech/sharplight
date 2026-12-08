@@ -19,8 +19,11 @@ internal sealed class HipCodeGenerator
     /// <summary>Portable code format and artifact kind of the code tier (a code object per kernel).</summary>
     public const string CodeFormat = "hsaco";
 
-    /// <summary>Lanes per subgroup the kernels are lowered for: RDNA's wave32, a logical half wavefront on CDNA's wave64 (hip_compat.h).</summary>
-    public const int WarpSize = 32;
+    /// <summary>
+    /// Lanes per subgroup the kernels are lowered for by default: RDNA's wave32, a logical half wavefront on CDNA's wave64 (hip_compat.h).
+    /// CDNA can also lower for its whole 64-lane wavefront (<see cref="SupportsSubgroupSize"/>, wave64_hip.slang, #2077).
+    /// </summary>
+    public const int DefaultSubgroupSize = 32;
 
     private const string CodeTargetPrefix = "hsaco_";
 
@@ -30,11 +33,19 @@ internal sealed class HipCodeGenerator
     /// <param name="submissionBudgetMs">The submission budget in ms.</param>
     /// <param name="concurrentWorkgroups">Workgroups resident at once.</param>
     /// <param name="computeUnits">Compute units.</param>
+    /// <param name="subgroupSize">The subgroup size the kernels are lowered for (<see cref="SupportsSubgroupSize"/>).</param>
     /// <param name="storage">The storage layout of the kernel library, or null for the one of this process.</param>
+    /// <exception cref="ArgumentException">The architecture does not run subgroups of <paramref name="subgroupSize"/> lanes.</exception>
     public HipCodeGenerator(string architecture, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs,
-        int concurrentWorkgroups, int computeUnits, StorageLayout? storage = null)
+        int concurrentWorkgroups, int computeUnits, int subgroupSize = DefaultSubgroupSize, StorageLayout? storage = null)
     {
+        if (!SupportsSubgroupSize(architecture, subgroupSize))
+        {
+            throw new ArgumentException($"{architecture} lowers for subgroups of 32 lanes{(HipDeviceProperties.IsCdna(architecture) ? " or 64 lanes (its wavefront)" : "")}, not {subgroupSize}.", nameof(subgroupSize));
+        }
+
         Architecture = architecture;
+        SubgroupSize = subgroupSize;
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
@@ -43,6 +54,13 @@ internal sealed class HipCodeGenerator
         Translator = new HiprtcTranslator(architecture);
         Compiler = new SlangCompiler(Translator, storage);
     }
+
+    /// <summary>
+    /// True when kernels can be lowered for <paramref name="subgroupSize"/>-lane subgroups on <paramref name="architecture"/>: 32 everywhere
+    /// (RDNA's wave32; two logical warps per wavefront on CDNA), 64 on CDNA (the whole wavefront: wave64_hip.slang's wave operations).
+    /// </summary>
+    public static bool SupportsSubgroupSize(string architecture, int subgroupSize)
+        => subgroupSize == DefaultSubgroupSize || (subgroupSize == 64 && HipDeviceProperties.IsCdna(architecture));
 
     /// <summary>The code target of an architecture (<c>hsaco_gfx1100</c>).</summary>
     public static string CodeTargetOf(string architecture) => CodeTargetPrefix + architecture;
@@ -64,6 +82,9 @@ internal sealed class HipCodeGenerator
     public string Architecture { get; }
 
     public string CodeTarget => CodeTargetOf(Architecture);
+
+    /// <summary>Lanes per subgroup the kernels are lowered for (the lowering's <c>SG</c>).</summary>
+    public int SubgroupSize { get; }
 
     public long MaxSharedMemory { get; }
 
@@ -87,7 +108,7 @@ internal sealed class HipCodeGenerator
             [ArtifactDescriptorKeys.Tier] = ArtifactTiers.Code,
             [ArtifactDescriptorKeys.Kind] = CodeFormat,
             [ArtifactDescriptorKeys.Target] = CodeTarget,
-            [ArtifactDescriptorKeys.Subgroup] = WarpSize.ToString(CultureInfo.InvariantCulture),
+            [ArtifactDescriptorKeys.Subgroup] = SubgroupSize.ToString(CultureInfo.InvariantCulture),
             [ArtifactDescriptorKeys.SharedMemory] = MaxSharedMemory.ToString(CultureInfo.InvariantCulture),
             [ArtifactDescriptorKeys.Features] = string.Join(",", EnabledFeatures.Order(StringComparer.Ordinal)),
             [ArtifactDescriptorKeys.Compiler] = SlangCompiler.CompilerId + "+" + Translator.Id,
@@ -107,7 +128,7 @@ internal sealed class HipCodeGenerator
         var program = GraphLowerer.Lower(segment, Compiler, new LoweringOptions
         {
             Target = ShaderTarget.HipCode,
-            SubgroupSize = WarpSize,
+            SubgroupSize = SubgroupSize,
             MaxSharedMemory = MaxSharedMemory,
             Features = options.FeaturesFor(device),
             Compile = options,
@@ -132,7 +153,7 @@ internal sealed class HipCodeGenerator
     /// and of a known GPU model (<see cref="HipProvider.CreateKnownProfile"/>) both come from here.
     /// </summary>
     public static DeviceProfile CreateProfile(DeviceInfo info, string architecture, long maxSharedMemory, IReadOnlySet<string> enabledFeatures,
-        double submissionBudgetMs, int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties) => new()
+        double submissionBudgetMs, int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties, int subgroupSize = DefaultSubgroupSize) => new()
     {
         Provider = info.Provider,
         Name = info.Name,
@@ -140,7 +161,7 @@ internal sealed class HipCodeGenerator
         Kind = info.Kind,
         TotalMemory = info.TotalMemory,
         CodeTarget = CodeTargetOf(architecture),
-        SubgroupSize = WarpSize,
+        SubgroupSize = subgroupSize,
         MaxSharedMemory = maxSharedMemory,
         Features = [.. enabledFeatures.Order(StringComparer.Ordinal)],
         SubmissionBudgetMs = submissionBudgetMs,
