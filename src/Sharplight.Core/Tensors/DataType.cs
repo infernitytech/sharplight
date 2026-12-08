@@ -114,6 +114,11 @@ public sealed class DataType : IEquatable<DataType>
     /// value); value = q * d + m. The affine group-64 quantization of MLX checkpoints at 8 bits (and 6 bits, whose codes stay below 64).
     /// </summary>
     public static readonly DataType Q8_1_G64 = Register("q8_1_g64", DataTypeKind.Quantized, 64, 68);
+    /// <summary>
+    /// <see cref="Q8_1_G64"/> with a bf16 scale and a bf16 offset: { bf16 d; bf16 m; u8 q[64] } (68 bytes); value = q * d + m. For MLX
+    /// checkpoints whose scales and biases are bf16 values f16 cannot hold (scales below f16's normal range).
+    /// </summary>
+    public static readonly DataType Q8_1B_G64 = Register("q8_1b_g64", DataTypeKind.Quantized, 64, 68);
     /// <summary>ggml 5-bit blocks of 32 with an f16 scale (22 bytes).</summary>
     public static readonly DataType Q5_0 = Register("q5_0", DataTypeKind.Quantized, 32, 22);
     /// <summary>ggml 5-bit blocks of 32 with f16 scale and minimum (24 bytes).</summary>

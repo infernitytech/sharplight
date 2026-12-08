@@ -274,6 +274,8 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 #define FMT_Q4_1_G64 69
 // 8-bit codes with an f16 scale and offset per 64 (MLX affine 8-bit / 6-bit, group 64), decoded by load8_q8_1_g64 (quant_group.slang).
 #define FMT_Q8_1_G64 70
+// The same block with a bf16 scale and offset.
+#define FMT_Q8_1B_G64 71
 
 // IQ formats (and NF4, its 16 f32 code values) decode through a lookup grid that lives in a device buffer (GridTables.cs). The lowering prepends its address to the parameter block
 // of every kernel that reads such a weight: those kernels declare `uint* grid` first under HAS_GRID and call GRID_BIND(p) at the start of each entry
@@ -1210,7 +1212,9 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
 #elif WFMT == FMT_Q8Z_G128
     load8_q8z(base, rowBytes, row, g, 128, v);
 #elif WFMT == FMT_Q8_1_G64
-    load8_q8_1_g64(base, rowBytes, row, g, v);
+    load8_q8_1_g64(base, rowBytes, row, g, false, v);
+#elif WFMT == FMT_Q8_1B_G64
+    load8_q8_1_g64(base, rowBytes, row, g, true, v);
 #elif WFMT == FMT_NF4_B64 || WFMT == FMT_FP4_B64
     load8_nf4_b64(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q8A_G32

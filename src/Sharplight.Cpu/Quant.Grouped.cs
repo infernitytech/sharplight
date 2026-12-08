@@ -68,6 +68,11 @@ internal static unsafe partial class Quant
             return WeightFormat.Q8_1_G64;
         }
 
+        if (t == DataType.Q8_1B_G64)
+        {
+            return WeightFormat.Q8_1B_G64;
+        }
+
         return null;
     }
 

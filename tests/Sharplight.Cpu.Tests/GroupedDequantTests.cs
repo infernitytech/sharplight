@@ -186,11 +186,15 @@ public unsafe class GroupedDequantTests
 
     /// <summary>
     /// q8_1_g64 (MLX affine 8-bit / 6-bit, group 64; #2279): the CPU dequantizer and the managed block decoder against the documented
-    /// layout. The product of a code and an f16 scale is exact in f32, so a fused multiply-add gives the same bits.
+    /// layout. The product of a code and an f16 scale is exact in f32, so a fused multiply-add gives the same bits. q8_1b_g64 holds the
+    /// scale and offset as bf16, which reaches scales below f16's normal range.
     /// </summary>
-    [Fact]
-    public void Q8WithOffsetInGroupsOf64()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Q8WithOffsetInGroupsOf64(bool wide)
     {
+        var type = wide ? DataType.Q8_1B_G64 : DataType.Q8_1_G64;
         var rng = new Random(65);
         int blocks = 5;
         var bytes = new byte[blocks * 68];
@@ -199,18 +203,33 @@ public unsafe class GroupedDequantTests
         for (int b = 0; b < blocks; b++)
         {
             var block = bytes.AsSpan(b * 68, 68);
-            float d = WriteHalf(block, (float)(rng.NextDouble() * 0.002 + 1e-5));
-            float m = WriteHalf(block[2..], (float)(rng.NextDouble() * -0.2));
+            float d = (float)(rng.NextDouble() * 0.002 + 1e-5);
+            float m = (float)(rng.NextDouble() * -0.2);
+            if (wide)
+            {
+                // A scale below the smallest f16 value.
+                d = BFloat16.ToFloat(BFloat16.FromFloat(d * 1e-6f));
+                m = BFloat16.ToFloat(BFloat16.FromFloat(m));
+                Assert.NotEqual(d, (float)(Half)d);
+                BitConverter.TryWriteBytes(block, BFloat16.FromFloat(d));
+                BitConverter.TryWriteBytes(block[2..], BFloat16.FromFloat(m));
+            }
+            else
+            {
+                d = WriteHalf(block, d);
+                m = WriteHalf(block[2..], m);
+            }
+
             for (int i = 0; i < 64; i++)
             {
                 expected[b * 64 + i] = block[4 + i] * d + m;
             }
         }
 
-        Assert.Equal(68, DataType.Q8_1_G64.BlockBytes);
-        Assert.Equal(expected, Decode(DataType.Q8_1_G64, bytes));
-        Assert.Equal(expected, BlockDecoder.Decode(DataType.Q8_1_G64, bytes));
-        Assert.False(IntDot.Supports(WeightFormat.Q8_1_G64));
+        Assert.Equal(68, type.BlockBytes);
+        Assert.Equal(expected, Decode(type, bytes));
+        Assert.Equal(expected, BlockDecoder.Decode(type, bytes));
+        Assert.False(IntDot.Supports(wide ? WeightFormat.Q8_1B_G64 : WeightFormat.Q8_1_G64));
     }
 
     [Fact]

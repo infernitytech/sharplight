@@ -61,7 +61,7 @@ internal static partial class BlockDecoder
         }
         else if (type == DataType.BF16)
         {
-            y[0] = BitConverter.UInt32BitsToSingle((uint)BinaryPrimitives.ReadUInt16LittleEndian(block) << 16);
+            y[0] = BFloat16.ToFloat(BinaryPrimitives.ReadUInt16LittleEndian(block));
         }
         else if (type == DataType.Q8_0)
         {
@@ -87,11 +87,12 @@ internal static partial class BlockDecoder
                 y[2 * run + (j & 15) + 16] = (block[4 + j] >> 4) * d + m;
             }
         }
-        else if (type == DataType.Q8_1_G64)
+        else if (type == DataType.Q8_1_G64 || type == DataType.Q8_1B_G64)
         {
-            // { d, m, 64 unsigned codes }: q·d + m.
-            float d = Half16(block);
-            float m = Half16(block[2..]);
+            // { d, m, 64 unsigned codes }: q·d + m; d and m f16, or bf16 (the upper half of an f32).
+            bool half = type == DataType.Q8_1_G64;
+            float d = half ? Half16(block) : BFloat16.ToFloat(BinaryPrimitives.ReadUInt16LittleEndian(block));
+            float m = half ? Half16(block[2..]) : BFloat16.ToFloat(BinaryPrimitives.ReadUInt16LittleEndian(block[2..]));
             for (int j = 0; j < 64; j++)
             {
                 y[j] = block[4 + j] * d + m;

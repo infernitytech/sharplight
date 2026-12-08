@@ -5,7 +5,8 @@
 //  * q4z_g32 / q4z_g128: { f16 d; f16 z; u8 qs[G / 2] } (20 / 68 bytes), 32-value runs of 16 bytes laid out like Q4_0 (value j
 //    in the low nibble of byte j, j + 16 in the high one); value = (q - z) * d.
 //  * q8z_g32 / q8z_g128: { f16 d; f16 z; u8 q[G] } (36 / 132 bytes); value = (q - z) * d.
-//  * q8_1_g64: { f16 d; f16 m; u8 q[64] } (68 bytes); value = q * d + m (MLX affine 8-bit / 6-bit, group 64).
+//  * q8_1_g64: { f16 d; f16 m; u8 q[64] } (68 bytes); value = q * d + m (MLX affine 8-bit / 6-bit, group 64);
+//    q8_1b_g64: the same with a bf16 d and m.
 //  * fp4_b64: nf4_b64 with the FP4 code book; q8a_g32: { f32 d; i8 q[32] } (36 bytes), value = q * d * (1/127);
 //    q2s_g128: { f32 d; u8 qs[32] } (36 bytes), byte j holds values j, 32 + j, 64 + j, 96 + j in bits 6, 4, 2, 0, value = (code - 1) * d.
 //  * nf4_b64: { f32 d; u8 qs[32] } (36 bytes), two Q4_0-style runs; value = d * NF4[q], the code book read from the grid
@@ -68,13 +69,13 @@ void load8_q8z(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint group, o
         v[i] = (float(((i < 4 ? q.x : q.y) >> (8 * (i & 3))) & 0xFF) - z) * d;
 }
 
-// Q8_1_G64: block of 64 = { f16 d; f16 m; u8 q[64] } (68 bytes); value = q * d + m.
-void load8_q8_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
+// Q8_1_G64: block of 64 = { f16 d; f16 m; u8 q[64] } (68 bytes); value = q * d + m. Q8_1B_G64 (`wide`): d and m are bf16.
+void load8_q8_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, bool wide, out float v[8])
 {
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 3) * 68;
     uint dm = *(uint*)blk;
-    float d = f16tof32(dm & 0xFFFF);
-    float m = f16tof32(dm >> 16);
+    float d = wide ? asfloat(dm << 16) : f16tof32(dm & 0xFFFF);
+    float m = wide ? asfloat(dm & 0xFFFF0000) : f16tof32(dm >> 16);
     uint2 q = load8_bytes(blk + 4 + 8 * (g & 7));
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
