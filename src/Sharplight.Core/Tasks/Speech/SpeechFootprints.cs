@@ -50,13 +50,10 @@ internal static class SpeechFootprints
     /// <param name="encoderRole">The audio encoder's component role.</param>
     /// <param name="encoderGraph">The encoder graph the recognizer compiles, or null for the component's first.</param>
     public static ModelFootprint AudioLanguage(TaskModel model, string encoderRole, string? encoderGraph = null)
-    {
-        int rows = model.Options.MaxBatchTokens > 0 ? model.Options.MaxBatchTokens : LlmModel.AutomaticMaxBatchTokens;
-        return new GraphFootprint(model)
+        => new GraphFootprint(model)
             .Hold(encoderRole, encoderGraph ?? FirstGraph(model, encoderRole))
-            .HoldSession(WellKnown.DecodeMultimodalGraph, LlmModel.ViewContextLength(model), rows)
+            .HoldSession(WellKnown.DecodeMultimodalGraph)
             .Total;
-    }
 
     private static string FirstGraph(TaskModel model, string role) => model.Description.Component(role).Graphs[0];
 }

@@ -55,12 +55,13 @@ internal sealed class GraphFootprint(TaskModel model)
     /// (<see cref="Llm.LlmModel.EstimateSessionFootprint"/>).
     /// </summary>
     /// <param name="graph">The decode graph's name in the model's definition.</param>
-    /// <param name="contextLength">The session's context, or null for <see cref="TaskLoadOptions.ContextLength"/>.</param>
-    /// <param name="batchTokens">Rows of a prompt pass, or null for <see cref="TaskLoadOptions.MaxBatchTokens"/>.</param>
+    /// <param name="contextLength">The session's context, or null for a view's (<see cref="Llm.LlmModel.ViewContextLength"/>).</param>
+    /// <param name="batchTokens">Rows of a prompt pass, or null for <see cref="TaskLoadOptions.MaxBatchTokens"/> (the automatic choice's most when that is 0).</param>
     public GraphFootprint HoldSession(string graph, int? contextLength = null, int? batchTokens = null)
     {
         var decode = model.Definition.Graph(graph);
-        var part = Weigh(decode, Llm.LlmModel.EstimateSessionFootprint(decode, contextLength ?? model.Options.ContextLength, batchTokens ?? model.Options.MaxBatchTokens));
+        int rows = batchTokens ?? (model.Options.MaxBatchTokens > 0 ? model.Options.MaxBatchTokens : Llm.LlmModel.AutomaticMaxBatchTokens);
+        var part = Weigh(decode, Llm.LlmModel.EstimateSessionFootprint(decode, contextLength ?? Llm.LlmModel.ViewContextLength(model), rows));
         _states += part.StateBytes;
         _activations += part.ActivationBytes;
         return this;
