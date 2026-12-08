@@ -5,6 +5,8 @@ using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
 using Sharplight.Models;
+using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.Diffusers;
 
@@ -17,8 +19,11 @@ namespace Sharplight.Import.Diffusers;
 /// embedded Qwen3-VL vocabulary (<see cref="Qwen3VlVocabulary"/>), since the files carry none.
 /// </summary>
 /// <remarks>
-/// Only the language model is mapped. The vision tower (<c>visual.*</c>), which presents keyframes and reference pictures to the encoder,
-/// stays in the file unread: its head count and DeepStack layers are not told by its shapes, and the encoder path has no image rows yet.
+/// The vision tower (<c>visual.*</c>, Qwen3-VL's, which presents keyframes and reference pictures to the encoder) is mapped too, as the
+/// <c>decoder.vision.*</c> tower of a Qwen3-VL checkpoint (<see cref="QwenVisionHfMapping"/>): depth, widths, patch, temporal patch, merge
+/// size and position-grid size from its shapes; its head count and the tower layers feeding the DeepStack mergers are not in the shapes
+/// and are Qwen3-VL's for the depths Qwen3-VL releases (<see cref="KnownTowers"/>; any other depth is refused); the image processor is
+/// Qwen3-VL's (mean / std 0.5, 65,536 … 16,777,216 pixels, torchvision's bicubic resize of transformers' fast processor).
 /// </remarks>
 internal static partial class MiniMaxH3TextEncoderCheckpoint
 {
@@ -36,8 +41,31 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
     private const int EndOfText = 151643;
     private const int EndOfTurn = 151645;
 
+    // Qwen3-VL's image processor (preprocessor_config.json of every Qwen3-VL release): size.shortest_edge / longest_edge.
+    private const long MinPixels = 65_536;
+    private const long MaxPixels = 16_777_216;
+
+    private const string VisionPrefix = "visual.";
+    private const string PatchEmbedding = "visual.patch_embed.proj.weight";
+
+    /// <summary>
+    /// What Qwen3-VL's vision towers do not tell by their shapes, by depth: the head count and the tower layers whose outputs feed the
+    /// DeepStack mergers (vision_config of Qwen3-VL-2B / 4B: depth 24; 8B / 32B / 30B-A3B / 235B-A22B: depth 27, MiniMax H3's Qwen3-VL-32B).
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, (int Heads, int[] DeepstackLayers)> KnownTowers = new Dictionary<int, (int, int[])>
+    {
+        [24] = (16, [5, 11, 17]),
+        [27] = (16, [8, 16, 24]),
+    };
+
     [GeneratedRegex(@"^model\.layers\.(\d+)\.")]
     private static partial Regex LayerName();
+
+    [GeneratedRegex(@"^visual\.blocks\.(\d+)\.")]
+    private static partial Regex VisionBlockName();
+
+    [GeneratedRegex(@"^visual\.deepstack_merger_list\.(\d+)\.")]
+    private static partial Regex DeepstackMergerName();
 
     /// <summary>
     /// Whether the tensor names are a Qwen3 / Qwen3-VL language model without its final norm and LM head (a stack cut for its hidden states)
@@ -80,7 +108,10 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
             var text = tensors.Tensors
                 .Where(t => t.Key.StartsWith("model.", StringComparison.Ordinal))
                 .ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
-            using var config = HfConfig.Parse(ConfigJson(text), Qwen3VlVocabulary.NoFolder);
+            var visual = tensors.Tensors
+                .Where(t => t.Key.StartsWith(VisionPrefix, StringComparison.Ordinal))
+                .ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
+            using var config = HfConfig.Parse(ConfigJson(text, visual), Qwen3VlVocabulary.NoFolder);
             var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 [CanonicalKeys.Architecture] = "decoder",
@@ -94,7 +125,12 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
             }
 
             Qwen3VlVocabulary.WriteTo(metadata, config);
-            var weights = DecoderHfMapping.MapWeightViews(config, text);
+            var weights = new Dictionary<string, WeightInfo>(DecoderHfMapping.MapWeightViews(config, text), StringComparer.Ordinal);
+            if (visual.Count > 0)
+            {
+                AddVision(config, visual, metadata, weights, mapping.Architecture + ".vision.");
+            }
+
             return new ModelSource
             {
                 Format = CheckpointTensors.IsGguf(path) ? "gguf" : "safetensors",
@@ -112,8 +148,77 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
         }
     }
 
-    /// <summary>A transformers <c>qwen3_vl_text</c> configuration for the stack, its sizes read from the tensor shapes.</summary>
-    private static string ConfigJson(IReadOnlyDictionary<string, WeightInfo> text)
+    /// <summary>The tower's weights and the image processor's keys (which the file does not carry: Qwen3-VL's).</summary>
+    private static void AddVision(HfConfig config, Dictionary<string, WeightInfo> visual, Dictionary<string, object> metadata,
+        Dictionary<string, WeightInfo> weights, string prefix)
+    {
+        metadata[prefix + "image_mean"] = new[] { 0.5f, 0.5f, 0.5f };
+        metadata[prefix + "image_std"] = new[] { 0.5f, 0.5f, 0.5f };
+        metadata[prefix + "min_pixels"] = MinPixels;
+        metadata[prefix + "max_pixels"] = MaxPixels;
+        metadata[prefix + "resize.arithmetic"] = VisionParameters.TorchvisionResizeArithmetic;
+        // The GGUF holds at most 4 dimensions: its patch embedding [hidden, 3, 2, 16, 16] comes folded to [3 · hidden, 2, 16, 16]. As
+        // [hidden, rest] (the bias's length rows) both forms are the canonical flat kernel.
+        var patch = visual[PatchEmbedding];
+        long hidden = visual["visual.patch_embed.proj.bias"].Shape[0].Fixed;
+        visual[PatchEmbedding] = patch.As(patch.Name, new Shape(hidden, patch.Shape.Elements() / hidden));
+        foreach (var (name, tensor) in visual)
+        {
+            if (QwenVisionHfMapping.MapVisionTensor(config, name, tensor) is { } w)
+            {
+                weights[w.Name] = w;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The <c>vision_config</c> of the tower, its sizes read from the tensor shapes and the rest Qwen3-VL's (<see cref="KnownTowers"/>).
+    /// </summary>
+    /// <exception cref="NotSupportedException">The tower's depth is none of Qwen3-VL's, or its DeepStack mergers do not match it.</exception>
+    private static void WriteVisionConfig(Utf8JsonWriter json, IReadOnlyDictionary<string, WeightInfo> visual)
+    {
+        int depth = visual.Keys.Select(name => VisionBlockName().Match(name)).Where(m => m.Success)
+            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).DefaultIfEmpty(-1).Max() + 1;
+        int mergers = visual.Keys.Select(name => DeepstackMergerName().Match(name)).Where(m => m.Success)
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).Count();
+        if (!KnownTowers.TryGetValue(depth, out var known) || known.DeepstackLayers.Length != mergers)
+        {
+            throw new NotSupportedException($"The text encoder's vision tower has {depth} blocks and {mergers} DeepStack mergers; its head count and DeepStack layers "
+                + $"are not in the file and are known only for Qwen3-VL's towers ({string.Join(", ", KnownTowers.Select(t => $"{t.Key} blocks, {t.Value.DeepstackLayers.Length} mergers"))}).");
+        }
+
+        // Patch embedding [hidden, channels, temporal patch, patch, patch] (the GGUF's [channels · hidden, temporal patch, patch, patch]).
+        var patch = visual[PatchEmbedding].Shape;
+        long hidden = visual["visual.patch_embed.proj.bias"].Shape[0].Fixed;
+        long patchSize = patch[-1].Fixed;
+        long temporal = patch[-3].Fixed;
+        long channels = patch.Elements() / (hidden * temporal * patchSize * patchSize);
+        long mergeUnit = visual["visual.merger.linear_fc1.weight"].Shape[-1].Fixed / hidden;
+        int merge = (int)Math.Round(Math.Sqrt(mergeUnit));
+        json.WriteStartObject("vision_config");
+        json.WriteNumber("depth", depth);
+        json.WriteNumber("hidden_size", hidden);
+        json.WriteNumber("intermediate_size", visual["visual.blocks.0.mlp.linear_fc1.weight"].Shape[0].Fixed);
+        json.WriteNumber("num_heads", known.Heads);
+        json.WriteNumber("out_hidden_size", visual["visual.merger.linear_fc2.weight"].Shape[0].Fixed);
+        json.WriteNumber("in_channels", channels);
+        json.WriteNumber("patch_size", patchSize);
+        json.WriteNumber("temporal_patch_size", temporal);
+        json.WriteNumber("spatial_merge_size", merge);
+        json.WriteNumber("num_position_embeddings", visual["visual.pos_embed.weight"].Shape[0].Fixed);
+        json.WriteString("hidden_act", "gelu_pytorch_tanh");
+        json.WriteStartArray("deepstack_visual_indexes");
+        foreach (int layer in known.DeepstackLayers)
+        {
+            json.WriteNumberValue(layer);
+        }
+
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    /// <summary>A transformers <c>qwen3_vl_text</c> configuration for the stack (with the tower's <c>vision_config</c>), its sizes read from the tensor shapes.</summary>
+    private static string ConfigJson(IReadOnlyDictionary<string, WeightInfo> text, IReadOnlyDictionary<string, WeightInfo> visual)
     {
         var embedding = text[Embedding].Shape;
         int headDim = (int)text[LayerPrefix + "0.self_attn.q_norm.weight"].Shape[0].Fixed;
@@ -150,6 +255,11 @@ internal static partial class MiniMaxH3TextEncoderCheckpoint
             json.WriteBoolean("tie_word_embeddings", false);
             json.WriteNumber("bos_token_id", EndOfText);
             json.WriteNumber("eos_token_id", EndOfTurn);
+            if (visual.Count > 0)
+            {
+                WriteVisionConfig(json, visual);
+            }
+
             json.WriteEndObject();
         }
 

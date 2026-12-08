@@ -106,3 +106,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`Env.TinyMiniMaxH3TextEncoder`; artifact `models/tiny-random-minimax-h3-te-issue-2338.tar.gz`; the tokenizer comes from
   `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer`). gguf-py cannot quantize K-quants: the tool writes random valid blocks and gives the reference
   their dequantized values.
+  Pictures in the encoder (#2357, docs/model-support/2357.md): the tiny tower must look like Qwen3-VL's where the shapes say nothing (27 blocks,
+  16 heads, DeepStack [8, 16, 24]; other depths are refused), and the cut must lie above the DeepStack layers (transformers' `hidden_states[k]`
+  for k ≤ 3 omit layer k−1's DeepStack block); the tool now writes 5 layers cut after 4 and picture cases built by diffusers'
+  `_build_presentation` (artifact `models/tiny-random-minimax-h3-te-issue-2357.tar.gz`).
