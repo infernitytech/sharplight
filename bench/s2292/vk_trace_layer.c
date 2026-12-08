@@ -6,6 +6,8 @@
 //   BL_NOROBUST  1 robustBufferAccess2 off, 2 also robustBufferAccess off (in vkCreateDevice)
 //   BL_TIMELINE  1 timestamps at the start / end of every command buffer of the last device created; prints per cluster of command
 //                buffers (split at GPU gaps > 40 us, i.e. one decode step) its span, busy and idle time; 2 also the command buffers of a few
+//   BL_GAP_US=n  (with BL_TIMELINE) clusters split at GPU gaps > n us instead of 40, so a decode step whose GPU waits longer for the host
+//                inside the step (large submissions, #2461) stays one cluster, its waits counted as idle
 //   BL_DUMP=dir  writes every shader module's SPIR-V to dir/<fnv1a-64>.spv; BL_SUBST=dir replaces a module by dir/<same name>.spv
 //   BL_COUNT=1   prints barrier and dispatch counts at vkDestroyDevice or process exit (barriers between two dispatches apart)
 #include <vulkan/vulkan.h>
@@ -116,7 +118,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_QueueSubmit(VkQueue q, uint32_t n, cons
     }
     return r;
 }
-// Prints, per cluster of command buffers (split at GPU gaps > 40 us): span, busy time, idle time, count.
+// Prints, per cluster of command buffers (split at GPU gaps > 40 us or BL_GAP_US): span, busy time, idle time, count.
 static void tl_report(int final)
 {
     unsigned from = tl_reported, to = tl_submitted - (final ? 0 : 300);
@@ -124,12 +126,14 @@ static void tl_report(int final)
     static uint64_t prevEnd = 0; static double span = 0, busy = 0; static int ncb = 0; static uint64_t clusterStart = 0;
     static unsigned nbar = 0, ndis = 0;
     static int printed = 0;
+    static double splitUs = -1;
+    if (splitUs < 0) { splitUs = getenv("BL_GAP_US") ? atof(getenv("BL_GAP_US")) : 40.0; }
     for (unsigned k = from; k < to; k++) {
         unsigned idx = tl_order[k % TL_PAIRS]; uint64_t t[2];
         if (next_results(tl_dev, tl_pool, 2 * idx, 2, 16, t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
         if (t[1] < t[0]) continue;
         double gapUs = prevEnd ? ((double)(int64_t)(t[0] - prevEnd)) * tl_period / 1000.0 : 1e9;
-        if (gapUs > 40.0) {
+        if (gapUs > splitUs) {
             if (ncb > 0 && printed < 4000) { printf("[tl] cluster: %d cbs, span %.1f us, busy %.1f us, idle %.1f us, %u dispatches, %u barriers between dispatches\n", ncb, span, busy, span - busy, ndis, nbar); printed++; }
             clusterStart = t[0]; busy = 0; ncb = 0; nbar = 0; ndis = 0;
         }
