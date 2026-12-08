@@ -635,7 +635,13 @@ A run has three jobs, one publication at a time (concurrency group `model-feed`,
    "Administration: read" on the repository, or "Self-hosted runners: read" on the organization for an organization runner) is set,
    the plan also checks that a runner labelled `sharplight-feed` is online. Otherwise the large entries (and their promotions) are
    skipped with a warning and the small ones publish as usual. Without the token, an enabled but offline runner leaves the large pass
-   queued (GitHub cancels it after 24 hours); the small pass is published before it either way.
+   queued; the small pass is published before it either way. The job `large-watchdog` (ubuntu-latest, beside the large pass) cancels
+   the run and fails with an error when no runner has picked the large job up within `MODEL_FEED_RUNNER_WAIT_MINUTES` (repository
+   variable, default 30). Before it (#2334), the queued job held the `model-feed` concurrency group until GitHub cancelled it after
+   24 hours, and GitHub keeps only one pending run per group, so every newer publish request in between was cancelled without
+   running: from 2026-12-04 no runner was registered, and the #2080 / #2136 requests (the Gemma 4 rebuilds with their vision towers,
+   all large entries) never ran. After such a failure, start the runner and publish again (dispatch with the large entries, or push
+   the request again).
 
 The first publication built five packages into unstable and promoted them. The request of #1363 builds the new feed (every model of
 `feed-models.json`), unlists the 57 earlier packages in both channels and promotes the variants up to about 6 GB (Whisper, Silero VAD,
