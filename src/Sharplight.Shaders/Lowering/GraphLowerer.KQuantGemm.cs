@@ -167,8 +167,8 @@ internal sealed partial class GraphLowerer
     /// rows over <paramref name="steps"/> superblocks (#2191). One block per SM streams its tile, so a second round of blocks costs about a
     /// round however few blocks it holds, and blocks that each stream more weight rows spend less power per byte at the 300 W cap of the RTX
     /// PRO 6000 (one activation fragment from shared memory feeds two or four MMAs, the activations are copied once per 128 or 256 weight
-    /// rows). So the rule takes the smallest K split, then the narrowest tile, whose grid fills at least half the SMs in one round; failing
-    /// that, 64-row tiles with <see cref="NativeKQuantSplit"/>. Tiles must not straddle a multi-output member (<paramref name="memberEnds"/>)
+    /// rows). So the rule takes the smallest K split, then the narrowest tile, whose grid fills at least half the SMs in one round, then
+    /// the largest split of that tile still in one round (#2375); failing that, 64-row tiles with <see cref="NativeKQuantSplit"/>. Tiles must not straddle a multi-output member (<paramref name="memberEnds"/>)
     /// and need two stages of shared memory. <paramref name="split"/> fixes the split (the dual form's: its matrices' own launches', so
     /// that its sums equal theirs bit for bit). <paramref name="pairs"/>: the weights may be copied in superblock pairs (<see cref="NativeKQuantPairs"/>).
     /// bench/s77_kq on the RTX PRO 6000 (188 SMs), 16 rows, sustained µs, Q4Z_G32 Qwen3.8-27B:
@@ -230,7 +230,13 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The core of <see cref="NativeKQuantTiling(long, long, int, long, int, long, IReadOnlyList{long}, bool, bool, int?)"/>: the smallest K split (up to <paramref name="maxSplit"/>, or exactly <paramref name="split"/>),
     /// then the narrowest weight tile of 64, 128 or 256 rows that <paramref name="fits"/>, whose grid over <paramref name="weightRows"/> rows and
-    /// <paramref name="tokenTiles"/> token tiles holds between half and all of <paramref name="sms"/> blocks; null when none does.
+    /// <paramref name="tokenTiles"/> token tiles holds between half and all of <paramref name="sms"/> blocks, then (split not fixed) the
+    /// largest split of that tile whose grid still fits one round; null when none does. The second step (#2375): a grid of exactly half
+    /// the SMs (64-row tiles of a 4096-row matrix on a 128-SM RTX 4090) leaves half the SMs idle for the whole launch, though the same
+    /// tile split in two fills them in the same round — bench/s77_kq on the RTX 4090, Qwen3-8B-AWQ at 16 rows, sustained µs: down
+    /// [12288 → 4096] 39.0 at split 1 → 32.9 at split 2 (with pair copies, which a full grid takes), o [4096 → 4096] 13.1 → 12.9-13.0.
+    /// Grids above half (q / k / v [4096 → 6144], 96 blocks: 17.4-17.9 at split 1, 19.1-19.6 at split 2) and the RTX PRO 6000's choices
+    /// of #2191 stay as they were, since splitting them would take a second round. <c>SHARPLIGHT_NATIVE_KQ_FILL=0</c>: no second step.
     /// </summary>
     internal static (int Columns, int Split)? NativeKQuantOneRoundTiling(long weightRows, long tokenTiles, long sms, int maxSplit, Func<int, bool> fits,
         int? split = null)
@@ -239,10 +245,17 @@ internal sealed partial class GraphLowerer
         {
             foreach (int columns in (int[])[NativeKQuantColumns, 2 * NativeKQuantColumns, 4 * NativeKQuantColumns])
             {
-                long blocks = Grid.Div(weightRows, columns) * tokenTiles * s;
-                if (fits(columns) && blocks <= sms && blocks * 2 >= sms)
+                long tiles = Grid.Div(weightRows, columns) * tokenTiles;
+                if (fits(columns) && tiles * s <= sms && tiles * s * 2 >= sms)
                 {
-                    return (columns, s);
+                    // #2375: then as many SMs as one round of that tile can hold — the largest split (up to maxSplit) still in one round.
+                    int filled = s;
+                    while (split is null && DiagnosticSwitches.NativeKQuantFillRound && filled < maxSplit && tiles * (filled + 1) <= sms)
+                    {
+                        filled++;
+                    }
+
+                    return (columns, filled);
                 }
             }
         }

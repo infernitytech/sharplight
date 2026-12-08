@@ -2292,6 +2292,12 @@ internal static class DiagnosticSwitches
     public static bool NativeKQuantPairs { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_PAIRS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_KQ_FILL=0</c>: the hand-written K-quant decode GEMM's one-round tiling keeps the smallest K split whose grid
+    /// fills half the SMs (#2191) instead of then taking the largest split of that tile still in one round (#2375).
+    /// </summary>
+    public static bool NativeKQuantFillRound { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_FILL");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: small batches of the hand-written FP8 GEMM's decode form (single matmuls, dual
     /// gate / up pairs and q / k / v multi-output groups) run on the register-streaming <c>gemm_fp8_decode.cu</c> / on
     /// <c>gemm_fp8_native.cu</c>'s 32-row token tiles; null for the default (on).
