@@ -28,6 +28,8 @@ public sealed partial class StorageWritersTests
         ["apps/Sharplight.Studio/Services/CodingTools/CodingToolsService.cs"] = "Settings > Coding tools (#1003): the user's home, where ~/.claude/settings.json and ~/.codex/config.toml live (third-party config, not Sharplight data)",
         ["apps/Sharplight.Studio/Services/Server/KestrelApiServer.cs"] = "ASP.NET content root (read only, no static files)",
         ["samples/Sharplight.Cli/HttpServer.cs"] = "ASP.NET content root (read only, no static files)",
+        ["samples/Sharplight.Bashkit/Interop/BashkitNative.cs"] = "loads the bashkit native library shipped next to the sample (read only, #2167)",
+        ["samples/Sharplight.Bashkit/SelfCheck.cs"] = "sandbox escape probe (#2167): names a host temp file the sandboxed script must not be able to create, and checks it does not exist (nothing is written)",
     };
 
     [Fact]
