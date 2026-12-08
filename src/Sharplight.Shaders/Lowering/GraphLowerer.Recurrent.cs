@@ -81,6 +81,13 @@ internal sealed partial class GraphLowerer
         var macros = Macros([("C", C), ("KS", KS), ("XS", x.Strides[0]), ("ACT_SILU", n.Attributes.Get("activation", "none") == "silu"),
             ("HAS_BIAS", cb is not null), ("MULTI_SEQ", runs is not null), ("TOK", tok), .. rollback, .. snapshot,
             ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0), ("CONV_SUBGROUP", _opt.Has(DeviceFeatures.SubgroupOps))]);
+        // A 16-bit window (#2313): every conv kernel rounds its x loads to the state format (recurrent.slang). f32 adds no macro, so the
+        // f32 kernels keep their cache keys.
+        if (RecurrentStateFormat(st.Type) is int stateFormat and not 0)
+        {
+            macros["STATE_FMT"] = stateFormat.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         // The q / k planes of the chunked delta rule this conv feeds, written by the token-parallel kernel (#1117).
         var qkPlanes = records is null && parallelForm ? ConvQkPlanes(n, y) : null;
         if (qkPlanes is { } fused)

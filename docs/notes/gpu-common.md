@@ -79,6 +79,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
   chunked delta rule and the chunked Mamba-2 SSD scan after every 64-row chunk, #11 / #114, the chunked Wkv7 after every 32-row chunk, #161). Keep that rule in new recurrence kernels: it makes outputs independent of how
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
+  Conv windows (#2313): `CausalConv1d` takes an f32, f16 or bf16 window (`STATE_FMT` in recurrent.slang, only the gated delta rule layers'
+  windows declare it: `RecurrentStates.ConvWindow(..., type)` in Qwen35Adapter / GatedDeltaNetAttention). The window holds inputs, not
+  sums, so the rule is different: every conv kernel rounds each x load to the window type (`x_load` → `state_round`; CPU: `CausalConv1dOp`
+  rounds its x taps, widens / narrows the whole state per step). A tap then has the same value from x or from the window, the stores are
+  exact, and the outputs equal the f32 conv over pre-rounded inputs (`RecurrentState16Tests.SixteenBitConvWindowEqualsRoundedInputs`).
   Chunked RWKV-7 (`wkv7_chunked.slang`, #161, benchmarks §207): f32 without matrix units, head size 64, three launches (chunk-parallel
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
