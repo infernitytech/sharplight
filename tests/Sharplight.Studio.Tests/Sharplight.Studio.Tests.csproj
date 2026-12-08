@@ -28,5 +28,6 @@
     <Content Include="../Sharplight.Import.Gguf.Tests/Fixtures/*.gguf" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- OpenCV's Canny of a test image (Fixtures/make_canny_reference.py), for CannyEdges. -->
     <Content Include="Fixtures/canny-*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Fixtures/slides.pptx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
