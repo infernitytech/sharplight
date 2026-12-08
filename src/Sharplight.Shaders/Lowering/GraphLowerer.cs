@@ -698,6 +698,11 @@ internal sealed partial class GraphLowerer
             wb.Repack = WeightRepack.Bf16ToF16;
             wb.RepackRowElements = w.Shape[-1].Fixed;
         }
+        else if (CompactQ4zWeight(v, w))
+        {
+            wb.Repack = WeightRepack.Q4zG32Compact;
+            wb.RepackRowElements = w.Shape[-1].Fixed;
+        }
     }
 
     /// <summary>Returns the tensor reference of a value, materializing leaves (weights, states, inputs) on demand.</summary>
@@ -722,7 +727,7 @@ internal sealed partial class GraphLowerer
                     if (!_opt.Compile.StreamWeights)
                     {
                         ChooseRepack(v, wb);
-                        // The device layout's size (smaller than the stored bytes for Nvfp4GsPlanar, #1269).
+                        // The device layout's size (smaller than the stored bytes for Nvfp4GsPlanar, #1269, and Q4zG32Compact, #2344).
                         wb.Bytes = WeightRepacker.RepackedBytes(wb.Repack, wb.RepackRowElements, wb.Bytes);
                     }
                 }
@@ -760,6 +765,10 @@ internal sealed partial class GraphLowerer
                 else if (wb.Repack == WeightRepack.Bf16ToF16)
                 {
                     r = r with { Type = DataType.F16 };
+                }
+                else if (wb.Repack == WeightRepack.Q4zG32Compact)
+                {
+                    r = r with { Type = ShaderTypes.Q4Z_G32C };
                 }
 
                 break;
