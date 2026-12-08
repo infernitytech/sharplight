@@ -170,6 +170,58 @@
   --sl-gradient-accent: linear-gradient(135deg, var(--sl-color-accent), var(--sl-color-accent-secondary));
 }
 
+[data-accent="indigo"] {
+  --sl-color-accent: #6366F1;
+  --sl-color-accent-secondary: #EC4899;
+  --sl-color-accent-light-1: #818CF8;
+  --sl-color-accent-light-2: #A5B4FC;
+  --sl-color-accent-light-3: #C7D2FE;
+  --sl-color-accent-dark-1: #4F46E5;
+  --sl-color-accent-dark-2: #4338CA;
+  --sl-color-accent-dark-3: #3730A3;
+  --sl-color-accent-soft: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  --sl-gradient-accent: linear-gradient(135deg, var(--sl-color-accent), var(--sl-color-accent-secondary));
+}
+
+[data-accent="cyan"] {
+  --sl-color-accent: #06B6D4;
+  --sl-color-accent-secondary: #6366F1;
+  --sl-color-accent-light-1: #22D3EE;
+  --sl-color-accent-light-2: #67E8F9;
+  --sl-color-accent-light-3: #A5F3FC;
+  --sl-color-accent-dark-1: #0891B2;
+  --sl-color-accent-dark-2: #0E7490;
+  --sl-color-accent-dark-3: #155E75;
+  --sl-color-accent-soft: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  --sl-gradient-accent: linear-gradient(135deg, var(--sl-color-accent), var(--sl-color-accent-secondary));
+}
+
+[data-accent="fuchsia"] {
+  --sl-color-accent: #D946EF;
+  --sl-color-accent-secondary: #8B5CF6;
+  --sl-color-accent-light-1: #E879F9;
+  --sl-color-accent-light-2: #F0ABFC;
+  --sl-color-accent-light-3: #F5D0FE;
+  --sl-color-accent-dark-1: #C026D3;
+  --sl-color-accent-dark-2: #A21CAF;
+  --sl-color-accent-dark-3: #86198F;
+  --sl-color-accent-soft: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  --sl-gradient-accent: linear-gradient(135deg, var(--sl-color-accent), var(--sl-color-accent-secondary));
+}
+
+[data-accent="slate"] {
+  --sl-color-accent: #64748B;
+  --sl-color-accent-secondary: #38BDF8;
+  --sl-color-accent-light-1: #94A3B8;
+  --sl-color-accent-light-2: #CBD5E1;
+  --sl-color-accent-light-3: #E2E8F0;
+  --sl-color-accent-dark-1: #475569;
+  --sl-color-accent-dark-2: #334155;
+  --sl-color-accent-dark-3: #1E293B;
+  --sl-color-accent-soft: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  --sl-gradient-accent: linear-gradient(135deg, var(--sl-color-accent), var(--sl-color-accent-secondary));
+}
+
 /* Icons of sharplight-icons.svg: <svg class="sl-icon"><use href="_content/Sharplight.DesignTokens/sharplight-icons.svg#sl-icon-chat" /></svg> */
 .sl-icon {
   width: 1em;
