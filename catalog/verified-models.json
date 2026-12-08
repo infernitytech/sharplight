@@ -3621,7 +3621,8 @@
         "url": "https://ai.google.dev"
       },
       "tags": [
-        "vision"
+        "vision",
+        "audio"
       ],
       "variants": [
         {
@@ -3711,7 +3712,8 @@
         "url": "https://ai.google.dev"
       },
       "tags": [
-        "vision"
+        "vision",
+        "audio"
       ],
       "variants": [
         {
@@ -3798,7 +3800,8 @@
         "url": "https://ai.google.dev"
       },
       "tags": [
-        "vision"
+        "vision",
+        "audio"
       ],
       "variants": [
         {
@@ -3884,7 +3887,8 @@
         "url": "https://ai.google.dev"
       },
       "tags": [
-        "vision"
+        "vision",
+        "audio"
       ],
       "variants": [
         {
@@ -4124,7 +4128,8 @@
         "url": "https://ai.google.dev"
       },
       "tags": [
-        "vision"
+        "vision",
+        "audio"
       ],
       "variants": [
         {

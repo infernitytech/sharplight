@@ -22,7 +22,7 @@ namespace Sharplight.Import.HuggingFace;
 /// </list>
 /// The language model's image rows attend to each other in the sliding-window layers when <c>text_config.use_bidirectional_attention</c> is
 /// <c>vision</c> (the mmproj path infers it from the projection width). The processor's token budget is <c>processor_config.json</c>'s
-/// <c>image_processor.max_soft_tokens</c> (280). The audio towers (<c>model.audio_tower.*</c>, <c>model.embed_audio.*</c>) are not imported.
+/// <c>image_processor.max_soft_tokens</c> (280). The audio towers (<c>model.audio_tower.*</c>, <c>model.embed_audio.*</c>) are <see cref="Gemma4AudioHfMapping"/>'s.
 /// </summary>
 internal static partial class Gemma4VisionHfMapping
 {

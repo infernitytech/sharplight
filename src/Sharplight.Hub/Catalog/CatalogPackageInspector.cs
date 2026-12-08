@@ -50,6 +50,7 @@ public static class CatalogPackageInspector
         {
             WeightTypes = types,
             HasVisionTower = definition.Graphs.Any(graph => graph.Name == WellKnown.VisionEncodeGraph),
+            HasAudioTower = definition.Graphs.Any(graph => graph.Name == Architectures.ChunkedAudioTowerGraph.AudioEncodeGraph),
         };
         return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph) ? MeasureDecoder(path, contextLength ?? DefaultContextTokens, inspection) : inspection;
     }
