@@ -2329,7 +2329,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_PAIRS=0</c>: Q4Z weights (K a multiple of 512) are copied into the hand-written K-quant decode GEMM's ring one
-    /// superblock window per row (136 / 160 bytes) instead of in superblock pairs (272 / 320 contiguous bytes, <c>KQ_SS</c> 2, #2055), and the
+    /// superblock window per row (136 / 160 / 148 bytes) instead of in superblock pairs (272 / 320 / 296 contiguous bytes, <c>KQ_SS</c> 2, #2055;
+    /// Q4Z_G32C since #2430), and the
     /// tiling no longer prefers tiles the pair form fits.
     /// </summary>
     public static bool NativeKQuantPairs { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_PAIRS");

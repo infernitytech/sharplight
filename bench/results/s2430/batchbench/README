@@ -1,0 +1,2 @@
+#2430: outputs of bench/results/s2430/step.sh on the RTX 4090 (fedora-ws GPU 0), Qwen3-8B-AWQ as group 32, issue-2430 on main at 56265e7b.
+compact = defaults, single = SHARPLIGHT_NATIVE_KQ_PAIRS=0 (q4z_g32c as on main), stored = SHARPLIGHT_Q4Z_COMPACT=0. *_decode_prof.txt: profiled 16 / 64 rows.

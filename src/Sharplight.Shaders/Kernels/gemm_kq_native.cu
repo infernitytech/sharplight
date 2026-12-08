@@ -120,19 +120,20 @@
 #define KQ_SB (K / 256)
 #define KQ_ROWB ((unsigned long long)KQ_SB * KQ_BB)
 // KQ_SS (#2055): superblocks per weight copy, 1 or 2 (Q4Z only, K a multiple of 512). With 2 the weights are copied in superblock
-// pairs: one contiguous window of 272 (Q4Z_G128) / 320 (Q4Z_G32) bytes per row and pair, in a ring of KQ_WST pair stages (the
+// pairs: one contiguous window of 272 (Q4Z_G128) / 320 (Q4Z_G32) / 296 (Q4Z_G32C, #2430: 20 chunks with the bytes before it) bytes per
+// row and pair, in a ring of KQ_WST pair stages (the
 // activations keep their ring of KQ_STAGES superblock stages), instead of two overlapping 160-byte windows. A copy-only model of the
 // Q4Z_G128 stream on the RTX 4090 reads 136-byte windows at 790 GB/s, 272-byte ones at 905 GB/s (docs/benchmarks/2055.md). The K
 // split's ranges are whole pairs. The MMAs run in the same order, so the sums equal KQ_SS 1's of the same ranges bit for bit.
 #ifndef KQ_SS
 #define KQ_SS 1
 #endif
-#if KQ_SS != 1 && (KQ_SS != 2 || (KQ_FMT != 61 && KQ_FMT != 62) || K % 512 != 0 || KQ_STAGES < 2)
-#error "gemm_kq_native: KQ_SS 2 only for Q4Z formats, K a multiple of 512 and two stages or more"
+#if KQ_SS != 1 && (KQ_SS != 2 || (KQ_FMT != 61 && KQ_FMT != 62 && KQ_FMT != 161) || K % 512 != 0 || KQ_STAGES < 2)
+#error "gemm_kq_native: KQ_SS 2 only for Q4Z formats (61, 62, 161), K a multiple of 512 and two stages or more"
 #endif
 // The K split's unit: superblock pairs wherever KQ_SS 2 is possible (whatever KQ_SS is), so that both copy forms of a matrix sum the
 // same ranges.
-#if (KQ_FMT == 61 || KQ_FMT == 62) && K % 512 == 0
+#if (KQ_FMT == 61 || KQ_FMT == 62 || KQ_FMT == 161) && K % 512 == 0
 #define KQ_SU 2
 #else
 #define KQ_SU 1
