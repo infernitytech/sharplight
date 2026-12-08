@@ -123,6 +123,12 @@ internal static class Env
     /// <summary>The tiny random MiniMax H3 transformers and their diffusers references (tools/make-tiny-minimax-h3.py).</summary>
     public static readonly string TinyMiniMaxH3 = Path.Combine(Home, "models/video/tiny-random-minimax-h3");
 
+    /// <summary>
+    /// The tiny random MiniMax H3 text encoder (a Qwen3-VL language model cut after two of three layers, as safetensors and as a metadata-free
+    /// K-quant GGUF), a tiny transformer of its width and transformers' hidden states (tools/make-tiny-minimax-h3-text-encoder.py).
+    /// </summary>
+    public static readonly string TinyMiniMaxH3TextEncoder = Path.Combine(Home, "models/video/tiny-random-minimax-h3-te");
+
     /// <summary>The video models' folder (SHARPLIGHT_VIDEO_ROOT overrides it, e.g. with a copy on a local disk).</summary>
     public static readonly string VideoRoot = Environment.GetEnvironmentVariable("SHARPLIGHT_VIDEO_ROOT") is { Length: > 0 } videoRoot
         ? videoRoot
