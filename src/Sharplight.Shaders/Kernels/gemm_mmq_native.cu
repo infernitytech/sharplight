@@ -228,20 +228,40 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #if MQN_RXN != 2 && MQN_RXN != 3
 #error "gemm_mmq_native: MQN_RXN 2 or 3"
 #endif
-// Weight stages of the raw ring (MQN_RWN 3 or 4; #1959). 4 (Q4Z only: Q5_K's high-bit slots follow the 3-stage schedule) with
+// Weight stages of the raw ring (MQN_RWN 3 or 4; #1959; MQN_WPAIR below: 4-8). 4 (Q4Z only: Q5_K's high-bit slots follow the 3-stage schedule) with
 // MQN_RXN 3 issues the weights three steps and the activations two steps ahead, so the top of a step waits for the copies of two
 // steps before (cp.async.wait_group 1) instead of all of them: a decode-sized block (64 token rows, ~5k cycles per step) otherwise
 // waits on each step's DRAM weight copies issued only one step earlier.
 #ifndef MQN_RWN
 #define MQN_RWN 3
 #endif
-#if MQN_RWN != 3 && !(MQN_RWN == 4 && MQN_Q4Z)
+// MQN_WPAIR (Q4Z_G32 and Q4Z_G32C, #2361): the weights of a step pair (steps 2p, 2p + 1: 160 contiguous bytes per row, 32-byte aligned) are issued
+// together, at the step whose lead step is the even one, into two weight stages; the odd step issues none (the range's first step,
+// when odd, is issued alone). A step's 80-byte windows cut the 32-byte sectors (every odd step's starts mid-sector): a copy-only model
+// of the 27B's gate / up stream on the RTX 4090 (all SMs, 128 rows per block) reads 80-byte windows at ~525 GB/s, 160-byte ones at
+// ~806 GB/s, which is where the 64-row decode GEMMs sat (docs/benchmarks/2361.md). MQN_WPAIR 4: groups of four steps (320 bytes; no
+// faster in the GEMM, kept for measurements). The weights lead by MQN_RWN - MQN_WPAIR steps (the group's later steps by more) and take
+// MQN_RWN stages (the lowering: MQN_WPAIR 2, MQN_RWN 4, MQN_RXN 2). The MMAs and the scale tables are unchanged: bit-identical.
+// Q4Z_G32C (#2344): a step pair is one 148-byte block; its two steps' 6-chunk windows (84 bytes each, overlapping by 20) are issued together.
+#ifndef MQN_WPAIR
+#define MQN_WPAIR 0
+#endif
+#if MQN_WPAIR && ((MQN_FMT != 61 && MQN_FMT != 161) || !MQN_RAW || (MQN_WPAIR != 2 && MQN_WPAIR != 4) || MQN_RWN < MQN_WPAIR + 2 || MQN_RWN > MQN_WPAIR + 4)
+#error "gemm_mmq_native: MQN_WPAIR (2 or 4) is Q4Z_G32's / Q4Z_G32C's raw-ring form with MQN_RWN of MQN_WPAIR + 2 .. MQN_WPAIR + 4"
+#endif
+#if !MQN_WPAIR && MQN_RWN != 3 && !(MQN_RWN == 4 && MQN_Q4Z)
 #error "gemm_mmq_native: MQN_RWN 3, or 4 for the Q4Z formats"
 #endif
+// Steps the weight copies lead the step that reads them (the pair form: its even step).
+#if MQN_WPAIR
+#define MQN_RWL (MQN_RWN - MQN_WPAIR)
+#else
+#define MQN_RWL (MQN_RWN - 1)
+#endif
 // Copy groups a step may leave pending at its top: step s needs x(s) (committed MQN_RXN - 1 steps before) and, for the scale table
-// decoded one step ahead, w(s + 1) (committed MQN_RWN - 2 steps before).
+// decoded one step ahead, w(s + 1) (committed MQN_RWL - 1 steps before, at the latest).
 #ifndef MQN_RPEND
-#define MQN_RPEND ((MQN_RXN - 2) < (MQN_RWN - 3) ? (MQN_RXN - 2) : (MQN_RWN - 3))
+#define MQN_RPEND ((MQN_RXN - 2) < (MQN_RWL - 2) ? (MQN_RXN - 2) : (MQN_RWL - 2))
 #endif
 #define MQN_RXS (MQN_BM * 128)
 #define MQN_RXST (MQN_RXS + MQN_XD)
@@ -1652,16 +1672,44 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #endif
     };
 
-    // The groups the loop would have committed at steps s0 - MQN_RWN + 1 .. s0 - 1: weights of s0 .. s0 + MQN_RWN - 2, activations of
-    // s0 .. s0 + MQN_RXN - 2 (the later groups' share). Then wait for the first (w(s0)) and decode its scales.
+#if MQN_WPAIR
+    // The weight copies of the group committed at step j (MQN_WPAIR): w(t) for t = j + MQN_RWL when t is even (and the range's first
+    // step, which may be odd), w(t + 1) with an even t; each into stage (step - s0) % MQN_RWN.
+    auto wpair = [&](int j) {
+        const int t = j + MQN_RWL;
+        if (t % MQN_WPAIR == 0 || t == (int)s0)
+        {
+            bool group = true;
 #pragma unroll
-    for (int j = MQN_RWN - 1; j >= 1; j--)
+            for (int e = 0; e < MQN_WPAIR; e++)
+            {
+                const int u = t + e;
+                group = group && (e == 0 || u % MQN_WPAIR != 0);
+                if (group && u < (int)s1)
+                {
+                    rcopy(false, 0, 0, true, (mq_u32)(u - (int)s0) % MQN_RWN, (mq_u32)u);
+                }
+            }
+        }
+    };
+#endif
+    // The groups the loop would have committed at steps s0 - MQN_RWL .. s0 - 1: weights of s0 .. s0 + MQN_RWL - 1 (MQN_WPAIR: up to the
+    // pair holding s0 + MQN_RWL - 1), activations of s0 .. s0 + MQN_RXN - 2 (the later groups' share). Then wait for the first (w(s0)) and
+    // decode its scales.
+#pragma unroll
+    for (int j = MQN_RWL; j >= 1; j--)
     {
-        const int xsj = MQN_RXN - 1 - j, wsj = MQN_RWN - 1 - j;
+        const int xsj = MQN_RXN - 1 - j, wsj = MQN_RWL - j;
+#if MQN_WPAIR
+        rcopy(xsj >= 0 && s0 + xsj < s1, xsj < 0 ? 0 : xsj, s0 + (xsj < 0 ? 0 : xsj), false, 0, 0);
+        wpair((int)s0 - j);
+        (void)wsj;
+#else
         rcopy(xsj >= 0 && s0 + xsj < s1, xsj < 0 ? 0 : xsj, s0 + (xsj < 0 ? 0 : xsj), s0 + wsj < s1, wsj, s0 + wsj);
+#endif
         mq_commit();
     }
-    asm volatile("cp.async.wait_group %0;\n" :: "n"(MQN_RWN - 2) : "memory");
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(MQN_RWL - 1) : "memory");
     __syncthreads();
     rscales(0, s0, tbl);
 
@@ -1674,7 +1722,12 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
         __syncthreads();
 #if !MQN_DEBUG_NOX
         // Every step commits a group (empty at the end), so the counts of MQN_RPEND hold.
+#if MQN_WPAIR
+        rcopy(s + MQN_RXN - 1 < s1, (ix + MQN_RXN - 1) % MQN_RXN, s + MQN_RXN - 1, false, 0, 0);
+        wpair((int)s);
+#else
         rcopy(s + MQN_RXN - 1 < s1, (ix + MQN_RXN - 1) % MQN_RXN, s + MQN_RXN - 1, s + MQN_RWN - 1 < s1, (i3 + MQN_RWN - 1) % MQN_RWN, s + MQN_RWN - 1);
+#endif
         mq_commit();
 #endif
         if (s + 1 < s1)

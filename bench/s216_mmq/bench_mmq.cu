@@ -4,7 +4,8 @@
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
 // -DLAYERS=n: also the sustained time of n weight copies launched back to back (no flush; a decode step's weight stream).
 // -DMQN_SK=1 [-DSKG=g]: the stream-K form on g blocks (default: the SM count; #1959).
-// -DMQN_FMT=61|62 -DMQN_ZINT=1: Q4Z_G32 / Q4Z_G128 (AWQ / GPTQ int4, integer zero points; #1959).
+// -DMQN_FMT=61|62 -DMQN_ZINT=1: Q4Z_G32 / Q4Z_G128 (AWQ / GPTQ int4, integer zero points; #1959); 161: Q4Z_G32C (#2344's compact blocks).
+// -DMQN_WPAIR=2 -DMQN_RWN=4: Q4Z_G32 / Q4Z_G32C weights copied in step pairs (#2361).
 // -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
 // -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's / Q5_K's
 // staged form (-DMQN_RXN=2|3: activation stages of the raw ring). WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
@@ -53,6 +54,9 @@
 #elif MQN_FMT == 62
 // Q4Z_G128 (#1959): rows of 68-byte blocks { f16 d; f16 z; u8 qs[64] } per 128 values.
 #define ROW_BYTES ((unsigned long long)(K / 128) * 68)
+#elif MQN_FMT == 161
+// Q4Z_G32C (#2344, #2361): rows of 148-byte blocks { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] } per 256 values.
+#define ROW_BYTES ((unsigned long long)(K / 256) * 148)
 #elif MQN_FMT == 8
 // Q8_0R: [K/32 f16 scales][K int8 codes] per row.
 #define ROW_BYTES ((unsigned long long)K / 16 + K)
@@ -101,6 +105,13 @@ __device__ double wval(const unsigned char* row, int k)
     const int i = k % 32;
     const int q = i < 16 ? (b[4 + i] & 0xF) : (b[4 + i - 16] >> 4);
     return (double)__half2float(*(const __half*)b) * (q - (double)__half2float(*(const __half*)(b + 2)));
+#elif MQN_FMT == 161
+    const unsigned char* b = row + (k / 256) * 148;
+    const int g = (k % 256) / 32, i = k % 32;
+    const unsigned char* c = b + 16 * g + (g >= 4 ? 20 : 0);
+    const int q = i < 16 ? (c[i] & 0xF) : (c[i - 16] >> 4);
+    const int z = (b[80 + g / 2] >> (4 * (g & 1))) & 0xF;
+    return (double)__half2float(*(const __half*)(b + 64 + 2 * g)) * (q - z);
 #elif MQN_FMT == 62
     const unsigned char* b = row + (k / 128) * 68;
     const int run = (k % 128) / 32, i = k % 32;
@@ -177,6 +188,16 @@ static void make_weights(std::vector<unsigned char>& w)
             __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f), z = __float2half((float)(rnd() % 16));
             memcpy(w.data() + r * ROW_BYTES + b * bytes, &d, 2);
             memcpy(w.data() + r * ROW_BYTES + b * bytes + 2, &z, 2);
+        }
+#elif MQN_FMT == 161
+        // Random codes and zero nibbles (integer zero points 0..15 by construction), f16 group scales.
+        for (int sb = 0; sb < K / 256; sb++)
+        {
+            for (int g = 0; g < 8; g++)
+            {
+                __half d = __float2half(0.0005f + (rnd() % 1000) * 1e-6f);
+                memcpy(w.data() + r * ROW_BYTES + sb * 148 + 64 + 2 * g, &d, 2);
+            }
         }
 #else
         for (int sb = 0; sb < K / 256; sb++)

@@ -250,8 +250,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the 64-row kernel still takes ~115 µs for [5120 → 17408] x 2 (vs ~80 at 16 rows): every 64-weight-row block re-reads all activation rows
   through L2 (544 blocks x 655 KB). Tried without gain (bench/s77_kq harness, which now generates Q4Z_G32 / Q4Z_G128 blocks): warps split
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
-  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
-  at 5-64 rows, not measured).
+  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada: the int8 GEMM from 49 rows since #2361
+  (`NativeQ4zG32PreferredMinRows`; 33-48 even, 49-64 22 % faster than the K-quant GEMM's 64-row tiles).
+- Q4Z_G32 on the int8 MMA GEMM's raw ring (#2361, docs/benchmarks/2361.md): a 128-value K step is 80 bytes per weight row, and windows
+  of 80 bytes per row and copy cut the 32-byte sectors (every odd step starts mid-sector): a copy-only model reads them at ~525 GB/s on
+  the RTX 4090 (160-byte windows ~806, 320-byte ~922; `bench/results/s2361/copy_model.cu`), which is where the 33-64-row GEMMs sat.
+  `MQN_WPAIR` 2 copies each step pair's 160 contiguous bytes at once (2 activation / 4 weight stages, `NativeMmqRawStages`): 64 rows gate / up
+  226 → 176 µs, down 118 → 87, in_proj 97 → 70, bit-identical. Think in copy windows per row, not stages: more stages of 80-byte windows
+  did not help. Also for the compact `q4z_g32c` (#2344; a pair = one 148-byte block, both steps' 6-chunk windows issued together; 64-row
+  tiles only, 128-row ones do not fit). Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
   narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be

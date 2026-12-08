@@ -1,0 +1,1 @@
+bb1, bb3: #2361 defaults; bb2, bb4: SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_WPAIR=0 + SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65 (before); bb5: MQN_WPAIR=0 only. docs/benchmarks/2361.md section 5.

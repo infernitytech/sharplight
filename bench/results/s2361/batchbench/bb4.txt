@@ -1,0 +1,11 @@
+toggle: SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_WPAIR=0
+toggle: SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | logits |
+|---|---|---|---|
+| 16 | 24.1 | 366 / 0 | 9.34 / 9.37, 7.38; mean 9.41 ± 0.09 |
+| 48 | 33.0 | 366 / 0 | 16.82 / 16.95, 11.10; mean 16.98 ± 0.12 |
+| 64 | 33.6 | 366 / 0 | 22.05 / 22.39, 14.19; mean 22.46 ± 0.37 |
+clock warm-ups: 1, 1.0 s

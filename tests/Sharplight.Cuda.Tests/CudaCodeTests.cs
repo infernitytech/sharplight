@@ -1467,6 +1467,42 @@ public sealed class CudaCodeTests
     public void NativeKQuantDecodeGemmPairCopiesMatchTheCpu(string format, int rows, bool multi)
         => KQuantProjectionsMatchTheCpu(format, rows, multi ? [16384, 4096, 4096] : [24576], 2560);
 
+    /// <summary>
+    /// Q4Z_G32 decode batches on the int8 MMA GEMM's step-pair weight copies (#2361, <c>MQN_WPAIR</c>: one 160-byte window per row and two
+    /// K steps), which serves them from 49 rows on GeForce Ada and from 33 on Blackwell: K = 2560 (20 steps), 1024 outputs (8 column tiles,
+    /// split 3-4 ways, so the splits start at odd steps, whose first step is copied alone), or q / k / v of 1024 + 256 + 208 outputs on
+    /// the multi-output form. 49 rows: a partial 64-row token tile. Against the CPU's f32 products (8-bit activations on the GPU).
+    /// </summary>
+    [Theory]
+    [InlineData(49, false)]
+    [InlineData(64, false)]
+    [InlineData(64, true)]
+    public void NativeMmqQ4zG32DecodeBatchesMatchTheCpu(int rows, bool multi)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8), "The GPU does not take the int8 MMA GEMM for Q4Z_G32 decode batches (GeForce Ada, Blackwell).");
+        int[] widths = multi ? [1024, 256, 208] : [1024];
+        const int k = 2560;
+        var exact = new DeviceOptions();
+        exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
+        var cpuProvider = new Cpu.CpuProvider();
+        var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, DataType.Q4Z_G32, widths, k: k);
+        var launches = new List<string>();
+        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, DataType.Q4Z_G32, widths, launches, k);
+        Assert.Contains(launches, l => l.Contains("native mmq", StringComparison.Ordinal));
+        Assert.DoesNotContain(launches, l => l.Contains("native kquant decode", StringComparison.Ordinal));
+        for (int o = 0; o < widths.Length; o++)
+        {
+            double scale = expected[o].Max(MathF.Abs);
+            for (int i = 0; i < expected[o].Length; i++)
+            {
+                Assert.True(Math.Abs(expected[o][i] - actual[o][i]) <= 2e-2 * scale, $"y{o}[{i}]: {actual[o][i]} vs {expected[o][i]}");
+            }
+        }
+    }
+
     private static void KQuantProjectionsMatchTheCpu(string format, int rows, int[] widths, int k)
     {
         var provider = new CudaProvider();
