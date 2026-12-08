@@ -1,0 +1,12 @@
+gate/up K=5120 N=34816 M=16: marlin sustained 71.6 us (1439 GB/s marlin bytes) atomic=False
+gate/up K=5120 N=34816 M=64: marlin sustained 105.6 us (976 GB/s marlin bytes) atomic=False
+in_proj K=5120 N=16384 M=16: marlin sustained 35.3 us (1373 GB/s marlin bytes) atomic=False
+in_proj K=5120 N=16384 M=64: marlin sustained 56.7 us (855 GB/s marlin bytes) atomic=False
+qkv K=5120 N=14336 M=16: marlin sustained 31.1 us (1363 GB/s marlin bytes) atomic=False
+qkv K=5120 N=14336 M=64: marlin sustained 51.4 us (825 GB/s marlin bytes) atomic=False
+down K=17408 N=5120 M=16: marlin sustained 37.5 us (1373 GB/s marlin bytes) atomic=False
+down K=17408 N=5120 M=64: marlin sustained 66.3 us (778 GB/s marlin bytes) atomic=False
+out_proj K=6144 N=5120 M=16: marlin sustained 15.9 us (1142 GB/s marlin bytes) atomic=False
+out_proj K=6144 N=5120 M=64: marlin sustained 27.4 us (663 GB/s marlin bytes) atomic=False
+test24064 K=5120 N=24064 M=16: marlin sustained 48.8 us (1459 GB/s marlin bytes) atomic=False
+test24064 K=5120 N=24064 M=64: marlin sustained 74.3 us (959 GB/s marlin bytes) atomic=False
