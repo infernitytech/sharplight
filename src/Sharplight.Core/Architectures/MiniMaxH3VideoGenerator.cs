@@ -16,8 +16,9 @@ namespace Sharplight.Architectures;
 /// sound (<c>ref2va</c>) — in, a video with a stereo sound track out (<see cref="VideoClip.Audio"/>). It follows the reference
 /// pipeline (diffusers 0.43 <c>modular_pipelines/minimax_h3</c>):
 /// <list type="bullet">
-/// <item>The prompt is tokenized verbatim (no template, no special tokens, no padding) and encoded at its own length; the text encoder
-/// and the denoiser are built for that length (<see cref="VideoDiffusionGraphs.ContextLengthDimension"/>) and kept until a request needs
+/// <item>Keyframes, reference pictures and the labels of reference sound are presented to the text encoder before the prompt
+/// (<see cref="MiniMaxH3Presentation"/>; pictures through its vision tower), the prompt verbatim (no template, no special tokens, no
+/// padding); the text encoder and the denoiser are built for that length (<see cref="VideoDiffusionGraphs.ContextLengthDimension"/>) and kept until a request needs
 /// another.</item>
 /// <item>Keyframes and reference pictures / videos are prepared (<see cref="MiniMaxH3Media"/>), encoded by the video VAE, sampled from
 /// its posterior, noised to t = 0.999 and given to the denoiser as conditioning rows; reference sound is encoded by the audio VAE (the
@@ -27,8 +28,7 @@ namespace Sharplight.Architectures;
 /// <item>The video VAE decodes the latents in chunks and tiles (<see cref="MiniMaxH3VideoVae"/>), the audio VAE each stereo channel.</item>
 /// </list>
 /// Models whose weights take much of the device hold one stage at a time: the text encoder is released before denoising, the denoiser
-/// before decoding. Pictures are not yet presented to the text encoder (the vision rows of the reference's prompt): the prompt alone
-/// conditions the text rows.
+/// before decoding. The frames of a reference video are not presented to the text encoder yet (its sound track's label is).
 /// </summary>
 internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
 {
@@ -67,8 +67,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
     private readonly int _defaultSteps;
     private readonly bool _holdOneStage;
     private readonly Dictionary<string, (string Key, CompiledModel Compiled)> _compiled = new(StringComparer.Ordinal);
-    private (string Prompt, float[] Hidden)? _lastPrompt;
-    private int _textWidth;
+    private (string Prompt, float[] Hidden, int[] Tags)? _lastPrompt;
     private bool _disposed;
 
     /// <summary>Creates the pipeline for a model (the model stays owned by the caller).</summary>
@@ -150,8 +149,6 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
     private static int MinFrames => MiniMaxH3Layout.FramesPerChunk + MiniMaxH3Layout.LatentsPerChunk;
 
     private int SizeMultiple => _vae.SpatialDownscale * _patch;
-
-    private int TextWidth => _textWidth > 0 ? _textWidth : throw new InvalidOperationException("No prompt has been encoded.");
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -341,34 +338,58 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
     /// <summary>The request's text states, conditioning rows and row layout. The encoders are released afterwards when the model holds one stage at a time.</summary>
     private MiniMaxH3Conditioning Condition(VideoGenerationRequest request, MiniMaxH3Run run, CancellationToken cancellationToken)
     {
-        if (_holdOneStage && _lastPrompt?.Prompt != request.Prompt)
-        {
-            Release(VideoDiffusionGraphs.Denoise);
-        }
-
-        float[] hidden = EncodePrompt(request.Prompt, cancellationToken);
-        int textRows = hidden.Length / TextWidth;
-        var tags = new int[textRows];
-        tags.AsSpan().Fill(MiniMaxH3Layout.TextTag);
-
-        var conditionRows = new List<float>();
-        var audioRows = new List<float>();
-        var blocks = new List<MiniMaxH3Reference>();
-        int visual = 0;
+        // 1. The media as the encoders take them: keyframes on the canvas (the first one stretched, a second one cover-cropped),
+        // reference pictures at their own short edge.
+        var pictures = new List<(byte[] Rgb, int Width, int Height)>();
         if (request.Image is not null)
         {
-            // The first keyframe is stretched onto the canvas; a second one is cover-cropped.
-            conditionRows.AddRange(EncodePicture(MiniMaxH3Media.Stretch(request.Image, run.Width, run.Height), run.Width, run.Height, run.Seed, visual++, cancellationToken));
+            pictures.Add((MiniMaxH3Media.Stretch(request.Image, run.Width, run.Height), run.Width, run.Height));
         }
 
         if (request.LastImage is not null)
         {
-            byte[] pixels = request.Image is null
+            pictures.Add((request.Image is null
                 ? MiniMaxH3Media.Stretch(request.LastImage, run.Width, run.Height)
-                : MiniMaxH3Media.CoverCrop(request.LastImage, run.Width, run.Height);
-            conditionRows.AddRange(EncodePicture(pixels, run.Width, run.Height, run.Seed, visual++, cancellationToken));
+                : MiniMaxH3Media.CoverCrop(request.LastImage, run.Width, run.Height), run.Width, run.Height));
         }
 
+        int keyframes = pictures.Count;
+        var presented = pictures.Select(Presented).ToList();
+        foreach (var reference in request.References)
+        {
+            switch (reference.Kind)
+            {
+                case VideoReferenceKind.Image:
+                    var image = reference.Image!;
+                    var (height, width) = MiniMaxH3Media.ReferenceImageSize(image.Width, image.Height, SizeMultiple, ReferenceImageShortEdge);
+                    pictures.Add((MiniMaxH3Media.Stretch(image, width, height), width, height));
+                    presented.Add(Presented(pictures[^1]));
+                    break;
+                case VideoReferenceKind.Video when reference.Video!.Audio is null:
+                    // The frames of a reference video are not presented to the text encoder yet.
+                    break;
+                default:
+                    // A sound clip, or a video's sound track, is announced by its label.
+                    presented.Add(MiniMaxH3PresentedReference.OfAudio());
+                    break;
+            }
+        }
+
+        // 2. The text encoder's states of the presentation: the pictures and sound labels, then the prompt.
+        var (hidden, tags) = EncodeText(request.Prompt, presented, cancellationToken);
+        int textWidth = hidden.Length / tags.Length;
+
+        // 3. The conditioning rows, in the layout's order: keyframes, then the references in request order.
+        var conditionRows = new List<float>();
+        var audioRows = new List<float>();
+        var blocks = new List<MiniMaxH3Reference>();
+        int visual = 0;
+        for (; visual < keyframes; visual++)
+        {
+            conditionRows.AddRange(EncodePicture(pictures[visual].Rgb, run.Width, run.Height, run.Seed, visual, cancellationToken));
+        }
+
+        int picture = keyframes;
         double seconds = (double)run.Frames / MiniMaxH3Layout.FramesPerSecond;
         int s = _vae.SpatialDownscale;
         foreach (var reference in request.References)
@@ -377,9 +398,8 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
             switch (reference.Kind)
             {
                 case VideoReferenceKind.Image:
-                    var image = reference.Image!;
-                    var (pictureHeight, pictureWidth) = MiniMaxH3Media.ReferenceImageSize(image.Width, image.Height, SizeMultiple, ReferenceImageShortEdge);
-                    conditionRows.AddRange(EncodePicture(MiniMaxH3Media.Stretch(image, pictureWidth, pictureHeight), pictureWidth, pictureHeight, run.Seed, visual++, cancellationToken));
+                    var (rgb, pictureWidth, pictureHeight) = pictures[picture++];
+                    conditionRows.AddRange(EncodePicture(rgb, pictureWidth, pictureHeight, run.Seed, visual++, cancellationToken));
                     blocks.Add(new MiniMaxH3Reference(MiniMaxH3ReferenceKind.Image, 1, pictureHeight / s, pictureWidth / s, 0));
                     break;
                 case VideoReferenceKind.Video:
@@ -396,14 +416,10 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
             }
         }
 
-        // The encoders are shaped by this request's media; the next request compiles its own.
+        // The VAE encoders are shaped by this request's media; the next request compiles its own.
         Release(VideoDiffusionGraphs.VaeEncodeFrame);
         Release(VideoDiffusionGraphs.VaeEncodeClip);
         Release(MiniMaxH3AudioVaeGraphBuilder.EncodeGraph);
-        if (_holdOneStage)
-        {
-            Release(VideoDiffusionGraphs.TextEncode);
-        }
 
         var (sequence, positions, textOrder) = MiniMaxH3Layout.Build(tags, run.LatentFrames, run.LatentHeight, run.LatentWidth, run.AudioFrames,
             request.Image is not null, request.LastImage is not null, blocks);
@@ -417,33 +433,75 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         var context = new float[hidden.Length];
         for (int row = 0; row < textOrder.Length; row++)
         {
-            hidden.AsSpan(textOrder[row] * TextWidth, TextWidth).CopyTo(context.AsSpan(row * TextWidth));
+            hidden.AsSpan(textOrder[row] * textWidth, textWidth).CopyTo(context.AsSpan(row * textWidth));
         }
 
         return new MiniMaxH3Conditioning(sequence, positions, context, [.. conditionRows], [.. audioRows]);
     }
 
-    /// <summary>The text encoder's states of the prompt [L, D], reused when the prompt is the previous request's.</summary>
-    private float[] EncodePrompt(string prompt, CancellationToken cancellationToken)
+    private static MiniMaxH3PresentedReference Presented((byte[] Rgb, int Width, int Height) picture)
+        => MiniMaxH3PresentedReference.OfPicture(new RgbImage(picture.Width, picture.Height, picture.Rgb));
+
+    /// <summary>
+    /// The text encoder's states [rows, D] of a presentation (<see cref="MiniMaxH3Presentation"/>: pictures through the encoder's vision
+    /// tower, sound labels, the prompt verbatim) and every row's modality tag. A prompt alone is reused when it is the previous request's.
+    /// Models that hold one stage at a time release the denoiser and the decoders before and the encoder after.
+    /// </summary>
+    private (float[] Hidden, int[] Tags) EncodeText(string prompt, List<MiniMaxH3PresentedReference> presented, CancellationToken cancellationToken)
     {
-        if (_lastPrompt is { } last && last.Prompt == prompt)
+        if (presented.Count == 0 && _lastPrompt is { } last && last.Prompt == prompt)
         {
-            return last.Hidden;
+            return (last.Hidden, last.Tags);
         }
 
-        int[] tokens = _tokenizer.Encode(prompt, addSpecial: false, parseSpecial: false);
-        if (tokens.Length == 0)
+        if (_holdOneStage)
+        {
+            Release(VideoDiffusionGraphs.Denoise);
+            Release(VideoDiffusionGraphs.VaeDecodeClip);
+            Release(MiniMaxH3AudioVaeGraphBuilder.DecodeGraph);
+        }
+
+        MiniMaxH3PresentationRows rows;
+        if (presented.Any(reference => reference.Picture is not null))
+        {
+            // The tower runs once per request and makes room for the language model afterwards.
+            using var tower = MiniMaxH3Presentation.CreateEncoder(_model.Definition,
+                _model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, cancellationToken: cancellationToken));
+            rows = MiniMaxH3Presentation.Build(_model.Definition, _tokenizer, prompt, presented, tower);
+        }
+        else
+        {
+            rows = MiniMaxH3Presentation.Build(_model.Definition, _tokenizer, prompt, presented, null);
+        }
+
+        if (rows.Rows == 0)
         {
             throw new ArgumentException("The prompt has no tokens.", nameof(prompt));
         }
 
         var encoder = Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode,
-            new Dictionary<string, long> { [VideoDiffusionGraphs.ContextLengthDimension] = tokens.Length }, cancellationToken);
-        encoder.SetInput<int>(Input(encoder, VideoDiffusionGraphs.Tokens), tokens);
+            new Dictionary<string, long> { [VideoDiffusionGraphs.ContextLengthDimension] = rows.Rows }, cancellationToken);
+        encoder.SetInput<int>(Input(encoder, VideoDiffusionGraphs.Tokens), rows.Tokens);
+        if (rows.Positions is not null)
+        {
+            // An encoder with its vision tower takes image rows: M-RoPE positions, the tower's rows and their mask.
+            encoder.SetInput<int>(Input(encoder, "positions"), rows.Positions);
+            encoder.SetInput<float>(Input(encoder, "embeddings"), rows.Embeddings!);
+            encoder.SetInput<float>(Input(encoder, "embedding_mask"), rows.Mask!);
+        }
+
         float[] hidden = RunFor(encoder, VideoDiffusionGraphs.Hidden);
-        _textWidth = hidden.Length / tokens.Length;
-        _lastPrompt = (prompt, hidden);
-        return hidden;
+        if (_holdOneStage)
+        {
+            Release(VideoDiffusionGraphs.TextEncode);
+        }
+
+        if (presented.Count == 0)
+        {
+            _lastPrompt = (prompt, hidden, rows.Tags);
+        }
+
+        return (hidden, rows.Tags);
     }
 
     /// <summary>The conditioning rows of one picture (packed 8-bit RGB at an encodable size).</summary>

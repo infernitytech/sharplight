@@ -142,6 +142,7 @@ public sealed class TinyMiniMaxH3PipelineTests
     [InlineData("t2va", "fl2va")]
     [InlineData("fl2va", "fl2va")]
     [InlineData("ref2va", "ref2va")]
+    [InlineData("ref2va_video", "ref2va")]
     public async Task GeneratesLikeDiffusers(string name, string variant)
     {
         Assert.SkipUnless(Present, "tiny-random-minimax-h3-pipeline missing (tools/make-tiny-minimax-h3-pipeline.py)");

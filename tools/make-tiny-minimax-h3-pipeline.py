@@ -11,7 +11,7 @@ width the encoder's), in ComfyUI's folder layout. Written to OUT (default ~/mode
   vae/minimax_h3_audio_vae_tiny.safetensors              the audio VAE (tools/make-tiny-minimax-h3-audio-vae.py)
   reference/index.json, reference/*.f32                  per case: the request's media, every noise tensor and the results
 
-Three requests run end to end with fixed noise, each through diffusers' own pieces in the order of its modular pipeline
+Four requests run end to end with fixed noise, each through diffusers' own pieces in the order of its modular pipeline
 (modular_pipelines/minimax_h3): the text encoder's hidden_states[CUT] of the prompt (tokenized verbatim), encode_vae_condition and the
 scheduler's scale_noise for the visual conditions, the audio VAE's posterior mean for reference sound, the layout and row-timestep
 builders of the pipeline blocks, MiniMaxH3Transformer3DModel, two MiniMaxH3Scheduler instances (shift 12 for video, 3 for audio) and the
@@ -19,21 +19,24 @@ decode steps:
 
   t2va     the prompt alone
   fl2va    a first and a last keyframe at the canvas size
-  ref2va   a reference picture, a reference video with its soundtrack and a reference audio clip
+  ref2va   a reference picture and a reference audio clip
+  ref2va_video   a reference video with its soundtrack
 
-The prompt is presented to the text encoder as text only in all three (the engine does not present pictures to the encoder yet), so
-fl2va and ref2va differ from diffusers' pipeline in the text rows: no vision rows. Everything after the text rows is the pipeline's.
+Keyframes, reference pictures and the labels of reference sound are presented to the text encoder as the pipeline does (diffusers'
+_build_presentation, transformers' image processor, mm_token_type_ids). The frames of a reference video are not: the engine does not
+present them yet, so ref2va_video announces the soundtrack ("<Audio 1>: ") and leaves out the "<Video 1>: " blocks of diffusers'
+pipeline. Everything after the text rows is the pipeline's in every case.
 
 Reference tensors per case: <case>_noise [C, T, h, w], <case>_audio_noise [2N, Ca], per visual condition i
 <case>_posterior_<i> / <case>_condition_<i> (the posterior sample's noise under seed 42 and the augmentation noise), the media
 (<case>_image_<i> [H, W, 3] in 0..255, <case>_video_<i> [F, H, W, 3], <case>_sound_<i> [S, 2] interleaved), and the results
 <case>_latent [C, T, h, w], <case>_audio_latent [2N, Ca], <case>_frames [F, 3, H, W] in [0, 1], <case>_audio [S, 2] interleaved.
 
-Requires torch, diffusers >= 0.43, transformers, tokenizers and safetensors (~/venvs/diffusers).
+Requires torch, diffusers >= 0.43, transformers and safetensors (~/venvs/diffusers), and Qwen3-VL's tokenizer and preprocessor
+configuration (--tokenizer: tokenizer.json, tokenizer_config.json, preprocessor_config.json of Qwen/Qwen3-VL-32B-Instruct).
 """
 
 import argparse
-import gzip
 import importlib.util
 import json
 import os
@@ -60,11 +63,15 @@ CASES = {
         width=64,
         frames=22,
         keyframes=0,
-        references=[
-            dict(kind="image", height=96, width=64),
-            dict(kind="video", height=64, width=64, frames=22, sound=800),
-            dict(kind="audio", sound=500),
-        ],
+        references=[dict(kind="image", height=96, width=64), dict(kind="audio", sound=500)],
+    ),
+    "ref2va_video": dict(
+        prompt="The dancer from the video keeps moving to the same music in a neon-lit street.",
+        height=64,
+        width=64,
+        frames=22,
+        keyframes=0,
+        references=[dict(kind="video", height=64, width=64, frames=22, sound=800)],
     ),
 }
 
@@ -102,8 +109,10 @@ def build_text_encoder(te, folder):
         text_config=dict(hidden_size=te.HIDDEN, intermediate_size=te.INTERMEDIATE, num_hidden_layers=te.LAYERS, num_attention_heads=te.HEADS,
                          num_key_value_heads=te.KV_HEADS, head_dim=te.HEAD_DIM, vocab_size=te.VOCAB, rms_norm_eps=1e-6, rope_theta=5e6,
                          rope_scaling=dict(rope_type="default", mrope_section=[half - 2 * rest, rest, rest], mrope_interleaved=True)),
-        vision_config=dict(depth=2, hidden_size=64, intermediate_size=128, num_heads=2, out_hidden_size=te.HIDDEN, deepstack_visual_indexes=[0],
-                           num_position_embeddings=64))
+        # A narrow tower shaped like Qwen3-VL-32B's where the file's shapes say nothing (27 blocks: 16 heads, DeepStack [8, 16, 24]).
+        vision_config=dict(depth=27, hidden_size=128, intermediate_size=256, num_heads=16, out_hidden_size=te.HIDDEN,
+                           deepstack_visual_indexes=[8, 16, 24], num_position_embeddings=64, patch_size=16, temporal_patch_size=2,
+                           spatial_merge_size=2, hidden_act="gelu_pytorch_tanh"))
     model = Qwen3VLForConditionalGeneration(config).eval()
     with torch.no_grad():
         for key, parameter in model.state_dict().items():
@@ -193,11 +202,12 @@ def unpatchify(rows, channels, frames, height, width):
 def run_case(name, case, parts, reference, generator):
     from diffusers import MiniMaxH3Scheduler
     from diffusers.modular_pipelines.minimax_h3 import before_denoise as bd
-    from diffusers.modular_pipelines.minimax_h3.encoders import encode_vae_condition
+    from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep, encode_vae_condition
     from diffusers.modular_pipelines.minimax_h3.modular_pipeline import align_num_frames
     from diffusers.utils.torch_utils import randn_tensor
+    from PIL import Image
 
-    transformer, text_encoder, vae, audio_vae, tokenizer, te, vae_tool = parts
+    transformer, text_encoder, vae, audio_vae, tokenizer, processor, te, vae_tool = parts
     channels = vae.config.latent_channels
     audio_channels = audio_vae.config.latent_channels
     rate = audio_vae.config.sampling_rate
@@ -211,20 +221,16 @@ def run_case(name, case, parts, reference, generator):
     audio_latents = round(frames / FPS * 40)
     scheduler, audio_scheduler = MiniMaxH3Scheduler(shift=12.0), MiniMaxH3Scheduler(shift=3.0)
 
-    # 1. The prompt, as text only.
-    ids = tokenizer.encode(case["prompt"], add_special_tokens=False).ids
-    input_ids = torch.tensor([ids])
-    outputs = text_encoder.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), use_cache=False, output_hidden_states=True)
-    context = outputs.hidden_states[te.CUT][0].float()
-    tags = torch.full((len(ids),), TEXT_TAG, dtype=torch.long)
-
-    # 2. The media and their conditioning latents, in packed order. All noise but the posterior's comes from the one generator.
+    # 1. The media, in packed order.
     media = []
     visual = []
+    presented, pictures = [], []
     for i in range(case["keyframes"]):
         image = smooth_pixels(generator, 1, case["height"], case["width"])[0]
         reference.add(f"{name}_image_{i}", image)
         visual.append(image.permute(2, 0, 1)[None, :, None])
+        pictures.append(Image.fromarray(image.numpy()))
+        presented.append(SimpleNamespace(kind="image", has_audio=False))
         media.append(dict(kind="keyframe", image=i))
     references = []
     audio_condition_rows = []
@@ -237,6 +243,8 @@ def run_case(name, case, parts, reference, generator):
             image = smooth_pixels(generator, 1, entry["height"], entry["width"])[0]
             reference.add(f"{name}_image_{counts['image']}", image)
             visual.append(image.permute(2, 0, 1)[None, :, None])
+            pictures.append(Image.fromarray(image.numpy()))
+            presented.append(SimpleNamespace(kind="image", has_audio=False))
             item["image"] = counts["image"]
             counts["image"] += 1
         elif kind == "video":
@@ -255,7 +263,31 @@ def run_case(name, case, parts, reference, generator):
             encoded = posterior.mode().float().transpose(1, 2)
             audio_condition_rows.append(((encoded - audio_mean) / audio_std).reshape(-1, audio_channels))
         references.append(SimpleNamespace(kind=kind, has_audio=waveform is not None))
+        if kind != "image" and waveform is not None:
+            # A sound clip or a video's soundtrack: its label alone (the video's own blocks are not presented, see the module text).
+            presented.append(SimpleNamespace(kind="audio", has_audio=True))
         media.append(item)
+
+    # 2. The presentation and the text encoder's states: pictures and sound labels, then the prompt verbatim.
+    vision = {}
+    counts_per_picture = []
+    if pictures:
+        processed = processor(images=pictures, return_tensors="pt")
+        vision = dict(pixel_values=processed["pixel_values"], image_grid_thw=processed["image_grid_thw"])
+        counts_per_picture = [int(grid.prod()) // processor.merge_size ** 2 for grid in processed["image_grid_thw"]]
+    if presented:
+        ids, tag_list = MiniMaxH3Ref2VATextEncoderStep._build_presentation(tokenizer, case["prompt"], presented, counts_per_picture, [], [])
+    else:
+        ids = tokenizer(case["prompt"], add_special_tokens=False)["input_ids"]
+        tag_list = [TEXT_TAG] * len(ids)
+    input_ids = torch.tensor([ids])
+    if pictures:
+        vision["mm_token_type_ids"] = (input_ids == tokenizer.convert_tokens_to_ids("<|image_pad|>")).long()
+    outputs = text_encoder.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), use_cache=False, output_hidden_states=True, **vision)
+    context = outputs.hidden_states[te.CUT][0].float()
+    tags = torch.tensor(tag_list, dtype=torch.long)
+
+    # 3. The conditioning latents. All noise but the posterior's comes from the one generator.
 
     condition_latents = []
     condition_rows = []
@@ -268,7 +300,7 @@ def run_case(name, case, parts, reference, generator):
         condition_latents.append(condition)
         condition_rows.append(bd.patchify_video_latents(noised, PATCH))
 
-    # 3. The layout.
+    # 4. The layout.
     if case["references"]:
         packed = bd.MiniMaxH3Ref2VAPrepareLayoutStep.build_ref2va_packed_sequence(
             tags, references, condition_latents, audio_condition_rows, latent_frames, latent_height, latent_width, audio_latents,
@@ -281,7 +313,7 @@ def run_case(name, case, parts, reference, generator):
     assert sum(rows.shape[0] for rows in condition_rows) == condition_video
     assert sum(rows.shape[0] for rows in audio_condition_rows) == condition_audio
 
-    # 4. The noise: the video's as a latent tensor, the audio's in row layout.
+    # 5. The noise: the video's as a latent tensor, the audio's in row layout.
     noise = randn_tensor((1, channels, latent_frames, latent_height, latent_width), generator=generator, dtype=torch.float32)
     audio_noise = randn_tensor((audio_latents * 2, audio_channels), generator=generator, dtype=torch.float32)
     reference.add(f"{name}_noise", noise[0])
@@ -289,7 +321,7 @@ def run_case(name, case, parts, reference, generator):
     latents = torch.cat(condition_rows + [bd.patchify_video_latents(noise, PATCH)])
     audio_rows = torch.cat(audio_condition_rows + [audio_noise])
 
-    # 5. The loop over both schedules.
+    # 6. The loop over both schedules.
     scheduler.set_timesteps(POINTS)
     audio_scheduler.set_timesteps(POINTS)
     for i, (t, audio_t) in enumerate(zip(scheduler.timesteps, audio_scheduler.timesteps)):
@@ -303,7 +335,7 @@ def run_case(name, case, parts, reference, generator):
         latents[condition_video:] = scheduler.step(video_pred[0, condition_video:].float(), t, latents[condition_video:], return_dict=False)[0]
         audio_rows[condition_audio:] = audio_scheduler.step(audio_pred[0, condition_audio:].float(), audio_t, audio_rows[condition_audio:], return_dict=False)[0]
 
-    # 6. Decode.
+    # 7. Decode.
     final = unpatchify(latents[condition_video:], channels, latent_frames, latent_height, latent_width)
     final_audio = audio_rows[condition_audio:]
     reference.add(f"{name}_latent", final)
@@ -317,18 +349,19 @@ def run_case(name, case, parts, reference, generator):
     by_channel = final_audio.reshape(2, audio_latents, audio_channels).permute(0, 2, 1)
     waveform = audio_vae.decode(by_channel * audio_std.view(1, -1, 1) + audio_mean.view(1, -1, 1), return_dict=False)[0]
     reference.add(f"{name}_audio", waveform.float().reshape(2, -1).t())
-    return dict(prompt=case["prompt"], tokens=ids, height=case["height"], width=case["width"], frames=frames, latent_frames=latent_frames,
+    return dict(prompt=case["prompt"], tokens=ids, text_rows=len(ids), vision_rows=tag_list.count(VIDEO_TAG), height=case["height"], width=case["width"], frames=frames, latent_frames=latent_frames,
                 audio_latents=audio_latents, points=POINTS, media=media, condition_video_rows=condition_video, condition_audio_rows=condition_audio)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=os.path.expanduser("~/models/video/tiny-random-minimax-h3-pipeline"))
+    parser.add_argument("--tokenizer", default=os.path.expanduser("~/models/hf/Qwen3-VL-32B-Instruct-tokenizer"))
     args = parser.parse_args()
 
     from diffusers import MiniMaxH3Transformer3DModel
     from safetensors.torch import save_file
-    from tokenizers import Tokenizer
+    from transformers import AutoImageProcessor, AutoTokenizer
 
     tiny_h3 = load("make-tiny-minimax-h3")
     te = load("make-tiny-minimax-h3-text-encoder")
@@ -348,13 +381,12 @@ def main():
         save_file(state, os.path.join(folder, "minimax_h3_fl2va_tiny.safetensors"))
         save_file(state, os.path.join(folder, "minimax_h3_ref2va_tiny.safetensors"))
 
-        # The tokenizer the engine embeds for the released text-encoder files.
-        with gzip.open(os.path.join(HERE, "..", "src", "Sharplight.Import.Diffusers", "Resources", "qwen3-vl-tokenizer.json.gz"), "rt", encoding="utf-8") as f:
-            tokenizer = Tokenizer.from_str(f.read())
+        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
+        processor = AutoImageProcessor.from_pretrained(args.tokenizer)
 
         reference = tiny_h3.Reference(os.path.join(args.out, "reference"))
         generator = torch.Generator().manual_seed(2339)
-        parts = (transformer, text_encoder, vae, audio_vae, tokenizer, te, vae_tool)
+        parts = (transformer, text_encoder, vae, audio_vae, tokenizer, processor, te, vae_tool)
         cases = {name: run_case(name, case, parts, reference, generator) for name, case in CASES.items()}
     reference.save(dict(cases=cases, sample_rate=audio_vae.config.sampling_rate, hop=audio_vae.hop_length, condition_level=CONDITION_LEVEL))
     print(f"wrote {args.out}")
