@@ -218,10 +218,12 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
             var choices = (g.All.GetValueOrDefault(family + "encoder.att_context_size_choices") as Array ?? Array.Empty<object>())
                 .Cast<object>().Select(v => Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
             bool supported = Enumerable.Range(0, choices.Length / 2).Any(i => choices[(2 * i) + 1] == StreamingLookahead);
+            int left = Int(g, family + "encoder.att_context_left", 0);
             AddStreaming(result, a, causal: Int(g, family + "encoder.conv_context_right", 4) == 0,
                 layerNorm: Text(g, family + "encoder.conv_norm_type", "batch_norm") == "layer_norm",
-                leftContext: Int(g, family + "encoder.att_context_left", 0),
-                lookahead: supported ? StreamingLookahead : Int(g, family + "encoder.att_context_right", 0));
+                leftContext: left,
+                lookahead: supported ? StreamingLookahead : Int(g, family + "encoder.att_context_right", 0),
+                lookaheads: [.. Enumerable.Range(0, choices.Length / 2).Where(i => choices[2 * i] == left).Select(i => (long)choices[(2 * i) + 1])]);
         }
 
         return result;
@@ -234,8 +236,14 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
     /// <param name="layerNorm">The convolution module normalizes with a layer norm instead of a batch norm.</param>
     /// <param name="leftContext">Rows of left attention context.</param>
     /// <param name="lookahead">Rows of attention lookahead (chunks of <c>lookahead + 1</c> rows).</param>
-    internal static void AddStreaming(Dictionary<string, object> result, string a, bool causal, bool layerNorm, int leftContext, int lookahead)
+    /// <param name="lookaheads">Every lookahead the model was trained with at this left context (empty: only <paramref name="lookahead"/>).</param>
+    internal static void AddStreaming(Dictionary<string, object> result, string a, bool causal, bool layerNorm, int leftContext, int lookahead, long[]? lookaheads = null)
     {
+        if (lookaheads is { Length: > 1 })
+        {
+            result[a + "encoder.attention.lookaheads"] = lookaheads.Distinct().Order().ToArray();
+        }
+
         result[a + "encoder.causal"] = causal;
         if (layerNorm)
         {
