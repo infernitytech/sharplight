@@ -193,6 +193,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   row and exposes only the tokenizer's tokens. Its tokenizer.json (BPE without merges / pre-tokenizer) becomes `greedy` too
   (`IsCharacterVocabularyBpe`). References with the `esm` pip package (`pip install esm torch`; no transformers class), checkpoints in
   `~/models/hf/ESMC-{300M,600M}` on fedora-ws.
+  #1852 (docs/model-support/1852.md): ESM3-open's sequence track (`Esm3Importer`, Import.PyTorch, the `esm` package's `.pth`) on the same decoder:
+  the other tracks' default embeddings are folded into `token_embedding`, block 0's geometric attention is zero without coordinates and dropped.
+  Reference: `make_bio_reference.py` with a venv holding `esm` (fedora-ws `~/venvs/esm3`, `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`); model in
+  `~/models/hf/esm3-sm-open-v1` (repository layout, trunk only).
   #1829 (docs/model-support/1829.md): DNA models — `bio.alphabet` comes from the vocabulary (`HfBioAlphabet`), the encoder builds `predict_masked`
   too (DNABERT / DNABERT-2), `bio.kmer` makes the client write overlapping k-mers. Their remote code (Nucleotide Transformer `modeling_esm.py`,
   DNABERT-2 `bert_layers.py`) does not load with transformers 5's `from_pretrained`: `Fixtures/make_dna_reference.py` builds the classes directly with
