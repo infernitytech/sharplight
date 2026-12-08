@@ -4,12 +4,14 @@
 // build / run: swiftc -O bench/s2465/klass.swift -o $S/klass && $S/klass <seconds per phase> <phase> ...
 //   phase = <label>@<file.metal>@<threadgroups>@<launches per command buffer>@<field>,<field>,...
 //   field (in the order of the kernel's Params struct): f32:<values> (a float buffer, random in [-1, 1)), g64:<rows>x<K> (a q4_1_g64
-//         weight: 36-byte blocks of 64 values, f16 scale 1/64 and offset -1/8, random codes), zero:<bytes>, u32:<value> (a scalar)
+//         weight: 36-byte blocks of 64 values, f16 scale 1/64 and offset -1/8, random codes), q4k:<rows>x<K> / q6k:<rows>x<K> (ggml
+//         Q4_K / Q6_K weights, #2474: 144- / 210-byte super-blocks of 256 values, f16 d 1/1024 (Q4_K: dmin 1/1024 too), random scales
+//         and codes), zero:<bytes>, u32:<value> (a scalar)
 //   e.g. gateup@matmul_dual_matvec_sk_86562abf9580.metal@9728@36@f32:2560,g64:9728x2560,g64:9728x2560,f32:9728,u32:1
 // The threads per threadgroup come from the file's first line ("// sharplight-threads: 256 1 1"), the entry point from its [[kernel]].
 // Every launch of a command buffer reads another copy of the buffers (COPIES, default 4), as a step's layers read different weights.
 // Per phase one line as bench/s2445/gov.swift prints it: label, start / end on the uptime clock (ms), dispatches, GPU ms per
-// dispatch (median, min, first), GPU idle between command buffers, and GB/s over the g64 bytes of a launch.
+// dispatch (median, min, first), GPU idle between command buffers, and GB/s over the weight bytes of a launch.
 import Foundation
 import Metal
 
@@ -52,9 +54,11 @@ for phase in args[2...] {
                 continue
             }
             var length = 0
-            if kv[0] == "g64" {
+            // Bytes per block and values per block of the weight kinds.
+            let weightKinds = ["g64": (36, 64), "q4k": (144, 256), "q6k": (210, 256)]
+            if let (blockBytes, blockValues) = weightKinds[kv[0]] {
                 let dims = kv[1].split(separator: "x").map { Int($0)! }
-                length = dims[0] * dims[1] / 64 * 36
+                length = dims[0] * dims[1] / blockValues * blockBytes
                 if copy == 0 { weightBytes += length }
             } else {
                 length = Int(kv[1])! * (kv[0] == "f32" ? 4 : 1)
@@ -65,6 +69,17 @@ for phase in args[2...] {
                 for b in 0..<(length / 36) {
                     words[b * 9] = 0xB000_2400   // f16 scale 1 / 64, offset -1 / 8
                     for i in 1..<9 { words[b * 9 + i] = next() &* 2654435761 }
+                }
+            } else if kv[0] == "q4k" || kv[0] == "q6k" {
+                // Random bytes are valid scales and codes; the f16 block scales (Q4_K: d and dmin at bytes 0 and 2, Q6_K: d at byte 208) are 1 / 1024.
+                let bytes = buffer.contents().bindMemory(to: UInt8.self, capacity: length)
+                for i in 0..<((length + 3) / 4) { words[i] = next() &* 2654435761 }
+                let blockBytes = kv[0] == "q4k" ? 144 : 210
+                for b in 0..<(length / blockBytes) {
+                    for at in (kv[0] == "q4k" ? [0, 2] : [208]) {
+                        bytes[b * blockBytes + at] = 0x00
+                        bytes[b * blockBytes + at + 1] = 0x14
+                    }
                 }
             } else if kv[0] == "f32" {
                 let floats = buffer.contents().bindMemory(to: Float.self, capacity: length / 4)

@@ -60,6 +60,17 @@ internal sealed record MatvecTuning
     /// </summary>
     public int GroupRunSteps { get; init; }
 
+    /// <summary>
+    /// ggml Q4_K / Q6_K split-K steps of one 8-byte run of codes (<c>MV_KQ_SUB</c>, #2474), in every split-K matvec of the compile like
+    /// <see cref="Q4HalfSteps"/>. Q4_K: 16 weights of two sub-blocks from two 32-bit code loads and one decode of both sub-blocks' 6-bit
+    /// scales and mins (the super-block header as four words), instead of 8 byte loads and a scale / min decode from byte loads per 8
+    /// weights. Q6_K: 16 weights of two quarters of a 128-value half (one <c>ql</c> run and its <c>qh</c> bytes, the half's scales as two words).
+    /// 0: the 8-weight groups; 1: run steps with every weight decoded as before; 2: run steps with each group's scale applied to its sum
+    /// and Q4_K's min to the sum of the group's activations (rounds differently). On the Apple M6 the Q4_K groups were clock-bound
+    /// (GPU at P12-P13): docs/benchmarks/2474.md.
+    /// </summary>
+    public int KQuantRunSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -99,6 +110,11 @@ internal sealed record MatvecTuning
         if (GroupRunSteps != 0)
         {
             parts.Add(GroupRunSteps == 2 ? "q4_1_g64 run steps, scale and offset on the sums" : "q4_1_g64 run steps");
+        }
+
+        if (KQuantRunSteps != 0)
+        {
+            parts.Add(KQuantRunSteps == 2 ? "q4_k / q6_k run steps, scales and mins on the sums" : "q4_k / q6_k run steps");
         }
 
         if (ExtraMacros.Count > 0)

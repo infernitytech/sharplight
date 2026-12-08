@@ -441,6 +441,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   **read watts beside tok/s for decode kernels** (`bench/s2465/watt.sh`, `ab.py`; per launch class `classes.sh` / `klass.swift`, which runs a
   dumped kernel alone in a sustained loop). At a fixed memory-bound speed the watts follow the operations per weight byte, not the thread
   layout: SIMD-groups per row or rows per SIMD-group moved them by ≤ 1 W and cost speed.
+  The same for ggml's Q4_K / Q6_K (#2474, `MV_KQ_SUB` 2, `MatvecTuning.KQuantRunSteps`, benchmarks/2474.md): a lane takes one 8-byte run of codes
+  (16 weights of two sub-blocks / quarters; Q4_K's 6-bit scales and mins of both decoded once from the header's words) and applies scales
+  and mins to the sums. There the 8-weight groups (`load8_q4_k`: byte loads, a scale / min decode per group) were **clock-bound**: the
+  governor held P12-P13 at 18 W where the run steps stay near P8 at 9-10 W and are 4 % faster — a decode state above P7 means that a
+  kernel's arithmetic costs time. Per class: `bench/s2474/classes.sh` (klass fills `q4k:` / `q6k:` weights).
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
   (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler

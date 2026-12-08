@@ -26,7 +26,8 @@ What to know:
 - `classes.sh` finds the kernels by their shape constants and assumes the default layout (8 SIMD-groups per row, 2 rows per workgroup
   for single matrices, 1 for the dual gate / up): with `SHARPLIGHT_MTL_MV_SK_SG` or `SHARPLIGHT_MV_ROWS` set the threadgroup counts in it
   are wrong (the q / k / v launch then reads past its rows and reports nonsense).
-- `klass` fills weights with a fixed scale and offset and random codes, activations with random floats. Its GPU ms per launch match the
+- `klass` fills weights with a fixed scale and offset and random codes (`g64:`; `q4k:` / `q6k:` ggml Q4_K / Q6_K super-blocks with random
+  scales and codes, #2474 — `bench/s2474/classes.sh` is the class list of the Q4_K_M file), activations with random floats. Its GPU ms per launch match the
   per-launch profile of the model (gate / up 188 µs, logits 1.45 ms), so the loop is the model's launch, not a stand-in.
 - Decode attention is not in `classes.sh` (its parameters come from the cache's run-time tables); its power follows from the depth-0 and
   depth-16K runs and the step times (docs/benchmarks/2465.md §1).

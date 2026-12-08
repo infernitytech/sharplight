@@ -16,7 +16,7 @@
     {
         float w[MVM_RN][MV_STEP_GROUPS][8];
         float ws[MVM_RN][MV_STEP_GROUPS];
-        float wm[MVM_RN];
+        float wm[MVM_RN][MV_STEP_GROUPS];
         [ForceUnroll]
         for (int r = 0; r < MVM_RN; r++)
         {
@@ -29,7 +29,7 @@
             if (MV_COLS == 1 || c < p.T)
             {
 #if MV_STEP_OFFSET
-                float sx = 0;
+                float sx[MV_STEP_GROUPS];
 #endif
                 [ForceUnroll]
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
@@ -37,7 +37,7 @@
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
                     float4 a = MV_F4(xp), b = MV_F4(xp + 1);
 #if MV_STEP_OFFSET
-                    sx += mv_sum8(a, b);
+                    sx[i] = mv_sum8(a, b);
 #endif
                     [ForceUnroll]
                     for (int r = 0; r < MVM_RN; r++)
