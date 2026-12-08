@@ -334,7 +334,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   of the mapping; the first wrap waits for it and takes its locks over. Before committing its residency set the segment unlocks the sources of
   every weight it copies (#1307, `MetalSegment.ReleaseCopiedSourceLocks`): held through the commit, a repacked Q8_0 model was locked and
   resident at once (Gemma 4 E4B Q8_0: 8.2 + 8.7 GB wired) and the 16 GB Mac mini hung in a kernel watchdog panic. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
-  and kernel loads run on). `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
+  and kernel loads run on).
+  Copied weights are uploaded into resident buffers (#2283, docs/macos.md "Resident before the upload"): the segment commits the residency
+  set before `UploadWeights` and `MetalResidencySet.BeginKeepResident` re-requests the residency every 250 ms until 30 s after the upload,
+  because Metal unwires a set no command buffer uses after 2.5-4.5 s. Unwired shared-storage buffers are plain anonymous memory: on the
+  16 GB Mac mini a Q8_0 8B model was compressed while it was uploaded (compressor +7-8 GB, read as "a second copy" in #2236) and
+  decompressed by the first `requestResidency`. `SHARPLIGHT_MTL_RESIDENT_UPLOAD=0` off; `bench/s2283/timeline.py` shows wired /
+  compressor over a load (mem_guard.py records peaks only, machine-wide: other slots' memory is in them).
+  `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped

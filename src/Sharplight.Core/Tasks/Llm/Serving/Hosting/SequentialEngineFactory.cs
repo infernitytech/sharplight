@@ -27,9 +27,14 @@ public sealed class SequentialEngineFactory : IGenerationEngineFactory
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(options);
         var one = SessionFootprint(model, options, contextLength);
-        // Every session has its own state and activations over the shared weights.
+        // Every session has its own state and activations over the shared weights; the scratch share of the weights is the engine's, not a
+        // session's. The media towers are the engine's one vision encoder / audio tower (one image or clip at a time), so they count once:
+        // counted per session, 4 sessions of Gemma 4 E2B with 2,560 image tokens were estimated at 13.8 GB, 7.4 GB loaded (#2333).
         int sessions = SessionsFor(options);
-        return one with { StateBytes = one.StateBytes * sessions, ActivationBytes = one.ActivationBytes * sessions };
+        long shared = PlacementPlanner.ScratchBytes(one.WeightBytes);
+        var towers = ChatEngineBuilder.MediaFootprint(model, options);
+        return new ModelFootprint(one.WeightBytes + towers.WeightBytes, one.StateBytes * sessions + towers.StateBytes,
+            (one.ActivationBytes - shared) * sessions + shared + towers.ActivationBytes);
     }
 
     /// <inheritdoc/>
@@ -44,9 +49,10 @@ public sealed class SequentialEngineFactory : IGenerationEngineFactory
         long? limit = null;
         if (context.MemoryLimit is { } total)
         {
-            // Placement sees weights + state only, so the activations and the towers leave room.
+            // Placement sees the decoders' weights + state only, so their activations and the towers leave room.
             var fp = EstimateFootprint(model, chat, context.ContextLength, context.Devices);
-            limit = Math.Max(0, total - fp.ActivationBytes - ChatEngineBuilder.MediaBytes(model, chat));
+            var towers = ChatEngineBuilder.MediaFootprint(model, chat);
+            limit = Math.Max(0, total - (fp.ActivationBytes - towers.ActivationBytes) - towers.Total);
         }
 
         var decoders = CreateSessions(model, SessionsFor(chat), context.ContextLength, limit, media, cancellationToken);
@@ -90,11 +96,16 @@ public sealed class SequentialEngineFactory : IGenerationEngineFactory
     }
 
     /// <summary>
-    /// One session: the single-sequence decoder (an <see cref="InferenceSession"/>) with its context, and the multimodal graph's activations
-    /// when it takes media rows.
+    /// One session: the single-sequence decoder (an <see cref="InferenceSession"/>) with its context, and the media embedding rows of the
+    /// multimodal graph when it takes media rows (the towers are the engine's, <see cref="ChatEngineBuilder.MediaFootprint"/>).
     /// </summary>
     private static ModelFootprint SessionFootprint(LlmModel model, ChatModelOptions chat, int contextLength)
-        => model.EstimateFootprint(1, contextLength, null, 0, false, null, null, ChatEngineBuilder.TakesMedia(model, chat), null, singleSlotSession: true);
+    {
+        var fp = model.EstimateFootprint(1, contextLength, null, 0, false, null, null, false, null, singleSlotSession: true);
+        return ChatEngineBuilder.TakesMedia(model, chat) && model.SupportsMediaInput && !model.IsDiffusion
+            ? fp with { ActivationBytes = fp.ActivationBytes + model.MediaRowBytes }
+            : fp;
+    }
 
     /// <summary>The decoder of every session; released again when one fails.</summary>
     private static List<IBatchDecoder> CreateSessions(LlmModel model, int sessions, int contextLength, long? limit, bool media,

@@ -25,11 +25,11 @@ import simple_report as sr  # noqa: E402
 import table  # noqa: E402
 
 MODELS = [("qwen17b", "Qwen3-1.7B"), ("qwen4b", "Qwen3-4B"), ("qwen8b", "Qwen3-8B"), ("e4b", "Gemma 4 E4B-it")]
-FAMILIES = [("q4", "4-bit"), ("8bit", "8-bit")]
+FAMILIES = [("q4", "4-bit"), ("6bit", "6-bit"), ("8bit", "8-bit")]
 ENGINES = {"sharplight": "Sharplight", "mlx": "mlx-lm", "llama": "llama.cpp"}
 PHASES = [("tg", "Writing the answer", "tokens/sec generated, with N tokens already in the context"),
           ("pp", "Reading the prompt", "tokens/sec of prompt processing for a prompt of N tokens")]
-ROW_TITLES = {"mlx-4bit": "MLX 4-bit file", "mlx-8bit": "MLX 8-bit file", "q4_k_m": "GGUF Q4_K_M", "q8_0": "GGUF Q8_0"}
+ROW_TITLES = {"mlx-4bit": "MLX 4-bit file", "mlx-6bit": "MLX 6-bit file", "mlx-8bit": "MLX 8-bit file", "q4_k_m": "GGUF Q4_K_M", "q8_0": "GGUF Q8_0"}
 GAP = 0.95
 
 

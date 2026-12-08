@@ -34,6 +34,7 @@ public class QuantizedCheckpointTests(ITestOutputHelper output)
         "tiny/tiny-llama-bnb-int8", "tiny/tiny-llama-gptq-4bit-g128-sym", "tiny/tiny-llama-gptq-4bit-g128-actorder",
         "tiny/tiny-llama-gptq-4bit-g32-v2", "tiny/tiny-llama-gptq-3bit-g128", "tiny/tiny-llama-gptq-8bit-channel", "tiny/tiny-llama-quark-mxfp4",
         "tiny/tiny-llama-mlx-4bit-g64", "tiny/tiny-llama-mlx-4bit-g32", "tiny/tiny-llama-mlx-8bit-g64",
+        "tiny/tiny-llama-mlx-4bit-g64-small-scales", "tiny/tiny-llama-mlx-8bit-g64-small-scales",
         "tiny/tiny-llama-torchao-int4-g128", "tiny/tiny-llama-torchao-int4-tile-g32", "tiny/tiny-llama-torchao-int4-tile-prescale",
         "tiny/tiny-llama-torchao-int4-cpu-avx512-g128", "tiny/tiny-llama-torchao-int4-cpu-avx2-g64",
         "tiny/tiny-llama-torchao-int4-f8dyn", "tiny/tiny-llama-torchao-intx-4bit-g32", "tiny/tiny-llama-torchao-intx-6bit-g32-asym",

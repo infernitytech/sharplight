@@ -190,8 +190,16 @@ def quark_case(source, out):
     AutoTokenizer.from_pretrained(source).save_pretrained(out)
 
 
-def mlx_case(base, out, bits, group):
-    """mlx.core.quantize (CPU build of MLX) of every linear and the embedding, saved as mlx-lm saves it."""
+# The weight whose first rows mlx_case(small_rows=True) scales down (#2408), and by how much: 0.05 * 1e-4 makes the group ranges ~1e-5, so the
+# BF16 scales (~1e-7 at 8 bits, ~1e-6 at 4) and biases lie below f16's normal range (6.1e-5) and most are no f16 values.
+SMALL_WEIGHT, SMALL_ROWS, SMALL_FACTOR = "model.layers.0.mlp.down_proj.weight", 4, 1e-4
+
+
+def mlx_case(base, out, bits, group, small_rows=False):
+    """mlx.core.quantize (CPU build of MLX) of every linear and the embedding, saved as mlx-lm saves it.
+
+    small_rows: the first SMALL_ROWS rows of SMALL_WEIGHT scaled by SMALL_FACTOR before quantizing, so that
+    weight's BF16 scales and biases are no f16 values, as in a few weights of mlx-community's Qwen3 8-bit files (#2279, #2408)."""
     import mlx.core as mx
     import numpy as np
     from safetensors.numpy import save_file
@@ -201,7 +209,11 @@ def mlx_case(base, out, bits, group):
     for name, tensor in state.items():
         stem = name[:-len(".weight")] if name.endswith(".weight") else None
         if stem is not None and (any(stem.endswith(linear) for linear in LINEARS) or stem.endswith("embed_tokens")):
-            w = mx.array(tensor.float().numpy()).astype(mx.bfloat16)
+            values = tensor.float().numpy()
+            if small_rows and name == SMALL_WEIGHT:
+                values = values.copy()
+                values[:SMALL_ROWS] *= SMALL_FACTOR
+            w = mx.array(values).astype(mx.bfloat16)
             q, scales, biases = mx.quantize(w, group_size=group, bits=bits)
             result[name] = np.array(q)
             result[stem + ".scales"] = np.array(scales.astype(mx.float32)).astype(np.float32)
@@ -230,7 +242,11 @@ def main():
     wanted = set(sys.argv[2:])
     os.makedirs(out_dir, exist_ok=True)
     base = base_model(tokenizer_dir, os.path.join(out_dir, "tiny-llama-bf16"))
-    cases = list(compressed_tensors_cases(base, out_dir, tokenizer_dir))
+    try:
+        cases = list(compressed_tensors_cases(base, out_dir, tokenizer_dir))
+    except ImportError as error:  # llm-compressor absent: the other cases (MLX needs only mlx) still build
+        print(f"  compressed-tensors cases skipped: {error!r}", flush=True)
+        cases = []
     cases += [
         ("awq-gemm", lambda out: awq_case(base, out, "GEMM")),
         ("awq-gemv", lambda out: awq_case(base, out, "GEMV")),
@@ -248,6 +264,8 @@ def main():
         ("mlx-4bit-g64", lambda out: mlx_case(base, out, 4, 64)),
         ("mlx-4bit-g32", lambda out: mlx_case(base, out, 4, 32)),
         ("mlx-8bit-g64", lambda out: mlx_case(base, out, 8, 64)),
+        ("mlx-4bit-g64-small-scales", lambda out: mlx_case(base, out, 4, 64, small_rows=True)),
+        ("mlx-8bit-g64-small-scales", lambda out: mlx_case(base, out, 8, 64, small_rows=True)),
     ]
     for name, build in cases:
         out = os.path.join(out_dir, "tiny-llama-" + name)

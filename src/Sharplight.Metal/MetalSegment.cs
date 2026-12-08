@@ -75,6 +75,12 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     private SegmentRunTimings _lastRunTimings;
     private bool _disposed;
 
+    /// <summary>
+    /// How long the residency set is kept resident after a segment's upload (#2283): the time until the first execution (kernel loads,
+    /// the model's other segments), after which the command buffers keep it resident. A model that is not run is Metal's to unwire.
+    /// </summary>
+    private const int ResidentAfterUploadMs = 30_000;
+
     internal MetalSegment(MetalDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
     {
         _dev = dev;
@@ -129,7 +135,14 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
             DeviceMemoryBytes = bytes;
             _resources = [.. _alloc.Values.Select(a => a.Handle).Distinct()];
             ReleaseCopiedSourceLocks(segment.Index);
-            if (_prefaultLocks.Count > 0)
+            // Resident before the upload fills the buffers (#2283): requestResidency wires them, so the copied weights are written into
+            // wired pages. Filled first and wired at the first execution, they were ordinary anonymous memory for the whole upload, and
+            // a model near the size of the free memory went through the compressor on its way in (Gemma 4 E4B Q8_0 on the 16 GB Mac
+            // mini: 8.2 GB compressed during a 12.7 s upload, then decompressed by a 7.7 s requestResidency). Metal would end the
+            // residency of the idle set during the upload, so the set is kept resident until a while after it.
+            // SHARPLIGHT_MTL_RESIDENT_UPLOAD=0 commits at the first execution as before.
+            bool residentUpload = DiagnosticSwitches.ResidentUpload && _streamedWeights.Count == 0 && dev.Residency is not null;
+            if (_prefaultLocks.Count > 0 || residentUpload)
             {
                 // The wrapped ranges are wired once the set is resident; the prefault's locks only kept them in memory until then (#1052).
                 dev.Residency?.CommitPending();
@@ -139,7 +152,22 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
             var uploadTimer = Stopwatch.StartNew();
             if (_streamedWeights.Count == 0)
             {
-                UploadWeights();
+                if (residentUpload)
+                {
+                    dev.Residency!.BeginKeepResident();
+                }
+
+                try
+                {
+                    UploadWeights();
+                }
+                finally
+                {
+                    if (residentUpload)
+                    {
+                        dev.Residency!.EndKeepResident(ResidentAfterUploadMs);
+                    }
+                }
             }
 
             if (DiagnosticSwitches.TimingLog(options) is { } timingLog)

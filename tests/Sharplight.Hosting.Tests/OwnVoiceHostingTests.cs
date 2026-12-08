@@ -124,14 +124,16 @@ public sealed class OwnVoiceHostingTests : IDisposable
     public async Task TheHostRefusesAModelWhoseVoiceDoesNotFit()
     {
         var device = Gpu(8 * GiB);
-        long chatOnly;
+        long chatOnly, placementReserve;
         using (var prepared = Loader(device, ownVoice: false).Prepare(TestContext.Current.CancellationToken))
         {
             chatOnly = prepared.Requirements[0].Bytes;
+            placementReserve = prepared.PlacementReserveBytes;
         }
 
-        // Room for the chat model alone, not for its voice.
-        var small = Gpu(chatOnly + (64L << 20));
+        // Room for the chat model alone (with the reserve its compilations keep free, #2414), not for its voice.
+        Assert.True(placementReserve > 0);
+        var small = Gpu(chatOnly + placementReserve + (64L << 20));
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
         host.Register(new ModelRegistration { Name = "chat", Loader = Loader(small, ownVoice: true) });
         await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.LoadAsync("chat", TestContext.Current.CancellationToken));
