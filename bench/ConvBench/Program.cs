@@ -175,7 +175,7 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
     model.Run(parameters);
     foreach (var segment in model.Segments)
     {
-        SetProfile(segment, true);
+        BenchProfiling.SetProfile(segment, true);
     }
 
     // Per (segment, profile key) the fastest run's total: a key can take several launches per run (merged kinds, or a launch split
@@ -206,19 +206,10 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
     foreach (var segment in model.Segments)
     {
         report.Append(Profile(segment).Report);
-        SetProfile(segment, false);
+        BenchProfiling.SetProfile(segment, false);
     }
 
     return (ms, report.ToString());
-}
-
-static void SetProfile(ICompiledSegment segment, bool on)
-{
-    if (segment is IProfiledSegment profiled)
-    {
-        profiled.ResetProfile();
-        profiled.Profile = on;
-    }
 }
 
 static (IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> Data, string Report) Profile(ICompiledSegment segment) => segment switch

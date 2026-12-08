@@ -41,4 +41,18 @@ public static class InputShapeParser
         error = null;
         return true;
     }
+
+    /// <summary>The shapes of validated <c>--shape</c> values by input name (a later value for the same input wins).</summary>
+    /// <param name="values">The option values, already validated (<see cref="OptionFactory.InputShapes"/>).</param>
+    public static Dictionary<string, long[]> ParseAll(IEnumerable<string>? values)
+    {
+        var shapes = new Dictionary<string, long[]>(StringComparer.Ordinal);
+        foreach (var text in values ?? [])
+        {
+            TryParse(text, out var name, out var dimensions, out _);
+            shapes[name] = dimensions;
+        }
+
+        return shapes;
+    }
 }

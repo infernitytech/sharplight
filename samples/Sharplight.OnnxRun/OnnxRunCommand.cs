@@ -27,12 +27,8 @@ internal sealed class OnnxRunCommand
 
     private readonly Option<int> _runs = OptionFactory.Integer("--runs", "Timed runs after one warm-up run.", DefaultRuns, helpName: "count");
 
-    private readonly Option<string[]> _shapes = new("--shape")
-    {
-        HelpName = "NAME=DIMxDIM...",
-        Description = "Full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224; a negative dimension is the batch axis, 0 an empty axis. Repeatable.",
-        DefaultValueFactory = _ => [],
-    };
+    private readonly Option<string[]> _shapes = OptionFactory.InputShapes(
+        "Full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224; a negative dimension is the batch axis, 0 an empty axis. Repeatable.");
 
     private readonly Option<string?> _input = new("--input")
     {
@@ -54,7 +50,6 @@ internal sealed class OnnxRunCommand
     public OnnxRunCommand()
     {
         _provider.AcceptOnlyFromAmong(ProviderCpu, ProviderVulkan);
-        _shapes.Validators.Add(ValidateShapes);
     }
 
     /// <summary>Creates the root command; <paramref name="action"/> receives the validated settings.</summary>
@@ -74,26 +69,9 @@ internal sealed class OnnxRunCommand
         return command;
     }
 
-    private void ValidateShapes(System.CommandLine.Parsing.OptionResult result)
-    {
-        foreach (var text in result.GetValueOrDefault<string[]>() ?? [])
-        {
-            if (!InputShapeParser.TryParse(text, out _, out _, out var error))
-            {
-                result.AddError(error!);
-            }
-        }
-    }
-
     private OnnxRunSettings Read(ParseResult parseResult)
     {
-        var shapes = new Dictionary<string, long[]>(StringComparer.Ordinal);
-        foreach (var text in parseResult.GetValue(_shapes) ?? [])
-        {
-            InputShapeParser.TryParse(text, out var name, out var dimensions, out _);
-            shapes[name] = dimensions;
-        }
-
+        var shapes = InputShapeParser.ParseAll(parseResult.GetValue(_shapes));
         var provider = parseResult.GetValue(_provider) == ProviderVulkan ? OnnxProvider.Vulkan : OnnxProvider.Cpu;
         return new OnnxRunSettings(
             parseResult.GetValue(_model)!,

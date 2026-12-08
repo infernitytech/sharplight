@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Bench;
 
 namespace OnnxBench;
 
@@ -60,7 +61,7 @@ internal sealed class ReferenceManifest
         string path = $"{DataPrefix}.b{batch}.{kind}{index}.bin";
         if (File.Exists(path))
         {
-            return TensorCodec.ReadF32(path);
+            return RawFloats.Read(path);
         }
 
         string single = $"{DataPrefix}.b1.{kind}{index}.bin";
@@ -69,7 +70,7 @@ internal sealed class ReferenceManifest
             return null;
         }
 
-        var one = TensorCodec.ReadF32(single);
+        var one = RawFloats.Read(single);
         var tiled = new float[one.Length * batch];
         for (int i = 0; i < batch; i++)
         {

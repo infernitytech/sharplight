@@ -7,6 +7,7 @@
   <ItemGroup>
     <Compile Include="../../Shared/BenchDevices.cs" Link="BenchDevices.cs" />
     <Compile Include="../../Shared/BenchToggles.cs" Link="BenchToggles.cs" />
+    <Compile Include="../../Shared/RawFloats.cs" Link="RawFloats.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />

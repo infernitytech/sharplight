@@ -8,14 +8,6 @@ namespace OnnxBench;
 /// <summary>Converts the f32 reference files to and from the graph's tensor types.</summary>
 internal static class TensorCodec
 {
-    public static float[] ReadF32(string path)
-    {
-        var bytes = File.ReadAllBytes(path);
-        var values = new float[bytes.Length / sizeof(float)];
-        Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
-        return values;
-    }
-
     public static byte[] Encode(float[] values, DataType type)
     {
         if (type == DataType.F32)

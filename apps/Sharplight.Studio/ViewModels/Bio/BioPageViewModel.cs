@@ -60,7 +60,6 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     private const string WildTypeMarginal = "wild-type";
     private const string LogLikelihoodRatio = "log-likelihood-ratio";
     private static readonly FileFilter s_sequenceFiles = new("Sequences", ["*.fasta", "*.fa", "*.faa", "*.fna", "*.txt"]);
-    private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private BioResultFile? _result;
     private float[]? _residueRows;
@@ -601,10 +600,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task ChooseFileAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Choose a FASTA file", [s_sequenceFiles, s_allFiles], allowMultiple: false);
-        if (files.Count > 0)
+        if (await Services.Platform.PickFileAsync("Choose a FASTA file", s_sequenceFiles, FileFilter.All) is { } file)
         {
-            await SetFileAsync(files[0]);
+            await SetFileAsync(file);
         }
     }
 

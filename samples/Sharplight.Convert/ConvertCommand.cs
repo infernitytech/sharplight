@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 using Sharplight.Samples;
 using Sharplight.Tensors;
 
@@ -37,12 +36,8 @@ internal sealed class ConvertCommand
         HelpName = "file",
     };
 
-    private readonly Option<string[]> _shapes = new("--shape")
-    {
-        HelpName = "NAME=DIMxDIM...",
-        Description = "ONNX sources: full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224 (a negative dimension is the batch axis, 0 an empty axis); opens the file with the generic ONNX importer (without it, a model family's own ONNX importer such as Silero VAD is picked when it matches). Repeatable.",
-        DefaultValueFactory = _ => [],
-    };
+    private readonly Option<string[]> _shapes = OptionFactory.InputShapes(
+        "ONNX sources: full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224 (a negative dimension is the batch axis, 0 an empty axis); opens the file with the generic ONNX importer (without it, a model family's own ONNX importer such as Silero VAD is picked when it matches). Repeatable.");
 
     private readonly Option<bool> _dropArtifacts = new("--drop-artifacts")
     {
@@ -60,7 +55,6 @@ internal sealed class ConvertCommand
     {
         _runtime = runtime;
         _kvType.AcceptOnlyFromAmong("f16", "f32", "q8_0", "q4_0");
-        _shapes.Validators.Add(ValidateShapes);
     }
 
     public Command Build()
@@ -83,26 +77,9 @@ internal sealed class ConvertCommand
         return command;
     }
 
-    private void ValidateShapes(OptionResult result)
-    {
-        foreach (var text in result.GetValueOrDefault<string[]>() ?? [])
-        {
-            if (!InputShapeParser.TryParse(text, out _, out _, out var error))
-            {
-                result.AddError(error!);
-            }
-        }
-    }
-
     private ConvertSettings Read(ParseResult parseResult)
     {
-        var shapes = new Dictionary<string, long[]>(StringComparer.Ordinal);
-        foreach (var text in parseResult.GetValue(_shapes) ?? [])
-        {
-            InputShapeParser.TryParse(text, out var name, out var dimensions, out _);
-            shapes[name] = dimensions;
-        }
-
+        var shapes = InputShapeParser.ParseAll(parseResult.GetValue(_shapes));
         return new ConvertSettings(
             parseResult.GetValue(_source)!,
             parseResult.GetValue(_destination)!,

@@ -12,7 +12,7 @@ python3 tools/affected-tests.py --head origin/issue-123   # reviewer: the pushed
 python3 tools/affected-tests.py --run              # run the printed commands, stop at the first failure
 ```
 
-It works on any checkout it is run from, so sharplight-server uses it as `python3 ../sharplight/tools/affected-tests.py`. It reads the diff, maps each file to its project (nearest `.csproj`; the linked `tests/Shared/*.cs` to the projects that link it), and
+It works on any checkout it is run from, so sharplight-server uses it as `python3 ../sharplight/tools/affected-tests.py`. It reads the diff, maps each file to its project (nearest `.csproj`; a linked `tests/Shared/*.cs` to the test projects that link it, a linked `bench/Shared/*.cs` to the bench tools that link it, which are built only), and
 walks the ProjectReference graph to the test projects. Then it applies these rules:
 
 | change | build | tests |
