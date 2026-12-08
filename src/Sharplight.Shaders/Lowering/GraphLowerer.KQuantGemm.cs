@@ -120,10 +120,17 @@ internal sealed partial class GraphLowerer
     /// 12 bytes more for 4-byte aligned blocks, 14 for Q6_K's 2-byte aligned ones; <c>KQ_WCH</c>).
     /// </summary>
     private static int NativeKQuantStageBytes(int tileRows, int blockBytes, long k, int columns = NativeKQuantColumns)
+        => tileRows * 512 + columns * NativeKQuantWindowChunks(blockBytes, blockBytes, k) * 16;
+
+    /// <summary>
+    /// 16-byte chunks of one weight row's window of <paramref name="windowBytes"/> (one or two blocks of <paramref name="blockBytes"/>) for K =
+    /// <paramref name="k"/> (<c>KQ_WCH</c>): the window itself when every window starts 16-byte aligned, else plus the up to 12 bytes before a
+    /// 4-byte aligned window (Q4Z_G128, Q4Z_G32C) or 14 before Q6_K's 2-byte aligned one.
+    /// </summary>
+    private static int NativeKQuantWindowChunks(int windowBytes, int blockBytes, long k)
     {
-        bool aligned = blockBytes % 16 == 0 && k / 256 * blockBytes % 16 == 0;
-        int chunks = aligned ? blockBytes / 16 : (blockBytes + (blockBytes % 4 == 0 ? 12 : 14) + 15) / 16;
-        return tileRows * 512 + columns * chunks * 16;
+        bool aligned = windowBytes % 16 == 0 && k / 256 * blockBytes % 16 == 0;
+        return aligned ? windowBytes / 16 : (windowBytes + (windowBytes % 4 == 0 ? 12 : 14) + 15) / 16;
     }
 
     /// <summary>
@@ -144,7 +151,10 @@ internal sealed partial class GraphLowerer
     /// formats with K a multiple of 512 (<c>SHARPLIGHT_NATIVE_KQ_PAIRS=0</c>: never). Their K splits always cut at pairs (<c>KQ_SU</c>).
     /// </summary>
     private static bool NativeKQuantPairs(DataType type, long k)
-        => DiagnosticSwitches.NativeKQuantPairs && (type == DataType.Q4Z_G128 || type == DataType.Q4Z_G32) && k % 512 == 0;
+        => DiagnosticSwitches.NativeKQuantPairs && (type == DataType.Q4Z_G128 || type == DataType.Q4Z_G32 || type == ShaderTypes.Q4Z_G32C) && k % 512 == 0;
+
+    /// <summary>Superblocks a block of the pair form streams at least (#2430): shallower blocks keep single windows.</summary>
+    private const long NativeKQuantPairMinSteps = 16;
 
     /// <summary>
     /// The pair form's ring for tiles of <paramref name="tileRows"/> token rows and <paramref name="columns"/> weight rows: two pair stages of
@@ -153,9 +163,9 @@ internal sealed partial class GraphLowerer
     /// 61.2 (2 / 2), 61.0 (3 / 2), 63.0 (3 / 3); [4096 → 12288] 33.5, 33.3, 36.0; down [12288 → 4096] split 2 33.1 (2 / 2), 34.2 (3 / 3): a
     /// deeper weight ring is slower.
     /// </summary>
-    private (int XStages, int Bytes)? NativeKQuantPairRing(int tileRows, int blockBytes, int columns)
+    private (int XStages, int Bytes)? NativeKQuantPairRing(int tileRows, int blockBytes, long k, int columns)
     {
-        int xBytes = tileRows * 512, wBytes = columns * (2 * blockBytes / 16) * 16;
+        int xBytes = tileRows * 512, wBytes = columns * NativeKQuantWindowChunks(2 * blockBytes, blockBytes, k) * 16;
         long left = NativeKQuantSharedLimit - 2L * wBytes;
         int xStages = (int)Math.Min(3, Math.Max(0, left) / xBytes);
         return xStages >= 2 ? (xStages, xStages * xBytes + 2 * wBytes) : null;
@@ -182,12 +192,14 @@ internal sealed partial class GraphLowerer
         // The pair form (#2055) where it fits the tiles the rule picks among those it fits and that grid fills the SMs: on the RTX 4090
         // the dual gate / up of Qwen3-8B-AWQ at 16 rows runs 70.7 µs on one round of 256-row tiles (the pair form does not fit them),
         // 61 µs in three rounds of 64-row tiles with pairs. Grids of fewer blocks than SMs keep single windows: [4096 → 4096] (64 blocks)
-        // 13.9 µs, 14.5 with pairs.
-        if (pairs && !CoopKQuantDecode && NativeKQuantPairRing(tileRows, blockBytes, NativeKQuantColumns) is not null)
+        // 13.9 µs, 14.5 with pairs. Nor do blocks of fewer than 16 superblocks (#2430): o [4096 → 4096] at split 2 (8 per block, 128 blocks)
+        // 13.8 → 14.4 µs with pairs in Q4Z_G32C, 14.8 → 15.0 in Q4Z_G32, 12.9 → 13.0 in Q4Z_G128.
+        if (pairs && !CoopKQuantDecode && NativeKQuantPairRing(tileRows, blockBytes, k, NativeKQuantColumns) is not null)
         {
             var (columns, s) = NativeKQuantTiling(weightRows, tokenTiles, tileRows, steps, memberEnds, multi,
-                c => NativeKQuantPairRing(tileRows, blockBytes, c) is not null, split);
-            if (NativeKQuantPairRing(tileRows, blockBytes, columns) is not null && Grid.Div(weightRows, columns) * tokenTiles * s >= Math.Max(1, _opt.ComputeUnits))
+                c => NativeKQuantPairRing(tileRows, blockBytes, k, c) is not null, split);
+            if (NativeKQuantPairRing(tileRows, blockBytes, k, columns) is not null && Grid.Div(weightRows, columns) * tokenTiles * s >= Math.Max(1, _opt.ComputeUnits)
+                && steps >= NativeKQuantPairMinSteps * s)
             {
                 return (columns, s, true);
             }
@@ -587,7 +599,7 @@ internal sealed partial class GraphLowerer
         var variants = configs.Select(c =>
         {
             bool coop = CoopKQuantDecode;
-            var ring = c.Pairs ? NativeKQuantPairRing(c.TileRows, blockBytes, c.Columns) : null;
+            var ring = c.Pairs ? NativeKQuantPairRing(c.TileRows, blockBytes, k, c.Columns) : null;
             int stages = coop ? 1 : ring?.XStages ?? NativeKQuantStages(c.TileRows, blockBytes, k, c.Columns);
             int sharedBytes = ring?.Bytes ?? stages * NativeKQuantStageBytes(c.TileRows, blockBytes, k, c.Columns);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("KQ_FMT", NativeKQuantFormat(type)), ("KQ_BM", c.TileRows), ("KQ_SPLIT", c.Split));
