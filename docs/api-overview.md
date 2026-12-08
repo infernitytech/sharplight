@@ -24,7 +24,6 @@ call `services.AddSharplight()`.
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
-| `Sharplight.Bashkit` | Sandboxed in-process bash for agent tools: the binding of bashkit's C ABI with its native library, independent of the engine ([bashkit.md](bashkit.md)) | `BashkitShell`, `BashkitShellOptions`, `BashkitExecution`, `BashTool.AsAIFunction()` |
 
 ## Registration
 

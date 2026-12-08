@@ -224,7 +224,6 @@ macOS add the opt-in `Sharplight.Vulkan.MoltenVK`, docs/macos.md), `Sharplight.M
 [docs/hardware.md](docs/hardware.md)), `Sharplight.Audio` (native audio I/O),
 `Sharplight.Video` (video encoding and decoding with an LGPL FFmpeg build), `Sharplight.Hub`, `Sharplight.Hosting` (model hosting
 for servers and apps, [docs/hosting.md](docs/hosting.md)), `Sharplight.AspNetCore`, `Sharplight.Extensions.AI`,
-`Sharplight.Bashkit` (a sandboxed in-process bash as a tool for agents, [docs/bashkit.md](docs/bashkit.md)),
 `Sharplight.DesignTokens` (CSS and icons of the Sharplight look for web UIs, [docs/design-tokens.md](docs/design-tokens.md)), and
 one package per source format: `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.PyTorch`, `.WhisperCpp`, `.Diffusers`,
 `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad` and `.Ultralytics`.
