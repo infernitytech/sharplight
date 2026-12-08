@@ -1,0 +1,58 @@
+model /home/bglueck/models/vision/realesrgan-x4plus/RealESRGAN_x4plus.pth (image-upscaling)
+baseline: process 386 MiB
+estimate 920 MiB (TaskModelLoader.Prepare)
+loaded + prepared (698 ms): process 992 MiB (+606), UsedByUs +600 MiB (peak +600), tracked 600 MiB (peak 600), resident 600 MiB
+upscale 1024x1024 -> 4096x4096 (2772 ms): process 996 MiB (+610), UsedByUs +605 MiB (peak +605), tracked 600 MiB (peak 600), resident 600 MiB
+upscale 300x300 -> 1200x1200 (294 ms): process 996 MiB (+610), UsedByUs +605 MiB (peak +605), tracked 600 MiB (peak 600), resident 600 MiB
+peak: UsedByUs +605 MiB, compilations 600 MiB; estimate 920 MiB (at or above the peak)
+model /home/bglueck/models/vision/slm/sam2.1-hiera-tiny.slm (image-segmentation)
+baseline: process 386 MiB
+estimate 1192 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1568 ms): process 1112 MiB (+726), UsedByUs +672 MiB (peak +672), tracked 671 MiB (peak 671), resident 672 MiB
+segment 1024x768, one point (65 ms): process 1116 MiB (+730), UsedByUs +676 MiB (peak +676), tracked 671 MiB (peak 671), resident 672 MiB
+peak: UsedByUs +676 MiB, compilations 671 MiB; estimate 1192 MiB (at or above the peak)
+model /home/bglueck/models/vision/slm/segformer-b0-ade-512.slm (image-segmentation-semantic)
+baseline: process 386 MiB
+estimate 475 MiB (TaskModelLoader.Prepare)
+loaded + prepared (903 ms): process 548 MiB (+162), UsedByUs +147 MiB (peak +147), tracked 147 MiB (peak 147), resident 147 MiB
+semantic 512x512 (23 ms): process 548 MiB (+162), UsedByUs +151 MiB (peak +151), tracked 147 MiB (peak 147), resident 147 MiB
+peak: UsedByUs +151 MiB, compilations 147 MiB; estimate 475 MiB (at or above the peak)
+
+model /home/bglueck/models/vision/mask2former-swin-tiny-ade-semantic (image-segmentation-semantic)
+baseline: process 386 MiB
+estimate 1131 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1567 ms): process 952 MiB (+566), UsedByUs +510 MiB (peak +510), tracked 509 MiB (peak 509), resident 510 MiB
+semantic 512x512 (68 ms): process 962 MiB (+576), UsedByUs +518 MiB (peak +518), tracked 509 MiB (peak 509), resident 510 MiB
+panoptic 512x512 (184 ms): process 1120 MiB (+734), UsedByUs +672 MiB (peak +672), tracked 663 MiB (peak 663), resident 510 MiB
+instance 512x512 (31 ms): process 1128 MiB (+742), UsedByUs +677 MiB (peak +677), tracked 663 MiB (peak 663), resident 510 MiB
+peak: UsedByUs +677 MiB, compilations 663 MiB; estimate 1131 MiB (at or above the peak)
+
+model /home/bglueck/models/vision/mask2former-swin-large-coco-panoptic (image-segmentation-semantic)
+baseline: process 386 MiB
+estimate 1955 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1733 ms): process 1720 MiB (+1334), UsedByUs +1206 MiB (peak +1206), tracked 1206 MiB (peak 1206), resident 1206 MiB
+semantic 512x512 (74 ms): process 1730 MiB (+1344), UsedByUs +1215 MiB (peak +1215), tracked 1206 MiB (peak 1206), resident 1206 MiB
+panoptic 512x512 (241 ms): process 1990 MiB (+1604), UsedByUs +1465 MiB (peak +1465), tracked 1456 MiB (peak 1456), resident 1206 MiB
+instance 512x512 (49 ms): process 2000 MiB (+1614), UsedByUs +1472 MiB (peak +1472), tracked 1456 MiB (peak 1456), resident 1206 MiB
+peak: UsedByUs +1472 MiB, compilations 1456 MiB; estimate 1955 MiB (at or above the peak)
+
+model /home/bglueck/models/vision/oneformer-ade20k-dinat-large (image-segmentation-semantic)
+baseline: process 386 MiB
+estimate 2185 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1969 ms): process 2000 MiB (+1614), UsedByUs +1460 MiB (peak +1460), tracked 1459 MiB (peak 1459), resident 1460 MiB
+semantic 512x512 (70 ms): process 2012 MiB (+1626), UsedByUs +1468 MiB (peak +1468), tracked 1459 MiB (peak 1459), resident 1460 MiB
+panoptic 512x512 (260 ms): process 2640 MiB (+2254), UsedByUs +2086 MiB (peak +2086), tracked 2076 MiB (peak 2076), resident 1460 MiB
+instance 512x512 (68 ms): process 2650 MiB (+2264), UsedByUs +2092 MiB (peak +2092), tracked 2076 MiB (peak 2076), resident 1460 MiB
+peak: UsedByUs +2092 MiB, compilations 2076 MiB; estimate 2185 MiB (at or above the peak)
+
+graph vision-encoder/segment_semantic: weights 834 MiB, state 0 MiB, activations 709 MiB
+graph vision-encoder/segment_queries: weights 834 MiB, state 0 MiB, activations 719 MiB
+factory estimate on the device: 2264 MiB (weights 835, state 0, activations ~1429)
+model /home/bglueck/models/vision/oneformer-ade20k-swin-large (image-segmentation-semantic)
+baseline: process 386 MiB
+estimate 2264 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2344 ms): process 2070 MiB (+1684), UsedByUs +1550 MiB (peak +1550), tracked 1550 MiB (peak 1550), resident 1550 MiB
+semantic 512x512 (77 ms): process 2082 MiB (+1696), UsedByUs +1559 MiB (peak +1559), tracked 1550 MiB (peak 1550), resident 1550 MiB
+panoptic 512x512 (305 ms): process 2818 MiB (+2432), UsedByUs +2284 MiB (peak +2284), tracked 2274 MiB (peak 2274), resident 1550 MiB
+instance 512x512 (75 ms): process 2828 MiB (+2442), UsedByUs +2291 MiB (peak +2291), tracked 2274 MiB (peak 2274), resident 1550 MiB
+peak: UsedByUs +2291 MiB, compilations 2274 MiB; estimate 2264 MiB (BELOW the peak)

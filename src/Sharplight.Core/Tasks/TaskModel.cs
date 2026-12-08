@@ -302,10 +302,19 @@ public sealed class TaskModel : IDisposable
     /// </summary>
     /// <param name="role">The component role.</param>
     /// <param name="graph">One of the component's graph names, or <see langword="null"/> for its first graph.</param>
+    /// <param name="dimensions">Fixed sizes by name (<see cref="AdapterOptions.Dimensions"/>) as <see cref="CompileComponent"/> takes them, or
+    /// <see langword="null"/> for the built ones.</param>
     /// <exception cref="KeyNotFoundException">The component does not exist or has no such graph.</exception>
-    public ModelFootprint EstimateComponent(string role, string? graph = null)
+    public ModelFootprint EstimateComponent(string role, string? graph = null, IReadOnlyDictionary<string, long>? dimensions = null)
+        => EstimateResolved(role, ResolveComponentGraph(role, graph, dimensions));
+
+    /// <summary>The graph <see cref="CompileComponent"/> would compile (the definition rebuilt for <paramref name="dimensions"/> when given).</summary>
+    internal ComputeGraph ResolveComponent(string role, string graph, IReadOnlyDictionary<string, long>? dimensions)
+        => ResolveComponentGraph(role, graph, dimensions);
+
+    /// <summary><see cref="EstimateComponent"/> of a graph from <see cref="ResolveComponent"/>.</summary>
+    internal ModelFootprint EstimateResolved(string role, ComputeGraph resolved)
     {
-        var resolved = ResolveComponentGraph(role, graph, null);
         var bounds = new Dictionary<string, long>(Description.Component(role).SymbolBounds, StringComparer.Ordinal);
         long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
         long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;

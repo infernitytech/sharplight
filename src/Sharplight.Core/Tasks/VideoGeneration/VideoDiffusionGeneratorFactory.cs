@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.VideoGeneration;
@@ -26,6 +27,16 @@ internal sealed class VideoDiffusionGeneratorFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new VideoDiffusionGenerator(model);
+
+    /// <summary>
+    /// The graphs a request at the default size and frame count holds at its peak (<see cref="VideoDiffusionGenerator.EstimateFootprint"/>, #2449):
+    /// the activations follow frames × width × height, not the weights.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+    {
+        using var generator = new VideoDiffusionGenerator(model);
+        return generator.EstimateFootprint();
+    }
 
     private static bool Has(ModelDescription description, string role, string graph)
         => description.TryGetComponent(role, out var component) && component.Graphs.Contains(graph);
