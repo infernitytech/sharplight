@@ -5,6 +5,19 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
 
+- Slang's `WaveActiveMax` / `WaveActiveSum` on CUDA are loops over the active mask (`shfl.idx`), not butterflies. In hot code use `wave_max_f` /
+  `wave_sum_f` (common.slang, bit-identical with a full warp). #2436: `e4m3_group_scale` (row norms' E4M3 copies, `quantize_fp8`); the other uses
+  are surveyed in #2441. Row norms with an E4M3 copy take one thread per quad where 256 threads leave a partial round (2560-value rows: 640,
+  `GraphLowerer.RowNormFp8Threads`). Registers instead of the shared row lost: one butterfly per value is 4x the shuffles (benchmarks/2436.md §2436.6).
+- GDN prompt rows have CUDA kernels of their own (#2312, benchmarks/2312.md). The first is `conv_tokens_native.cu`, the QK-planes form of
+  conv1d_tokens (`GraphLowerer.ConvTokensNative`). A lane computes 4 channels × `CTN_TOK` rows. It loads x before the run lookup, and the
+  lookup itself is warp-cooperative (ballot, then shuffles). Warps whose taps never reach before their run's first row skip the carried-state
+  path. Edge warps load the state per tap: a select over a register array spills to local memory and doubled the multi-sequence time.
+  The second is `delta_chunk_prep_native.cu`: mma.sync for KK^T / QK^T, then a 2×2 blocked triangular solve. It is latency-bound and only
+  ~10 % faster than Slang's.
+  Forms must stay bit-identical (RecurrentFormInvarianceTests), so the q / k L2 norm sums in exactly Slang's `WaveActiveSum` order: an xor
+  butterfly 16 → 1 over the lanes, then the 32-channel slices summed in order from 0. The kernels need 16-byte-aligned planes and run only
+  without rollback / STATE_FUSED. Toggles: `SHARPLIGHT_CONV_TOKENS_NATIVE=0`, `SHARPLIGHT_DELTA_CHUNK_PREP_NATIVE=0`.
 - Cross-block steps inside one launch are no cheaper than a launch boundary (#2422, benchmarks/2422.md). On the RTX 4090, in a CUDA graph,
   a grid barrier round (an atomic arrival plus an acquire poll, 40-120 blocks) costs ~0.8 µs, and a second round ~0.6 µs. A second launch costs ~0.9 µs.
   So fusing a whole-row step (a post-norm before the residual add) into a split GEMM's store only saves the next kernel's own work.

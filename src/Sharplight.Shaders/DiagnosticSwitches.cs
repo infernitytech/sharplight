@@ -181,7 +181,10 @@ namespace Sharplight.Shaders;
 /// channels per workgroup of its sequential pass (default 16 on CUDA, 8 on Vulkan).</item>
 /// <item><c>SHARPLIGHT_CONV1D_PARALLEL=0</c>: run the causal conv1d of prefill batches token by token per channel (no
 /// token-parallel <c>conv1d_tokens</c> + <c>conv1d_state</c>). <c>SHARPLIGHT_CONV1D_TOKENS=n</c>: tokens per thread of the
-/// token-parallel form (default 8).</item>
+/// token-parallel form (default 8). <c>SHARPLIGHT_CONV_TOKENS_NATIVE=0</c>: the CUDA provider runs the q / k planes form as recurrent.slang's
+/// <c>conv1d_tokens</c> instead of <c>conv_tokens_native.cu</c> (#2312); <c>SHARPLIGHT_CONV_TOKENS_NATIVE_ROWS=n</c>: its rows per lane (default 4).
+/// <c>SHARPLIGHT_DELTA_CHUNK_PREP_NATIVE=0</c>: the CUDA provider runs the chunked gated delta rule's chunk preparation as chunked.slang's
+/// <c>delta_chunk_prep</c> instead of <c>delta_chunk_prep_native.cu</c> (#2312).</item>
 /// <item><c>SHARPLIGHT_MOE_MV_MAX</c>, <c>SHARPLIGHT_MOE_MMVQ_MAX</c>, <c>SHARPLIGHT_MOE_TILE</c>, <c>SHARPLIGHT_MOE_SCALAR_ROWS</c>,
 /// <c>SHARPLIGHT_MOE_NO_COOP=1</c>: expert-matmul tuning (see <c>GraphLowerer.Moe.cs</c>). <c>SHARPLIGHT_MOE_GEMM2=0</c>: run
 /// grouped expert matmuls on moe_gemm_cm instead of the expert-grouped gemm_cm2.</item>
@@ -1914,6 +1917,21 @@ internal static class DiagnosticSwitches
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
 
+    /// <summary>
+    /// Whether the CUDA provider runs the token-parallel causal conv1d's q / k planes form as the CUDA C++ kernel
+    /// <c>conv_tokens_native.cu</c> (#2312; <c>SHARPLIGHT_CONV_TOKENS_NATIVE=0</c> keeps recurrent.slang's <c>conv1d_tokens</c>).
+    /// </summary>
+    public static bool ConvTokensNative { get; } = IsNotZero("SHARPLIGHT_CONV_TOKENS_NATIVE");
+
+    /// <summary>
+    /// Whether the CUDA provider runs the chunk preparation of the chunked gated delta rule (one part) as the CUDA C++ kernel
+    /// <c>delta_chunk_prep_native.cu</c> (#2312; <c>SHARPLIGHT_DELTA_CHUNK_PREP_NATIVE=0</c> keeps chunked.slang's <c>delta_chunk_prep</c>).
+    /// </summary>
+    public static bool DeltaChunkPrepNative { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_PREP_NATIVE");
+
+    /// <summary>Rows per lane of <c>conv_tokens_native.cu</c> (<c>SHARPLIGHT_CONV_TOKENS_NATIVE_ROWS</c>, default 4).</summary>
+    public static int ConvTokensNativeRows { get; } = ReadInt("SHARPLIGHT_CONV_TOKENS_NATIVE_ROWS") ?? 4;
+
     /// <summary>Preferred lanes per row of the selective scan.</summary>
     public static int SsmLanesPerRow { get; } = ReadInt("SHARPLIGHT_SSM_LPR") ?? 8;
 
@@ -2629,6 +2647,13 @@ internal static class DiagnosticSwitches
     /// row (#1215; 0 keeps one workgroup per row), or null for the default (<c>GraphLowerer.RowNormSubgroupRows</c>).
     /// </summary>
     public static int? RowNormSubgroupRows { get; } = ReadInt("SHARPLIGHT_NORM_SUBGROUP_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_FP8_THREADS=n</c>: threads per workgroup of the CUDA row norms with an E4M3 copy that take neither the subgroup
+    /// rows nor the wide workgroups, where the row's quads (4 values) fill whole rounds of n threads (#2436, <c>GraphLowerer.RowNormFp8Threads</c>;
+    /// 0 keeps the usual 256 threads), or null for the default (a thread per quad where 256 threads leave a partial round).
+    /// </summary>
+    public static int? RowNormFp8Threads { get; } = ReadInt("SHARPLIGHT_NORM_FP8_THREADS");
 
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");
