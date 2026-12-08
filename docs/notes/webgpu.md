@@ -63,12 +63,13 @@ feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(
 
 `WebGpuSegment` allocates one buffer per `BufferDecl`; per launch the distinct buffers become slots, each bound as a window from its
 lowest used offset (aligned to `minStorageBufferOffsetAlignment`, at most `maxStorageBufferBindingSize` and 2^offset bits).
-Params are 256-byte blocks in one buffer (the last 12 bytes are reserved for a folded grid, so arguments may take 244); unused slots get a
-dummy buffer; bind groups are cached per (launch, pipeline layout, block). The parameter buffer keeps its blocks between executions:
+Params are 256-byte blocks in one buffer (the last 20 bytes are reserved for a folded grid, so arguments may take 236); a pipeline's layout
+has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
+cached per (launch, pipeline layout, block). The parameter buffer keeps its blocks between executions:
 only blocks whose bytes changed (symbols) are written. Launches of a run share one compute pass, submitted every 64 launches
 (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
-Not supported yet: weight streaming, sparse experts (both throw `NotSupportedException`), grids whose Y or Z exceeds the limit.
+Not supported yet: weight streaming, sparse experts (both throw `NotSupportedException`), grids of more than 2^32 - 1 workgroups.
 
 ## Speed: specializing the WGSL per launch (#2132)
 
@@ -85,10 +86,30 @@ compiles one pipeline per launch shape from text passes over Slang's WGSL (`Wgsl
   their (dead) stores removed; the bind group layout marks them read-only. No measurable gain on the RTX 4090.
 - **Constant slots** (`SHARPLIGHT_WEBGPU_CONSTANT_SLOTS`): the parameter words holding each pointer argument's slot (word 2j of pointer
   j) become literals, so the compiler can fold the slot switches: 25-30 % on top of plain access (nothing while loads were atomic).
-- **Folded grids**: more than `maxComputeWorkgroupsPerDimension` (65,535) workgroups along X are dispatched as `pieces` runs of `width`
-  along Y; the entry point rebuilds `workgroup_id` / `global_invocation_id` and returns at once past X (Qwen3's 151,936-token logits).
+- **Folded grids**: a grid with more than `maxComputeWorkgroupsPerDimension` (65,535) workgroups along any dimension is numbered linearly
+  (`l = x + X * (y + Y * z)`) and dispatched as width x height x depth within the limit (`WgslGridFold.Split`); the entry point rebuilds
+  `workgroup_id` / `global_invocation_id` from `l` and returns at once past the grid (Qwen3's 151,936-token logits; Y and Z since #2188).
+  The fold words (X, Y, Z, width, height) are the last 20 bytes of the launch's parameter block.
+- **Only the launch's slots** (`SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS`, #2188): a launch's pointers only address the slots the host assigned,
+  so the `case u32(K)` blocks and declarations of slots K >= its buffer count are removed (`WgslSlotSpecialization.DropUnusedSlots`)
+  and the pipeline layout / bind group have 1 + buffer count bindings instead of 1 + 16 (unused ones were bound to dummy buffers, and
+  wgpu validates and tracks every binding per dispatch). Host recording of a SmolLM2 step 0.90 → 0.73 ms; wall time unchanged, because
+  the GPU, not the host, is the limit at 64-launch submissions.
 
 A pass that meets WGSL of another shape leaves the kernel as it was (only the folded grid throws). The toggles are A/B switches.
+What is left of the gap to Vulkan (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
+
+- **A barrier per dispatch**: WebGPU orders every dispatch of a pass. Forcing a barrier before each of the Vulkan provider's 395
+  dispatches (274 normally) costs it 0.70 → 0.85 ms per step, so ordering explains about 0.15 ms of the ~0.75 ms gap.
+- **GPU time per step** is ~1.1 ms (one submission per run: 0.59 ms recording, 1.71 ms wall) against 0.85 ms for Vulkan with all
+  barriers; every kernel is ~1-1.5 us slower per dispatch in the per-launch profile, small ones included.
+- **Not the parameters**: reading the parameter block as a uniform buffer (constant cache, as push constants on Vulkan) instead of
+  read-only storage measured level (tried in #2188 and dropped).
+- **Host recording** (~0.6-0.7 ms per step, WebGPU has no reusable command buffers) overlaps the GPU; one submission per run instead of
+  64-launch pieces costs 1.36 → 1.71 ms.
+- **Narrow stores keep atomic access**: of SmolLM2's kernels only `cache_write` (f16 V cache) and `rope_row` (rope + f16 K cache) do;
+  they take ~95 / ~100 us per step in the profile against ~51 / ~52 us on Vulkan.
+
 `SHARPLIGHT_WEBGPU_PROFILE=1` (or `IProfiledSegment.Profile`) times every launch with timestamp queries, one compute pass per launch;
 the CLI's `--bench` prints the per-launch table, and `SHARPLIGHT_SEGMENT_TIMING=1` the host time per run. Numbers:
 [benchmarks/2132.md](../benchmarks/2132.md).
