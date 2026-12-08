@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 
@@ -18,4 +19,11 @@ internal sealed class VibeVoiceRecognizerFactory : ITaskClientFactory
 
     /// <inheritdoc/>
     public ITaskClient Create(TaskModel model) => new VibeVoiceRecognizer(model);
+
+    /// <summary>
+    /// The audio encoder graph and the language model's multimodal session <see cref="VibeVoiceRecognizer"/> compiles on its first request and keeps
+    /// (<see cref="SpeechFootprints.AudioLanguage"/>; #2469).
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+        => SpeechFootprints.AudioLanguage(model, VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph);
 }

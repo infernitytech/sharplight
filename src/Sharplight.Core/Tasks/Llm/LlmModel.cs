@@ -119,7 +119,7 @@ public sealed class LlmModel : IDisposable
             Devices = [.. load.Devices],
             Fallback = load.Fallback,
             DeviceReserveBytes = load.DeviceReserveBytes,
-            ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
+            ContextLength = ViewContextLength(model),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
             MatrixPrecision = load.MatrixPrecision,
@@ -914,6 +914,15 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>The largest default reserve with a fallback device: 512 MiB (see <see cref="DefaultReserve"/>).</summary>
     private const long FallbackReserve = 512L << 20;
+
+    /// <summary>
+    /// The context of a view (<see cref="LlmModel(TaskModel, bool)"/>) over a task model loaded without <see cref="LlmLoadOptions"/>: its
+    /// <see cref="TaskLoadOptions.ContextLength"/>, or the model's own limit up to 8192. Sessions of the view hold a KV cache of this length.
+    /// </summary>
+    /// <param name="model">The task model.</param>
+    internal static int ViewContextLength(TaskModel model) => model.Options.ContextLength > 0
+        ? model.Options.ContextLength
+        : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192));
 
     /// <summary>Largest rows per forward pass chosen automatically (<see cref="TaskLoadOptions.MaxBatchTokens"/> 0).</summary>
     internal const int AutomaticMaxBatchTokens = 2048;
