@@ -241,6 +241,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
   half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
   at 5-64 rows, not measured).
+- K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
+  fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
+  narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
+  multiples of the tile, the dual form keeps its matrices' split. On the RTX PRO 6000 Max-Q the GEMM is held by the 300 W cap, not by
+  DRAM: with the math in, the SM clock falls to ~1.1-1.5 GHz (copies alone run at ~1.97 GHz and reach ~1.48 TB/s of a ~1.55 TB/s read
+  ceiling, `bench/results/s2191/rd.cu`), and fewer, longer-streaming blocks spend less per byte (Qwen3.8-27B-AWQ 16-row step 19.15 → 18.2 ms;
+  in_proj 50 → 40 µs, q / k / v 47 → 36). Removing the MMAs, halving the dequant instructions or 16 warps per block hardly moved the
+  math-only time; a stream-K form (`bench/results/s2191/gemm_kq_native_sk.cu`) lost to the wide tiles. Marlin reads 7.5 % fewer bytes
+  for group-32 int4 with zero points (4-bit zeros vs Q4Z_G32's f16 z): per byte the wide tiles are level with it, so gate / up and the
+  down projection [17408 → 5120] (44 vs 37.6 µs) still lose. `SHARPLIGHT_NATIVE_KQ_COLUMNS=64|128|256` forces the tile. Compare kernel
+  variants interleaved (`bench/results/s2191/cmp.sh`): the same binary drifts by several % between runs while the desktop uses the GPU.
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
