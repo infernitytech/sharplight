@@ -46,6 +46,11 @@ cargo). Third-party licenses in the archive: MIT, Apache-2.0, Lucent.
   archive (and `RuntimeIdentifier`'s), `dotnet pack` all five (~53 MB package). `-p:BashkitFetch=false` skips it. Update = new
   `BashkitVersion` + the five digests from the release's `.sha256` files, then re-check `SessionRuns` / `SessionCommands` and the
   profile command counts in `BashkitShellOptions.CommandsPerRun` against the new version (`SessionRenewalTests` fails when they moved).
+  License texts (#2259): `licenses/bashkit/` reaches a consumer's output like the library does — project references through the `None` items
+  of the csproj (from the build machine's archive), NuGet consumers through `buildTransitive/Sharplight.Bashkit.targets`. A project
+  reference carries the library of the build machine (or of the Bashkit project's own `RuntimeIdentifier`): `dotnet publish -r <other rid>`
+  of an application does not pass its RID down, so publish on the target platform. First product use: Sharplight Server's `bash` tool
+  kind (sharplight-server docs/tools.md "Bash sandbox": per-conversation shells, files copied to and from the conversation's storage).
   MSBuild pitfalls met here: item metadata cannot be named `Extension` / `Target`, and conditions on items outside targets cannot
   read metadata (use `WithMetadataValue`).
 - **What bashkit keeps between runs** (measured, 0.23.0): files, cwd, variables, functions, aliases, `shopt` options, umask,
@@ -114,6 +119,6 @@ over the Rust API — the latter means owning Rust in our build, which the C ABI
 ## Where it would fit
 
 - **Sharplight Server chat / agents**: a built-in `bash` tool (no egress, per-conversation shell, files synced with the conversation
-  VFS so tool outputs become downloadable files) — a safe "code interpreter" without containers.
+  VFS so tool outputs become downloadable files) — a safe "code interpreter" without containers. Built in #2259.
 - **Open engine**: the `Sharplight.Bashkit` package (binding + `AIFunction`, #2258) next to `Sharplight.Extensions.AI`, usable by
   Studio and by anyone building agents on Sharplight.

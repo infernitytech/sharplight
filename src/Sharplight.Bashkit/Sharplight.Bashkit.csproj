@@ -49,7 +49,17 @@
     <BashkitLicense Include="LICENSE;NOTICE" PackagePath="licenses/bashkit/" />
     <BashkitLicense Include="THIRD_PARTY_LICENSES/README.md;THIRD_PARTY_LICENSES/APACHE-2.0.txt;THIRD_PARTY_LICENSES/MIT.txt;THIRD_PARTY_LICENSES/LUCENT.txt" PackagePath="licenses/bashkit/THIRD_PARTY_LICENSES/" />
     <None Include="@(BashkitLicense->'$(BashkitDirectory)linux-x64/bashkit-capi-x86_64-unknown-linux-gnu/%(Identity)')" Visible="false" Pack="true" />
-    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" CopyToOutputDirectory="PreserveNewest" Link="licenses/bashkit/THIRD-PARTY-NOTICES.md" />
+    <!-- The same texts go to licenses/bashkit/ of the build output with the library (from the build machine's archive), so an application that
+         references this project ships them (#2259); NuGet consumers get them through buildTransitive/Sharplight.Bashkit.targets. -->
+    <_BashkitHost Include="@(BashkitArchive->WithMetadataValue('Rid', '$(BashkitHostRid)'))" Condition="'$(BashkitFetch)' == 'true'" />
+    <None Include="@(_BashkitHost->'%(Folder)LICENSE')" Link="licenses/bashkit/LICENSE" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)NOTICE')" Link="licenses/bashkit/NOTICE" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/README.md')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/README.md" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/APACHE-2.0.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/APACHE-2.0.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/MIT.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/MIT.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="@(_BashkitHost->'%(Folder)THIRD_PARTY_LICENSES/LUCENT.txt')" Link="licenses/bashkit/THIRD_PARTY_LICENSES/LUCENT.txt" Visible="false" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="buildTransitive/Sharplight.Bashkit.targets" Pack="true" PackagePath="buildTransitive/" />
   </ItemGroup>
 
   <ItemGroup>
