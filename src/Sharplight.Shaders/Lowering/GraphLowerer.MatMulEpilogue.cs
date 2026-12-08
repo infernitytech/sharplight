@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Sharplight.Graph;
 
@@ -8,9 +9,12 @@ internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// The generated code of a matmul store epilogue: the <c>mm_epi(m0, a0, a1, a2)</c> source, the tensors it reads with their
-    /// access kinds (see <see cref="MatMulEpilogueArgKind"/>), the tensor it writes and the fused group's label.
+    /// access kinds (see <see cref="MatMulEpilogueArgKind"/>), the tensor it writes and the fused group's label. <c>Sources</c>: per argument, the
+    /// strided view it was copied from where <c>Args</c> holds a dense f32 copy (else null), and <c>CopySkips</c> the copy launch's skip condition,
+    /// which a store that reads the view itself sets to the batches it serves (#2101: the K-split decode form's <c>H_EPI1</c> with row strides).
     /// </summary>
-    private sealed record MatMulEpilogueCode(string Source, TensorRef[] Args, int[] Kinds, TensorRef Output, List<Node> Group, string Label, Value OutputValue);
+    private sealed record MatMulEpilogueCode(string Source, TensorRef[] Args, int[] Kinds, TensorRef Output, List<Node> Group, string Label, Value OutputValue,
+        TensorRef?[]? Sources = null, StrongBox<Func<Bindings, bool>?>?[]? CopySkips = null);
 
     /// <summary>
     /// The epilogue code of <paramref name="epilogue"/> applied to matmul <paramref name="matmul"/>'s product, for the kernels of
@@ -22,6 +26,8 @@ internal sealed partial class GraphLowerer
         var inGroup = epilogue.Group.Select(n => n.Output).ToHashSet();
         var args = new List<TensorRef>();
         var kinds = new List<int>();
+        var sources = new List<TensorRef?>();
+        var skips = new List<StrongBox<Func<Bindings, bool>?>?>();
         var columns = matmul.Inputs[1].Shape[0];
         foreach (var v in epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !inGroup.Contains(v)).Distinct())
         {
@@ -33,7 +39,24 @@ internal sealed partial class GraphLowerer
 
             name[v] = "a" + args.Count;
             kinds.Add(MatMulEpilogueArgKind(v, matmul.Output.Shape, columns));
-            args.Add(AsDenseF32(Ref(v), "matmul-epilogue"));
+            var view = Ref(v);
+            if (view.Type == Tensors.DataType.F32 && !view.IsDense)
+            {
+                // The copy runs only for the batches no store reading the view itself serves (set later, see CopySkips).
+                var skip = new StrongBox<Func<Bindings, bool>?>();
+                var outer = _launchCondition;
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && !(skip.Value?.Invoke(b) ?? false);
+                args.Add(AsDenseF32(view, "matmul-epilogue"));
+                _launchCondition = outer;
+                sources.Add(view);
+                skips.Add(skip);
+            }
+            else
+            {
+                args.Add(AsDenseF32(view, "matmul-epilogue"));
+                sources.Add(null);
+                skips.Add(null);
+            }
         }
 
         var src = new StringBuilder();
@@ -50,7 +73,7 @@ internal sealed partial class GraphLowerer
         src.AppendLine("}");
         src.AppendLine($"#include \"{kernelFile}\"");
         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
-        return new MatMulEpilogueCode(src.ToString(), [.. args], [.. kinds], Produce(epilogue.Output), epilogue.Group, label, epilogue.Output);
+        return new MatMulEpilogueCode(src.ToString(), [.. args], [.. kinds], Produce(epilogue.Output), epilogue.Group, label, epilogue.Output, [.. sources], [.. skips]);
     }
 
     /// <summary>

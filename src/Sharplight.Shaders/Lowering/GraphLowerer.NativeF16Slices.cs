@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -37,10 +38,17 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.NativeF16DecodeSlices is 0 || !NativeGemmF16 || p.BatchInvariant || !MultiGemmCandidate(p) || p.RowsPerLead != 1
             || p.WeightParts is not null || p.W.Type != DataType.F16 || p.K % 64 != 0 || p.N % 2 != 0 || _multiGemmOf.ContainsKey(p.Node)
             || (halfMacros && (p.Macros.GetValueOrDefault("X_F16") != "1" || p.Macros.GetValueOrDefault("X_STRIDE") != k))
-            || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(CultureInfo.InvariantCulture)
-            || Grid.Div(p.N, NativeF16DecodeColumns(p.N)) * 2 >= Math.Max(1, _opt.ComputeUnits) || NativeF16DecodeColumns(p.N) is not (32 or 64))
+            || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(CultureInfo.InvariantCulture) || NativeF16DecodeColumns(p.N) is not (32 or 64))
         {
             return 0;
+        }
+
+        if (NativeF16DecodeFills(p.N))
+        {
+            // #2101: tiles that fill half the SMs take no K split; the form then serves what the decode form leaves (unsplit batches, store
+            // epilogues other than a bias row) on the decode form's tiles: the RTX 4090's 128 SMs put Gemma 4's per-layer-input projection
+            // [256 → 2560] (80 tiles of 32 rows) here, which ran on gemm_cm2 and its row-scale undo launch (7.2 + 3.2 µs at 64 rows).
+            return DiagnosticSwitches.NativeF16DecodeSlices is null ? 1 : 0;
         }
 
         long steps = p.K / 64;
@@ -52,6 +60,15 @@ internal sealed partial class GraphLowerer
         long tiles = Grid.Div(p.N, NativeF16SliceColumns);
         return (int)Math.Clamp(Math.Min(steps / NativeF16SliceMinSteps, Math.Max(1, _opt.ComputeUnits) / tiles), 1, steps);
     }
+
+    /// <summary>True where the decode form's tiles of <paramref name="n"/> weight rows fill at least half the SMs (<see cref="UseNativeF16Decode"/>).</summary>
+    private bool NativeF16DecodeFills(long n) => Grid.Div(n, NativeF16DecodeColumns(n)) * 2 >= Math.Max(1, _opt.ComputeUnits);
+
+    /// <summary>
+    /// Weight rows per tile of the K-split decode form of <paramref name="p"/> at <paramref name="slices"/> K slices: <see cref="NativeF16SliceColumns"/>,
+    /// or the decode form's where its tiles fill half the SMs (no K split, <see cref="NativeF16DecodeFills"/>).
+    /// </summary>
+    private int NativeF16SliceColumnsFor(MatMulPlan p, int slices) => slices == 1 && NativeF16DecodeFills(p.N) ? NativeF16DecodeColumns(p.N) : NativeF16SliceColumns;
 
     /// <summary>
     /// True for the row counts of <paramref name="p"/> the K-split decode form may serve (<see cref="NativeF16DecodeSlicesFor"/>): from the GEMMs'
@@ -76,7 +93,10 @@ internal sealed partial class GraphLowerer
         }
 
         var bias = reduceHalf is null ? EpilogueBias(epilogue) : null;
-        string? source = epilogue is null || bias is not null ? null : NativeEpilogueSource(p.Node, epilogue, p.N);
+        // #2101: arguments that are row-strided f32 views (Gemma 4's per-layer-input slice of the [T, layers · 256] tensor) are read in place
+        // at their row stride instead of from the dense copy MatMulEpilogueSource made, which then runs only for the batches this form leaves.
+        var strided = epilogue is null || bias is not null ? null : StridedEpilogueArgs(epilogue, p.N);
+        string? source = epilogue is null || bias is not null ? null : NativeEpilogueSource(p.Node, epilogue, p.N, strided?.Strides);
         if (epilogue is not null && bias is null && source is null)
         {
             return null;
@@ -85,6 +105,7 @@ internal sealed partial class GraphLowerer
         var inv = CultureInfo.InvariantCulture;
         long? rangeScales = _rangeScales.TryGetValue(activations, out long xrs) ? xrs : null;
         var extra = new Dictionary<string, string>();
+
         KernelArg[] epilogueArgs = [];
         TensorRef[] epilogueReads = [];
         if (bias is not null)
@@ -95,13 +116,13 @@ internal sealed partial class GraphLowerer
         else if (source is not null)
         {
             extra["H_EPI_ARGS"] = epilogue!.Args.Length.ToString(inv);
-            epilogueArgs = MatMulEpilogueArgs(epilogue);
-            epilogueReads = epilogue.Args;
+            epilogueReads = strided?.Refs ?? epilogue.Args;
+            epilogueArgs = [.. epilogueReads.Select(a => Pointer(a))];
         }
 
         Func<Bindings, bool> when = b => serves(b) && NativeF16SliceRows(p, p.RowCount(b));
         KernelVariant Variant(Func<Bindings, bool> served, IReadOnlyDictionary<string, string> macros)
-            => NativeF16DecodeVariant(p.N, p.K, served, p.RowCount, bias is not null, rangeScales, macros, columns: NativeF16SliceColumns,
+            => NativeF16DecodeVariant(p.N, p.K, served, p.RowCount, bias is not null, rangeScales, macros, columns: NativeF16SliceColumnsFor(p, slices),
                 kChunk: NativeF16NarrowKChunk, source: source ?? "", slices: slices);
         var variants = new List<KernelVariant>();
         if (reduceHalf is null)
@@ -147,6 +168,11 @@ internal sealed partial class GraphLowerer
             [activations, p.W, .. epilogueReads], [y, .. copyWrites, .. splitWrites]);
         var condition = _launchCondition;
         Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && when(b);
+        foreach (var skip in strided?.Skips ?? [])
+        {
+            SkipAlso(skip, served);
+        }
+
         if (reduceHalf is { Flags: { } flags })
         {
             // The copy's flagged rows (values reaching 2^15) after the store.
@@ -155,4 +181,42 @@ internal sealed partial class GraphLowerer
 
         return when;
     }
+
+    /// <summary>Adds the batches of <paramref name="served"/> to the skip condition <paramref name="skip"/>.</summary>
+    private static void SkipAlso(StrongBox<Func<Bindings, bool>?> skip, Func<Bindings, bool> served)
+    {
+        var before = skip.Value;
+        skip.Value = before is null ? served : b => before(b) || served(b);
+    }
+
+    /// <summary>
+    /// The arguments of <paramref name="code"/> to read in place (#2101): those copied to dense f32 rows from a view of f32 rows of
+    /// <paramref name="n"/> values at a row stride (its other leading axes of size 1). Refs: the arguments (the views for those), Strides: the row
+    /// stride per argument (0: dense), Skips: the copies' skip conditions; null when no argument qualifies.
+    /// </summary>
+    private static (TensorRef[] Refs, long[] Strides, StrongBox<Func<Bindings, bool>?>[] Skips)? StridedEpilogueArgs(MatMulEpilogueCode code, long n)
+    {
+        if (code.Sources is not { } sources || code.CopySkips is not { } copySkips)
+        {
+            return null;
+        }
+
+        var refs = (TensorRef[])code.Args.Clone();
+        var strides = new long[refs.Length];
+        var skips = new List<StrongBox<Func<Bindings, bool>?>>();
+        for (int i = 0; i < refs.Length; i++)
+        {
+            if (sources[i] is { } view && copySkips[i] is { } skip && code.Kinds[i] == 2 && view.Type == DataType.F32 && view.Rank >= 2
+                && view.Shape[^1] == n && view.Strides[^1] == 1 && view.ByteOffset % 4 == 0 && view.Strides[0] >= n
+                && view.Shape.Skip(1).SkipLast(1).All(d => d == 1))
+            {
+                refs[i] = view;
+                strides[i] = view.Strides[0];
+                skips.Add(skip);
+            }
+        }
+
+        return skips.Count == 0 ? null : (refs, strides, [.. skips]);
+    }
+
 }
