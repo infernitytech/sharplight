@@ -196,6 +196,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
     {
         ThrowIfFaulted();
         EndOpenWork();
+        WorkEpoch++;
         fixed (byte* source = data)
         {
             WgpuApi.wgpuQueueWriteBuffer(_queue, buffer, offset, source, (nuint)data.Length);
@@ -218,14 +219,35 @@ internal sealed unsafe class WebGpuContext : IDisposable
 
         ulong size = (ulong)destination.Length;
         EnsureStaging(size);
-        CopyBuffer(buffer, offset, _staging, 0, size);
+        // Not CopyBuffer: a read changes no storage buffer, so it leaves WorkEpoch (earlier read-back copies stay valid).
+        EndPass();
+        EnsureEncoder();
+        WgpuApi.wgpuCommandEncoderCopyBufferToBuffer(_encoder, buffer, offset, _staging, 0, size);
         Flush();
+        ReadMapped(_staging, 0, destination);
+    }
 
+    /// <summary>
+    /// Copies a range of a read-back buffer (<see cref="WgpuBufferUsage.MapRead"/>) into managed memory: maps it, waits until the
+    /// submitted work that writes it finished, copies and unmaps. Submits nothing: the copy into the buffer must already be submitted.
+    /// </summary>
+    /// <param name="staging">A buffer with <see cref="WgpuBufferUsage.MapRead"/>, not mapped.</param>
+    /// <param name="offset">Byte offset, a multiple of 8.</param>
+    /// <param name="destination">Receives the bytes; the length must be a multiple of 4.</param>
+    public void ReadMapped(nint staging, ulong offset, Span<byte> destination)
+    {
+        ThrowIfFaulted();
+        if (destination.IsEmpty)
+        {
+            return;
+        }
+
+        ulong size = (ulong)destination.Length;
         WgpuCallbackResult result = new();
         GCHandle state = GCHandle.Alloc(result);
         try
         {
-            WgpuFuture future = WgpuApi.wgpuBufferMapAsync(_staging, WgpuMapMode.Read, 0, (nuint)size, WgpuCallbacks.BufferMap(state));
+            WgpuFuture future = WgpuApi.wgpuBufferMapAsync(staging, WgpuMapMode.Read, (nuint)offset, (nuint)size, WgpuCallbacks.BufferMap(state));
             Wait(future, result, "mapping the read-back buffer");
         }
         finally
@@ -239,10 +261,16 @@ internal sealed unsafe class WebGpuContext : IDisposable
             throw new WebGpuException($"WebGPU buffer map failed ({(WgpuMapAsyncStatus)result.Status}): {result.Message}");
         }
 
-        void* mapped = WgpuApi.wgpuBufferGetConstMappedRange(_staging, 0, (nuint)size);
+        void* mapped = WgpuApi.wgpuBufferGetConstMappedRange(staging, (nuint)offset, (nuint)size);
         new ReadOnlySpan<byte>(mapped, destination.Length).CopyTo(destination);
-        WgpuApi.wgpuBufferUnmap(_staging);
+        WgpuApi.wgpuBufferUnmap(staging);
     }
+
+    /// <summary>
+    /// Counts the recorded or queued operations that can change a storage buffer (dispatches, copies, clears, queue writes, query resolves;
+    /// not <see cref="ReadBuffer"/>): a copy made at a value of it still holds the source's bytes while the value is unchanged (#2475).
+    /// </summary>
+    public long WorkEpoch { get; private set; }
 
     /// <summary>
     /// Compiles a WGSL compute shader into a pipeline with an explicit layout in bind group 0: binding 0 is a read-only storage buffer
@@ -423,6 +451,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
 
         SetImmediates(_pass, immediates);
         WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(_pass, x, y, z);
+        WorkEpoch++;
     }
 
     /// <summary>
@@ -449,6 +478,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         WgpuApi.wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
         SetImmediates(pass, immediates);
         WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+        WorkEpoch++;
         WgpuApi.wgpuComputePassEncoderEnd(pass);
         WgpuApi.wgpuComputePassEncoderRelease(pass);
     }
@@ -496,6 +526,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         EndPass();
         EnsureEncoder();
         WgpuApi.wgpuCommandEncoderResolveQuerySet(_encoder, querySet, 0, count, buffer, 0);
+        WorkEpoch++;
     }
 
     /// <summary>Records a buffer-to-buffer copy into the open command batch.</summary>
@@ -510,6 +541,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         EndPass();
         EnsureEncoder();
         WgpuApi.wgpuCommandEncoderCopyBufferToBuffer(_encoder, source, sourceOffset, destination, destinationOffset, size);
+        WorkEpoch++;
     }
 
     /// <summary>Records zero-filling of a buffer range into the open command batch.</summary>
@@ -522,6 +554,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         EndPass();
         EnsureEncoder();
         WgpuApi.wgpuCommandEncoderClearBuffer(_encoder, buffer, offset, size);
+        WorkEpoch++;
     }
 
     /// <summary>Finishes the open command batch and submits it to the queue; does not wait for it.</summary>
