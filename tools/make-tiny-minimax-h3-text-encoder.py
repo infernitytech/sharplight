@@ -9,17 +9,25 @@ qwen3vl_32b_minimax_h3-Q2_K_M.gguf / -Q4_K_M.gguf, GGUF files without any key / 
 (Q2_K_M: Q2_K and Q5_K; Q4_K_M: Q4_K and Q6_K) and everything else BF16.
 
 This tool builds a tiny Qwen3VLForConditionalGeneration with LAYERS decoder layers and Qwen3-VL's vocabulary (the bundled tokenizer emits
-ids up to 151 935), cuts it after CUT layers in the released form and writes, to OUT (default ~/models/video/tiny-random-minimax-h3-te):
+ids up to 151 935) and a vision tower shaped like Qwen3-VL-32B's where the importer cannot read the shapes (27 blocks, 16 heads, DeepStack
+mergers fed by blocks 8, 16 and 24; narrow), cuts it after CUT layers in the released form and writes, to OUT (default
+~/models/video/tiny-random-minimax-h3-te):
 
   text_encoders/qwen3vl_tiny_minimax_h3.safetensors       the released names (vision tower included); bf16, the matrices f32
   text_encoders/qwen3vl_tiny_minimax_h3-Q2_K_M.gguf       no metadata; q / o / gate / up Q2_K, k Q4_K, v Q6_K, down Q5_K, the rest BF16
   diffusion_models/minimax_h3_tiny_t2va.safetensors      a tiny pruned-less MiniMax H3 transformer whose text width is the encoder's
                                                           (from tools/make-tiny-minimax-h3.py; for loading the encoder as a companion)
-  reference/index.json, reference/*.f32                   per prompt: its token ids and hidden_states[CUT] of the full (uncut) model
+  reference/index.json, reference/*.f32                   per prompt: its token ids and hidden_states[CUT] of the full (uncut) model;
+                                                          per picture case (keyframes / references presented before the prompt, as
+                                                          diffusers' MiniMaxH3Ref2VATextEncoderStep._build_presentation tokenizes them):
+                                                          the pictures (reference/*.rgb, 8-bit RGB), the token ids, modality tags,
+                                                          mm_token_type_ids, M-RoPE positions (get_rope_index) and hidden_states[CUT]
 
 The matrices are random valid K-quant blocks; the model the reference runs holds their dequantized values (gguf-py's dequantize) and the
 BF16-rounded vectors, so both files hold exactly the reference's weights. Requires torch, transformers (Qwen3-VL), safetensors and gguf;
-the tokenizer comes from TOKENIZER (a folder with Qwen3-VL's tokenizer.json, default ~/models/hf/Qwen3-VL-32B-Instruct-tokenizer).
+the tokenizer and the image processor come from TOKENIZER (a folder with Qwen3-VL's tokenizer.json and preprocessor_config.json, default
+~/models/hf/Qwen3-VL-32B-Instruct-tokenizer). CUT lies above the DeepStack layers (3): transformers records a decoder layer's output before its
+DeepStack block is added, Sharplight the hidden state entering the next layer; they agree above them (Qwen3-VL-32B: 50 > 3).
 """
 
 import argparse
@@ -30,12 +38,20 @@ import os
 import numpy as np
 import torch
 
-LAYERS, CUT = 3, 2
+LAYERS, CUT = 5, 4
 HIDDEN, INTERMEDIATE, HEADS, KV_HEADS, HEAD_DIM = 256, 512, 4, 2, 64
 VOCAB = 151936
 PROMPTS = [
     "A red fox runs through fresh snow at dawn, its breath steaming; soft wind and crunching footsteps.",
     "Close-up: a violinist's fingers on the strings, warm stage light. \"Bravo!\" shouts someone — 3 seconds of applause.",
+]
+# Pictures (width, height): 256x320 is a whole number of 32-pixel merge units within Qwen3-VL's 65,536 ... 16,777,216 pixels (no resize);
+# 200x150 is below the minimum and is enlarged (smart_resize, torchvision bicubic on uint8).
+PICTURES = [(256, 320), (200, 150)]
+# Presentation cases: (prompt index, references in request order: "image:<picture index>" or "audio").
+PICTURE_CASES = [
+    (0, ["image:0", "image:1"]),  # fl2va: a first and a last keyframe
+    (1, ["audio", "image:1"]),  # ref2va: an audio clip (its label only), then a reference picture
 ]
 
 # (gguf type name, block values, block bytes, offsets of the f16 d / dmin fields, generator of the remaining bytes)
@@ -88,6 +104,50 @@ def released_name(key):
     return key
 
 
+def present_pictures(model, tokenizer, tokenizer_folder, rng, reference):
+    """The picture cases: diffusers' presentation, transformers' image processor and hidden_states[CUT] with mm_token_type_ids."""
+    from types import SimpleNamespace
+
+    from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
+    from PIL import Image
+    from transformers import AutoImageProcessor
+
+    processor = AutoImageProcessor.from_pretrained(tokenizer_folder)
+    pictures = []
+    for i, (width, height) in enumerate(PICTURES):
+        # Smooth random pictures (a coarse random grid, bilinear), so a resize sees image-like content rather than noise.
+        coarse = Image.fromarray(rng.integers(0, 256, size=(height // 16 + 1, width // 16 + 1, 3), dtype=np.uint8))
+        picture = np.asarray(coarse.resize((width, height), Image.Resampling.BILINEAR), dtype=np.uint8)
+        picture.tofile(os.path.join(reference.folder, f"picture_{i}.rgb"))
+        pictures.append(Image.fromarray(picture))
+    image_pad = tokenizer.convert_tokens_to_ids("<|image_pad|>")
+    cases = []
+    for c, (prompt_index, items) in enumerate(PICTURE_CASES):
+        references, images = [], []
+        for item in items:
+            if item == "audio":
+                references.append(SimpleNamespace(kind="audio", has_audio=True))
+            else:
+                references.append(SimpleNamespace(kind="image", has_audio=False))
+                images.append(pictures[int(item.split(":")[1])])
+        vision = processor(images=images, return_tensors="pt")
+        merge = processor.merge_size ** 2
+        counts = [int(grid.prod()) // merge for grid in vision["image_grid_thw"]]
+        ids, tags = MiniMaxH3Ref2VATextEncoderStep._build_presentation(tokenizer, PROMPTS[prompt_index], references, counts, [], [])
+        input_ids = torch.tensor([ids])
+        # The processor's create_mm_token_type_ids: 1 on image pads, 0 elsewhere (no videos here).
+        mm_token_type_ids = (input_ids == image_pad).long()
+        positions, _ = model.model.get_rope_index(input_ids, mm_token_type_ids, image_grid_thw=vision["image_grid_thw"])
+        outputs = model.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), mm_token_type_ids=mm_token_type_ids,
+                              pixel_values=vision["pixel_values"], image_grid_thw=vision["image_grid_thw"], use_cache=False,
+                              output_hidden_states=True)
+        reference.add(f"picture_hidden_{c}", outputs.hidden_states[CUT][0])
+        cases.append(dict(prompt=PROMPTS[prompt_index], references=items, tokens=ids, tags=tags,
+                          mm_token_type_ids=mm_token_type_ids[0].tolist(), positions=positions[:, 0].T.tolist(),
+                          grids=vision["image_grid_thw"].tolist()))
+    return dict(sizes=[list(size) for size in PICTURES], cases=cases)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=os.path.expanduser("~/models/video/tiny-random-minimax-h3-te"))
@@ -108,8 +168,9 @@ def main():
         text_config=dict(hidden_size=HIDDEN, intermediate_size=INTERMEDIATE, num_hidden_layers=LAYERS, num_attention_heads=HEADS,
                          num_key_value_heads=KV_HEADS, head_dim=HEAD_DIM, vocab_size=VOCAB, rms_norm_eps=1e-6, rope_theta=5e6,
                          rope_scaling=dict(rope_type="default", mrope_section=[half - 2 * rest, rest, rest], mrope_interleaved=True)),
-        vision_config=dict(depth=2, hidden_size=64, intermediate_size=128, num_heads=2, out_hidden_size=HIDDEN, deepstack_visual_indexes=[0],
-                           num_position_embeddings=64))
+        vision_config=dict(depth=27, hidden_size=128, intermediate_size=256, num_heads=16, out_hidden_size=HIDDEN,
+                           deepstack_visual_indexes=[8, 16, 24], num_position_embeddings=64, patch_size=16, temporal_patch_size=2,
+                           spatial_merge_size=2, hidden_act="gelu_pytorch_tanh"))
     model = Qwen3VLForConditionalGeneration(config).eval()
 
     gguf_tensors = {}
@@ -186,7 +247,8 @@ def main():
             outputs = model.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), use_cache=False, output_hidden_states=True)
             reference.add(f"hidden_{i}", outputs.hidden_states[CUT][0])
             cases.append(dict(prompt=prompt, tokens=ids))
-    reference.save(dict(layers=LAYERS, cut=CUT, hidden=HIDDEN, cases=cases))
+        picture_cases = present_pictures(model, tokenizer, args.tokenizer, rng, reference)
+    reference.save(dict(layers=LAYERS, cut=CUT, hidden=HIDDEN, cases=cases, pictures=picture_cases))
     print(f"wrote {args.out}")
 
 
