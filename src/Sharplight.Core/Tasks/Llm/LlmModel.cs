@@ -276,7 +276,8 @@ public sealed class LlmModel : IDisposable
 
         ReportReady(graph);
         return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout,
-            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions, maxLogitsRows);
+            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions, maxLogitsRows,
+            InferenceSession.TruncatesExactly(definition));
     }
 
     /// <summary>
