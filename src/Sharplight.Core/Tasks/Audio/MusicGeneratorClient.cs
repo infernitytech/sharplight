@@ -131,7 +131,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
     private bool Prepended { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<CodecCodes> GenerateCodesAsync(MusicGenerationRequest request, MusicGenerationOptions? options = null, CancellationToken cancellationToken = default)
     {

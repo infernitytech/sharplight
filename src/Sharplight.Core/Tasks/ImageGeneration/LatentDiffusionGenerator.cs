@@ -225,12 +225,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model
-            : serviceKey is null && serviceType.IsInstanceOfType(this) ? this
-            : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1610,13 +1605,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private static bool IsTextGraph(string key)
         => key is DiffusionGraphs.TextEncode or DiffusionGraphs.TextEncode2 or DiffusionGraphs.TextEncode3 or WellKnown.VisionEncodeGraph;
 
-    private void Release(string graph)
-    {
-        if (_compiled.Remove(graph, out var compiled))
-        {
-            compiled.Dispose();
-        }
-    }
+    private void Release(string graph) => CompiledModels.Release(_compiled, graph);
 
     private static Graph.Value Input(CompiledModel model, string name) => model.Graph.Inputs.Single(i => i.Name == name);
 

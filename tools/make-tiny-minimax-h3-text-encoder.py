@@ -21,7 +21,10 @@ mergers fed by blocks 8, 16 and 24; narrow), cuts it after CUT layers in the rel
                                                           per picture case (keyframes / references presented before the prompt, as
                                                           diffusers' MiniMaxH3Ref2VATextEncoderStep._build_presentation tokenizes them):
                                                           the pictures (reference/*.rgb, 8-bit RGB), the token ids, modality tags,
-                                                          mm_token_type_ids, M-RoPE positions (get_rope_index) and hidden_states[CUT]
+                                                          mm_token_type_ids, M-RoPE positions (get_rope_index) and hidden_states[CUT];
+                                                          per video case (#2367) the same for a reference video (reference/video_*.rgb,
+                                                          [frames, height, width, 3] 8-bit RGB at 24 fps) sampled, processed and labelled by
+                                                          diffusers' _gather_vision_features (Qwen3-VL's video processor) and _build_presentation
 
 The matrices are random valid K-quant blocks; the model the reference runs holds their dequantized values (gguf-py's dequantize) and the
 BF16-rounded vectors, so both files hold exactly the reference's weights. Requires torch, transformers (Qwen3-VL), safetensors and gguf;
@@ -53,6 +56,18 @@ PICTURE_CASES = [
     (0, ["image:0", "image:1"]),  # fl2va: a first and a last keyframe
     (1, ["audio", "image:1"]),  # ref2va: an audio clip (its label only), then a reference picture
 ]
+
+# Reference videos (width, height, frames) at 24 fps (MiniMax H3's normalized rate): 25 frames sample to frames 0, 12, 24 at 2 fps, the
+# last repeated to 4 (2 vision blocks, "<0.2 seconds>" / "<1.0 seconds>"); 150x100 is resized by Qwen3-VL's video smart_resize to 160x96.
+VIDEOS = [(150, 100, 25)]
+VIDEO_FPS = 24.0
+# Video cases: (prompt index, references): "video:<i>" / "video+audio:<i>" (a video with a soundtrack) beside "image:<i>" / "audio".
+VIDEO_CASES = [
+    (1, ["image:1", "video+audio:0"]),
+]
+# Qwen3-VL's video processor (video_preprocessor_config.json of the Qwen3-VL releases; the 32B tokenizer folder has none).
+VIDEO_PROCESSOR = dict(size={"shortest_edge": 4096, "longest_edge": 25165824}, patch_size=16, temporal_patch_size=2, merge_size=2,
+                       image_mean=[0.5, 0.5, 0.5], image_std=[0.5, 0.5, 0.5])
 
 # (gguf type name, block values, block bytes, offsets of the f16 d / dmin fields, generator of the remaining bytes)
 QUANT_OF = {
@@ -146,6 +161,57 @@ def present_pictures(model, tokenizer, tokenizer_folder, rng, reference):
                           mm_token_type_ids=mm_token_type_ids[0].tolist(), positions=positions[:, 0].T.tolist(),
                           grids=vision["image_grid_thw"].tolist()))
     return dict(sizes=[list(size) for size in PICTURES], cases=cases)
+
+
+def present_videos(model, tokenizer, tokenizer_folder, rng, reference):
+    """The video cases: diffusers' frame sampling, Qwen3-VL's video processor, presentation and hidden_states[CUT] with mm_token_type_ids."""
+    from types import SimpleNamespace
+
+    from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
+    from PIL import Image
+    from transformers import AutoImageProcessor, Qwen3VLVideoProcessor
+
+    processor = SimpleNamespace(image_processor=AutoImageProcessor.from_pretrained(tokenizer_folder),
+                                video_processor=Qwen3VLVideoProcessor(**VIDEO_PROCESSOR))
+    videos = []
+    for i, (width, height, count) in enumerate(VIDEOS):
+        # Smooth random frames that drift over time (a blend of two coarse random grids), so the two frames of a pair differ.
+        grids = [Image.fromarray(rng.integers(0, 256, size=(height // 16 + 1, width // 16 + 1, 3), dtype=np.uint8)) for _ in range(2)]
+        a, b = (np.asarray(g.resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32) for g in grids)
+        frames = np.stack([np.rint(a + (b - a) * f / (count - 1)).astype(np.uint8) for f in range(count)])
+        frames.tofile(os.path.join(reference.folder, f"video_{i}.rgb"))
+        videos.append(frames)
+    pictures = [np.fromfile(os.path.join(reference.folder, f"picture_{i}.rgb"), dtype=np.uint8).reshape(h, w, 3)
+                for i, (w, h) in enumerate(PICTURES)]
+    image_pad = tokenizer.convert_tokens_to_ids("<|image_pad|>")
+    video_pad = tokenizer.convert_tokens_to_ids("<|video_pad|>")
+    step = MiniMaxH3Ref2VATextEncoderStep()
+    cases = []
+    for c, (prompt_index, items) in enumerate(VIDEO_CASES):
+        references = []
+        for item in items:
+            kind, _, index = item.partition(":")
+            if kind == "audio":
+                references.append(SimpleNamespace(kind="audio", has_audio=True))
+            elif kind == "image":
+                references.append(SimpleNamespace(kind="image", has_audio=False, image=Image.fromarray(pictures[int(index)])))
+            else:
+                references.append(SimpleNamespace(kind="video", has_audio=kind == "video+audio", frames=videos[int(index)]))
+        vision, image_counts, video_counts, timestamps = step._gather_vision_features(processor, references, VIDEO_FPS)
+        ids, tags = MiniMaxH3Ref2VATextEncoderStep._build_presentation(tokenizer, PROMPTS[prompt_index], references, image_counts,
+                                                                       video_counts, timestamps)
+        input_ids = torch.tensor([ids])
+        # The processor's create_mm_token_type_ids: 1 on image pads, 2 on video pads, 0 elsewhere.
+        mm_token_type_ids = (input_ids == image_pad).long() + 2 * (input_ids == video_pad).long()
+        positions, _ = model.model.get_rope_index(input_ids, mm_token_type_ids, image_grid_thw=vision.get("image_grid_thw"),
+                                                  video_grid_thw=vision.get("video_grid_thw"))
+        outputs = model.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), mm_token_type_ids=mm_token_type_ids,
+                              use_cache=False, output_hidden_states=True, **vision)
+        reference.add(f"video_hidden_{c}", outputs.hidden_states[CUT][0])
+        cases.append(dict(prompt=PROMPTS[prompt_index], references=items, tokens=ids, tags=tags,
+                          mm_token_type_ids=mm_token_type_ids[0].tolist(), positions=positions[:, 0].T.tolist(),
+                          timestamps=timestamps, video_grids=vision["video_grid_thw"].tolist()))
+    return dict(fps=VIDEO_FPS, sizes=[list(size) for size in VIDEOS], cases=cases)
 
 
 def main():
@@ -248,7 +314,8 @@ def main():
             reference.add(f"hidden_{i}", outputs.hidden_states[CUT][0])
             cases.append(dict(prompt=prompt, tokens=ids))
         picture_cases = present_pictures(model, tokenizer, args.tokenizer, rng, reference)
-    reference.save(dict(layers=LAYERS, cut=CUT, hidden=HIDDEN, cases=cases, pictures=picture_cases))
+        video_cases = present_videos(model, tokenizer, args.tokenizer, rng, reference)
+    reference.save(dict(layers=LAYERS, cut=CUT, hidden=HIDDEN, cases=cases, pictures=picture_cases, videos=video_cases))
     print(f"wrote {args.out}")
 
 

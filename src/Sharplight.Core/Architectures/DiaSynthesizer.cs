@@ -99,15 +99,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)

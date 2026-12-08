@@ -34,15 +34,7 @@ internal sealed class TextGenerator : ITextGenerator
     public TaskClientMetadata Metadata { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(this) ? this : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     public async Task<TextGenerationResult> GenerateAsync(string prompt, TextGenerationOptions? options = null, CancellationToken cancellationToken = default)
     {

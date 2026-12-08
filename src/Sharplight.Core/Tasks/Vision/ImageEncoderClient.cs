@@ -80,7 +80,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
     public bool SupportsText => _textCompiled is not null;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<ImageClassificationResult> ClassifyAsync(RgbImage image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {

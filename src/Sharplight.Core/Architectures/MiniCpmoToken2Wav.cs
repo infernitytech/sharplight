@@ -150,15 +150,7 @@ internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVo
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null || (serviceType == typeof(IVoiceCloner) && !SupportsCloning))
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
-    }
+        => serviceType == typeof(IVoiceCloner) && !SupportsCloning ? null : TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
     /// <remarks>The S3 tokenizer v2's tokens of the audio mixed down and resampled to 16 kHz (at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s).</remarks>

@@ -110,6 +110,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   16 heads, DeepStack [8, 16, 24]; other depths are refused), and the cut must lie above the DeepStack layers (transformers' `hidden_states[k]`
   for k ≤ 3 omit layer k−1's DeepStack block); the tool now writes 5 layers cut after 4 and picture cases built by diffusers'
   `_build_presentation` (artifact `models/tiny-random-minimax-h3-te-issue-2357.tar.gz`).
+  Reference videos (#2367, docs/model-support/2367.md): the tool adds a video case through diffusers' own `_gather_vision_features` (frame
+  sampling) with Qwen3-VL's video processor built from its release config (`VIDEO_PROCESSOR`: 4,096 … 25,165,824 pixels over all frames;
+  the 32B tokenizer folder has no video_preprocessor_config.json); artifact `models/tiny-random-minimax-h3-te-issue-2367.tar.gz` (earlier
+  files unchanged). Qwen3-VL's video resize is not Qwen2-VL's (`VisionPreprocessor.ProcessQwen3VideoFrames`, not `ProcessVideo`): its bounds
+  cover the whole clip and the frame count enters `smart_resize`.
 - MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
   `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
   artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
@@ -123,3 +128,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`
   writes references of the released fp32 file. Loading the released file in diffusers needs its folded weights split back into `weight_g` = ‖w‖ /
   `weight_v` = w (the tool does it). The decode graph's `edges` and the encode graph's `spans` are inputs the caller fills.
+- MiniMax H3 generator (#2339, docs/model-support/2339.md): `MiniMaxH3VideoGenerator` (Core/Architectures, its factory registered after the
+  composite adapter). The end-to-end check is `TinyMiniMaxH3PipelineTests` on `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-pipeline.py`
+  (~20 s; a ComfyUI-layout tree `~/models/video/tiny-random-minimax-h3-pipeline`, `Env.TinyMiniMaxH3Pipeline`; artifact
+  `models/tiny-random-minimax-h3-pipeline-issue-2339.tar.gz`; needs `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer` like the text-encoder tool).
+  The reference is assembled from diffusers' own blocks, not `MiniMaxH3ModularPipeline(...)`, because the engine must be fed the same noise:
+  the test hooks `Noise` (streams `audio`, `posterior:i`, `condition:i`) and `ReferenceImageShortEdge` / `CanvasShortEdge` / `CanvasMaxPixels`
+  (tiny canvases) are internal members of the generator. `VideoGenerationOptions.Steps` = sigma grid points (evaluations + 1). The tiny text
+  encoder must have a 24- or 27-block tower (head count and DeepStack layers are not in the file); a stale `tiny-random-minimax-h3-te` from
+  before #2357 fails `TinyMiniMaxH3TextEncoderTests` with "vision tower has 2 blocks" — rerun its tool.
