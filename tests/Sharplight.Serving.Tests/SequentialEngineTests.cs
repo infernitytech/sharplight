@@ -90,6 +90,33 @@ public class SequentialEngineTests
     }
 
     [Fact]
+    public async Task TwoSessions_RequestsSubmittedBeforeAnyWorkerLooks_RunSideBySide()
+    {
+        // #2352: both requests wait before a worker sees the queue. A worker that looks at the head first and leaves it to the session it prefers
+        // must be woken again when that session takes it, or the second request waits for the first to end (here: forever, it never ends).
+        for (int i = 0; i < 20; i++)
+        {
+            var a = new FakeBatchDecoder(1, batches: false) { StepDelay = TimeSpan.FromMilliseconds(1) };
+            var b = new FakeBatchDecoder(1, batches: false) { StepDelay = TimeSpan.FromMilliseconds(1) };
+            a.Script("x", loop: true);
+            b.Script("x", loop: true);
+            using var e = Engine([a, b], new ChatModelOptions { MaxConcurrentRequests = 2 });
+            GenerationHandle first, second;
+            lock (e.Gate)
+            {
+                first = e.Submit(Req("p0", max: 1_000_000), TestContext.Current.CancellationToken);
+                second = e.Submit(Req("p1", max: 1_000_000), TestContext.Current.CancellationToken);
+            }
+
+            Assert.True(await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 2), $"run {i}: the second request did not start");
+            first.Cancel();
+            second.Cancel();
+            Assert.Equal(FinishReason.Cancelled, (await first.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+            Assert.Equal(FinishReason.Cancelled, (await second.CompleteAsync(TestContext.Current.CancellationToken)).Finish);
+        }
+    }
+
+    [Fact]
     public async Task NextTurn_ContinuesTheSessionsContext()
     {
         var d = new FakeBatchDecoder(1, batches: false, canTruncate: false);

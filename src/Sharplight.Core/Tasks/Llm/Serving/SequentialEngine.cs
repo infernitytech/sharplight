@@ -270,6 +270,22 @@ internal sealed class SequentialEngine : IGenerationEngine
         }
     }
 
+    /// <summary>
+    /// Wakes the workers when requests still wait after one was taken from or dropped out of the queue (under <see cref="_gate"/>): the new head
+    /// may prefer another idle session (<see cref="TakeNext"/>), whose worker may already have looked at the old head and gone back to sleep — without
+    /// this it would sleep until the next submission or the end of a request (#2352).
+    /// </summary>
+    private void SignalIfWaiting()
+    {
+        if (_queue.Count > 0)
+        {
+            Signal();
+        }
+    }
+
+    /// <summary>Test hook: the lock of the queue and the sessions, held by a test to submit several requests before any worker sees them.</summary>
+    internal object Gate => _gate;
+
     /// <summary>Sessions without a request (under <see cref="_gate"/>).</summary>
     private int IdleSessions() => Math.Max(0, _sessions.Length - _running);
 
@@ -281,6 +297,10 @@ internal sealed class SequentialEngine : IGenerationEngine
         lock (_gate)
         {
             queued = _queue.Remove(seq);
+            if (queued)
+            {
+                SignalIfWaiting();
+            }
         }
 
         if (queued)
@@ -396,6 +416,7 @@ internal sealed class SequentialEngine : IGenerationEngine
                     {
                         _running++;
                         session.Active = next;
+                        SignalIfWaiting();
                         break;
                     }
 
@@ -406,6 +427,7 @@ internal sealed class SequentialEngine : IGenerationEngine
 
                     if (expired is not null)
                     {
+                        SignalIfWaiting();
                         break;
                     }
 
@@ -479,9 +501,15 @@ internal sealed class SequentialEngine : IGenerationEngine
                     {
                         _running++;
                         session.Active = next;
+                        SignalIfWaiting();
                     }
                     else
                     {
+                        if (expired is not null)
+                        {
+                            SignalIfWaiting();
+                        }
+
                         if (_draining && _running == 0 && _queue.Count == 0)
                         {
                             _idle.TrySetResult();
@@ -649,6 +677,11 @@ internal sealed class SequentialEngine : IGenerationEngine
                 }
 
                 node = following;
+            }
+
+            if (expired is not null)
+            {
+                SignalIfWaiting();
             }
         }
 
