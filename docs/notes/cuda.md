@@ -595,7 +595,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `bench/s141_tail_sim.py` models the block scheduler. On GeForce cards (`half_rate_f32_accumulation`) P · V sums 32-key chunks in f16
   (`FN_PV16`, #1548, docs/benchmarks/1548.md; not at `MatrixPrecision.Full`, `SHARPLIGHT_ATTN_PV16=n|0`): the kernel was at 87 % of the
   f32-accumulate MMA peak (258 of 514 TFLOPS f16-accumulate on the RTX 5090), −12-16 %, mean error at the level of an f16 output rounding.
-  Q · Kᵀ stays f32-accumulated (scores feed exp). Compare with FlashInfer by `bench/results/s1548/harness/fi_attn.py` and vLLM's own
+  Q · Kᵀ stays f32-accumulated (scores feed exp). A chunk overflows f16 once values pass ~2,000 (#2456): a block whose accumulators are
+  non-finite after the key loop runs it again with the chunks' probabilities times 2^-5 (`keyLoop`, inlined twice; a jump back into one
+  copy cost 1.5 %). Don't scale pass 0: attention-sink rows (most probability on a value row near zero) then round in f16 subnormals
+  (Qwen3-4B: one row KL 2.5 against f32, docs/benchmarks/2456.md). Compare with FlashInfer by `bench/results/s1548/harness/fi_attn.py` and vLLM's own
   per-kernel step profile (`bench/s54_vllm_decode_profile.py --prefill N`), not by inferring from step totals: at 8,192 rows our kernel
   was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step). Not by BatchBench's `--profile` sums (sharplight-server since #1947)
   either (#1962, docs/benchmarks/1962.md): profiling stretches an 8,192-row step 250 → 277 ms and its attention launches to a mean 20 %
