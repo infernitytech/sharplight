@@ -21,7 +21,9 @@ namespace Sharplight.Architectures;
 /// <c>decoder.blank_id</c>, transducers: <c>decoder.layer_count</c> (LSTM layers), optional <c>decoder.durations</c> (TDT: the frame advances
 /// the joint's duration logits stand for), <c>decoder.max_symbols_per_step</c> (default 10), <c>joint.activation</c> (default "relu").
 /// Streaming models (Nemotron ASR streaming, <see cref="ConformerEncoder"/>'s causal keys) also have <c>encoder.attention.left_context</c> and
-/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; transducers
+/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; optional
+/// <c>encoder.attention.lookaheads</c> (long[]): every lookahead the model was trained with — file transcription takes the longest, live transcription the one
+/// whose chunk is nearest its update interval (#2252); transducers
 /// with such an encoder also get <see cref="WellKnown.EncodeStreamGraph"/>, the cache-aware streaming form of the encoder and its head, see
 /// <c>ConformerEncoder.BuildStream</c>). Models trained with limited attention context for buffered streaming (Parakeet Unified, NeMo's
 /// <c>chunked_limited_with_rc</c>) have the menus <c>encoder.attention.window.left</c>, <c>.chunk</c> and <c>.right</c> (long[], rows: the left context, chunk and
@@ -115,8 +117,14 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         var encoderConfig = new Dictionary<string, object>();
         if (src.Arch("encoder.attention.chunked", false))
         {
-            encoderConfig["chunkRows"] = src.Arch("encoder.attention.lookahead", 0) + 1;
+            long lookahead = src.Arch("encoder.attention.lookahead", 0);
+            encoderConfig["chunkRows"] = lookahead + 1;
             encoderConfig["leftContext"] = src.Arch("encoder.attention.left_context", 0);
+            long[] lookaheads = src.Arch("encoder.attention.lookaheads", Array.Empty<long>());
+            if (lookaheads.Length > 0)
+            {
+                encoderConfig["chunkChoices"] = lookaheads.Append(lookahead).Where(l => l >= 0).Distinct().Order().Select(l => l + 1).ToArray();
+            }
         }
 
         if (windowed is not null)

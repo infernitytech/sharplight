@@ -55,6 +55,12 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     /// <inheritdoc/>
     public TaskClientMetadata Metadata { get; }
 
+    /// <summary>
+    /// The attention chunk (rows) of chunk-limited encoders in file transcription (tests), or <see langword="null"/> for the longest lookahead the model was
+    /// trained with (<see cref="SpeechEncoder.ChunkRows"/>).
+    /// </summary>
+    internal int? FileChunkRows { get; set; }
+
     /// <summary>How recordings longer than the encoder's bound are split into windows (<see cref="FrameWindowing.Default"/>).</summary>
     internal FrameWindowing Windowing { get; set; } = FrameWindowing.Default;
 
@@ -135,6 +141,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             }
 
             encoder.SelectLanguage(options.Language);
+            encoder.ChunkRows = FileChunkRows ?? encoder.ChunkChoices[^1];
             if (encoder.Channels != _features.Channels)
             {
                 throw new InvalidDataException($"The encoder takes {encoder.Channels} feature channels, the feature extractor makes {_features.Channels}.");

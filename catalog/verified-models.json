@@ -38632,7 +38632,7 @@
         "date": "2026-11-18",
         "tests": []
       },
-      "notes": "license OpenMDW 1.1; windows of 30 s; lookahead fixed at the checkpoint\u0027s default (3 rows); 128 language prompts via SpeechRecognitionOptions.Language; NVIDIA\u0027s q8_0 GGUF not supported",
+      "notes": "license OpenMDW 1.1; windows of 30 s; file transcription at the longest trained lookahead (13 rows, #2252), live at the one nearest the update interval (3 or 13); 128 language prompts via SpeechRecognitionOptions.Language; NVIDIA\u0027s q8_0 GGUF not supported",
       "licenseNotice": "OpenMDW 1.1: permissive. You may use, modify and share the model, also commercially, with no restrictions on outputs; when you distribute it, keep a copy of the agreement and the origin notices. Filing a patent or copyright suit over the model ends your rights.",
       "doc": [
         {
