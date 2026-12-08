@@ -55,6 +55,12 @@ internal sealed record AppSettings
     /// <summary>Threads of the CPU kernels (CPU loads and CPU offload); 0 = the engine's default, one per logical processor. Applies from the next start.</summary>
     public int CpuThreads { get; init; }
 
+    /// <summary>
+    /// Registers the experimental WebGPU provider (wgpu-native, #2185) after Vulkan and CUDA, in the packages that ship it (linux-x64,
+    /// linux-arm64, win-x64, osx-arm64). Off by default. Applies from the next start.
+    /// </summary>
+    public bool WebGpuProvider { get; init; }
+
     /// <summary>Engine feature toggles (<c>Sharplight.Runtime.FeatureToggles</c>, names without the <c>SHARPLIGHT_</c> prefix or with it), set when Studio starts.</summary>
     public IReadOnlyDictionary<string, string> FeatureToggles { get; init; } = new Dictionary<string, string>();
 

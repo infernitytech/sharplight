@@ -12,6 +12,39 @@
 #define SG 32
 #endif
 
+// SL_UNIFORM(x): x, a value every invocation of the workgroup computes alike (row table / run table loads) that guards a return or
+// bounds a loop before a barrier. The identity here; on WGSL (wgsl_ptr.slang, #2146) a round trip through workgroupUniformLoad, so
+// Tint's uniformity analysis accepts the barrier. Call it in uniform control flow only.
+#ifndef SL_UNIFORM
+#define SL_UNIFORM(x) (x)
+#endif
+
+// SL_UNROLL_IN_LOOP: [ForceUnroll] for a constant-count loop nested in a runtime loop. On WGSL (wgsl_ptr.slang, #2147) [loop]: SwiftShader
+// (Chrome's CPU WebGPU adapter) needs memory exponential in the number of conditional loads in one loop body; decode_combine's 16
+// unrolled `if (active && s < ns) num += ... load4(...)` in its wide-row loop exhausted Chrome's GPU process (> 13 GB), rolled it
+// compiles in 0.3 s.
+#ifndef SL_UNROLL_IN_LOOP
+#define SL_UNROLL_IN_LOOP [ForceUnroll]
+#endif
+
+// SL_WGSL_LONG_CHAIN(n): 1 on WGSL when an unrolled accumulation over n steps (r = max(r, a[i]), s = fma(w[i], x[i], s)) is too
+// long for Tint (Chrome's WGSL compiler): Slang folds such a chain into one nested expression, and Tint's parser stops at a
+// recursion depth of ~128 ("maximum parser recursive depth reached", #2166). Kernels keep such loops rolled when it is 1.
+#if SL_TARGET_WGSL
+#define SL_WGSL_LONG_CHAIN(n) ((n) > 32)
+#else
+#define SL_WGSL_LONG_CHAIN(n) 0
+#endif
+
+// SL_NAN / SL_INF: a quiet NaN and +infinity as bit patterns. Tint (Chrome, Edge) evaluates bitcast<f32>(u32(0x7FC00000)) as a constant
+// expression and rejects it ("value nan cannot be represented as 'f32'", likewise inf; WGSL has no NaN constant at all), so
+// wgsl_ptr.slang replaces both there (#2176). Never write asfloat(<non-finite bits>) in a kernel that can reach WGSL: use these, or
+// 1.0 / 0.0 and -1.0 / 0.0 (Slang's _slang_getInfinity helper on WGSL).
+#ifndef SL_NAN
+#define SL_NAN asfloat(0x7FC00000u)
+#define SL_INF asfloat(0x7F800000u)
+#endif
+
 // CUDA C++ (SL_TARGET_CUDA): wave operations run over the lanes active when they execute (__activemask(), the semantics of
 // subgroup operations on SPIR-V and MSL). Without this Slang's CUDA backend tracks the active mask through every branch and
 // loop iteration of a kernel that has a wave operation (a __ballot_sync per branch), which made the decode attention 3.5x slower
@@ -72,7 +105,11 @@ __device__ __forceinline__ float sl_wave_max_f(float v)
 __device__ __forceinline__ bool sl_wave_first()
 {
     unsigned l;
+#ifdef SL_HIP
+    l = __lane_id() & 31u; // the lane of the logical 32-lane warp (two per wavefront on wave64; HIP prelude)
+#else
     asm("mov.u32 %0, %%laneid;" : "=r"(l));
+#endif
     return (int)l == __ffs(__activemask()) - 1;
 }
 #endif
@@ -241,6 +278,8 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 #define FMT_FP4_B64 66
 #define FMT_Q8A_G32 67
 #define FMT_Q2S_G128 68
+// Q4_1 codes in groups of 64 (MLX affine 4-bit, group 64), decoded by load8_q4_1_g64 below.
+#define FMT_Q4_1_G64 69
 
 // IQ formats (and NF4, its 16 f32 code values) decode through a lookup grid that lives in a device buffer (GridTables.cs). The lowering prepends its address to the parameter block
 // of every kernel that reads such a weight: those kernels declare `uint* grid` first under HAS_GRID and call GRID_BIND(p) at the start of each entry
@@ -436,6 +475,17 @@ void load8_q4_1(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 2) * 20;
     float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
     uint sub = g & 3, off = (sub & 1) * 8, shift = (sub >> 1) * 4;
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = d * float((uint(blk[4 + off + i]) >> shift) & 0xF) + m;
+}
+
+// Q4_1_G64: block of 64 = { f16 d; f16 m; u8 qs[32] } (36 bytes): two 16-byte runs of Q4_1 codes under one scale and offset, x = d * nibble + m.
+void load8_q4_1_g64(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
+{
+    uint8_t* blk = base + rowBytes * row + uint64_t(g >> 3) * 36;
+    float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
+    uint sub = g & 7, off = (sub >> 2) * 16 + (sub & 1) * 8, shift = ((sub >> 1) & 1) * 4;
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = d * float((uint(blk[4 + off + i]) >> shift) & 0xF) + m;
@@ -1084,6 +1134,8 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     load8_q6_k(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4_1
     load8_q4_1(base, rowBytes, row, g, v);
+#elif WFMT == FMT_Q4_1_G64
+    load8_q4_1_g64(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q5_0
     load8_q5(base, rowBytes, row, g, false, v);
 #elif WFMT == FMT_Q5_1

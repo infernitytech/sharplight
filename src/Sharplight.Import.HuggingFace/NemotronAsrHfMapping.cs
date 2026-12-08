@@ -10,7 +10,8 @@ namespace Sharplight.Import.HuggingFace;
 /// Hugging Face Nemotron 3.5 ASR streaming checkpoints (<c>nemotron3_5_asr</c>: nvidia/nemotron-3.5-asr-streaming-0.6b, transformers format) →
 /// canonical <c>conformer_asr</c> (<c>ConformerAsrAdapter</c>, <c>ConformerEncoder</c>) with the streaming settings: the causal subsampling stack, the causal
 /// depthwise convolutions with a LayerNorm in the convolution module (<c>encoder.causal</c>, <c>encoder.conv.norm</c> "layer"), chunk-limited attention (chunks of
-/// <c>default_num_lookahead_tokens + 1</c> rows, <c>sliding_window − 1</c> rows of left context), NeMo's front end without per-channel normalization, the RNN-T
+/// <c>default_num_lookahead_tokens + 1</c> rows, <c>sliding_window − 1</c> rows of left context; <c>supported_num_lookahead_tokens</c> become the lookahead
+/// choices), NeMo's front end without per-channel normalization, the RNN-T
 /// prediction and joint networks, and the language prompt projector (the one-hot language indices of <c>processor_config.json</c>; the weights of the first
 /// projector layer split into the part that sees the encoder rows and the part that sees the one-hot).
 /// </summary>
@@ -36,6 +37,11 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
         result[a + "encoder.attention.chunked"] = true;
         result[a + "encoder.attention.left_context"] = encoder.Int("sliding_window", 57) - 1;
         result[a + "encoder.attention.lookahead"] = encoder.Int("default_num_lookahead_tokens", 3);
+        if (encoder.TryGetProperty("supported_num_lookahead_tokens", out var supported) && supported.ValueKind == System.Text.Json.JsonValueKind.Array
+            && supported.GetArrayLength() > 1)
+        {
+            result[a + "encoder.attention.lookaheads"] = supported.EnumerateArray().Select(l => l.GetInt64()).Distinct().Order().ToArray();
+        }
         result[a + "audio.mel_normalize"] = "none";
         result[a + "decoder.type"] = "rnnt";
         result[a + "decoder.blank_id"] = c.Int("blank_token_id");

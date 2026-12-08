@@ -588,6 +588,10 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   enabled on an NVIDIA GPU that Vulkan and CUDA both drive). The closed picker also names the provider in use where it differs from the
   choice: "Automatic (Vulkan)", "CUDA (not available, using Vulkan)" (#731). See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
+- **Experimental: WebGPU provider** (#2185; packages for linux-x64, linux-arm64, win-x64 and osx-arm64, which carry wgpu-native, ~7-10 MB):
+  registers the WebGPU provider after Vulkan and CUDA (`WebGpuProvider` in the settings file, off by default; from the next start). Each GPU
+  then gets a *WebGPU* entry beside its Vulkan one (marked "(WebGPU)" in the device lists) and *WebGPU* in its provider picker; *Automatic*
+  stays on Vulkan. WebGPU runs the same kernels at roughly half of Vulkan's speed (docs/benchmarks/2132.md) and is meant for testing.
 - **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
   per logical processor), applied when the CPU device opens, so from the next start.
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
@@ -813,6 +817,8 @@ terms were accepted does not show the dismissible notice after the download (`Li
 **Image** (image generation, `IImageGenerator`). Type a prompt and optionally a negative prompt; the parameters are the size, steps,
 guidance, sampler (`Samplers`: Euler, Euler Karras, Euler ancestral, DDIM, PNDM, DPM++ 2M, DPM++ 2M Karras), the seed (empty is random,
 a number repeats the picture), the number of images (the seeds follow each other) and *Live preview*; presets *Fast* and *Quality*.
+The size list follows the chosen model (#2302): *Model default* shows the model's own size, and only sizes that are multiples of the
+model's `ImageGenerationCapabilities.SizeMultiple` are offered (a chosen size the next model refuses falls back to its default).
 The streaming call reports every denoising step to the run queue and, every few steps, a low-resolution preview that the page shows
 while the picture takes shape. An *Input image* (choose or drop) makes the run image to image, with a *Strength* slider that appears
 with it; adding a *Mask* (bright areas are regenerated, the rest is kept) makes it inpainting, which the engine supports. The
@@ -912,6 +918,18 @@ model's kind:
   PDF pages are rendered with PDFium (BSD-3-Clause / Apache-2.0; the binaries of the bblanchon.PDFium packages, Apache-2.0, about 8 MB, only the
   target OS's package: `StudioPdfium` in the project, `-p:StudioPdfium=none` leaves it out). Where it cannot be loaded, PDFs are indexed by their
   text; an index that holds a PDF as text renders it on the next *Index* once PDFium is there. Text-only models always index PDFs by their text.
+  Word-processing documents and presentations (DOCX, PPTX, ODT, ODP, DOC, PPT, RTF) are indexed by their laid-out pages the same way where
+  LibreOffice is installed (#2171): slide composition, tables, charts and columns carry meaning the extracted text loses. Studio runs
+  `soffice --headless --convert-to pdf` on a copy of the file (one conversion at a time, a profile of its own with macros off, killed after 3
+  minutes; hidden slides are kept, so slide *n* is page *n*, shown as *slide N*) and renders the PDF's pages; the passage text is the PDF's text
+  of the page. The PDFs are kept in `studio/pages` in the cache folder of the storage layout ([storage.md](storage.md); keyed by path, size
+  and modification time, the least recently used deleted beyond 2 GB; *Settings > Storage* counts and clears them with the other caches), so thumbnails and *Ask* render pages again without a new conversion. ODT, ODP, DOC, PPT and RTF (up to 256 MB) are
+  only indexed this way, since the text parser does not read them; a DOCX or PPTX that LibreOffice cannot convert keeps its text passages
+  (the failure is remembered for that version of the file, so it is not converted again on every *Index*).
+  Spreadsheets stay text (their pages are cut by the print layout). LibreOffice (MPL) is not shipped with Studio: it is found on the `PATH` and
+  in its usual install folders, `SHARPLIGHT_STUDIO_LIBREOFFICE` (environment or Studio's feature toggles) names the `soffice` program, `none`
+  turns conversion off. Without it these files are indexed by their text, and an index that holds them as text renders them on the next
+  *Index* once LibreOffice is there.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -920,7 +938,8 @@ model's kind:
   sheet number, its line in the file (Markdown, text and source) and the heading it stands under, and the heading is embedded with the
   passage. Libraries, all permissive: PdfPig 0.1.16 (Apache-2.0) for PDF, DocumentFormat.OpenXml 3.5.1 (MIT) for DOCX, PPTX and XLSX;
   Markdown, HTML, text and source use no library; PDF pages for visual models are rendered by PDFium (see *Page images*). There is no
-  copyleft code in the path (no GPL or AGPL, no MuPDF or similar).
+  copyleft code in the path (no GPL or AGPL, no MuPDF or similar); LibreOffice, which converts documents for visual models, is an optional
+  separate program the user installs.
 - *Limits.* A file above its limit is skipped and listed as unreadable with the reason (it is tried again when it changes): 16 MB for
   text, Markdown, HTML and source, 128 MB for PDF and Office files, 3,000 PDF pages, slides or sheets per file, 20 million characters,
   500,000 cells per sheet and at most 4,000 passages per file. Office files are zip packages: before a part is read the package is

@@ -48,8 +48,9 @@ void lstm(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID, uniform LstmPar
     uint lane = tid % 256;
     uint slice = tid / 256;
 #if SPANS
-    uint first = uint(p.spans[gid.x * 2]);
-    uint steps = uint(p.spans[gid.x * 2 + 1]);
+    // The span bounds the step loop around the barriers: SL_UNIFORM for WGSL's uniformity analysis (#2146).
+    uint first = uint(SL_UNIFORM(p.spans[gid.x * 2]));
+    uint steps = uint(SL_UNIFORM(p.spans[gid.x * 2 + 1]));
     first = min(first, p.T);
     steps = min(steps, p.T - first);
 #else

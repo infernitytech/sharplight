@@ -28,12 +28,22 @@ public sealed class OverlapTextMergeTests
             {
                 int aEnd = Math.Min(words.Length, cut + shared);
                 int bStart = Math.Max(0, cut - shared);
-                // The edges hear half a word: "damit" cut into "da" / "mit", capitalized as a sentence start in the later chunk.
+                // The edges hear part of a word: the earlier chunk the next word without its last letter, the later chunk the word before its
+                // first one without its first letter, capitalized as a sentence start.
                 var a = words[..aEnd].ToList();
-                a.Add("Ein");
-                var b = new List<string> { "Mit" };
+                if (aEnd < words.Length)
+                {
+                    a.Add(words[aEnd][..^1]);
+                }
+
+                var b = new List<string>();
+                if (bStart > 0)
+                {
+                    string part = words[bStart - 1][1..];
+                    b.Add(char.ToUpperInvariant(part[0]) + part[1..]);
+                }
+
                 b.AddRange(words[bStart..]);
-                b[1] = char.ToUpperInvariant(b[1][0]) + b[1][1..];
                 double seconds = 0.4;
                 var (keep, skip, matches) = OverlapTextMerge.Align(a, a.Count * seconds, b, b.Count * seconds, 2 * shared * seconds);
                 string joined = OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), unspaced: false);
@@ -187,9 +197,158 @@ public sealed class OverlapTextMergeTests
         var a = OverlapTextMerge.Words("ask not what your country can do for you, ask what you can do for your coun", false);
         var b = OverlapTextMerge.Words("your country.", false);
         var (keep, skip, matches) = OverlapTextMerge.Align(a, 13, b, 2.4, 1.2);
-        Assert.Equal(1, matches);
+        // "your", and the cut-off "coun" with "country" (a resembling pair, #2266).
+        Assert.Equal(2, matches);
         Assert.Equal("ask not what your country can do for you, ask what you can do for your country.",
             OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), false));
+    }
+
+    /// <summary>
+    /// The chunks of whisper.cpp's sample gb0 around 79 s (canary-180m-flash, 30 s chunks; #2251): the cut lies in the pause between two
+    /// sentences, the chunks share no word, and the "of" of "guardians of our democracy." is not the "of" of "All of us". Both texts are kept whole.
+    /// </summary>
+    [Fact]
+    public void Common_word_of_two_sentences_is_not_a_switch_point()
+    {
+        var a = OverlapTextMerge.Words("And every ballot they cast is a reminder that our founding principles are alive and well. Voting is one of the great "
+            + "privileges of American citizenship, and it has always required brave defenders. As you head to the polls next week, remember the "
+            + "sacrifices that have been made by generations of Americans in uniform to preserve our way of life. From Bunker Hill to Baghdad, the "
+            + "men and women of American armed forces have been devoted guardians of our democracy.", false);
+        var b = OverlapTextMerge.Words("All of us owe them and their families a special debt of gratitude on election day. Americans should also "
+            + "remember the important example that our elections set throughout the world. Young democracies from Georgia and Ukraine to "
+            + "Afghanistan and Iraq can look to the United States for proof that self government can endure, and nations that still live under "
+            + "tyranny and oppression can find hope and inspiration in our commitment to liberty.", false);
+        var (keep, skip, matches) = OverlapTextMerge.Align(a, 28.45, b, 25.35, 1.1);
+        Assert.Equal((a.Count, 0, 0), (keep, skip, matches));
+        Assert.Contains("guardians of our democracy. All of us owe them", OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), false));
+    }
+
+    /// <summary>
+    /// A word both chunks have near the cut, but in different places of the recording (seams of long recordings recognized by Canary): the
+    /// words the switch would drop are confirmed by neither chunk, so no word is dropped (a doubled word shows, a dropped one does not).
+    /// </summary>
+    /// <param name="earlier">The end of the earlier chunk's text.</param>
+    /// <param name="later">The start of the later chunk's text.</param>
+    [Theory]
+    [InlineData("the men and women have been devoted guardians of our democracy.", "All of us owe them and their families a special debt")]
+    [InlineData("the end of the day.", "Most of the people went home after that")]
+    [InlineData("debris was seen falling from the skies above Texas.", "The Columbia is lost. There are no survivors.")]
+    [InlineData("the difficulties of navigating the fierce outer atmosphere of the Earth.", "These astronauts knew the dangers and they faced them")]
+    [InlineData("These astronauts knew the dangers and they faced them willingly.", "knowing they had a high and noble purpose in life.")]
+    [InlineData("because of their courage we will miss them all the more.", "All Americans today are thinking as well of the families")]
+    [InlineData("You're not alone. Our entire nation grieves with you.", "And those you loved will always have the respect")]
+    [InlineData("On board was a crew of seven. Colonel Rick Husband.", "Lieutenant Colonel Michael Anderson, Commander Laurel Clark, Captain David Brown")]
+    [InlineData("Lift your eyes and look to the heavens. Who created all these?", "He who brings out the starry hosts one by one")]
+    // Ambiguous: "did not" twice, the earlier chunk's three words after it unlike the later chunk's. Both are kept.
+    [InlineData("The crew of the shuttle Columbia did not reach the shuttle.", "did not return safely to Earth. Yet we can pray")]
+    public void Repeated_word_of_different_places_drops_no_word(string earlier, string later)
+    {
+        var a = OverlapTextMerge.Words(earlier, false);
+        var b = OverlapTextMerge.Words(later, false);
+        var (keep, skip, matches) = OverlapTextMerge.Align(a, a.Count / 2.8, b, b.Count / 2.8, 1.1);
+        Assert.Equal((a.Count, 0, 0), (keep, skip, matches));
+    }
+
+    /// <summary>
+    /// Chunks that do share words, with a word misheard or cut off at an edge (seams of the same recordings): the aligned words reach one
+    /// chunk's edge, or the words beyond them resemble their counterparts, so the text switches chunks and keeps each word once.
+    /// </summary>
+    /// <param name="earlier">The end of the earlier chunk's text.</param>
+    /// <param name="later">The start of the later chunk's text.</param>
+    /// <param name="expected">The joined text.</param>
+    [Theory]
+    [InlineData("each of them has an equal share in choosing the path that our country will take.", "take and every ballot they cast is a reminder",
+        "each of them has an equal share in choosing the path that our country will take. and every ballot they cast is a reminder")]
+    [InlineData("May God bless the grieving families and make out.", "And may God continue to bless America.",
+        "May God bless the grieving families and may God continue to bless America.")]
+    [InlineData("debris was seen falling from the skies above Texas. The Columbias lost.", "The Columbia is lost. There are no survivors.",
+        "debris was seen falling from the skies above Texas. The Columbia is lost. There are no survivors.")]
+    [InlineData("ask not what your country can do for you.", "You ask what you can do for your country.",
+        "ask not what your country can do for you. ask what you can do for your country.")]
+    [InlineData("Next man. And so my fellow Americans ask the", "Ask not what your country can do for you",
+        "Next man. And so my fellow Americans ask not what your country can do for you")]
+    [InlineData("Commander William McCool, Dr. Kulpna Shavla, and Dr.", "and Elon Ramon, a colonel in the Israeli Air Force",
+        "Commander William McCool, Dr. Kulpna Shavla, and Elon Ramon, a colonel in the Israeli Air Force")]
+    [InlineData("To the families who have been given this sudden shock and grief.", "in grief. You're not alone. Our entire nation",
+        "To the families who have been given this sudden shock and grief. You're not alone. Our entire nation")]
+    // The shared word spelled differently (canary-1b-v2 on transcribe.cpp's whole-earth sample, #2266): once, not "Catalogue. catalog".
+    [InlineData("hippie fold. It was one of the bibles of my generation. It was called the Whole Earth Catalogue.", "catalog and then when it had run its course",
+        "hippie fold. It was one of the bibles of my generation. It was called the Whole Earth Catalogue. and then when it had run its course")]
+    [InlineData("the quick brown fox jumps over the lazy dog and the cat", "the lazy dog and the cat sat on the mat",
+        "the quick brown fox jumps over the lazy dog and the cat sat on the mat")]
+    public void Shared_words_at_a_chunk_edge_are_kept_once(string earlier, string later, string expected)
+    {
+        var a = OverlapTextMerge.Words(earlier, false);
+        var b = OverlapTextMerge.Words(later, false);
+        var (keep, skip, matches) = OverlapTextMerge.Align(a, a.Count / 2.8, b, b.Count / 2.8, 1.1);
+        Assert.True(matches > 0, "no aligned word");
+        Assert.Equal(expected, OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), false));
+    }
+
+    /// <summary>
+    /// Two shared words between unrelated words at both edges: the alignment reaches neither chunk's edge and nothing confirms it, so both
+    /// texts are kept (a doubled word shows, a dropped one does not); three shared words are enough to switch.
+    /// </summary>
+    [Fact]
+    public void Unconfirmed_words_at_both_edges_need_more_shared_words()
+    {
+        var a = OverlapTextMerge.Words("we walked to the end of the north.", false);
+        var b = OverlapTextMerge.Words("Kings of the south rode out at dawn", false);
+        Assert.Equal((a.Count, 0, 0), OverlapTextMerge.Align(a, 3, b, 3, 1.1));
+
+        a = OverlapTextMerge.Words("we walked to the end of the road ahead", false);
+        b = OverlapTextMerge.Words("Kings end of the road and rode out at dawn", false);
+        var (keep, skip, matches) = OverlapTextMerge.Align(a, 3, b, 3, 1.1);
+        Assert.Equal(4, matches);
+        Assert.Equal("we walked to the end of the road and rode out at dawn", OverlapTextMerge.Join(a.Take(keep).Concat(b.Skip(skip)), false));
+    }
+
+    /// <summary>Words that may be one spoken word: a cut-off start or end, or a few letters apart; short or unrelated words are not.</summary>
+    /// <param name="x">A word key.</param>
+    /// <param name="y">Another word key.</param>
+    /// <param name="expected">True when they resemble each other.</param>
+    [Theory]
+    [InlineData("fo", "fox", true)]
+    [InlineData("ick", "quick", true)]
+    [InlineData("columbias", "columbia", true)]
+    [InlineData("booths", "boosts", true)]
+    [InlineData("make", "may", true)]
+    [InlineData("our", "us", false)]
+    [InlineData("democracy", "owe", false)]
+    [InlineData("all", "guardians", false)]
+    [InlineData("in", "and", false)]
+    [InlineData("a", "all", false)]
+    [InlineData("", "all", false)]
+    public void Resembles_takes_cut_off_and_misheard_words(string x, string y, bool expected)
+    {
+        Assert.Equal(expected, OverlapTextMerge.Resembles(x, y));
+        Assert.Equal(expected, OverlapTextMerge.Resembles(y, x));
+    }
+
+    /// <summary>
+    /// The loud seconds an empty chunk is decoded again for (#2266): none in silence or steady low noise, the voiced part of a stretch with
+    /// pauses (10 dB windows above -50 dBFS and 12 dB above its quietest window).
+    /// </summary>
+    [Fact]
+    public void Loud_seconds_count_the_voiced_windows()
+    {
+        const int rate = 16000;
+        var random = new Random(2266);
+        var samples = new float[10 * rate];
+        Assert.Equal(0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate));
+        for (int i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (float)(random.NextDouble() - 0.5) * 0.002f;
+        }
+
+        Assert.Equal(0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate));
+        // 4 s of "speech" at about -20 dBFS over the noise.
+        for (int i = 3 * rate; i < 7 * rate; i++)
+        {
+            samples[i] += MathF.Sin(i * 0.07f) * 0.15f;
+        }
+
+        Assert.Equal(4.0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate), 3);
     }
 
     /// <summary>Without an overlap the chunks meet at their cuts, as before (Cohere Transcribe's chunking).</summary>

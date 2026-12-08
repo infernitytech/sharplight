@@ -34,6 +34,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
   writes the references on the GPU: f32 on the CPU is too slow (diffusers dequantizes GGUFs on every call) and the runner's cgroup caps RAM at 125 GB.
   The references (no weights) are artifact `models/imagegen-real-refs-issue-719.tar.gz` (into `~/models`).
+  fedora-blackwell has the same layout (#769, Vulkan and CUDA run there): the ungated SD3.5 mirror names its VAE folder `vae copy` (rename it
+  `vae`); `hf download --include` with several patterns left out the root `model_index.json` of all three folders (fetch it by name); ae.safetensors from FLUX.1-schnell, clip_l from comfyanonymous/flux_text_encoders,
+  the Z-Image GGUF from unsloth/Z-Image-Turbo-GGUF. Vulkan runs need `SHARPLIGHT_VK_DEVICES=0` (the NVIDIA GPU; RADV / llvmpipe are listed too).
 
 - CogVideoX (#19, docs/model-support.md 18): tiny pipelines from `tools/make-tiny-cogvideox.py --variant 2b|5b` (~/venvs/diffusers; the T5
   tokenizer folder is copied from `~/models/video/CogVideoX-2b/tokenizer`, spiece.model only, as released), real-model references from
@@ -45,6 +48,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
   `-p:SharplightBundleMoltenVK=true`; `TinyCogVideoXTests` also has `metal` cases. Their flaky VAE decode (#827) was rows_split's GroupNorm reading
   its workgroup sum after a barrier on both Apple paths (fixed by #967 and the Metal keep-locals option).
+  Real I2V / 1.5 checkpoints (#826): fedora-blackwell has CogVideoX-5b-I2V, CogVideoX1.5-5B, CogVideoX1.5-5B-I2V and
+  `cogvideox-{5b-i2v,1.5-5b,1.5-5b-i2v}-reference` in `~/models/video` (artifact `references/cogvideox-i2v-15-references-issue-826.tar.gz`).
+  The 1.5 references are at 720×480 × 49 frames: diffusers' f32 VAE decode at 1360×768 does not fit 95 GB. Each reference takes ~45-50 GB
+  host RAM and ~4-7 min. To run one variant of `CogVideoXTests` alone, point `SHARPLIGHT_VIDEO_ROOT` at a folder of symlinks to just its
+  model and reference folders (the 2b / 5b cases otherwise run too).
   #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
   `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
   Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
@@ -85,3 +93,38 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   too, or `WarmUpTests.FirstImageCompilesNothing` fails. Requests at other sizes, with input / control / reference images or the tiny
   autoencoder compile their graphs on first use. Models that alternate stages (`_releaseTextEncoders`, `_holdOneStage`) compile only the
   text encoders, since the first request releases everything else before encoding.
+- MiniMax H3 (#2289, docs/model-support/2289.md): transformer only so far. Tiny transformers and diffusers references from
+  `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3.py` (seconds; diffusers ≥ 0.43 has the classes) into
+  `~/models/video/tiny-random-minimax-h3` (`Env.TinyMiniMaxH3`; artifact `models/tiny-random-minimax-h3-issue-2289.tar.gz`). The tool converts
+  diffusers' state dict to the original layout the files use (`to_q/k/v` → `qkv_proj`, `ff.net.0.proj` [value; gate] → `mlp.fc1` [gate; value]).
+  The graph's row order differs from diffusers' packed order on purpose (positions are an input, attention has no mask): compare through the
+  `text_indices` / `video_indices` / `audio_indices` of `reference/index.json`. The released GGUFs carry no metadata: hyper-parameters come from
+  shapes, rotary frequencies from the length of `rope.inv_freq`, the variant from the file name.
+  Text encoder (#2338, docs/model-support/2338.md): the released Qwen3-VL-32B files are cut to 50 layers in transformers' names (also the GGUF,
+  no metadata) and load through `MiniMaxH3TextEncoderCheckpoint` with the embedded Qwen3-VL tokenizer; tiny model and transformers references
+  from `~/venvs/diffusers-cuda/bin/python tools/make-tiny-minimax-h3-text-encoder.py` into `~/models/video/tiny-random-minimax-h3-te`
+  (`Env.TinyMiniMaxH3TextEncoder`; artifact `models/tiny-random-minimax-h3-te-issue-2338.tar.gz`; the tokenizer comes from
+  `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer`). gguf-py cannot quantize K-quants: the tool writes random valid blocks and gives the reference
+  their dequantized values.
+  Pictures in the encoder (#2357, docs/model-support/2357.md): the tiny tower must look like Qwen3-VL's where the shapes say nothing (27 blocks,
+  16 heads, DeepStack [8, 16, 24]; other depths are refused), and the cut must lie above the DeepStack layers (transformers' `hidden_states[k]`
+  for k ≤ 3 omit layer k−1's DeepStack block); the tool now writes 5 layers cut after 4 and picture cases built by diffusers'
+  `_build_presentation` (artifact `models/tiny-random-minimax-h3-te-issue-2357.tar.gz`).
+  Reference videos (#2367, docs/model-support/2367.md): the tool adds a video case through diffusers' own `_gather_vision_features` (frame
+  sampling) with Qwen3-VL's video processor built from its release config (`VIDEO_PROCESSOR`: 4,096 … 25,165,824 pixels over all frames;
+  the 32B tokenizer folder has no video_preprocessor_config.json); artifact `models/tiny-random-minimax-h3-te-issue-2367.tar.gz` (earlier
+  files unchanged). Qwen3-VL's video resize is not Qwen2-VL's (`VisionPreprocessor.ProcessQwen3VideoFrames`, not `ProcessVideo`): its bounds
+  cover the whole clip and the frame count enters `smart_resize`.
+- MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
+  `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
+  artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
+  references). With
+  `--real <MiniMaxAI vae folder>` it writes references of the released VAE into `~/models/video/minimax-h3-vae/reference`, which
+  `ReleasedVaeMatchesDiffusers` compares with Comfy-Org's f16 file there (CPU, minutes). The graphs are per spatial tile and temporal chunk;
+  tiling / chunking / blends live in `MiniMaxH3VideoVae` (host), so the generator compiles the three graphs once per tile size. Tiling changes
+  the output (the decoder attends over the whole tile), so it is on by default, as in the release.
+- MiniMax H3 audio VAE (#2337, docs/model-support/2337.md): a companion file (role `audio-vae`, `MiniMaxH3CompanionAdapter`), mono graphs —
+  stereo is two runs. Tiny VAE + references from `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-audio-vae.py` (own tool and test class
+  `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`
+  writes references of the released fp32 file. Loading the released file in diffusers needs its folded weights split back into `weight_g` = ‖w‖ /
+  `weight_v` = w (the tool does it). The decode graph's `edges` and the encode graph's `spans` are inputs the caller fills.

@@ -88,7 +88,7 @@ internal sealed class ZImageAdapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, promptLength, schedulerAttachment), graphs),
+            Description = DiffusionAddOns.WithAddOns(Describe(src, (int)multiple, transformer, vae, promptLength, schedulerAttachment), graphs),
         };
     }
 
@@ -113,7 +113,7 @@ internal sealed class ZImageAdapter : IModelAdapter
         }
     }
 
-    private static ModelDescription Describe(ModelSource src, ZImageHyperParameters transformer, AutoencoderHyperParameters vae, int promptLength,
+    private static ModelDescription Describe(ModelSource src, int sizeMultiple, ZImageHyperParameters transformer, AutoencoderHyperParameters vae, int promptLength,
         bool hasSchedulerAttachment)
     {
         var vaeConfig = new ComponentConfigBuilder()
@@ -172,6 +172,7 @@ internal sealed class ZImageAdapter : IModelAdapter
             Config = new ComponentConfigBuilder()
                 .Add(DiffusionConfigKeys.Width, transformer.SampleSize)
                 .Add(DiffusionConfigKeys.Height, transformer.SampleSize)
+                .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
                 .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 8))
                 .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", 0.0))
                 .Add(DiffusionConfigKeys.ClassifierFreeGuidance, src.Get(Prefix + "classifier_free_guidance", false))

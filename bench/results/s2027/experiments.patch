@@ -1,0 +1,263 @@
+diff --git a/src/Sharplight.Shaders/Kernels/gemm_fp8_native.cu b/src/Sharplight.Shaders/Kernels/gemm_fp8_native.cu
+index 88b9e6a79..cfa13a9bd 100644
+--- a/src/Sharplight.Shaders/Kernels/gemm_fp8_native.cu
++++ b/src/Sharplight.Shaders/Kernels/gemm_fp8_native.cu
+@@ -114,7 +114,7 @@
+ #if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || Y16_MIN || (F8N_SLICES > 1 && DUAL) || (F8N_KS > 1 && (F8N_RES || F8N_SLICES > 1)))
+ #error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the f32 forms without MULTI (F8N_SLICES not with DUAL), one of them (F8N_RES with F8N_SLICES only)"
+ #endif
+-#if (K / 128) % F8N_KS != 0 || (K / 128) % F8N_SLICES != 0
++#if (!defined(F8N_KSW) && (K / 128) % F8N_KS != 0) || (K / 128) % F8N_SLICES != 0
+ #error "gemm_fp8_native: F8N_KS / F8N_SLICES must divide the K blocks"
+ #endif
+ #ifndef F8N_BLOCK_SCALED
+@@ -149,11 +149,25 @@
+ #define F8N_WM 2
+ #define F8N_WN 4
+ #define F8N_THREADS (F8N_WM * F8N_WN * 32)
++// F8N_PROD (#2027): a copy warp (warp 8) fills the ring, full / empty mbarriers instead of a block barrier per K block.
++#ifndef F8N_PROD
++#define F8N_PROD 0
++#endif
++#define F8N_BLOCK_THREADS (F8N_THREADS + F8N_PROD * 32)
++#if F8N_PROD
++#define F8N_LN 32
++#else
++#define F8N_LN F8N_THREADS
++#endif
+ #define F8N_TM (F8N_BM / F8N_WM)
+ #define F8N_TN (F8N_BN / F8N_WN)
+ #define F8N_FM (F8N_TM / 16)
+ #define F8N_FN (F8N_TN / 8)
++#ifdef F8N_NOSCALE_EXP
++#define F8N_STAGE_BYTES ((F8N_BM + F8N_BN) * 128)
++#else
+ #define F8N_STAGE_BYTES ((F8N_BM + F8N_BN) * 128 + (F8N_BM + F8N_BN) * 4)
++#endif
+ #define F8N_RS ((unsigned long long)K + K / 32)
+ #define F8N_GROUP_BYTES (128ull * F8N_RS)
+ #if DUAL
+@@ -349,10 +363,43 @@ static __device__ __forceinline__ const f8n_u8* f8n_wrow(const F8nParams& p, con
+     return f8n_wcodes(w, row);
+ }
+ 
+-extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8nParams p)
++#if F8N_PROD
++static __device__ __forceinline__ void f8n_mbar_init(f8n_u32 bar, f8n_u32 count)
++{
++    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(bar), "r"(count));
++}
++
++static __device__ __forceinline__ void f8n_mbar_arrive(f8n_u32 bar)
++{
++    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(bar) : "memory");
++}
++
++// The thread's cp.async copies so far arrive on the barrier when they land (one of its expected arrivals, no increment).
++static __device__ __forceinline__ void f8n_mbar_cp_arrive(f8n_u32 bar)
++{
++    asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(bar) : "memory");
++}
++
++static __device__ __forceinline__ void f8n_mbar_wait(f8n_u32 bar, f8n_u32 parity)
++{
++    asm volatile("{\n .reg .pred p;\n F8N_WAIT_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra F8N_WAIT_%=;\n}\n"
++                 :: "r"(bar), "r"(parity) : "memory");
++}
++#endif
++
++#ifndef F8N_MINB
++#define F8N_MINB 1
++#endif
++extern "C" __global__ void __launch_bounds__(F8N_BLOCK_THREADS, F8N_MINB) gemm_fp8_native(F8nParams p)
+ {
+     extern __shared__ __align__(128) f8n_u8 smem[];
+     const f8n_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
++#if F8N_PROD
++    // Loader thread index: the copy warp's lanes.
++    const f8n_u32 lt = lane;
++#else
++    const f8n_u32 lt = tid;
++#endif
+     const f8n_u32 wm = warp / F8N_WN, wn = warp % F8N_WN;
+     // Blocks in groups of 16 token tiles that walk all weight tiles: the group's activations stay in L2 while the weights stream.
+     const f8n_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = 16 * gridDim.y;
+@@ -400,8 +447,8 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+ #endif
+     // The block's K blocks: kbase .. kbase + nk - 1 (F8N_KS: slice blockIdx.z, whose partials start at y + z T N).
+ #ifdef F8N_KSW
+-    const f8n_u32 nk = skWhole ? K / 128 : K / 128 / F8N_KS;
+-    const f8n_u32 kbase = skZ * (K / 128 / F8N_KS);
++    const f8n_u32 kbase = skZ * (K / 128) / F8N_KS;
++    const f8n_u32 nk = skWhole ? K / 128 : (skZ + 1) * (K / 128) / F8N_KS - kbase;
+     if (skWhole)
+     {
+         yb = p.yout;
+@@ -435,9 +482,9 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+         kb += kbase;
+         const f8n_u32 k0 = kb * 128;
+ #pragma unroll
+-        for (f8n_u32 i = 0; i < F8N_BN * 8 / F8N_THREADS; i++)
++        for (f8n_u32 i = 0; i < F8N_BN * 8 / F8N_LN; i++)
+         {
+-            f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
++            f8n_u32 idx = lt + i * F8N_LN, r = idx >> 3, c = idx & 7;
+             f8n_cp16(base + F8N_BM * 128 + f8n_swz(r, c), f8n_wrow(p, wb, nb, n0, r) + k0 + c * 16);
+         }
+     };
+@@ -447,25 +494,36 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+         kb += kbase;
+         const f8n_u32 k0 = kb * 128;
+ #pragma unroll
+-        for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
++        for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_LN; i++)
+         {
+-            f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
++            f8n_u32 idx = lt + i * F8N_LN, r = idx >> 3, c = idx & 7;
+             // Rows past the batch are not copied (#1638): their stage rows keep whatever they hold, and since an MMA's output rows
+             // depend only on their own A rows, only the outputs of those rows see it, which are never stored. At 1 row of a 32-row
+             // tile, 31 copies of the same 128 bytes per K block cost Qwen3-8B's dual gate / up 137 -> 116 us on the RTX 4090.
++#ifdef F8N_NOX_EXP
++            if (t0 + r < p.T && r > 100000)
++#else
+             if (t0 + r < p.T)
++#endif
+             {
+                 f8n_cp16(base + f8n_swz(r, c), p.x + (f8n_u64)(t0 + r) * F8N_RS + k0 + c * 16);
+             }
+         }
+         f8n_u32 scales = base + (F8N_BM + F8N_BN) * 128;
+-        if (tid < F8N_BM / 4)
++#ifdef F8N_NOSCALE_EXP
++        if (scales) return;
++#endif
++#pragma unroll
++        for (f8n_u32 u = 0; u < ((F8N_BM + F8N_BN) / 4 + F8N_LN - 1) / F8N_LN; u++)
++        {
++        const f8n_u32 st = lt + u * F8N_LN;
++        if (st < F8N_BM / 4)
+         {
+-            f8n_cp16(scales + tid * 16, sx + ((f8n_u64)kb * XCAP + t0 + tid * 4) * 4);
++            f8n_cp16(scales + st * 16, sx + ((f8n_u64)kb * XCAP + t0 + st * 4) * 4);
+         }
+-        else if (tid < (F8N_BM + F8N_BN) / 4)
++        else if (st < (F8N_BM + F8N_BN) / 4)
+         {
+-            f8n_u32 q = tid - F8N_BM / 4;
++            f8n_u32 q = st - F8N_BM / 4;
+ #if DUAL
+             const f8n_u8* w = q < F8N_BN / 8 ? wb : p.w2;
+             f8n_u32 n = n0 + (q % (F8N_BN / 8)) * 4;
+@@ -475,6 +533,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+ #endif
+             f8n_cp16(scales + F8N_BM * 4 + q * 16, f8n_wscales(w, n, kb));
+         }
++        }
+     };
+     auto load = [&](f8n_u32 s, f8n_u32 kb) {
+         loadW(s, kb);
+@@ -496,6 +555,53 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+         }
+     }
+ 
++#if F8N_PROD
++    // Full barriers (32 arrivals: the copy warp's lanes, each when its copies landed) and empty barriers (one arrival per computing warp).
++    __shared__ __align__(8) f8n_u64 f8nBars[2 * F8N_STAGES];
++    const f8n_u32 fullBars = f8n_smem(f8nBars), emptyBars = fullBars + 8 * F8N_STAGES;
++    if (tid == 0)
++    {
++#pragma unroll
++        for (int s = 0; s < F8N_STAGES; s++)
++        {
++            f8n_mbar_init(fullBars + s * 8, 32);
++            f8n_mbar_init(emptyBars + s * 8, F8N_THREADS / 32);
++        }
++        asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
++    }
++    __syncthreads();
++    if (warp == F8N_THREADS / 32)
++    {
++        // The copy warp: the first stages' weight codes before the wait for the launch that wrote x, then K block by K block.
++#pragma unroll
++        for (int s = 0; s < F8N_STAGES; s++)
++        {
++            if (s < (int)nk)
++            {
++                loadW(s, s);
++            }
++        }
++#if __CUDA_ARCH__ >= 900
++        asm volatile("griddepcontrol.wait;\n" ::: "memory");
++#endif
++        for (f8n_u32 kb = 0; kb < nk; kb++)
++        {
++            const f8n_u32 s = kb % F8N_STAGES;
++            if (kb >= F8N_STAGES)
++            {
++                f8n_mbar_wait(emptyBars + s * 8, (kb / F8N_STAGES - 1) & 1);
++                loadW(s, kb);
++            }
++            loadX(s, kb);
++            f8n_mbar_cp_arrive(fullBars + s * 8);
++        }
++        asm volatile("cp.async.wait_all;\n" ::: "memory");
++        return;
++    }
++#if __CUDA_ARCH__ >= 900
++    asm volatile("griddepcontrol.wait;\n" ::: "memory");
++#endif
++#else
+     // The first stages' weight codes are copied before the wait for the launch that wrote x (griddepcontrol.wait; a no-op unless
+     // this one is its programmatic dependent), so the weight stream starts while that launch still runs. They join the first
+     // stage's commit group, which the first K block waits for anyway. With F8N_L2, the block also asks L2 for the next F8N_L2
+@@ -526,6 +632,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+         }
+         f8n_commit();
+     }
++#endif
+ 
+ #if F8N_SLICES > 1
+     float total[F8N_FM][F8N_FN][4];
+@@ -547,6 +654,9 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+     const f8n_u32 g = lane >> 2, c4 = lane & 3;
+     for (f8n_u32 kb = 0; kb < nk; kb++)
+     {
++#if F8N_PROD
++        f8n_mbar_wait(fullBars + (kb % F8N_STAGES) * 8, (kb / F8N_STAGES) & 1);
++#else
+         f8n_wait<F8N_STAGES - 2>();
+         __syncthreads();
+         f8n_u32 next = kb + F8N_STAGES - 1;
+@@ -555,10 +665,16 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+             load(next % F8N_STAGES, next);
+         }
+         f8n_commit();
++#endif
+ 
++#ifndef F8N_NOMMA_EXP
+         const f8n_u8* stage = smem + (kb % F8N_STAGES) * F8N_STAGE_BYTES;
+         const f8n_u32 sa = f8n_smem(stage), sb = sa + F8N_BM * 128;
++#ifdef F8N_NOSCALE_EXP
++        const float* xs = (const float*)(stage);
++#else
+         const float* xs = (const float*)(stage + (F8N_BM + F8N_BN) * 128);
++#endif
+         const float* ws = xs + F8N_BM;
+         f8n_u32 b[4][F8N_FN][2];
+ #pragma unroll
+@@ -658,6 +774,15 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
+             }
+         }
+ #endif
++#endif
++#if F8N_PROD
++        // The warp is done with the stage: the copy warp may refill it.
++        __syncwarp();
++        if (lane == 0)
++        {
++            f8n_mbar_arrive(emptyBars + (kb % F8N_STAGES) * 8);
++        }
++#endif
+ #if F8N_SLICES > 1
+         // The slice's last K block: its sums join the running total (no contraction: a plain round-to-nearest add, as splitk_reduce's).
+         if ((kb + 1) % (nk / F8N_SLICES) == 0)

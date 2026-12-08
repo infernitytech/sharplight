@@ -32,6 +32,20 @@ namespace Sharplight.VideoGeneration;
 /// (Wan 2.1 I2V / FLF2V: CLIP ViT-H/14's penultimate hidden states), input <see cref="Image"/> f32 [P, 3·p²] (the image prepared by the
 /// component's image processor and cut into p×p patches), output <see cref="ImageHidden"/> f32 [N, E]; the denoiser then takes
 /// <see cref="ImageContext"/> f32 [N · images, E], the states of the start image (and of the last image) one after the other.</item>
+/// <item>A denoiser over one packed audio-video sequence (MiniMax H3, <c>MiniMaxH3TransformerGraphBuilder</c>) takes, beside
+/// <see cref="Latent"/> and <see cref="Context"/>: <see cref="AudioLatent"/> f32 [audio rows, A], <see cref="Timestep"/> f32 [4] (σ · 1000
+/// of the generated video, the generated audio, the conditioning video and the conditioning audio rows), <see cref="Positions"/> f32
+/// [rows, 3] (every row's rotary (t, h, w) position, in the graph's row order) and, when the layout has conditioning rows,
+/// <see cref="ConditionRows"/> f32 [rows, C · patch] and <see cref="AudioConditionRows"/> f32 [rows, A]; it returns
+/// <see cref="Prediction"/> and <see cref="AudioPrediction"/> f32 [audio rows, A]. Its row counts are the dimensions
+/// <see cref="ContextLengthDimension"/>, <see cref="VisionRowsDimension"/>, <see cref="ConditionRowsDimension"/>,
+/// <see cref="AudioRowsDimension"/> and <see cref="AudioConditionRowsDimension"/>.</item>
+/// <item>The MiniMax H3 video VAE (<c>MiniMaxH3VideoVaeGraphBuilder</c>; the host side is <c>MiniMaxH3VideoVae</c>) works per spatial tile
+/// and temporal chunk: <see cref="VaeEncodeFrame"/> (input <see cref="Image"/> f32 [3, H, W] in [0, 1]) and <see cref="VaeEncodeClip"/>
+/// (input <see cref="Frames"/> f32 [3, F, H, W] in [0, 1], F the clip length) return <see cref="Moments"/> f32 [2C, T, h, w] (posterior
+/// mean, then log-variance, before the latent normalization); <see cref="VaeDecodeClip"/> takes <see cref="Latent"/> f32 [C, T, h, w] in
+/// model space and returns <see cref="Frames"/> f32 [F, 3, H, W] with 0..1 the visible range, not clamped (overlaps are blended first).
+/// The graphs are built for one tile: the model's <see cref="Height"/> / <see cref="Width"/> up to the VAE's tile size.</item>
 /// </list>
 /// Sizes are fixed per graph; a model is rebuilt for other sizes with the <see cref="Frames"/> (latent frames), <see cref="Height"/> and
 /// <see cref="Width"/> (pixels) dimensions (<c>TaskModel.DefinitionFor</c>).
@@ -102,6 +116,18 @@ internal static class VideoDiffusionGraphs
     /// <summary>Output of the decoders: frames [n, 3, H, W] in [0, 1].</summary>
     public const string Frames = "frames";
 
+    /// <summary>The encoder graph of one frame (MiniMax H3's keyframes and reference pictures): <see cref="Image"/> → <see cref="Moments"/>.</summary>
+    public const string VaeEncodeFrame = "vae_encode_frame";
+
+    /// <summary>The encoder graph of one clip of frames (MiniMax H3's reference videos): <see cref="Frames"/> → <see cref="Moments"/>.</summary>
+    public const string VaeEncodeClip = "vae_encode_clip";
+
+    /// <summary>The decoder graph of one chunk of latent frames (MiniMax H3): <see cref="Latent"/> → <see cref="Frames"/>.</summary>
+    public const string VaeDecodeClip = "vae_decode_clip";
+
+    /// <summary>Output of <see cref="VaeEncodeFrame"/> / <see cref="VaeEncodeClip"/>: the posterior's mean and log-variance [2C, T, h, w].</summary>
+    public const string Moments = "moments";
+
     /// <summary>Input of <see cref="VaeEncode"/>: one image [3, H, W] in [0, 1].</summary>
     public const string Image = "image";
 
@@ -113,6 +139,36 @@ internal static class VideoDiffusionGraphs
 
     /// <summary>Optional input of <see cref="Denoise"/>: the image conditioning [N · images, E].</summary>
     public const string ImageContext = "image_context";
+
+    /// <summary>Input of a joint audio-video <see cref="Denoise"/>: the generated audio latents, one row per latent and stereo channel (channel-major).</summary>
+    public const string AudioLatent = "audio_latent";
+
+    /// <summary>Output of a joint audio-video <see cref="Denoise"/>: the prediction for <see cref="AudioLatent"/>.</summary>
+    public const string AudioPrediction = "audio_prediction";
+
+    /// <summary>Optional input of a packed-sequence <see cref="Denoise"/>: the patch rows of the conditioning video latents (keyframes, reference pictures and videos).</summary>
+    public const string ConditionRows = "condition_rows";
+
+    /// <summary>Optional input of a packed-sequence <see cref="Denoise"/>: the rows of the conditioning audio latents.</summary>
+    public const string AudioConditionRows = "audio_condition_rows";
+
+    /// <summary>Input of a packed-sequence <see cref="Denoise"/>: the rotary (t, h, w) position of every row.</summary>
+    public const string Positions = "positions";
+
+    /// <summary>Dimension name (<c>AdapterOptions.Dimensions</c>): rows of the text conditioning of a packed-sequence denoiser.</summary>
+    public const string ContextLengthDimension = "contextLength";
+
+    /// <summary>Dimension name: the last rows of the text conditioning that carry the video modality (the vision rows of presented pictures).</summary>
+    public const string VisionRowsDimension = "visionRows";
+
+    /// <summary>Dimension name: conditioning video rows of a packed-sequence denoiser.</summary>
+    public const string ConditionRowsDimension = "conditionRows";
+
+    /// <summary>Dimension name: generated audio rows of a joint audio-video denoiser.</summary>
+    public const string AudioRowsDimension = "audioRows";
+
+    /// <summary>Dimension name: conditioning audio rows of a packed-sequence denoiser.</summary>
+    public const string AudioConditionRowsDimension = "audioConditionRows";
 
     /// <summary>Name prefix of the decoders' cache inputs.</summary>
     public const string CacheInPrefix = "cache_in.";

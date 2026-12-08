@@ -19,4 +19,6 @@ internal unsafe struct NativeImageGenerationInfo
     public byte* Sampler;
     public nuint ControlModeCount;
     public int* ControlModes;
+    public int SizeMultiple;
+    public uint Reserved;
 }

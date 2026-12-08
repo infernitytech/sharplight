@@ -320,6 +320,12 @@ internal sealed partial class GraphLowerer
         foreach (var (tileRows, lo, hi) in new[] { (32, NativeFp8DeepMaxRows + 1, NativeFp8ShortTileMaxRows), (64, NativeFp8ShortTileMaxRows + 1, NativeFp8DecodeFormMaxRows) })
         {
             long bandMin = Math.Max(Math.Max(lo, minRows), streamedMax + 1), bandMax = Math.Min(hi, maxRows);
+            if (tileRows == 64 && NativeFp8TwoBlockDecode(tiles))
+            {
+                // The 64-row tiles' blocks fit two waves of two blocks per SM: all resident at once, no short last wave (#2027).
+                continue;
+            }
+
             long stageBytes = NativeFp8DecodeStages(tileRows) * (tileRows + columns) * 132L;
             long blocksPerSm = Math.Max(1, (_opt.MaxSharedMemory + 1024) / (stageBytes + 1024));
             var (whole, split) = NativeFp8DualTailSplit(tiles, k / 128, _opt.ComputeUnits * blocksPerSm);

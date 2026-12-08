@@ -217,7 +217,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `audio-generation` | `IAudioGenerator` | `GenerateAsync(AudioGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (denoising steps) | `AudioGenerationOptions` (steps, guidance, shift, seed, `PreviewInterval` as for images and videos; the built-in diffusion models make no previews); `Defaults` → `AudioGenerationDefaults`, `Capabilities` → `AudioGenerationCapabilities` | `AudioGenerationResult` (audio, seed) |
 | `music-generation` | `IMusicGenerator` | `GenerateAsync(MusicGenerationRequest)` | `GenerateStreamingAsync` → `AudioGenerationUpdate` (code frames, audio pieces) | `MusicGenerationOptions` (guidance, sampling, seed); `Defaults` → `MusicGenerationDefaults`, `Capabilities` → `MusicGenerationCapabilities` | `AudioGenerationResult` |
 | `text-embedding` | `ITextEmbedder` | `EmbedAsync(texts)`, `EmbedTokensAsync` | - | `TextEmbeddingOptions` (query / document `InputType`, prompt, dimensions, truncation) | `TextEmbeddingResult` (`Embeddings`) |
-| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
+| `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation, per-document token cap) | `TextRerankingResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedAsync(texts)` (queries with `InputType = EmbeddingInputType.Query`); visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (query / document `InputType`, truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (query / document `InputType`, truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `span-scoring` | `ISpanScorer` | `ScoreAsync(PromptSegment[])` (questions and their options in one prompt), `DecideAsync(DecisionRequest)` (typed questions) | - | `SpanScoringOptions` (special-token parsing) | `SpanScoringResult` (one score per option, `Best(question)`, `Probabilities()`) |
@@ -302,7 +302,7 @@ Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples
 `WAVE_FORMAT_EXTENSIBLE`, written as `AudioEncodingFormat.WavPcm16`, `WavPcm24`, `WavPcm32` or `WavFloat32`; `services.AddSharplightAudio()` adds FLAC, MP3, Ogg Vorbis and Opus decoding and Ogg Opus encoding;
 `AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB or RGBA); `RgbImage.FromPlanar` / `ToPlanar` convert 8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range.
 Image files are decoded by `Sharplight.ImageCodecs.ImageCodec` (package `Sharplight.ImageCodecs`): `Decode(bytes)` / `Read(path)` return the
-`RgbImage` every vision task takes (PNG, JPEG, JPEG 2000, WebP, TIFF, Netpbm, BMP, GIF, PSD, TGA; gray replicated to RGB), `Decode(bytes, out alpha)`
+`RgbImage` every vision task takes (through SkiaSharp since #2296: PNG, JPEG, WebP, GIF, BMP, ICO, WBMP; gray replicated to RGB; JPEG 2000, TIFF, Netpbm, PSD, TGA, HEIF / AVIF are not supported), `Decode(bytes, out alpha)`
 also returns the transparency plane, and `maxPixels` rejects oversized headers before decoding (#1085: the one decode API; `PngCodec` only encodes).
 Engine layers that decode images (served chat image parts, visual document embeddings, the ONNX `ImageDecode` op) carry no codecs: they use the
 registered `Sharplight.Runtime.IImageDecoder` (`DecodeRgb(bytes, maxPixels)`), which `services.AddImageCodecs()` registers (`ImageCodecDecoder`;
@@ -601,7 +601,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   default is the sampler the model was published with. `IImageGenerator.Defaults` (`ImageGenerationDefaults`) reports the values the
   options' `null`s take (size, steps, guidance, sampler, image guidance, aesthetic score); `IImageGenerator.Capabilities`
   (`ImageGenerationCapabilities`) what the model accepts (`SupportsClassifierFreeGuidance`, `MaxReferenceImages`, `SupportsImageGuidance`,
-  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`).
+  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`) and `SizeMultiple`, what a requested
+  width and height must be a multiple of (64 pixels for SD 1.5 / 2.x, 32 for SDXL, 16 for the transformer models; #2284).
 - Classifier-free guidance runs on the host: the negative prompt (or the empty prompt) and the prompt are one batched denoiser run
   per step (two runs for denoisers built for one row). Guidance-distilled models take the scale as a denoiser input instead, and
   models without either (FLUX.1-schnell) ignore it.
@@ -688,7 +689,8 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
   (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
   `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
-  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `size_multiple` (`SizeMultiple`, #2284: what a requested width and
+  height must be a multiple of — 64 for SD 1.5 / 2.x, 32 for SDXL, 16 for FLUX, SD3 and the other transformer models; other sizes fail), `classifier_free_guidance`,
   `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
   `control_modes`, `inpainting_controlnet`, `control_encoding` (`SupportsControlImageEncoding`: the ControlNet takes `encoding`), `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
@@ -992,7 +994,11 @@ instead of a text generator whenever more than one caller is involved. `LlmModel
 model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
 requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
 independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
-(multi-turn reuse when the new prompt continues it), decodes one token per step and keeps output constraints.
+(a request runs on the idle session whose context holds most of its prompt, so a conversation or a warmed-up prefix is found again with
+several sessions, #2320; the session keeps the start the prompt shares with its context and drops the rest, #2345: the next turn, the
+same prompt again, another conversation with the same system message; models with recurrent state reuse a context only when the prompt
+continues all of it, docs/kv-cache.md section 1), decodes one token per step and keeps output constraints.
+`GenerationRequest.PromptOnly` computes a prompt into a session without generating (what `ModelService.WarmUpAsync` submits).
 Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
 scheduling, micro-batches) and speculative decoding (draft heads, n-gram drafts) are Sharplight Server features (#1947); they are not in
 the open packages. The open packages keep the pieces a batching engine is built from (the multi-sequence graph transforms, paged-attention
@@ -1182,7 +1188,10 @@ histograms, steps and step time; the KV gauges count the tokens the sessions hol
 speculation series are 0 on the sequential engine) and
 `/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the
 tenant for usage records; fair-share queueing is a Sharplight Server feature), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
-vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
+vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`), vLLM's
+`continue_final_message` on `/v1/chat/completions` (#2281: the trailing assistant message is continued, not answered — the prompt ends with
+its text, `ChatTemplate.RenderContinuation`, and the response holds the text after it, leading whitespace kept; `ChatRequest.ContinueFinalMessage`,
+in the MEAI clients `ChatOptions.AdditionalProperties["continue_final_message"] = true`, `ServingChatClient.ContinueFinalMessageProperty`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
 Chat media parts on `/v1/chat/completions`: `image_url`, `input_audio` and (#1067) `video_url` as vLLM takes it, `{"type": "video_url",
@@ -1416,7 +1425,9 @@ markup and code blocks are not spoken (`SpeakableText`).
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
 false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
-tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
+tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names and those that are HTML table
+markup (`SpecialTokenSets.Markup`, #2181: DeepSeek-OCR declares `<td>`, `</td>`, `<tr>`, `</tr>` special, and hiding them glued every table's
+cells together; its remote code decodes with special tokens). Token ids and logprobs report
 all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
 text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
 do the same, and so do `Generator` and the raw engine since #1082 (`TextGenerationOptions` / `GenerationRequest.SkipSpecialTokens` default
@@ -1599,7 +1610,7 @@ tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedic
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
-decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, TIFF, BMP, GIF...; without one image
+decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, GIF, BMP...; without one image
 items are a 400 naming that call) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
 `MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
 Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with

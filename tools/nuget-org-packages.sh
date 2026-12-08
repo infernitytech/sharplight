@@ -27,8 +27,13 @@ NATIVE=(Sharplight.Native Sharplight.Native.KernelCompiler.Android)
 die() { echo "::error::$*" >&2; exit 1; }
 
 libraries() {
-  local project id excluded
-  for project in "$ROOT"/src/*/*.csproj; do
+  local project id excluded projects
+  # nullglob: without src/ (a sparse checkout of tools/ only, #2250) the pattern must not stay literal and become the id '*'.
+  shopt -s nullglob
+  projects=("$ROOT"/src/*/*.csproj)
+  shopt -u nullglob
+  ((${#projects[@]} > 0)) || die "no libraries found: no src/*/*.csproj under $ROOT (a sparse checkout needs /src/*/*.csproj next to /tools/)"
+  for project in "${projects[@]}"; do
     id=$(basename "$project" .csproj)
     [[ $(basename "$(dirname "$project")") == "$id" ]] || continue
     for excluded in "${EXCLUDED_LIBRARIES[@]}"; do
@@ -60,8 +65,9 @@ case ${1:-} in
     dir=$2 version=$3 set=${4:-libraries}
     [[ $set != all ]] || die "check-staged takes one set (libraries or native): each workflow stages its own"
     [[ -d $dir ]] || die "no directory $dir"
-    mapfile -t expected < <(packages "$set")
-    ((${#expected[@]} > 0)) || die "no package in set $set"
+    ids=$(packages "$set") || exit 1
+    mapfile -t expected <<< "$ids"
+    [[ -n $ids ]] || die "no package in set $set"
     missing=()
     for id in "${expected[@]}"; do
       [[ -f $dir/$id.$version.nupkg ]] || missing+=("$id")
@@ -82,7 +88,9 @@ case ${1:-} in
   verify)
     (($# == 2 || $# == 3)) || die "usage: $0 verify <version> [libraries|native|all]"
     version=$2
-    mapfile -t expected < <(packages "${3:-all}")
+    # Not mapfile < <(...): a die in the process substitution would not stop the script.
+    ids=$(packages "${3:-all}") || exit 1
+    mapfile -t expected <<< "$ids"
     missing=()
     for id in "${expected[@]}"; do
       lower=${id,,}

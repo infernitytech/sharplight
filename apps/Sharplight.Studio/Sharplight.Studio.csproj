@@ -41,6 +41,23 @@
                       AdditionalProperties="CudaTargetRid=$(RuntimeIdentifier)" />
   </ItemGroup>
   <PropertyGroup>
+    <!-- The experimental WebGPU provider (Sharplight.WebGpu with wgpu-native from Sharplight.WebGpu.Runtime, ~7-10 MB per runtime, #2185)
+         ships for the runtimes wgpu-native has a release build of that the runtime package carries: linux-x64, linux-arm64, win-x64 and
+         osx-arm64. It is registered only when the setting WebGpuProvider is on (Settings > Engine). -p:StudioWebGpu=false leaves it out. -->
+    <StudioWebGpu Condition="'$(StudioWebGpu)' == '' And ('$(RuntimeIdentifier)' == 'linux-x64' Or '$(RuntimeIdentifier)' == 'linux-arm64' Or '$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'osx-arm64')">true</StudioWebGpu>
+    <StudioWebGpu Condition="'$(StudioWebGpu)' == '' And '$(RuntimeIdentifier)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64' And !$([MSBuild]::IsOSPlatform('OSX'))">true</StudioWebGpu>
+    <StudioWebGpu Condition="'$(StudioWebGpu)' == '' And '$(RuntimeIdentifier)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'Arm64' And !$([MSBuild]::IsOSPlatform('Windows'))">true</StudioWebGpu>
+    <StudioWebGpu Condition="'$(StudioWebGpu)' == ''">false</StudioWebGpu>
+    <DefineConstants Condition="'$(StudioWebGpu)' == 'true'">$(DefineConstants);STUDIO_WEBGPU</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StudioWebGpu)' == 'true'">
+    <ProjectReference Include="../../src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
+    <!-- wgpu-native next to the executable: a publish (-r <rid>) passes the target runtime on; a plain build (no runtime identifier)
+         fetches nothing unless -p:SharplightBundleWebGpuRuntime=true (or SHARPLIGHT_WEBGPU_LIBRARY names a library). -->
+    <ProjectReference Include="../../src/Sharplight.WebGpu.Runtime/Sharplight.WebGpu.Runtime.csproj" ReferenceOutputAssembly="false"
+                      AdditionalProperties="WebGpuTargetRid=$(RuntimeIdentifier);SharplightBundleWebGpuRuntime=$(SharplightBundleWebGpuRuntime)" />
+  </ItemGroup>
+  <PropertyGroup>
     <!-- PDFium (BSD-3 / Apache-2.0; binaries of the bblanchon.PDFium packages, Apache-2.0, about 8 MB per runtime) renders PDF pages for
          visual search models (#534, PdfPageRenderer). Only the package of the target OS is referenced, so a publish carries one library;
          without a runtime identifier the build machine's OS decides. Without it Search indexes PDFs by their text. -->
@@ -75,6 +92,9 @@
     <PackageReference Include="DocumentFormat.OpenXml" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="System.CommandLine" />
+    <!-- Sharplight.ImageCodecs brings Skia's dependency-free Linux native (#2296); Studio keeps Avalonia's, which renders fonts through
+         fontconfig, so both packages never compete for runtimes/linux-*/native/libSkiaSharp.so. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" ExcludeAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />

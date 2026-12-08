@@ -16,12 +16,25 @@ internal sealed record ProviderChoiceItem(ProviderChoice Value, string Title)
     /// <summary>CUDA (NVIDIA GPUs).</summary>
     public static ProviderChoiceItem Cuda { get; } = new(ProviderChoice.Cuda, "CUDA");
 
+    /// <summary>WebGPU (experimental, opt-in).</summary>
+    public static ProviderChoiceItem WebGpu { get; } = new(ProviderChoice.WebGpu, "WebGPU");
+
+    /// <summary>The choice that names a provider.</summary>
+    /// <param name="provider">The provider's name.</param>
+    public static ProviderChoice ChoiceOf(string provider) => provider switch
+    {
+        ProviderTitles.Cuda => ProviderChoice.Cuda,
+        ProviderTitles.WebGpu => ProviderChoice.WebGpu,
+        _ => ProviderChoice.Vulkan,
+    };
+
     /// <summary>The choice's item.</summary>
     /// <param name="choice">A choice.</param>
     public static ProviderChoiceItem For(ProviderChoice choice) => choice switch
     {
         ProviderChoice.Vulkan => Vulkan,
         ProviderChoice.Cuda => Cuda,
+        ProviderChoice.WebGpu => WebGpu,
         _ => Automatic,
     };
 }

@@ -74,7 +74,7 @@ internal sealed partial class SearchResultViewModel : ObservableObject
         if (Hit.PageImage)
         {
             // Twice the list's width keeps the page sharp on high-density screens.
-            if (await Task.Run(() => PdfPageRenderer.TryRender(Hit.File, Hit.Page, 2 * ThumbnailWidth)).ConfigureAwait(false) is { } page)
+            if (await Task.Run(() => DocumentPages.TryRender(Hit.File, Hit.Page, 2 * ThumbnailWidth)).ConfigureAwait(false) is { } page)
             {
                 byte[] png = ImageFiles.ToPng(page);
                 DecodedBitmaps.Prepare(png, ThumbnailWidth);

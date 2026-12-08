@@ -16,7 +16,7 @@ namespace Sharplight.Shaders;
 internal static partial class WgslSourceRewriter
 {
     /// <summary>Version of the rewrite, part of every WGSL cache key and of the rewritten library's folder.</summary>
-    public const string Version = "wgsl-rewrite-7";
+    public const string Version = "wgsl-rewrite-10";
 
     /// <summary>The library file every rewritten source includes first.</summary>
     public const string PreludeFile = "wgsl_ptr.slang";
@@ -40,6 +40,8 @@ internal static partial class WgslSourceRewriter
         ["int8_t"] = "SlI8",
         ["uint16_t"] = "SlU16",
         ["int16_t"] = "SlI16",
+        ["int64_t"] = "SlI64",
+        ["uint64_t"] = "SlU64",
         ["half"] = "SlF16",
         ["float16_t"] = "SlF16",
         ["half2"] = "SlF16x2",
@@ -578,16 +580,16 @@ internal static partial class WgslSourceRewriter
         return Math.Min(lineStart, sigLine);
     }
 
-    [GeneratedRegex(@"\(\s*(?:const\s+)?(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|char|half[24]?|float16_t)\s*\*\s*\)")]
+    [GeneratedRegex(@"\(\s*(?:const\s+)?(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|uint64_t|int64_t|char|half[24]?|float16_t)\s*\*\s*\)")]
     private static partial Regex PointerCast();
 
-    [GeneratedRegex(@"\b(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|char|half[24]?|float16_t)(?<sp>\s*)\*(?=\s*[A-Za-z_>,)])")]
+    [GeneratedRegex(@"\b(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|uint64_t|int64_t|char|half[24]?|float16_t)(?<sp>\s*)\*(?=\s*[A-Za-z_>,)])")]
     private static partial Regex PointerType();
 
     [GeneratedRegex(@"(?<pre>(?:^|[{;(,])[ \t]*(?:const[ \t]+)?)\b(?<t>[A-Z][A-Z0-9_]+)\*(?<sp>[ \t]+)(?=[A-Za-z_][A-Za-z_0-9]*\s*[;,)=])", RegexOptions.Multiline)]
     private static partial Regex NamedPointerType();
 
-    [GeneratedRegex(@"\btypealias\s+(?<name>[A-Za-z_][A-Za-z_0-9]*)\s*=\s*(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|char|half[24]?|float16_t)\s*;")]
+    [GeneratedRegex(@"\btypealias\s+(?<name>[A-Za-z_][A-Za-z_0-9]*)\s*=\s*(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|uint64_t|int64_t|char|half[24]?|float16_t)\s*;")]
     private static partial Regex ElementTypeAlias();
 
     [GeneratedRegex(@"\b(?<n>(?:0[xX][0-9A-Fa-f]+)|[0-9]+)(?<u>[uU])?(?:ll|LL)\b")]

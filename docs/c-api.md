@@ -301,8 +301,11 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `storage_root` (required, absolute): the folder of everything the engine writes (compiled kernels in `cache/artifacts`, kernel sources
   in `cache/shaders`). `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE`, a portable marker and the `storage.json` of an installed Studio
   have no influence. Several engines and processes may share a root.
-- `providers`: which of `metal`, `vulkan`, `cuda` and `cpu` to register, all by default (`cuda` only in the linux-x64 and win-x64
-  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). A provider without a driver is not an error: it lists no
+- `providers`: which of `metal`, `vulkan`, `cuda`, `webgpu` and `cpu` to register, all but `webgpu` by default (`cuda` only in the linux-x64 and win-x64
+  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). `webgpu` (#2132) is registered only when named: it needs a `webgpu.h`
+  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; the archives do not bundle it, the
+  `Sharplight.WebGpu.Runtime` NuGet package has wgpu-native per runtime) and lists the GPU Vulkan lists too, so select
+  `webgpu:0` for it ([notes/webgpu.md](notes/webgpu.md)). A provider without a driver is not an error: it lists no
   devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
   CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
   selection"). Select `cuda:N` (or `cuda`) for CUDA, or register `cuda` without `vulkan`.
@@ -680,6 +683,17 @@ grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tok
 Sampling fields, `stop`, `max_tokens` and `on_text` are ignored (`tools` count: they are part of the prompt); `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
 `max_tokens` 1. The same is `ModelService.WarmUpAsync(ChatRequest)` in .NET.
 
+With several `slots` each slot is a session with its own context: a request runs on the idle session that holds most of its prompt, so
+the request after a warm-up finds the prefix whichever slot computed it, as long as that session is idle and no other request has replaced
+its context since (a session holds one context; a second conversation with another prefix on the same session replaces it). A repeated
+warm-up of a prefix a session still holds computes nothing (`cached_tokens` = `prompt_tokens`, #2320). A session keeps the
+start of its context that the new prompt shares and drops the rest (#2345): the next turn skips everything before it, the same prompt
+again (regenerate) everything but its last token, and another conversation with the same system message that message, also when the
+session holds another conversation's answer. Models with recurrent state (Mamba, RWKV, gated delta nets) cannot drop rows: there the
+prompt must continue the session's whole context, else it is computed from its start. Models with sliding-window layers (Gemma) keep
+window-sized caches, so dropping more than about one pass of rows (`batch_tokens`) starts over too (docs/kv-cache.md section 1). A
+prefix cache shared by requests is part of Sharplight Server's engine.
+
 A chat request or warm-up that fails because the device was lost (or that is submitted after the loss) returns
 `SHARPLIGHT_ERROR_DEVICE_LOST` (#691; .NET: `DeviceLostException`); other generation failures return `SHARPLIGHT_ERROR_INTERNAL` with
 the engine's message.
@@ -922,7 +936,7 @@ sharplight_free(result);
   stabilityai/stable-diffusion-3.5-large-controlnet-canny, `ControlCondition.Encoding`); an inpainting ControlNet takes the request's `image` when its `image`
   is NULL). SDXL refiners: `aesthetic_score`, `negative_aesthetic_score`, `refiner_start`.
 - **Info**: `sharplight_model_get_image_generation_info` gives the defaults (size, steps, guidance, sampler, image guidance, aesthetic
-  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`), the same as
+  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`, `size_multiple`: what `width` / `height` must be a multiple of, 0 = not known; added in #2302, so read it only when `struct_size` covers it), the same as
   the server's `image_generation` model info.
 - Not exposed: explicit initial noise (`ImageGenerationOptions.InitialNoise`, for reproducing other implementations).
 

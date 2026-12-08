@@ -54,6 +54,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly int _latentChannels;
     private readonly int _downscale;
     private readonly int _nativeWidth;
+    private readonly int _sizeMultiple;
     private readonly int _nativeHeight;
     private readonly int _defaultSteps;
     private readonly float _defaultGuidance;
@@ -170,6 +171,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             : [];
         _nativeWidth = description.ConfigValue(DiffusionConfigKeys.Width, 512);
         _nativeHeight = description.ConfigValue(DiffusionConfigKeys.Height, 512);
+        _sizeMultiple = description.ConfigValue(DiffusionConfigKeys.SizeMultiple, _downscale);
         _defaultSteps = description.ConfigValue(DiffusionConfigKeys.Steps, 25);
         _defaultGuidance = description.ConfigValue(DiffusionConfigKeys.GuidanceScale, 7.5f);
         _defaultImageGuidance = _conditionMode == DiffusionConfigKeys.ConditionImage ? description.ConfigValue(DiffusionConfigKeys.ImageGuidanceScale, 1.5f) : 0f;
@@ -208,6 +210,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// <inheritdoc/>
     public ImageGenerationCapabilities Capabilities => new()
     {
+        SizeMultiple = _sizeMultiple,
         SupportsClassifierFreeGuidance = _classifierFree && !_embeddedGuidance,
         MaxReferenceImages = _maxReferences,
         SupportsImageGuidance = _conditionMode == DiffusionConfigKeys.ConditionImage,

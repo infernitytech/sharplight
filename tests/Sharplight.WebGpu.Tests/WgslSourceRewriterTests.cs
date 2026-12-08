@@ -76,4 +76,16 @@ public sealed class WgslSourceRewriterTests
         string s = WgslSourceRewriter.Rewrite("typealias STATE_T = uint16_t;\n", isPrelude: false);
         Assert.Contains("typealias STATE_T = uint; typealias SL_PE_STATE_T = SlU16;", s, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void SixtyFourBitPointersAreEmulated()
+    {
+        // A Gather with int64 indices (#2179): int64_t* elements load / store int values, uint64_t* (8-byte raw copies) both words.
+        string s = WgslSourceRewriter.Rewrite(
+            "struct Params { float* in0; int64_t* in1; uint64_t* out0; uint n; };\nint ii = int(p.in1[(d1)]);\nint64_t* q = (int64_t*)p.out0;\n",
+            isPrelude: false);
+        Assert.Contains("struct Params { SlPtr<float> in0; SlPtr<SlI64> in1; SlPtr<SlU64> out0; uint n; };", s, StringComparison.Ordinal);
+        Assert.Contains("int ii = int(p.in1[(d1)]);", s, StringComparison.Ordinal);
+        Assert.Contains("SlPtr<SlI64> q = SlPtr<SlI64>(p.out0);", s, StringComparison.Ordinal);
+    }
 }

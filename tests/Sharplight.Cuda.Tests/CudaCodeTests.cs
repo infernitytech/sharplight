@@ -1440,6 +1440,42 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// The hand-written K-quant decode GEMM's 128- and 256-row weight tiles (#2191, <c>KQ_FN</c>): 12288 outputs fill no round of 64-row
+    /// tiles on 82-188 SMs, so the tiling rule takes 128 (RTX PRO 6000, RTX 4090 / 5090) or 256 rows (RTX PRO 4500); the multi-output form
+    /// with members of 8192 + 2048 + 2048 rows (multiples of both). Same bounds as <see cref="NativeKQuantDecodeGemmMatchesTheCpu"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("q4z_g32", 16, false)]
+    [InlineData("q4z_g32", 32, true)]
+    [InlineData("q4z_g128", 16, true)]
+    [InlineData("q4_k", 12, false)]
+    [InlineData("q6_k", 16, false)]
+    public void NativeKQuantDecodeGemmWideTilesMatchTheCpu(string format, int rows, bool multi)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmKQuant), "The GPU has no hand-written K-quant GEMM (compute capability below 8.0).");
+        var type = DataType.Get(format);
+        int[] widths = multi ? [8192, 2048, 2048] : [12288];
+        var exact = new DeviceOptions();
+        exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
+        var cpuProvider = new Cpu.CpuProvider();
+        var expected = RunKQuantProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, widths);
+        var launches = new List<string>();
+        var actual = RunKQuantProjections(provider.OpenDevice(info), rows, type, widths, launches);
+        Assert.Contains(launches, l => l.Contains("native kquant decode", StringComparison.Ordinal));
+        for (int o = 0; o < widths.Length; o++)
+        {
+            double scale = expected[o].Max(MathF.Abs);
+            for (int i = 0; i < expected[o].Length; i++)
+            {
+                Assert.True(Math.Abs(expected[o][i] - actual[o][i]) <= 3e-3 * scale, $"y{o}[{i}]: {actual[o][i]} vs {expected[o][i]}");
+            }
+        }
+    }
+
+    /// <summary>
     /// q / k / v projections of one K-quant format on the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>, 65+ rows on Ada) run as
     /// one multi-output launch (MQN_MULTI), each member with the K split its own launch takes in the group. The widest member keeps its
     /// own split, so its product is bit-identical to the same projection compiled alone. The others are bit-identical where the group's
@@ -1467,10 +1503,9 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 96 rows on every SM count (from 65 up to 128 SMs; 129-192 rows in 64-row
-        // tiles there, #461).
+        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 65 rows on every SM count (96 above 128 SMs before #610).
         bool blackwellServes = info.Features.Contains(DeviceFeatures.NativeGemmInt8) && format is ("q4_k" or "q5_k" or "iq4_nl" or "iq4_xs" or "q4z_g32" or "q4z_g128")
-            && rows >= 96;
+            && rows >= 65;
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) || blackwellServes,
             "The GPU does not take the int8 MMA GEMM for this format and row count (GeForce Ada: all; Blackwell: Q4_K / Q5_K / IQ4 / Q4Z).");
         var type = DataType.Get(format);

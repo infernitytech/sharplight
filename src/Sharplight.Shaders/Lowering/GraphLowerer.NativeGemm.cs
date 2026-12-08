@@ -465,6 +465,11 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        if (stages == 0 && tileRows == 64 && columns != NativeFp8Tile && extra is null && NativeFp8TwoBlockDecode(n / (dual ? columns / 2 : columns)))
+        {
+            stages = NativeFp8TwoBlockStages;
+        }
+
         if (stages > 0)
         {
             macros["F8N_STAGES"] = stages.ToString(CultureInfo.InvariantCulture);
@@ -483,6 +488,27 @@ internal sealed partial class GraphLowerer
 
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), tileRows), Grid.Div(n, dual ? columns / 2 : columns), (uint)kSplit));
     }
+
+    /// <summary>
+    /// True when the 64-row decode tiles of <c>gemm_fp8_native.cu</c> over <paramref name="tiles"/> weight tiles run with
+    /// <see cref="NativeFp8TwoBlockStages"/> stages, two blocks per SM, instead of the four-stage ring's one (#2027): where the blocks fill
+    /// more than one wave of one block per SM but at most two waves of two, so every block is resident from the start and no SM waits
+    /// for a second wave's start-up (every K block is copied as before: the same sums, bit for bit). Only the plain tiles (not the K
+    /// splits, slices or multi-output forms). RTX 5090 at 64 rows (µs per launch, rotating cold weights in a CUDA graph, benchmarks/2027.md):
+    /// Gemma 4 E4B gate / up [2560 → 2 x 10240] (320 tiles) 36.7 → 35.4, [2560 → 2 x 9728] (304) 35.1 → 33.8, [2048 → 2 x 6144] (192;
+    /// tail split before) 21.0 → 18.5, [4096 → 12288] single (192) 44.9 → 34.6; above two waves the four stages stay faster (Qwen3-8B
+    /// gate / up, 384 tiles: 81.3 against the tail split's 68.0). <c>SHARPLIGHT_FP8_DECODE_TWO_BLOCKS=0</c> turns it off.
+    /// </summary>
+    private bool NativeFp8TwoBlockDecode(long tiles)
+    {
+        long units = _opt.ComputeUnits;
+        long stageBytes = NativeFp8TwoBlockStages * (64L + NativeFp8DecodeColumns) * 132;
+        return (DiagnosticSwitches.Fp8DecodeTwoBlocks ?? true) && units > 0 && tiles > units && tiles <= 2 * units
+            && (_opt.MaxSharedMemory + 1024) / (stageBytes + 1024) >= 2;
+    }
+
+    /// <summary>Stages of the 64-row decode tiles' ring in two blocks per SM (<see cref="NativeFp8TwoBlockDecode"/>).</summary>
+    private const int NativeFp8TwoBlockStages = 2;
 
     /// <summary>Default stages of the cp.async ring of <c>gemm_fp8_native.cu</c>'s tiles of <paramref name="tileRows"/> tokens (its F8N_STAGES default).</summary>
     private static int NativeFp8DecodeStages(int tileRows) => tileRows == 64 ? 4 : 3;
@@ -564,9 +590,23 @@ internal sealed partial class GraphLowerer
     {
         bool dual = dualEpilogue is not null;
         var (fragments, split, rowTilesPerBlock) = Fp8DecodeConfig(n, k, dual, tokenFragments);
+        // One-fragment launches (the skinny GEMM's rows, #2193) stream their weights through cp.async rings where K allows.
+        var streamed = tokenFragments == 1 ? Fp8DecodeStreamed(k) : null;
+        int sharedBytes = 0;
+        if (streamed is { } s)
+        {
+            (fragments, split, rowTilesPerBlock, sharedBytes) = (s.Fragments, s.Split, 1, s.SharedBytes);
+        }
+
         long rowTiles = n / (dual ? 8 * fragments : 16 * fragments);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8D_NT", tokenFragments), ("F8D_RF", fragments),
             ("F8D_KS", split), ("F8D_RT", rowTilesPerBlock));
+        if (streamed is { } ring)
+        {
+            macros["F8D_SMEM"] = "1";
+            macros["F8D_SB"] = ring.StageBlocks.ToString(CultureInfo.InvariantCulture);
+            macros["F8D_STAGES"] = ring.Stages.ToString(CultureInfo.InvariantCulture);
+        }
         foreach (var (name, value) in extra ?? new Dictionary<string, string>())
         {
             macros[name] = value;
@@ -578,7 +618,7 @@ internal sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("gemm_fp8_decode.cu", dualEpilogue?.Replace("F8N_EPI2", "F8D_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp8_decode",
-            32 * split * rowTilesPerBlock, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            32 * split * rowTilesPerBlock, sharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         uint tiles = (uint)(rowTiles / rowTilesPerBlock);
         return new KernelVariant(serves, kernel, _ => new Grid(tiles));
     }

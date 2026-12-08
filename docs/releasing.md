@@ -257,7 +257,9 @@ library under `src/` except `Sharplight.Native` (packed by `c-api.yml`) and `Sha
 plus `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. A new project under `src/` joins the set by itself. The
 release staging (`packages.yml` `publish`: `libraries`; `c-api.yml` `publish`: `native`) and the daily library alpha
 (`prerelease.yml` `publish-nuget-org`, before the login) run `tools/nuget-org-packages.sh check-staged <dir> <version> <set>` and
-fail when a package of the set is missing, so no version goes out incomplete. (The daily `Sharplight.Native` alpha is not checked:
+fail when a package of the set is missing, so no version goes out incomplete. The set comes from `src/*/*.csproj`, so these jobs'
+sparse checkouts take `/src/*/*.csproj` next to `/tools/` (#2250: with `tools/` alone every alpha failed at "Complete set"); without
+any project file the script stops with "no libraries found". (The daily `Sharplight.Native` alpha is not checked:
 runs before #1114 have no Android kernel compiler.) After a publication, `tools/nuget-org-packages.sh verify <version>` asks
 nuget.org for every package; the first alpha through `prerelease.yml`, `0.6.0-alpha.639` (2026-12-04), published all 38 libraries,
 including the first versions of `Sharplight.ImageCodecs` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new

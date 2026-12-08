@@ -15,6 +15,7 @@ internal sealed class GraphRewriter
     private readonly Dictionary<Node, (OpSchema Op, Attributes Attributes, ImmutableArray<Value> Inputs)> _rewritten = [];
     private readonly Dictionary<Node, List<(OpSchema Op, Attributes Attributes, ImmutableArray<Value> Inputs, string Group, ImmutableArray<Value> Outputs)>> _inserted = [];
     private readonly Dictionary<Node, List<(OpSchema Op, Attributes Attributes, ImmutableArray<Value> Inputs, string Group, ImmutableArray<Value> Outputs)>> _insertedBefore = [];
+    private readonly Dictionary<Value, Value> _replacedInputs = [];
     private readonly HashSet<Value> _graphOutputs;
     private int _nextValueId;
 
@@ -87,6 +88,25 @@ internal sealed class GraphRewriter
         }
 
         _substitutions[old] = replacement;
+    }
+
+    /// <summary>
+    /// Replaces graph input <paramref name="input"/> by a new input of the same name, role and type with shape <paramref name="shape"/>; every use
+    /// of the old input reads the new one, so the caller re-emits the nodes whose shapes depend on it (<see cref="TryRewrite"/>).
+    /// </summary>
+    /// <returns>The new input.</returns>
+    /// <exception cref="ArgumentException"><paramref name="input"/> is not an input of the graph.</exception>
+    public Value ReplaceInput(Value input, Shape shape)
+    {
+        if (input.Kind != ValueKind.Input || !Graph.Inputs.Contains(input) || _replacedInputs.ContainsKey(input))
+        {
+            throw new ArgumentException($"{input} is not an input of graph '{Graph.Name}' (or was replaced already).", nameof(input));
+        }
+
+        var replacement = new Value(_nextValueId++, input.Name, input.Type, shape, ValueKind.Input) { Input = input.Input };
+        _replacedInputs[input] = replacement;
+        _substitutions[input] = replacement;
+        return replacement;
     }
 
     /// <summary>Drops a node; none of its outputs may still be used.</summary>
@@ -257,6 +277,7 @@ internal sealed class GraphRewriter
             graphOutputs[name] = Map(v);
         }
 
-        return new ComputeGraph(Graph.Name, nodes, Graph.Inputs, graphOutputs, Graph.RuntimeScalars, Graph.DynamicSymbols);
+        var graphInputs = _replacedInputs.Count == 0 ? Graph.Inputs : [.. Graph.Inputs.Select(i => _replacedInputs.GetValueOrDefault(i, i))];
+        return new ComputeGraph(Graph.Name, nodes, graphInputs, graphOutputs, Graph.RuntimeScalars, Graph.DynamicSymbols);
     }
 }

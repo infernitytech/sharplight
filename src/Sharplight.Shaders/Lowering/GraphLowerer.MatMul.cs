@@ -462,7 +462,7 @@ internal sealed partial class GraphLowerer
             // instead of the dual skinny GEMM at 5-8 rows and the dual form from 9.
             kquantDual = EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
                 a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-                DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), kquantRange.Min - 1, skinnyRows: true);
+                DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), kquantRange.Min - 1, skinnyRows: true, output: output);
             if (kquantDual is not null)
             {
                 var beforeKQuant = _launchCondition;
@@ -480,7 +480,8 @@ internal sealed partial class GraphLowerer
             EmitSkinnyGemm(dualSkinnyMin, $"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead,
                 [weightA, weightB], y, N, K, macros,
                 skinnyMacros => _compiler.Compile("matmul_dual.slang", source, "gemm_sk", _opt.Target,
-                    new Dictionary<string, string>(skinnyMacros) { ["KERNEL_GEMM_SK"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken));
+                    new Dictionary<string, string>(skinnyMacros) { ["KERNEL_GEMM_SK"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken),
+                cudaEpilogue: weightB.Type == weightA.Type ? DualEpilogueCudaSource(a, bNode, group, output) : null);
             _launchCondition = b => (beforeSkinny?.Invoke(b) ?? true) && !InSkinnyRange(rows(b), N, weightA, dualSkinnyMin);
             fusedMaxRows = Math.Max(fusedMaxRows, SkinnyMaxRowsFor(N, weightA));
         }
@@ -541,7 +542,7 @@ internal sealed partial class GraphLowerer
         // K-quant pairs at 9-64 rows: the hand-written K-quant GEMM's dual form, the group in its store (unless it serves them from 5 rows already).
         kquantDual ??= dualFp8 ? null : EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-            DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow);
+            DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow, output: output);
         // K-quant / Q8_0 pairs on the hand-written int8 MMA GEMM (prompt batches, above the K-quant decode GEMM's dual form): its dual
         // form, the group in its store.
         var mmqDual = dualFp8 ? null : EmitNativeMmqDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
@@ -1195,7 +1196,9 @@ internal sealed partial class GraphLowerer
             // keep single rows (matvec) and larger batches (gemm_cm2). The epilogue (a projection's bias, a residual add) goes into
             // its store where the product is dense rows of N.
             var beforeSkinny = _launchCondition;
-            var skinnyCode = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
+            // #2102: over int-dot weights too (their group folded for the matvec's or the int8 GEMM's store, e.g. Gemma's logit soft cap
+            // after a Q8_0 LM head), whose skinny rows ran the group as its own launch over the [rows, vocab] logits.
+            var skinnyCode = generic is not null && (gemmEpilogue || DiagnosticSwitches.SkinnyIntDotEpilogue) && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
                              && plan.Macros["Y_STRIDE"] == plan.N.ToString(CultureInfo.InvariantCulture) && DiagnosticSwitches.SkinnyEpilogue
                 ? epilogueCode ?? MatMulEpilogueSource(n, generic)
                 : null;

@@ -23,6 +23,15 @@ internal sealed partial class GraphLowerer
     private const long Fp4StreamKIdle = 30;
 
     /// <summary>
+    /// Rounds a split adds to the wide tile's tiles / blocks (<see cref="Fp4Rounds"/>): the partials' stores and loads and the tail's wait.
+    /// Measured (#1986, docs/benchmarks/1986.md), 256-row tile at 2,048 rows, sustained µs over one whole round: RTX 5090 o / down / q / k / v
+    /// 0.32 / 0.28 / 0.41, RTX PRO 6000 Max-Q 0.50 / 0.39 / 0.62. With #1961's quarter round, o and down [4096 → 4096] / [12288 → 4096] at
+    /// 2,048 rows on 188 SMs (1.36 rounds of work) left the 128-row tile (3 whole rounds) and ran slower in the step: 86.8 → 91.6 and
+    /// 235.5 → 241.1 µs per layer. <c>SHARPLIGHT_NATIVE_FP4_SK_COST</c> overrides it.
+    /// </summary>
+    private const double Fp4StreamKSplitRounds = 0.4;
+
+    /// <summary>
     /// True when the dense FP4 GEMM launches of up to <paramref name="maxRows"/> rows carry the stream-K arguments (<c>F4_SKARGS</c>, #1961,
     /// docs/benchmarks/1961.md) and their persistent prompt tiles take the stream-K tail (<c>F4_SK</c> of gemm_fp4_native.cu,
     /// <see cref="Fp4StreamKTile"/>): the single and multi-output forms with tensor copies, and the dual form with the FP4 row store
@@ -65,13 +74,27 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The rounds of persistent-block work of <paramref name="tiles"/> tiles on <paramref name="blocks"/> blocks, as the FP4 GEMM's stream-K
     /// schedule runs them (<paramref name="streamK"/>): whole tiles take ceil(tiles / blocks) rounds; where the kernel splits the last tiles
-    /// (at most <see cref="Fp4StreamKRounds"/> rounds and <see cref="Fp4StreamKIdle"/> % of the last round idle) tiles / blocks plus a quarter
-    /// round for the partials (RTX 5090, [4096 → 4096] at 2,048 rows: 256 tiles on 170 SMs, 64.5 → 58.9 µs, one round 35.7 µs).
+    /// (at most <see cref="Fp4StreamKRounds"/> rounds and <see cref="Fp4StreamKIdle"/> % of the last round idle) tiles / blocks plus
+    /// <see cref="Fp4StreamKSplitRounds"/> for the partials (RTX 5090, [4096 → 4096] at 2,048 rows: 256 tiles on 170 SMs, 64.5 → 58.9 µs, one
+    /// round 32.3 µs).
     /// </summary>
     private static double Fp4Rounds(long tiles, long blocks, bool streamK)
     {
         long whole = tiles / blocks, rem = tiles % blocks;
-        bool split = streamK && rem != 0 && whole >= 1 && whole < Fp4StreamKRounds && (blocks - rem) * 100 >= blocks * Fp4StreamKIdle;
-        return split ? (double)tiles / blocks + 0.25 : whole + (rem != 0 ? 1 : 0);
+        return streamK && Fp4StreamKSplits(tiles, blocks)
+            ? (double)tiles / blocks + (DiagnosticSwitches.NativeFp4StreamKCost ?? Fp4StreamKSplitRounds)
+            : whole + (rem != 0 ? 1 : 0);
+    }
+
+    /// <summary>
+    /// True when the FP4 GEMM's stream-K schedule splits the last tiles of <paramref name="tiles"/> tiles on <paramref name="blocks"/>
+    /// persistent blocks (the condition of <c>F4_SK</c> in gemm_fp4_native.cu): at least one and fewer than <see cref="Fp4StreamKRounds"/>
+    /// whole rounds, and at least <see cref="Fp4StreamKIdle"/> % of the last round's blocks idle. Fewer tiles than blocks give a smaller grid
+    /// of one round.
+    /// </summary>
+    private static bool Fp4StreamKSplits(long tiles, long blocks)
+    {
+        long whole = tiles / blocks, rem = tiles % blocks;
+        return rem != 0 && whole >= 1 && whole < Fp4StreamKRounds && (blocks - rem) * 100 >= blocks * Fp4StreamKIdle;
     }
 }

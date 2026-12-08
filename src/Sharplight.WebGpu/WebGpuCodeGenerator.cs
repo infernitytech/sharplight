@@ -147,6 +147,7 @@ internal sealed class WebGpuCodeGenerator
             // WGSL has no device-scope memory fences: workgroups of one dispatch do not hand results to each other.
             CrossWorkgroupFences = false,
             Cache = cache,
+            MatMulInputStatistics = (device as WebGpuDevice)?.Options.MatMulInputStatistics,
         });
         kernels = [.. program.Launches.Concat(program.ResetLaunches).Concat(program.PlacementAlternatives.SelectMany(a => a))
             .SelectMany(l => l.Variants).Select(v => v.Kernel).DistinctBy(k => k.CacheKey)];

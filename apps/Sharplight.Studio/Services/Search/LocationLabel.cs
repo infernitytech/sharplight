@@ -15,7 +15,7 @@ internal static class LocationLabel
         {
             string unit = Path.GetExtension(file).ToLowerInvariant() switch
             {
-                ".pptx" => "slide",
+                ".pptx" or ".ppt" or ".odp" => "slide",
                 ".xlsx" => "sheet",
                 _ => "page",
             };

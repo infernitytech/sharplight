@@ -64,6 +64,29 @@ public class StreamingDecoderTests
     }
 
     /// <summary>
+    /// DeepSeek-OCR declares its table tags <c>&lt;td&gt;</c> / <c>&lt;tr&gt;</c> special: <see cref="SpecialTokenSets.Markup"/> keeps them (and only HTML
+    /// table markup, not <c>&lt;s&gt;</c>, <c>&lt;image&gt;</c> or Nemotron ASR's <c>&lt;tr-TR&gt;</c>) so a decode that hides special tokens still separates the cells (#2181).
+    /// </summary>
+    [Fact]
+    public void MarkupSpecialTokensAreTheHtmlTableTags()
+    {
+        string[] tokens = ["<unk>", "<s>", "</s>", "<table>", "<tr>", "</tr>", "<td>", "</td>", "<TH colspan=\"2\">", "<br/>", "<image>", "<tr-TR>", "<|ref|>", "▁a", "▁b", "<td>x"];
+        var types = tokens.Select(token => token.StartsWith('<') && token != "<td>x" ? 3 : 1).ToArray();
+        types[0] = 2;
+        var t = TokenizerFactory.Create(new TokenizerData
+        {
+            Model = "spm", Tokens = tokens, Scores = new float[tokens.Length], TokenTypes = types, BosId = 1, EosId = 2, UnkId = 0,
+        });
+
+        var keep = SpecialTokenSets.Markup(t);
+        Assert.Equal(["<table>", "<tr>", "</tr>", "<td>", "</td>", "<TH colspan=\"2\">", "<br/>"], keep.Order().Select(id => t.TokenString(id)));
+
+        int[] ids = [3, 4, 6, 13, 7, 6, 14, 7, 5, 12, 10, 2];
+        Assert.Equal("<table><tr><td> a</td><td> b</td></tr>", new StreamingDecoder(t, skipSpecial: true, keepSpecial: keep).Push(ids));
+        Assert.Equal(" a b", new StreamingDecoder(t, skipSpecial: true).Push(ids));
+    }
+
+    /// <summary>
     /// A ▁-vocabulary with a dummy space prefix (TinyLlama's tokenizer.json: Prepend ▁, decoder Strip(' ', start 1)): streamed token by
     /// token the text equals the decode at once apart from the very first space, which the continuation of a prompt keeps (#524).
     /// </summary>

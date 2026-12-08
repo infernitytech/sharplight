@@ -47,6 +47,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Vulkan (#405, §206): the same paths where the device imports host memory (`HostMemoryImports.TryImport(committed: true)` for the slot pools).
   The fill loop is `StreamedDiskBanks.Fill`, shared with CUDA; it runs on the model's own thread, not a worker, because two layers' chunks at once
   would exhaust a pool. fedora-ws has Qwen3.6-35B-A3B UD-Q4_K_M in `~/models/gguf/Qwen3.6-35B-A3B/`.
+  Streamed-weight memory ownership (#2322): `CompiledModel._residentIn` says whose weights each memory holds, and before another segment
+  copies into it `Displace` sets the holder's `IStreamedSegment.WeightsResident` to false, which must end a copy the holder started that
+  no execution consumed (Vulkan waits for its worker task, CUDA's copies are ordered on the upload stream). The load-time copy of a
+  memory's last segment is such a copy: without that, Vulkan's first pass after a load could run layer 0 on the last layer's experts
+  (seen once on MoltenVK CI; `StreamedWeightMemoryTests` in Cpu.Tests replays the order with simulated devices).
   Round 17 (#406, §230): `SHARPLIGHT_EXPERT_READER=io_uring` + `_READ_LIMIT_MBPS` paces the ring (agrees with the threads' emulation). The CPU
   segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
   persist between runs, transient `TRef.P` is null until the first `Execute`. Layout: `CpuArenaPacker` (best fit; buffers >= 16 MB on the most
@@ -74,7 +79,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
   refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
   `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Vulkan's bank ranges are the arena buffers' device addresses (one
-  arena per streamed-weight rank, shared by the layers). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
+  arena per streamed-weight rank, shared by the layers); WebGPU's are per-buffer ranges of `WebGpuDevice.AddressOf` (#2186, webgpu.md). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
 - Split decode reproducibility (#1411): `RunSplit`'s GPU share comes from `SplitBalance` (wall-clock pass times, a neighbor share probed every 8
   passes), and the GPU's sparse products round differently from the CPU's int-dot products, so resident-expert decode with CPU experts is not
   reproducible run to run (Mistral Small 4 119B Q4_K_M on the 5090: top-1 logprobs move by up to 0.25 nats, greedy text diverges at near ties).

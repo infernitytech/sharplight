@@ -383,6 +383,8 @@ void conv_int8(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
             }
 #if CI8_Y8
             uint ct = ml * (CI8_BN / 4) + oq;
+            // Four threads store the components of one shared uint4: never in MSL (docs/notes/metal.md "Threadgroup vectors", #2182).
+            // This kernel is SPIR-V with int8 cooperative matrices only (ConvInt8Vulkan).
             sMem[CI8_TILE + ct / 4][ct % 4] = word;
 #endif
         }

@@ -137,6 +137,44 @@ internal sealed class WaveformChunking
     }
 
     /// <summary>
+    /// The seconds of [<paramref name="start"/>, <paramref name="end"/>) that are not quiet (#2266): the <paramref name="energyWindow"/>-sample
+    /// windows whose RMS is at least <see cref="LoudLevel"/> (-50 dBFS) and 12 dB above the quietest window of the stretch (its noise floor).
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="start">The first sample of the stretch.</param>
+    /// <param name="end">The end (exclusive) of the stretch.</param>
+    /// <param name="energyWindow">The samples of each RMS window.</param>
+    /// <param name="sampleRate">The recording's sample rate.</param>
+    public static double LoudSeconds(ReadOnlySpan<float> samples, int start, int end, int energyWindow, int sampleRate)
+    {
+        int windows = (end - start) / Math.Max(1, energyWindow);
+        if (windows == 0)
+        {
+            return 0;
+        }
+
+        var levels = new double[windows];
+        double floor = double.PositiveInfinity;
+        for (int w = 0; w < windows; w++)
+        {
+            double sum = 0;
+            foreach (float sample in samples.Slice(start + (w * energyWindow), energyWindow))
+            {
+                sum += (double)sample * sample;
+            }
+
+            levels[w] = Math.Sqrt(sum / energyWindow);
+            floor = Math.Min(floor, levels[w]);
+        }
+
+        double threshold = Math.Max(LoudLevel, 4 * floor);
+        return (double)levels.Count(level => level >= threshold) * energyWindow / sampleRate;
+    }
+
+    /// <summary>The least RMS of a window <see cref="LoudSeconds"/> counts (-50 dBFS).</summary>
+    public const double LoudLevel = 0.00316;
+
+    /// <summary>
     /// The start of the <paramref name="energyWindow"/>-sample window of [<paramref name="start"/>, <paramref name="end"/>) with the lowest RMS (the
     /// first of equal ones); the middle of a stretch no longer than a window.
     /// </summary>

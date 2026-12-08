@@ -61,7 +61,7 @@ internal sealed class StudioHost : IDisposable
         EngineToggles.Apply(settings.Current, Program.Logs.CreateLogger("Sharplight.Studio"));
         var storage = new StorageLocationService(environment, layout, settings);
         var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton<IStorageLocationService>(storage)
-            .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddSharplight().AddStudioProviders().BuildServiceProvider();
+            .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddSharplight().AddStudioProviders(settings.Current.WebGpuProvider).BuildServiceProvider();
         var engine = EngineServices.From(container);
         var audioDecoder = container.GetRequiredService<IAudioFileDecoder>();
         var audioEncoder = container.GetRequiredService<IAudioFileEncoder>();

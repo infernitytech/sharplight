@@ -61,7 +61,7 @@ internal sealed unsafe partial class AttentionOp
     private void InitTiled()
     {
         bool symmetricWindow = (_window > 0 && _offsetScalar is null && !_causal) || _rowWindow;
-        bool plain = _selection is null && _compressed is null && _rows is null && (_spans is null || (_window == 0 && !DiagnosticSwitches.NoTiledSpans)) && (_disentangled is null || !DiagnosticSwitches.NoTiledSpans) && _pages is null && _alibiSlopes is null && _relativeBias is null && _kQuant is null && !symmetricWindow
+        bool plain = _selection is null && _compressed is null && _rows is null && (_spans is null || (_window == 0 && !_prefixSpans && !DiagnosticSwitches.NoTiledSpans)) && (_disentangled is null || !DiagnosticSwitches.NoTiledSpans) && _pages is null && _alibiSlopes is null && _relativeBias is null && _kQuant is null && !symmetricWindow
             && (_sinks is null || _sinks.Dims.Length == 1)
             && _vQuant is null && _chunk == 0 && _softcap == 0f && _dv % ValueColumns == 0
             && _k.Strides[2] == 1 && _v.Strides[2] == 1;

@@ -82,6 +82,7 @@ export function imageGenerationInfo(handle) {
     controlNets: raw.control_nets,
     sampler: raw.sampler ?? null,
     controlModes: Array.from(native.copyArray(raw.control_modes, native.num(raw.control_mode_count), Int32Array)),
+    sizeMultiple: raw.size_multiple ?? 0,
     guidance: (raw.flags & 1) !== 0,
     imageGuidance: (raw.flags & 2) !== 0,
     aestheticScoreSupported: (raw.flags & 4) !== 0,

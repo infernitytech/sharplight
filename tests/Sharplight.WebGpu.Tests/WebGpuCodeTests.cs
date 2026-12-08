@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Tensors;
@@ -23,10 +24,10 @@ public sealed class WebGpuCodeTests
         Properties = new Dictionary<string, string> { ["max_workgroup_invocations"] = "1024" },
     };
 
-    public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv"];
+    public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv", "sample", "int64"];
 
     // Native subgroups of 32 lanes, logical ones of 8 / 16 lanes (varying hardware sizes) and none (#2131).
-    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv"], ["32", "8v", "16v", "1"]);
+    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv", "sample", "int64"], ["32", "8v", "16v", "1"]);
 
     [Theory]
     [MemberData(nameof(GraphsAndSubgroups))]
@@ -51,6 +52,17 @@ public sealed class WebGpuCodeTests
             // Without subgroups no kernel may call a subgroup builtin.
             Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("subgroup", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
         }
+
+        if (graph is "attention" or "experts" or "sample")
+        {
+            // The attention's key range, the grouped GEMM's routed tile count and the sampler's reductions guard barriers: they reach WGSL through
+            // workgroupUniformLoad (SL_UNIFORM), or Tint's uniformity analysis rejects the barriers (#2146).
+            Assert.Contains(portable.Entries.Values, code => System.Text.Encoding.UTF8.GetString(code.Span).Contains("workgroupUniformLoad(", StringComparison.Ordinal));
+        }
+
+        // WGSL has no 64-bit integers or storage pointers: int64_t* / uint64_t* parameters are emulated pointers too (#2179), never a `ptr<`
+        // type Slang leaves without an address space.
+        Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("ptr<,", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
     }
 
     [Theory]
@@ -72,14 +84,78 @@ public sealed class WebGpuCodeTests
     public void MalformedCodeTargetsAreRejected(string target)
         => Assert.False(WebGpuCodeGenerator.TryParseCodeTarget(target, out _, out _, out _));
 
+    /// <summary>
+    /// Tint (Chrome / Edge) evaluates <c>bitcast&lt;f32&gt;(u32(0x7FC00000))</c> as a constant expression and rejects it ("value nan cannot
+    /// be represented as 'f32'", likewise the infinities; naga accepts them): Pow's NaN (pow_onnx, a negative base with a fractional
+    /// exponent) reaches WGSL as the bitcast of a function parameter (SL_NAN) and its infinity through Slang's helper (#2176).
+    /// </summary>
+    [Fact]
+    public void NonFiniteConstantsAreNoConstantExpressionsInWgsl()
+    {
+        using var device = new WebGpuProfileDevice(Profile(), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        using var model = CompiledModel.Compile(BuildPow(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+        var sources = artifacts.PortableCodeFor(device).Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        Assert.Contains(sources, s => s.Contains("pow_onnx", StringComparison.Ordinal) && s.Contains("sl_float_bits", StringComparison.Ordinal));
+        foreach (var bits in new[] { 0x7FC00000u, 0x7F800000u, 0xFF800000u, 0xFFC00000u })
+        {
+            // The forms Slang writes an asfloat(<constant>) in: decimal and hexadecimal.
+            Assert.All(sources, s => Assert.DoesNotContain($"bitcast<f32>(u32({bits}", s, StringComparison.Ordinal));
+            Assert.All(sources, s => Assert.DoesNotContain($"bitcast<f32>(u32(0x{bits:x}", s, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static ComputeGraph BuildPow()
+    {
+        var tg = new TG("wgsl-pow");
+        tg.B.Output("y", tg.B.Emit1("Pow", [tg.InF("a", TG.T, 64), tg.InF("b", TG.T, 64)]));
+        return tg.B.Build();
+    }
+
     internal static (ComputeGraph Graph, bool Reduced) Build(string name) => name switch
     {
         "block" => (BuildBlock(), false),
         "attention" => (BuildAttention(), true),
         "experts" => (BuildExperts(), false),
         "conv" => (BuildConvolution(), true),
+        "sample" => (BuildSampling(), false),
+        "int64" => (BuildInt64(), false),
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
+
+    private static ComputeGraph BuildInt64()
+    {
+        // int64 tensors (#2179): a Gather with int64 indices (an int64_t* input), int64 results of casts and Where (int64_t* outputs) and
+        // bit-exact 8-byte copies of concatenations (uint64_t* pointers).
+        var tg = new TG("wgsl-int64");
+        var x = tg.InF("x", TG.T, 7);
+        var idx = tg.In("idx", DataType.I64, 4);
+        tg.B.Output("gather", tg.B.Emit1("GatherAxis", [x, idx], Attributes.From(("axis", 1L))));
+        var ids = tg.In("ids", DataType.I64, TG.T, 6);
+        var narrow = tg.B.Emit1("Cast", [ids], Attributes.From(("type", "i32")));
+        tg.B.Output("wide", tg.B.Emit1("Cast", [narrow], Attributes.From(("type", "i64"))));
+        tg.B.Output("cat", tg.B.Concat(1, tg.B.Slice(ids, 1, 1, 4), tg.B.Slice(ids, 1, 0, 2)));
+        var cond = tg.B.Binary("Greater", tg.B.Emit1("Cast", [ids], Attributes.From(("type", "f32"))), tg.Const("zero", [0f], 1));
+        tg.B.Output("where", tg.B.Emit1("Where", [cond, ids, tg.B.Emit1("Cast", [tg.B.Slice(x, 1, 0, 6)], Attributes.From(("type", "i64")))]));
+        return tg.B.Build();
+    }
+
+    private static ComputeGraph BuildSampling()
+    {
+        // The device sampler (sample.slang), compiled at run time by the browser's generator rather than into the package (#2146).
+        var tg = new TG("wgsl-sample");
+        var logits = tg.InF("logits", TG.T, 1000);
+        var parameters = tg.B.Input("params", InputRole.SamplingParameters, DataType.I32, new Shape(TG.T, Dim.Of(SamplingRow.Width)));
+        var outs = tg.B.Emit(StandardOps.Sample, [logits, parameters]);
+        tg.B.Output("tokens", outs[0]);
+        tg.B.Output("logprobs", outs[1]);
+        return tg.B.Build();
+    }
 
     private static ComputeGraph BuildConvolution()
     {

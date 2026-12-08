@@ -184,6 +184,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
     /// <param name="top">Rows to list.</param>
     public string ProfileReport(int top = 30) => ProfileTable.Format(ProfileData, top);
+
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
 

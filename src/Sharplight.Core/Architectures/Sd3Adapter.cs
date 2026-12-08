@@ -102,7 +102,7 @@ internal sealed class Sd3Adapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs,
+            Description = DiffusionAddOns.WithAddOns(Describe(src, (int)multiple, transformer, vae, clip, t5, schedulerAttachment), graphs,
                 [.. controlNets.Select(net => (net.WeightPrefix, 0))]),
         };
     }
@@ -138,7 +138,7 @@ internal sealed class Sd3Adapter : IModelAdapter
         }
     }
 
-    private static ModelDescription Describe(ModelSource src, Sd3HyperParameters transformer, AutoencoderHyperParameters vae, ClipTextHyperParameters clip,
+    private static ModelDescription Describe(ModelSource src, int sizeMultiple, Sd3HyperParameters transformer, AutoencoderHyperParameters vae, ClipTextHyperParameters clip,
         T5TextHyperParameters t5, bool hasSchedulerAttachment)
     {
         var vaeConfig = new ComponentConfigBuilder()
@@ -210,6 +210,7 @@ internal sealed class Sd3Adapter : IModelAdapter
             Config = new ComponentConfigBuilder()
                 .Add(DiffusionConfigKeys.Width, transformer.SampleSize)
                 .Add(DiffusionConfigKeys.Height, transformer.SampleSize)
+                .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
                 .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 28))
                 .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", 7.0))
                 .Build(),

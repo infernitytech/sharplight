@@ -55,6 +55,12 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef SPANS
 #define SPANS 0
 #endif
+// SPAN_PREFIX (with SPANS; `main` and `fa`, without WINDOW, score biases or DIS_BIAS): spans [T, 4] (prefix first key row, count, own first
+// key row, count) — a row sees both spans (they do not overlap; with CAUSAL rows <= t only), so packed sequences share rows placed once
+// in the pass (a reranker's instruction and query, #2074).
+#ifndef SPAN_PREFIX
+#define SPAN_PREFIX 0
+#endif
 // LOOKAHEAD (`main`, `fa`, `fm` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
 // look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window counts back from
 // the own position (transformers' window AND (causal OR block), Gemma 3 / 4), with LOOK_BLOCK the row also sees the earlier rows of its block
@@ -571,6 +577,9 @@ void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint 
 #if CHUNK && !FULL_ATTN
     jLo = max(jLo, (L - 1) / CHUNK * CHUNK);   // chunked attention: only the keys of the query's own chunk
 #endif
+    // The key range bounds the callers' loops and split returns before their barriers (WGSL uniformity, #2146).
+    jLo = SL_UNIFORM(jLo);
+    L = SL_UNIFORM(L);
 }
 #endif
 
@@ -637,7 +646,11 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
     if (tid % SG == 0) dcRed[tid / SG] = M;
     GroupMemoryBarrierWithGroupSync();
     M = dcRed[0];
+#if SL_WGSL_LONG_CHAIN(DC_WG / SG)
+    for (uint i = 1; i < DC_WG / SG; i++) M = max(M, dcRed[i]);   // rolled: Tint's parser depth (#2166)
+#else
     [ForceUnroll] for (uint i = 1; i < DC_WG / SG; i++) M = max(M, dcRed[i]);
+#endif
 #if HAS_SINKS
     M = max(M, sinks[h]);
 #endif
@@ -664,7 +677,7 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
     [ForceUnroll] for (uint k = 0; k < DC_K; k++) num += (sl + k * DC_SL < ns ? dcW[sl + k * DC_SL] : 0.0) * a[k];
     for (uint s0 = DC_K * DC_SL; s0 < ns; s0 += DC_K * DC_SL)   // only for very wide rows (few split lanes)
     {
-        [ForceUnroll]
+        SL_UNROLL_IN_LOOP
         for (uint k = 0; k < DC_K; k++)
         {
             uint s = s0 + sl + k * DC_SL;
@@ -713,7 +726,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 {
     uint h = gid.x, t = gid.y, tid = ltid.x;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }
@@ -1080,7 +1093,11 @@ float reduce_max(float v, uint tid)
     if (tid % SG == 0) sRed[tid / SG] = v;
     GroupMemoryBarrierWithGroupSync();
     float r = sRed[0];
+#if SL_WGSL_LONG_CHAIN(WG / SG)
+    for (uint i = 1; i < WG / SG; i++) r = max(r, sRed[i]);   // rolled: Tint's parser depth (#2166)
+#else
     [ForceUnroll] for (uint i = 1; i < WG / SG; i++) r = max(r, sRed[i]);
+#endif
     GroupMemoryBarrierWithGroupSync();
     return r;
 }
@@ -1133,8 +1150,13 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     kvRow = uint64_t(keyBase) * HKV;
     uint L = SEQ_KEYS;
 #elif FULL_ATTN && SPANS
+#if SPAN_PREFIX
+    uint spBeg = uint(p.spans[t * 4 + 2]);
+    uint L = spBeg + uint(p.spans[t * 4 + 3]);
+#else
     uint spBeg = uint(p.spans[t * 2]);
     uint L = spBeg + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
     L = min(L, t + 1);
 #endif
@@ -1180,6 +1202,19 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jLo = min(jLo, qPos - look_back(p.look, t));   // and the earlier rows of its block, even beyond the window
 #endif
 #endif
+#if FULL_ATTN && SPAN_PREFIX
+    // Prefix spans: keys are counted over the row's prefix span, then its own span; MAIN_KEY maps a count to the key row.
+    uint pfBeg = uint(p.spans[t * 4]), pfEnd = pfBeg + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+    pfEnd = min(pfEnd, t + 1);
+#endif
+    uint pfLen = pfEnd > pfBeg ? pfEnd - pfBeg : 0, ownBeg = jLo;
+    L = pfLen + (L - jLo);
+    jLo = 0;
+#define MAIN_KEY(i) ((i) < pfLen ? pfBeg + (i) : ownBeg + (i) - pfLen)
+#else
+#define MAIN_KEY(i) (i)
+#endif
 #if SPLITS > 1
     uint split = gid.z;
     uint span = L - jLo;
@@ -1192,6 +1227,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jBeg = 0;          // entries of the selection; L stays the visible key count
     jEnd = SELECTED;
 #endif
+    // The key loop holds barriers (WGSL uniformity, #2146).
+    jBeg = SL_UNIFORM(jBeg);
+    jEnd = SL_UNIFORM(jEnd);
 
     float* qr = p.q + uint64_t(t) * QS0 + uint64_t(h) * QS1;
     for (uint i = tid; i < D; i += WG) sQ[i] = qr[i] * SCALE;
@@ -1216,8 +1254,8 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         uint j = valid ? uint(selected) : 0u;
         sJ[tid] = j;
 #else
-        uint j = c0 + tid;
-        bool valid = j < jEnd;
+        uint j = MAIN_KEY(c0 + tid);
+        bool valid = c0 + tid < jEnd;
 #endif
         float s = -1e30;
         if (valid) s = dot_k(p.kc, K_ELEM(kv_key(kvRow, j), hk));
@@ -1254,7 +1292,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if RAW_SELECTED
                     a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d, true);
 #else
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, c0 + jj), hk) + d, true);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, MAIN_KEY(c0 + jj)), hk) + d, true);
 #endif
             acc[di] = a;
         }
@@ -1268,7 +1306,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint cSlot = 0;
 #endif
-    uint complete = (qPos + 1) / KV_COMP;
+    uint complete = SL_UNIFORM((qPos + 1) / KV_COMP);   // bounds the loop around the barriers (WGSL uniformity, #2146)
 #if SELECTED
     uint cEnd = SELECTED;
 #else
@@ -1779,11 +1817,24 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FULL_ATTN && SPANS
     // Packed sequences: the block's key range is the union of its rows' spans; each row masks to its own span.
     uint rowBeg = 0, rowEnd = 0, jMin = 0xFFFFFFFFu, jMax = 0;
+#if SPAN_PREFIX
+    uint rowPBeg = 0, rowPEnd = 0, pMin = 0xFFFFFFFFu, pMax = 0;   // the same for the prefix spans
+#endif
     for (uint r = 0; r < FA_BR; r++)
     {
         uint t = t0 + r;
         if (t >= qT) break;
+#if SPAN_PREFIX
+        uint pb = uint(p.spans[t * 4]), pe = pb + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+        pe = min(pe, t + 1);
+#endif
+        if (r == row) { rowPBeg = pb; rowPEnd = pe; }
+        if (pe > pb) { pMin = min(pMin, pb); pMax = max(pMax, pe); }
+        uint b = uint(p.spans[t * 4 + 2]), e = b + uint(p.spans[t * 4 + 3]);
+#else
         uint b = uint(p.spans[t * 2]), e = b + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
         e = min(e, t + 1);
 #endif
@@ -1796,6 +1847,27 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     if (jMin >= jMax) { jMin = 0; jMax = 0; }
     uint L = jMax, jFirst = jMin / FA_BC * FA_BC;
+#if SPAN_PREFIX
+    // The block's key tiles: those of the lower of the two unions, then those of the higher one; the tiles between them are skipped
+    // (an overlap of the unions leaves no gap, every tile is read once).
+    uint gapLo = 0xFFFFFFFFu, gapHi = 0;
+    if (pMin < pMax)
+    {
+        if (jMin >= jMax)
+        {
+            jFirst = pMin / FA_BC * FA_BC;
+            L = pMax;
+        }
+        else
+        {
+            uint loEnd = pMin < jMin ? pMax : jMax, hiBeg = pMin < jMin ? jMin : pMin;
+            jFirst = min(pMin, jMin) / FA_BC * FA_BC;
+            L = max(pMax, jMax);
+            gapLo = (loEnd + FA_BC - 1) / FA_BC * FA_BC;
+            gapHi = hiBeg / FA_BC * FA_BC;
+        }
+    }
+#endif
 #else
 #if FULL_ATTN && SEQ_ROWS
     uint L = SEQ_KEYS, rowEnd = SEQ_KEYS;
@@ -1851,6 +1923,10 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     for (uint j0 = jStart; j0 < jStop; j0 += FA_BC)
     {
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+        if (j0 >= gapLo && j0 < gapHi) j0 = gapHi;   // block-uniform: past the tiles between the prefix and the own keys
+        if (j0 >= jStop) break;
+#endif
         fa_load_kv(p.kc, kvRow, j0, L, hk, D, D, FA_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
@@ -1932,7 +2008,11 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if HAS_SCORE_BIAS
             sc += SCORE_BIAS(h, j, faQueryPos);
 #endif
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+            bool visible = rowValid && j < jStop && ((j < rowEnd && j >= rowBeg) || (j < rowPEnd && j >= rowPBeg));
+#else
             bool visible = rowValid && j < rowEnd && j >= rowBeg && j < jStop;
+#endif
 #if DIS_BIAS
             if (visible) sc += dis_bias(p.dreb, p.disi, h, qRow0 + tq, keyBase + j);
 #endif
@@ -2156,7 +2236,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // FM_TM (#854; DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 matrix units): the same attention with
 // both products as tensor operations over threadgroup tiles, run by all 8 SIMD-groups of a workgroup of FM_TQ queries
 // (as llama.cpp's fa_tensor). Per tile of FM_BK keys: K staged as f16 (any KV_FMT, as above), S = Q·Kᵀ into threadgroup memory (f32),
-// the online softmax on S there (each row owned by FMT_LPR lanes of one SIMD-group, which keep its running maximum and sum), P stored
+// the online softmax on S there (each row owned by FMT_LPR lanes of one SIMD-group, which keep its reference and their sums, fmt_softmax), P stored
 // as f16 next to the row factors, V staged into K's buffer, then the accumulators rescaled by their row factors and O += P·V on a
 // cooperative tensor whose elements (FMT_CAP per thread) are carried in a thread array between tiles (as gemm_sg GEMM_TM). Queries are
 // scaled by SCALE before their f16 rounding, P sums its unrounded values: the same arithmetic as the simdgroup form, other sum orders.
@@ -2168,7 +2248,8 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // at head size 512): an f16 copy of Q·SCALE that each workgroup writes into the scratch (p.part + FM_QOFF halves, [T, HQ, FM_DP]) first.
 // FMT_KVDEV (#910): no K / V staging, the products read f16 tiles from device memory (rows HKV·D / HKV·VRS apart, tensor extents clipped
 // to the tile's keys): an f16 cache itself (contiguous, or paged in blocks of whole tiles), or with FMT_KVCONV the f16 copy fm_kv16 wrote
-// of a quantized cache. Two barriers per tile, and 32-key tiles (16 keys while K / V are staged).
+// of a quantized cache. Two barriers per tile, and 32-key tiles (16 keys while K / V are staged; 64 for staged queries up to head size
+// 128, #2277).
 #ifndef FM_TQ
 #define FM_TQ 32
 #endif
@@ -2644,7 +2725,17 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #endif
 
 // The online softmax of a score tile (fmS, keys j0 ..): each lane's rows over its FMT_CPL columns, P into fmP, the row factors into fmR.
-void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], bool rowValid[FMT_IT], uint rowBeg[FMT_IT], uint rowEnd[FMT_IT],
+// #2277: a row's reference m is not its running maximum. It moves (to the row's maximum, the accumulators rescaled by the row factor) only
+// when a score of the tile passes it by more than FMT_HEAD, which one any-lane test per pass finds; otherwise the tile needs no cross-lane
+// reduction, no rescale exponential and the row factor is 1. P is stored as exp(s - m) · 2^FMT_PBITS: at most e^FMT_HEAD · 2^FMT_PBITS
+// (below the f16 maximum), and normal f16 values down to 2^-(14 + FMT_PBITS) of the reference (2^-14 of the maximum before). Each lane
+// sums its own columns into l (same scale; the caller adds the row's lanes up once after the last tile). `open`: every key of the tile is
+// visible to every row of the block (the cached keys of a prompt pass), so no per-element mask.
+// Qwen3-1.7B, 16,384-token prefill in 2,048-row passes on the M6: the softmax 1,140 of 3,160 ms of attention before.
+#define FMT_HEAD 4.0
+#define FMT_PBITS 10
+#define FMT_PLN (FMT_PBITS * 0.6931471805599453)
+void fmt_softmax(uint j0, bool open, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], bool rowValid[FMT_IT], uint rowBeg[FMT_IT], uint rowEnd[FMT_IT],
                  inout float m[FMT_IT], inout float l[FMT_IT])
 {
     uint cl = lane % FMT_LPR;
@@ -2661,25 +2752,41 @@ void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], 
             uint j = j0 + col;
             float sc = fmS[r][col];
             [ForceUnroll] for (uint g = 1; g < FMT_QKS; g++) sc += fmS[g * FM_BQ + r][col];
-            s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? sc * qScale : -1e30;
+            s[c] = open || (rowValid[it] && j < rowEnd[it] && j >= rowBeg[it]) ? sc * qScale : -1e30;
             mx = max(mx, s[c]);
         }
-        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
-        float mNew = max(m[it], mx);
-        float corr = exp(m[it] - mNew);
+        float corr = 1.0;
+        if (WaveActiveAnyTrue(mx > m[it] + FMT_HEAD))
+        {
+            [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
+            float mNew = max(m[it], mx);
+            corr = exp(m[it] - mNew);
+            l[it] *= corr;
+            m[it] = mNew;
+        }
+        float mb = m[it] - FMT_PLN;
         float ps = 0;
         [ForceUnroll]
         for (uint c = 0; c < FMT_CPL; c++)
         {
-            float pe = s[c] > -1e29 ? exp(s[c] - mNew) : 0.0;
+            float pe = s[c] > -1e29 ? exp(s[c] - mb) : 0.0;
             ps += pe;
             fmP[r][cl + c * FMT_LPR] = half(pe);
         }
-        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) ps += WaveReadLaneAt(ps, lane ^ o);
-        l[it] = l[it] * corr + ps;
-        m[it] = mNew;
+        l[it] += ps;
         if (cl == 0) fmR[sg][r - sg * FMT_RPS] = corr;
     }
+}
+
+// Whether every key of tile j0 is visible to every row of block t0 (rows see keys [0, nPast + t + 1) and more with a lookahead): never
+// with a window.
+bool fmt_open(uint j0, uint nPast, uint t0)
+{
+#if WINDOW
+    return false;
+#else
+    return j0 + FM_BK <= nPast + t0 + 1;
+#endif
 }
 
 [shader("compute")]
@@ -2809,7 +2916,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fmt_qk_kd(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D));
 #endif
         GroupMemoryBarrierWithGroupSync();   // scores visible; the previous tile's P·V done with P and the row factors
-        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
+        fmt_softmax(j0, fmt_open(j0, nPast, t0), sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
         GroupMemoryBarrierWithGroupSync();
         fmt_pv_vd(fmP, FMT_VPTR(row), int(HKV * VRS), keys, int(DV), fmKV, fmR, acc);
     }
@@ -2841,7 +2948,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
         GroupMemoryBarrierWithGroupSync();   // scores visible, K no longer needed
 
-        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
+        fmt_softmax(j0, fmt_open(j0, nPast, t0), sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
 
 #if FMT_PF
         fmt_stage(kvr, FM_KVD, tid);
@@ -2864,11 +2971,12 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     for (uint it = 0; it < FMT_IT; it++)
     {
         float f = 1.0;
+        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) l[it] += WaveReadLaneAt(l[it], lane ^ o);   // the row's lanes summed their own columns
 #if HAS_SINKS
         {
             float sk = p.sinks[h], mf = max(m[it], sk);
             f = exp(m[it] - mf);
-            l[it] = l[it] * f + exp(sk - mf);
+            l[it] = l[it] * f + exp(sk - mf + FMT_PLN);
         }
 #endif
         if (cl == 0) fmR[sg][rowOf[it] - sg * FMT_RPS] = l[it] > 0 ? f / l[it] : 0.0;
@@ -3533,6 +3641,8 @@ groupshared float feX[(FE_T / 32) * (FE_BC / 16) * 8 * 32];   // partial scores 
 #define FE_XGET(i) feX[i]
 #elif FE_DS > 1
 // FE_KVSHARE: the exchange in feBuf, once every subgroup has read the K tile.
+// Component stores of shared uint4 from different threads (here and in the layout check of fe): never in MSL (docs/notes/metal.md
+// "Threadgroup vectors", #2182). FE_REG needs the MMA fragment layout (RegisterSoftmax), which Metal does not have.
 #define FE_XPUT(i, x) feBuf[(i) / 4][(i) % 4] = asuint(x)
 #define FE_XGET(i) asfloat(feBuf[(i) / 4][(i) % 4])
 #endif
@@ -4094,7 +4204,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         float2 f2 = float2(toPart ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), toPart ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
         if (!layoutOk)
         {
-            f2 = float2(asfloat(0x7FC00000u));
+            f2 = float2(SL_NAN);
         }
         uint c2 = 2 * (lane % 4);
 #if FA_KSPLIT > 1
@@ -4876,7 +4986,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint t = gid.y + p.row0;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;   // rows of long runs: the flash kernel of the mixed step
     }
@@ -5138,7 +5248,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint tid = ltid.x;
     uint kl = tid % KLANES, rg = tid / KLANES;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }

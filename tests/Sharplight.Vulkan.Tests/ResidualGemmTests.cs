@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -191,10 +190,20 @@ public sealed class ResidualGemmTests
                 }
             }
 
-            string[] expected = Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8)
-                ? ["bf16.1024", "bf16.4096", "f16.1024", "f8e4m3_b128.1024", "f8e4m3_b128.4096", "nvfp4.4096", "nvfp4_gs.4096"]
-                : ["bf16.1024", "bf16.4096", "f16.1024"];
-            Assert.Equal(expected, rounded.Order(StringComparer.Ordinal));
+            // The child skips the FP8 cases without fp8 matrices and the NVFP4 cases without block-scaled FP4 (Ada has FP8 only, #2178).
+            var features = Gpu.Device!.EnabledFeatures;
+            var expected = new List<string> { "bf16.1024", "bf16.4096", "f16.1024" };
+            if (features.Contains(DeviceFeatures.MatrixFp8))
+            {
+                expected.AddRange(["f8e4m3_b128.1024", "f8e4m3_b128.4096"]);
+            }
+
+            if (features.Contains(DeviceFeatures.BlockScaledFp4))
+            {
+                expected.AddRange(["nvfp4.4096", "nvfp4_gs.4096"]);
+            }
+
+            Assert.Equal(expected.Order(StringComparer.Ordinal), rounded.Order(StringComparer.Ordinal));
         }
         finally
         {
@@ -204,26 +213,6 @@ public sealed class ResidualGemmTests
 
     private static void RunChild(Dictionary<string, string> environment)
     {
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(ResidualGemmTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add($"{typeof(ResidualGemmTests).FullName}.{nameof(MatchesCpu)}");
-        foreach (var (name, value) in environment)
-        {
-            info.Environment[name] = value;
-        }
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 7,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(ResidualGemmTests), nameof(MatchesCpu), environment, 7);
     }
 }

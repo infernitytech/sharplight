@@ -158,7 +158,11 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
         if (tentative) recOut[uint64_t(t - tBeg) * RW] = win[KS - 1];
 #endif
         float s = 0;
+#if SL_WGSL_LONG_CHAIN(KS)
+        for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);   // rolled: Tint's parser depth (#2166)
+#else
         [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+#endif
 #if HAS_BIAS
         s += p.bias[c];
 #endif
@@ -323,7 +327,7 @@ bool conv_arrive(ConvParams p, uint slot, uint tid)
         gConvLast.x = last ? 1u : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    bool last = gConvLast.x != 0;
+    bool last = SL_UNIFORM(gConvLast.x != 0);   // a workgroup read: non-uniform to WGSL's uniformity analysis (#2146)
     if (last)
     {
         XWG_FENCE();
@@ -363,7 +367,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     uint which = c0 >= Q_C0 && c0 < Q_C0 + HK * DK ? 1u : c0 >= K_C0 && c0 < K_C0 + HK * DK ? 2u : 0u;
 #if MULTI_SEQ
     // The run search below is a subgroup operation: only whole workgroups leave before it.
-    if (which == 0 && dtid.y * TOK >= p.T) return;
+    if (which == 0 && gid.y * TOK >= p.T) return;   // gid.y = dtid.y (one row of threads), uniform to WGSL's analysis (#2146)
 #else
     if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
 #endif
@@ -376,7 +380,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     bool keepRow[TOK];
 #endif
 #if MULTI_SEQ
-    uint r0 = dtid.y * TOK;
+    uint r0 = gid.y * TOK;   // = dtid.y * TOK; gid keeps it workgroup-uniform for WGSL's uniformity analysis (#2146)
     if (r0 < p.T)
     {
         // The runs of the block's rows are u0 .. u0 + TOK - 1 at most (every run has a row). Their table entries, x and the state
@@ -568,7 +572,9 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         // Runs straddling this block's first row (rr[0]) or the next block's: the second block around the boundary writes them.
         // Both conditions are uniform per workgroup (r0 < T too, and no thread of such a workgroup has left).
         uint bound = r0 / TOK;
-        if (rr[0].y < int(r0) && rr[0].y + (KS - 2) >= int(r0) && conv_arrive(p, bound * CONV_GROUPS + gid.x, ltid.x))
+        // SL_UNIFORM: the run table's rows are uniform per workgroup but loaded through pointers (WGSL uniformity, #2146).
+        bool startsBefore = SL_UNIFORM(rr[0].y < int(r0) && rr[0].y + (KS - 2) >= int(r0));
+        if (startsBefore && conv_arrive(p, bound * CONV_GROUPS + gid.x, ltid.x))
         {
             conv_write_run(p, rr[0], c, cc);
         }
@@ -581,6 +587,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             right = at ? rr[j] : right;
             straddles = straddles || at;
         }
+        straddles = SL_UNIFORM(straddles);
         if (straddles && conv_arrive(p, (bound + 1) * CONV_GROUPS + gid.x, ltid.x))
         {
             conv_write_run(p, right, c, cc);
@@ -617,7 +624,11 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             uint t = tBeg + i0 + i;
             win[KS - 1] = xv[i];
             float s = 0;
+#if SL_WGSL_LONG_CHAIN(KS)
+            for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);   // rolled: Tint's parser depth (#2166)
+#else
             [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+#endif
 #if HAS_BIAS
             s += bias;
 #endif
@@ -819,12 +830,13 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
     uint part = ltid.x % LPR;               // this lane owns DK elements part + e * LPR (interleaved: conflict-free shared reads)
 
 #if MULTI_SEQ
-    int4 run = int4(p.runs[(gid.z) * 4], p.runs[(gid.z) * 4 + 1], p.runs[(gid.z) * 4 + 2], p.runs[(gid.z) * 4 + 3]);
+    // The run table bounds the row loop and guards returns before barriers: SL_UNIFORM for WGSL's uniformity analysis (#2146).
+    int4 run = int4(SL_UNIFORM(p.runs[(gid.z) * 4]), SL_UNIFORM(p.runs[(gid.z) * 4 + 1]), SL_UNIFORM(p.runs[(gid.z) * 4 + 2]), SL_UNIFORM(p.runs[(gid.z) * 4 + 3]));
 #if SEQ_MAX_ROWS && ROLLBACK
     // Longer runs take the chunked form (chunked.slang), which runs after this kernel: here they only replay their committed
     // rows into the state (never tentative: the lowering keeps SEQ_MAX_ROWS at or above the record rows).
     bool handoff = run.z > SEQ_MAX_ROWS;
-    if (handoff && (run.w == 0 || p.commits[gid.z * 4] == 0)) return;
+    if (handoff && (run.w == 0 || SL_UNIFORM(p.commits[gid.z * 4]) == 0)) return;
 #elif SEQ_MAX_ROWS
     if (run.z > SEQ_MAX_ROWS) return;   // longer runs take the chunked form (chunked.slang)
 #endif
@@ -843,7 +855,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
     [ForceUnroll] for (int e = 0; e < EPL; e++) M[e] = fresh ? 0.0 : state_load(st[e * LPR]);
 #if ROLLBACK
     // Rows r < replay come from the read bank (replayed, no outputs); row r >= replay is token tBeg + r - replay.
-    int4 cm = int4(p.commits[gid.z * 4], p.commits[gid.z * 4 + 1], p.commits[gid.z * 4 + 2], p.commits[gid.z * 4 + 3]);
+    int4 cm = int4(SL_UNIFORM(p.commits[gid.z * 4]), SL_UNIFORM(p.commits[gid.z * 4 + 1]), SL_UNIFORM(p.commits[gid.z * 4 + 2]), SL_UNIFORM(p.commits[gid.z * 4 + 3]));
     uint replay = fresh ? 0u : uint(cm.x);
     bool tentative = cm.z != 0;
     bool recordShared = tentative && gid.y == 0;

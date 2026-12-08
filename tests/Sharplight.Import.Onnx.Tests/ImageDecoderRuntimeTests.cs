@@ -1,7 +1,8 @@
-using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Graph;
+using Sharplight.Imaging;
 using Sharplight.Runtime;
+using Sharplight.Vision;
 using Xunit;
 
 namespace Sharplight.Import.Onnx.Tests;
@@ -15,11 +16,14 @@ public sealed class ImageDecoderRuntimeTests
 {
     private const int Float = 1, UInt8 = 2;
 
-    /// <summary>A 2x2 RGB pixmap.</summary>
-    private static readonly byte[] s_square = [.. Encoding.ASCII.GetBytes("P6\n2 2\n255\n"), 255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9];
+    /// <summary>The pixels of <see cref="s_square"/>.</summary>
+    private static readonly byte[] s_squarePixels = [255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9];
 
-    /// <summary>A 1x3 (height x width) graymap.</summary>
-    private static readonly byte[] s_row = [.. Encoding.ASCII.GetBytes("P5\n3 1\n255\n"), 10, 20, 30];
+    /// <summary>A 2x2 RGB PNG.</summary>
+    private static readonly byte[] s_square = PngCodec.Encode(new RgbImage(2, 2, s_squarePixels)).ToArray();
+
+    /// <summary>A 1x3 (height x width) gray PNG (stored as RGB with equal channels).</summary>
+    private static readonly byte[] s_row = PngCodec.Encode(new RgbImage(3, 1, new byte[] { 10, 10, 10, 20, 20, 20, 30, 30, 30 })).ToArray();
 
     [Fact]
     public void UnknownSize_GivesTheFlattenedImageWithPublishedSides()
@@ -52,7 +56,7 @@ public sealed class ImageDecoderRuntimeTests
         var (shape, values) = Decode(run, Layouts(definition)["y"], s_square);
         Assert.Equal([2L, 2, 1], shape);
         int[] expected = [.. Enumerable.Range(0, 4).Select(p =>
-            ((s_square[11 + (3 * p)] * 19595) + (s_square[12 + (3 * p)] * 38470) + (s_square[13 + (3 * p)] * 7471) + 0x8000) >> 16)];
+            ((s_squarePixels[3 * p] * 19595) + (s_squarePixels[(3 * p) + 1] * 38470) + (s_squarePixels[(3 * p) + 2] * 7471) + 0x8000) >> 16)];
         Assert.Equal(expected, values);
     }
 

@@ -137,7 +137,9 @@ public sealed class DiskExpertStreamingTests
             }
         }
 
-        Assert.All(weights.Values, w => Assert.Equal(imported, store.IsPinnedFor(gpu, store.Find(w)!)));
+        // WebGPU imports no host memory: its queue writes copy the slots, pinned or not (#2186).
+        bool pins = imported && TestSwitches.Provider != "webgpu";
+        Assert.All(weights.Values, w => Assert.Equal(pins, store.IsPinnedFor(gpu, store.Find(w)!)));
         var stats = store.Statistics;
         Assert.True(stats.Misses + stats.ReadAhead > 0);
     }

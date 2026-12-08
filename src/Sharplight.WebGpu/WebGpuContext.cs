@@ -45,6 +45,9 @@ internal sealed unsafe class WebGpuContext : IDisposable
     /// <summary>Whether the device was created with <c>shader-f16</c>.</summary>
     public bool HasF16 { get; private set; }
 
+    /// <summary>Whether the device writes timestamps (<c>timestamp-query</c>: per-launch GPU times when profiling).</summary>
+    public bool HasTimestamps { get; private set; }
+
     /// <summary>Whether the device was created with <c>subgroups</c>.</summary>
     public bool HasSubgroups { get; private set; }
 
@@ -221,14 +224,15 @@ internal sealed unsafe class WebGpuContext : IDisposable
 
     /// <summary>
     /// Compiles a WGSL compute shader into a pipeline with an explicit layout in bind group 0: binding 0 is a read-only storage buffer
-    /// (parameters), bindings 1 to <paramref name="storageBindings"/> are read-write storage buffers.
+    /// (parameters), bindings 1 to <paramref name="storageBindings"/> are storage buffers (read-write unless in <paramref name="readOnlyMask"/>).
     /// </summary>
     /// <param name="wgsl">The WGSL source.</param>
     /// <param name="entryPoint">The compute entry point's name.</param>
-    /// <param name="storageBindings">The number of read-write storage buffers (bindings 1..N).</param>
+    /// <param name="storageBindings">The number of storage buffers (bindings 1..N).</param>
+    /// <param name="readOnlyMask">The buffer slots (bit k = binding 1 + k) the shader declares <c>var&lt;storage, read&gt;</c>.</param>
     /// <returns>The pipeline and its bind group layout; release them with <see cref="ReleasePipeline"/> and <see cref="ReleaseBindGroupLayout"/>.</returns>
     /// <exception cref="WebGpuException">The shader does not compile or the pipeline is invalid; the message carries the compiler's text.</exception>
-    public (nint Pipeline, nint BindGroupLayout) CreateComputePipeline(string wgsl, string entryPoint, int storageBindings)
+    public (nint Pipeline, nint BindGroupLayout) CreateComputePipeline(string wgsl, string entryPoint, int storageBindings, uint readOnlyMask = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(storageBindings);
         ThrowIfFaulted();
@@ -257,7 +261,8 @@ internal sealed unsafe class WebGpuContext : IDisposable
             {
                 entries[i].Binding = (uint)i;
                 entries[i].Visibility = WgpuShaderStage.Compute;
-                entries[i].Buffer.Type = i == 0 ? WgpuBufferBindingType.ReadOnlyStorage : WgpuBufferBindingType.Storage;
+                bool readOnly = i == 0 || (i <= 32 && (readOnlyMask & (1u << (i - 1))) != 0);
+                entries[i].Buffer.Type = readOnly ? WgpuBufferBindingType.ReadOnlyStorage : WgpuBufferBindingType.Storage;
             }
 
             fixed (WgpuBindGroupLayoutEntry* entryArray = entries)
@@ -385,6 +390,64 @@ internal sealed unsafe class WebGpuContext : IDisposable
         WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(_pass, x, y, z);
     }
 
+    /// <summary>
+    /// Records a dispatch in a compute pass of its own that writes its start and end time to queries <paramref name="query"/> and
+    /// <paramref name="query"/> + 1 of <paramref name="querySet"/> (profiling: <see cref="HasTimestamps"/>).
+    /// </summary>
+    /// <param name="pipeline">The pipeline.</param>
+    /// <param name="bindGroup">The bind group set at group 0.</param>
+    /// <param name="x">Workgroups in X.</param>
+    /// <param name="y">Workgroups in Y.</param>
+    /// <param name="z">Workgroups in Z.</param>
+    /// <param name="querySet">A timestamp query set (<see cref="CreateTimestampQuerySet"/>).</param>
+    /// <param name="query">The index of the start query.</param>
+    public void DispatchTimed(nint pipeline, nint bindGroup, uint x, uint y, uint z, nint querySet, uint query)
+    {
+        ThrowIfFaulted();
+        EndPass();
+        EnsureEncoder();
+        WgpuPassTimestampWrites writes = new() { QuerySet = querySet, BeginningOfPassWriteIndex = query, EndOfPassWriteIndex = query + 1 };
+        WgpuComputePassDescriptor passDescriptor = new() { TimestampWrites = (nint)(&writes) };
+        nint pass = WgpuApi.wgpuCommandEncoderBeginComputePass(_encoder, &passDescriptor);
+        WgpuApi.wgpuComputePassEncoderSetPipeline(pass, pipeline);
+        WgpuApi.wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
+        WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+        WgpuApi.wgpuComputePassEncoderEnd(pass);
+        WgpuApi.wgpuComputePassEncoderRelease(pass);
+    }
+
+    /// <summary>Creates a set of <paramref name="count"/> timestamp queries (needs <see cref="HasTimestamps"/>).</summary>
+    /// <param name="count">The number of queries (at most 4,096).</param>
+    /// <returns>The query set; release it with <see cref="ReleaseQuerySet"/>.</returns>
+    public nint CreateTimestampQuerySet(uint count)
+    {
+        ThrowIfFaulted();
+        WgpuQuerySetDescriptor descriptor = new() { Type = WgpuQueryType.Timestamp, Count = count };
+        nint set = WgpuApi.wgpuDeviceCreateQuerySet(_device, &descriptor);
+        ThrowIfFaulted();
+        return set != 0 ? set : throw new WebGpuException($"WebGPU could not create a set of {count} timestamp queries.");
+    }
+
+    /// <summary>Frees a query set's handle.</summary>
+    /// <param name="querySet">The query set.</param>
+    public void ReleaseQuerySet(nint querySet)
+    {
+        // Release only: wgpu-native v29 panics ("Cannot remove a vacant resource") on a release after wgpuQuerySetDestroy.
+        WgpuApi.wgpuQuerySetRelease(querySet);
+    }
+
+    /// <summary>Records writing the first <paramref name="count"/> query results (8 bytes each, nanoseconds) into <paramref name="buffer"/>.</summary>
+    /// <param name="querySet">The query set.</param>
+    /// <param name="count">The number of queries.</param>
+    /// <param name="buffer">A buffer with <see cref="WgpuBufferUsage.QueryResolve"/>.</param>
+    public void ResolveQuerySet(nint querySet, uint count, nint buffer)
+    {
+        ThrowIfFaulted();
+        EndPass();
+        EnsureEncoder();
+        WgpuApi.wgpuCommandEncoderResolveQuerySet(_encoder, querySet, 0, count, buffer, 0);
+    }
+
     /// <summary>Records a buffer-to-buffer copy into the open command batch.</summary>
     /// <param name="source">Source buffer (<see cref="WgpuBufferUsage.CopySrc"/>).</param>
     /// <param name="sourceOffset">Byte offset, a multiple of 4.</param>
@@ -416,6 +479,18 @@ internal sealed unsafe class WebGpuContext : IDisposable
     {
         ThrowIfFaulted();
         EndOpenWork();
+        ThrowIfFaulted();
+    }
+
+    /// <summary>
+    /// Submits the open batch and the queue writes made since the last submission (an empty submission when there is no batch), so that
+    /// the implementation can free their staging memory once they ran (#2186: streamed weights write gigabytes per execution).
+    /// </summary>
+    public void SubmitWrites()
+    {
+        ThrowIfFaulted();
+        EndOpenWork();
+        WgpuApi.wgpuQueueSubmit(_queue, 0, null);
         ThrowIfFaulted();
     }
 
@@ -609,8 +684,13 @@ internal sealed unsafe class WebGpuContext : IDisposable
         required.MaxBindGroups = adapterLimits.MaxBindGroups;
         required.MaxBindingsPerBindGroup = adapterLimits.MaxBindingsPerBindGroup;
 
-        WgpuFeatureName* features = stackalloc WgpuFeatureName[3];
+        WgpuFeatureName* features = stackalloc WgpuFeatureName[4];
         int featureCount = 0;
+        if (WgpuApi.wgpuAdapterHasFeature(_adapter, WgpuFeatureName.TimestampQuery) != 0)
+        {
+            features[featureCount++] = WgpuFeatureName.TimestampQuery;
+        }
+
         if (WgpuApi.wgpuAdapterHasFeature(_adapter, WgpuFeatureName.ShaderF16) != 0)
         {
             features[featureCount++] = WgpuFeatureName.ShaderF16;
@@ -659,6 +739,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
             Limits = deviceLimits;
         }
 
+        HasTimestamps = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.TimestampQuery) != 0;
         HasF16 = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.ShaderF16) != 0;
         StandardSubgroups = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.Subgroups) != 0;
         HasSubgroups = StandardSubgroups || WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.NativeSubgroup) != 0;

@@ -8,7 +8,8 @@ a night instead:
   2. builds the class's test projects and runs every suite through tools/xunit-run.py with a result XML,
   3. compares the failed tests with the previous run's (state.json in the work folder),
   4. for each new failure, runs only that test on the first-parent merges between the last commit it passed on and now (binary
-     search, one build of the suite per probe) to find the first bad merge,
+     search, one build of the suite per probe) to find the first bad merge; only a pass is good, a skip / OOM / other exception is
+     inconclusive and leaves the merge unknown rather than blamed (#2168),
   5. writes report.md and new-failures.json (one issue draft per new failure: title, body with the failure, the first bad merge and the
      command that reproduces it; a suite without test results — build failed, no result XML, 0 tests — gets one draft when it breaks
      and a WARNING in the report, #1380) into runs/<date>-<commit>/, and
@@ -41,6 +42,7 @@ suite and probe the run waits for foreign processes to free the GPU, at most --g
 """
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -269,19 +271,58 @@ def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()
     return code, time.time() - started
 
 
+class Failures(dict):
+    """{test key: (display name, message)} of a result XML; cases counts the failed test cases (#2158: a theory's cases share a key);
+    outcomes (#2168): {test key: {case name: Outcome}} of every case in the file, passed and skipped ones too."""
+
+    cases = 0
+    outcomes = {}
+
+
+# One test case of a result XML (#2168): result is xUnit's Pass / Fail / Skip / NotRun, exception the failure's exception type ("" when
+# it did not fail), message the failure's text or the skip's reason.
+Outcome = collections.namedtuple("Outcome", "result exception message")
+
+
+def exception_type(failure, message):
+    """The failure's exception-type attribute, else the "Type : message" prefix of its message, else ""."""
+    declared = failure.get("exception-type") if failure is not None else None
+    if declared:
+        return declared
+    match = re.match(r"\s*([\w.`]+(?:Exception|Error))\s*:", message or "")
+    return match.group(1) if match else ""
+
+
 def results(result_xml):
-    """{test key: failure message} of the failed tests, and the count of all tests; None when there is no result file."""
+    """{test key: (display name, message)} of the failed tests (a Failures), and the count of all tests; None when there is no result
+    file. The key is type.method, the -method filter of the probes and the key of the state, so the failed cases of a theory share
+    one entry (#2158; before, the last case overwrote the others): its name lists them all, and its message is the first that is not
+    a GPU placement OOM (so a shared-GPU OOM of one case does not excuse another case's real failure), else all messages."""
     if not result_xml.exists():
         return None, 0
     root = ET.parse(result_xml).getroot()
-    failed = {}
+    cases = {}
+    outcomes = {}
     total = 0
     for test in root.iter("test"):
         total += 1
+        key = f"{test.get('type')}.{test.get('method')}"
         if test.get("result") == "Fail":
             failure = test.find("failure")
             message = "".join(failure.itertext()).strip() if failure is not None else ""
-            failed[f"{test.get('type')}.{test.get('method')}"] = (test.get("name"), message)
+            cases.setdefault(key, []).append((test.get("name"), message))
+            outcome = Outcome("Fail", exception_type(failure, message), message)
+        else:
+            reason = test.find("reason")
+            outcome = Outcome(test.get("result") or "", "", "".join(reason.itertext()).strip() if reason is not None else "")
+        outcomes.setdefault(key, {})[test.get("name")] = outcome
+    failed = Failures()
+    failed.outcomes = outcomes
+    for key, entries in cases.items():
+        names = "; ".join(name for name, _ in entries)
+        other = [message for _, message in entries if not gpu_occupancy.is_placement_oom(message)]
+        failed[key] = (names, other[0] if other else "\n\n".join(message for _, message in entries))
+        failed.cases += len(entries)
     return failed, total
 
 
@@ -338,42 +379,115 @@ def first_parent_commits(worktree, good, bad):
     return out.split() if out else []
 
 
+# Why a probe proves nothing (#2168): the case did not run to its assertion, so neither a pass nor the failure of the night is shown.
+DEVICE_UNAVAILABLE_MARKERS = ("No cuda device", "No CUDA device", "No usable cuda device", "No Vulkan device", "No vulkan device", "No Metal device",
+                              "No GPU", "DeviceLostException", "CUDA_ERROR_NO_DEVICE", "no CUDA-capable device")
+HOST_OOM_MARKERS = ("System.OutOfMemoryException", "OutOfMemoryException :", "exit 137")
+
+# A bisect result (#2168): first_bad / last_good commits (first_bad None when no commit could be blamed), exact when they are
+# neighbours; added when last_good is a commit without the test (it fails since it was added, no regression); inconclusive: the
+# (commit, reason) of the probes that showed neither a pass nor the night's failure; note: why no first bad merge is known.
+Culprit = collections.namedtuple("Culprit", "first_bad last_good exact added inconclusive note", defaults=(False, (), None))
+
+
+def failure_class(message):
+    """"GPU OOM", "device unavailable", "host OOM" or None: failures that say nothing about the code under test (#2168)."""
+    if gpu_occupancy.is_placement_oom(message):
+        return "GPU OOM"
+    if any(marker in (message or "") for marker in DEVICE_UNAVAILABLE_MARKERS):
+        return "device unavailable"
+    if any(marker in (message or "") for marker in HOST_OOM_MARKERS):
+        return "host OOM"
+    return None
+
+
+def first_line(text, width=80):
+    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    return line if len(line) <= width else line[:width - 1] + "…"
+
+
+def verdict(outcomes, test, reference):
+    """(True, why) when a probe shows the night's failure, (False, why) when it shows the test passing or not existing ("absent"), and
+    (None, why) when it is inconclusive (#2168): a skip ("No cuda device"), a case that did not run, a failure of another class (GPU /
+    host OOM, device unavailable) or with another exception type than the night's failure at bad. outcomes: {test key: {case: Outcome}}
+    of the probe (None: no result XML), reference: {case: Outcome} of the failed cases at bad (None when bad had no result; then any
+    failure that is not a resource failure counts)."""
+    if outcomes is None:
+        return None, "no result (build failed or no result XML)"
+    cases = outcomes.get(test)
+    if not cases:
+        return False, "absent"
+    relevant = {name: o for name, o in cases.items() if reference and name in reference} or cases
+    unknown = []
+    for name, o in relevant.items():
+        if o.result == "Pass":
+            continue
+        if o.result == "Fail":
+            ref = reference.get(name) if reference else None
+            kinds = {r.exception for r in reference.values()} if reference else set()
+            same = (ref.exception == o.exception) if ref is not None else (o.exception in kinds if kinds else None)
+            if same is True or (same is None and failure_class(o.message) is None):
+                return True, f"fails ({o.exception or 'failure'})"
+            unknown.append(failure_class(o.message) or f"fails differently ({o.exception or first_line(o.message)})")
+        elif o.result == "Skip":
+            unknown.append("skipped" + (f": {first_line(o.message)}" if o.message else ""))
+        else:
+            unknown.append(f"not run ({o.result or 'no result'})")
+    if unknown:
+        return None, "; ".join(dict.fromkeys(unknown))
+    return False, "passes"
+
+
+RETRY_REASONS = ("GPU OOM", "device unavailable", "host OOM", "skipped")
+
+
+def test_defined(worktree, suite, test, commit):
+    """True when the test's class and method name occur in tests/<suite> at commit (git grep, no build), False when not, None when git
+    fails. Used to tell "fails since it was added" from a regression (#2168)."""
+    cls, method = test.split(".")[-2:]
+    found = []
+    for word in (method, cls):
+        done = subprocess.run(["git", "grep", "-l", "-w", "-F", "-e", word, commit, "--", f"tests/{suite}"], cwd=worktree,
+                              capture_output=True, text=True)
+        if done.returncode not in (0, 1):
+            return None
+        found.append({line.split(":", 1)[-1] for line in done.stdout.splitlines()})
+    return bool(found[0] & found[1])
+
+
 def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes, cap=(), gpu=None):
-    """{test: (first bad commit, last good commit, exact)} for tests failing at bad and passing at good, None for a test that passes
-    when probed alone at bad (#1637): it failed only in the full run (memory pressure, an interaction between tests), so no commit is
-    to blame. bad is probed first; before #1637 it was assumed to fail, and a bisect whose probes all passed blamed the newest commit.
-    With gpu (a NightGpu, #1686) every probe records the GPU occupancy; a test that fails at bad with a GPU placement OOM while foreign
-    processes held the GPU gets "shared" (not bisected), and such a failure at another probe counts as unknown."""
+    """{test: Culprit} for tests failing at bad, None for a test that passes when probed alone at bad (#1637): it failed only in the
+    full run (memory pressure, an interaction between tests), so no commit is to blame. bad is probed first; before #1637 it was
+    assumed to fail, and a bisect whose probes all passed blamed the newest commit. With gpu (a NightGpu, #1686) every probe records
+    the GPU occupancy; a test that fails at bad with a GPU placement OOM while foreign processes held the GPU gets "shared" (not
+    bisected).
+    A probe counts as good only when the test's cases that failed at bad pass there, or when the test does not exist (#2168: #2162 blamed
+    a merge because its "good" probes had failed with a GPU OOM, a placement OOM and been skipped for "No cuda device"). A skip, a
+    resource failure (GPU / host OOM, device unavailable) or a failure with another exception type is inconclusive: a skip or a resource
+    failure is probed once more (after the GPU wait), then the search moves to the nearest other commit of the range; a range it cannot
+    narrow reports the inconclusive probes instead of a merge. The good end, assumed passing from the night that recorded it, is probed
+    too when the search ends next to it; a test that does not exist there (git grep) and fails from its first commit on is "added"."""
     commits = first_parent_commits(worktree, good, bad)
     if not commits or commits[-1] != bad:
         commits.append(bad)
     cache = {}
 
-    def probe(commit):
-        """({failed test: (name, message)}, GPU occupancy summary) at commit, or None when unknown (unbuildable, or the run left no
-        result XML)."""
-        if commit not in cache:
+    def probe(commit, attempt=0):
+        """(Failures with their outcomes, GPU occupancy summary) at commit, or None when unknown (unbuildable, or the run left no
+        result XML). attempt 1 is the retry of an inconclusive probe (#2168)."""
+        if (commit, attempt) not in cache:
             checkout(worktree, commit)
             if build(worktree, [suite], log):
-                cache[commit] = None
+                cache[(commit, attempt)] = None
             else:
-                xml = work / f"probe-{commit[:12]}-{suite}.xml"
+                xml = work / (f"probe-{commit[:12]}-{suite}.xml" if attempt == 0 else f"probe-{commit[:12]}-{suite}-retry{attempt}.xml")
                 filters = [arg for test in tests for arg in ("-method", test)]
                 run = lambda: run_suite(worktree, suite, env, xml, log, timeout_minutes, filters, cap)  # noqa: E731
-                summary = gpu.watched(f"probe {commit[:9]} {suite}", run)[1] if gpu else (run(), None)[1]
+                label = f"probe {commit[:9]}" + (f" retry {attempt}" if attempt else "") + f" {suite}"  # ends with the suite
+                summary = gpu.watched(label, run)[1] if gpu else (run(), None)[1]
                 failed, _ = results(xml)
-                cache[commit] = None if failed is None else (failed, summary)
-        return cache[commit]
-
-    def fails(commit, test):
-        """True / False, or None when unknown: no result, or a GPU placement OOM on a shared GPU (#1686)."""
-        state = probe(commit)
-        if state is None:
-            return None
-        failed, summary = state
-        if test not in failed:
-            return False
-        return None if gpu and gpu.shared_oom(failed[test][1], summary) else True
+                cache[(commit, attempt)] = None if failed is None else (failed, summary)
+        return cache[(commit, attempt)]
 
     at_bad = probe(bad)  # None (no result): the failure is not disproved, bisect as before
     found = {}
@@ -381,27 +495,79 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
         if at_bad is not None and test not in at_bad[0]:
             found[test] = None
             continue
-        if at_bad is not None and fails(bad, test) is None:
+        if at_bad is not None and gpu and gpu.shared_oom(at_bad[0][test][1], at_bad[1]):
             found[test] = "shared"
             continue
-        lo, hi = -1, len(commits) - 1  # commits[hi] fails; lo = last known good index (-1 = good)
+        reference = None if at_bad is None else \
+            {name: o for name, o in at_bad[0].outcomes.get(test, {}).items() if o.result == "Fail"} or None
+
+        def judge_once(commit, attempt):
+            state = probe(commit, attempt)
+            if state is not None and gpu and test in state[0] and gpu.shared_oom(state[0][test][1], state[1]):
+                return None, "GPU OOM on a shared GPU"  # #1686: even when the night's failure is a placement OOM too
+            return verdict(None if state is None else state[0].outcomes, test, reference)
+
+        def judge(commit):
+            fails, why = judge_once(commit, 0)
+            if fails is None and why.startswith(RETRY_REASONS):
+                again, why_again = judge_once(commit, 1)
+                if again is not None:
+                    return again, why_again
+                why = why if why == why_again else f"{why}, retry: {why_again}"
+            return fails, why
+
+        # Index -1 is good: assumed passing (the night that recorded it), probed only when the search ends next to it.
+        defined_at_good = test_defined(worktree, suite, test, good)
+        lo, hi = -1, len(commits) - 1  # commits[hi] fails; lo = last known good index
+        lo_why = "absent" if defined_at_good is False else "assumed"
+        if defined_at_good is False:
+            # The test came in within the range: its commits before the first one defining it are good without a probe (git grep only).
+            a, b = -1, len(commits) - 1  # not defined at a, defined at b (bad has it: it failed there)
+            while b - a > 1:
+                m = (a + b) // 2
+                if test_defined(worktree, suite, test, commits[m]):
+                    b = m
+                else:
+                    a = m
+            lo = a
+        unknown = {}  # index -> reason
         probes = 0
         while hi - lo > 1 and probes < max_probes:
-            mid = (lo + hi) // 2
-            state = fails(commits[mid], test)
+            candidates = [i for i in range(lo + 1, hi) if i not in unknown]
+            if not candidates:
+                break
+            target = (lo + hi) / 2
+            mid = min(candidates, key=lambda i: (abs(i - target), -i))
             probes += 1
-            if state is None:  # skip unknown commits towards the bad end
-                lo_try = mid + 1
-                if lo_try >= hi:
-                    break
-                state = fails(commits[lo_try], test)
-                mid = lo_try
-            if state:
+            fails, why = judge(commits[mid])
+            if fails is None:
+                unknown[mid] = why
+            elif fails:
                 hi = mid
             else:
-                lo = mid
+                lo, lo_why = mid, why
+        if hi - lo <= 1 and lo == -1 and lo_why == "assumed":
+            # Confirm the good end: it was a full-run night, where a skipped or never-run case leaves no failure behind either.
+            fails, why = judge(good)
+            if fails is None:
+                unknown[-1] = why
+                lo_why = "unknown"
+            elif fails:
+                lo_why = "fails"
+            else:
+                lo_why = why
+        inconclusive = tuple((good if i == -1 else commits[i], why) for i, why in sorted(unknown.items()) if lo <= i < hi or i == -1)
+        last_good = commits[lo] if lo >= 0 else good
         exact = hi - lo <= 1
-        found[test] = (commits[hi], commits[lo] if lo >= 0 else good, exact)
+        if lo_why == "fails":
+            found[test] = Culprit(None, good, False, False, inconclusive,
+                                  f"it fails at the good end {good[:9]} as well, so the failure is older than this range")
+        elif lo_why == "unknown" or (not exact and all(i in unknown for i in range(lo + 1, hi))):
+            what = ", ".join(f"{c[:9]}: {why}" for c, why in inconclusive) or "none"
+            found[test] = Culprit(None, last_good, False, False, inconclusive,
+                                  f"first bad merge unknown: between {last_good[:9]} and {commits[hi][:9]}, inconclusive probes ({what})")
+        else:
+            found[test] = Culprit(commits[hi], last_good, exact, lo_why == "absent", inconclusive)
     checkout(worktree, bad)
     return found
 
@@ -486,6 +652,30 @@ def merge_issues(worktree, commit):
             if number not in issues:
                 issues.append(number)
     return subject, issues
+
+
+def describe_culprit(culprit, head, merge_info):
+    """(title suffix, sentence for the draft body, issue numbers) of a bisect result (a Culprit); merge_info(commit) -> (subject, issues).
+    #2168: a test failing since it was added is no regression, and a range whose probes were inconclusive names no merge."""
+    bad, good = culprit.first_bad, culprit.last_good
+    inconclusive = "; ".join(f"{commit[:9]}: {why}" for commit, why in culprit.inconclusive)
+    if not bad:
+        if culprit.note:
+            return "", f"No first bad merge: {culprit.note}.", []
+        return "", f"It passed on {good[:9]}; between {good[:9]} and {head[:9]} (not bisected).", []
+    subject, issues = merge_info(bad)
+    issue = issues[0] if len(issues) == 1 else None
+    mentioned = ", ".join(f"#{n}" for n in issues)
+    brought = f" It brought in the commits of {mentioned}." if issues else ""
+    skipped = f" Inconclusive probes (not counted as good): {inconclusive}." if inconclusive else ""
+    if culprit.added and culprit.exact:
+        since = f" since it was added in #{issue}" if issue else f" since it was added in {bad[:9]}"
+        return since, (f"It fails since it was added: {good[:9]} does not have the test, {bad[:9]} \"{subject}\" brought it in and it "
+                       f"fails there already, so there is no regression to bisect.{brought}{skipped}"), issues
+    since = f" since #{issue}" if issue else f" since {bad[:9]} (merged {len(issues)} issues)" if issues else ""
+    where = f"first bad merge {bad[:9]} \"{subject}\"" + ("" if culprit.exact else " (range not narrowed fully)")
+    passed = f"{good[:9]} does not have the test" if culprit.added else f"It passed on {good[:9]}"
+    return since, f"{passed}; {where}.{brought}{skipped}", issues
 
 
 def upload_run(store, run_dir, drafts, machine_class, stamp, host, head):
@@ -588,7 +778,7 @@ def main():
         (code, seconds), occupancy = gpu.watched(suite, run) if gpu else (run(), None)
         failed, total = results(xml)
         suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
-                                "failed": None if failed is None else len(failed)}
+                                "failed": None if failed is None else getattr(failed, "cases", len(failed))}
         if occupancy:
             suite_results[suite]["gpu"] = occupancy
         for test, (name, message) in (failed or {}).items():
@@ -608,10 +798,13 @@ def main():
             good = state["suites"][suite]["last_commit"]
             culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
                                    cap, gpu))
-    elif new and gpu:
-        # Nothing probed (#1686): a GPU placement OOM of the full run on a shared GPU is not blamed on the merges either.
+    if new and gpu:
+        # Nothing probed (#1686), or the probe at head passed (#2159: 6 TextToSpeech tests failed with placement OOMs while an agent's
+        # BatchBench held 87 % of the GPU, and passed alone once it had gone): a GPU placement OOM of the full run on a shared GPU is
+        # the shared-GPU case, not a leak or an interaction between tests. A test the probe reproduced keeps its bisect result.
         for test, (_, message, suite) in new.items():
-            if gpu.shared_oom(message, suite_results[suite].get("gpu")):
+            if (options.no_bisect or culprits.get(test, "probed") is None) and \
+                    gpu.shared_oom(message, suite_results[suite].get("gpu")):
                 culprits[test] = "shared"
 
     # Tests that passed when probed alone at head (#1637) or failed with a GPU placement OOM on a shared GPU (#1686): one draft per
@@ -626,21 +819,18 @@ def main():
     for test, (name, message, suite) in sorted(new.items()):
         if test in isolated:
             continue
-        bad, good, exact = culprits.get(test, (None, state["suites"][suite]["last_commit"], False))
-        subject, issues = merge_issues(worktree, bad) if bad else ("", [])
-        issue = issues[0] if len(issues) == 1 else None
-        mentioned = ", ".join(f"#{n}" for n in issues)
-        where = (f"first bad merge {bad[:9]} \"{subject}\"" + ("" if exact else " (range not narrowed fully)")) if bad \
-            else f"between {good[:9]} and {head[:9]} (not bisected)"
+        culprit = culprits.get(test) or Culprit(None, state["suites"][suite]["last_commit"], False)
+        bad = culprit.first_bad
+        since, origin, issues = describe_culprit(culprit, head, lambda commit: merge_issues(worktree, commit))
         short = test.rsplit(".", 2)[-2:]
-        title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main" + (f" since #{issue}" if issue else f" since {bad[:9]} (merged {len(issues)} issues)" if bad and issues else "")
+        title = f"Nightly {options.machine_class}: {'.'.join(short)} fails on main{since}"
         # SHARPLIGHT_VK_DEVICES is this session's GPU: another machine (or session) picks its own.
         reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if k != "SHARPLIGHT_VK_DEVICES") + \
             f" dotnet run --project tests/{suite} -c Release --no-build -- -method \"{test}\""
         body = "\n".join([
             f"The nightly `{options.machine_class}` run ({platform.node()}, main {head[:9]}) has a new failure in `{suite}`:",
             "", f"`{name}`", "", "```", "\n".join(message.splitlines()[:30]), "```", "",
-            f"It passed on {good[:9]}; {where}." + (f" It brought in the commits of {mentioned}." if issues else ""),
+            origin,
             "", f"Reproduce: `{reproduce}`", "",
             *([f"GPU during the suite (#1686): {gpu_occupancy.describe(suite_results[suite]['gpu'])}", ""]
               if suite_results[suite].get("gpu") else []),

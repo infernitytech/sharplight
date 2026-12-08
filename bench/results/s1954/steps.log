@@ -1,0 +1,246 @@
+ 14:41:12 up 1 day, 15:15,  1 user,  load average: 8.55, 5.88, 5.99
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 180 MHz, 300.00 W
+== before_0+64x8_1 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 512 (8) | 24.6 | 820 / 0 | 14.15 / 14.73, 14.10; mean 14.72 ± 0.29 |  |
+GPU time 138.32 ms        
+49.364 ms 35.7% 480x min 78.8 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+31.303 ms 22.6% 480x min 48.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+8.895 ms 6.4% 960x min 4.3 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.416 ms 2.5% 480x min 6.7 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.480 ms 1.1% 480x min 2.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 13.83 ms GPU per step (mean of 10; min
+== yt1_0+64x8_1 0+64x8 X=1
+| 0 | 512 (8) | 22.9 | 820 / 0 | 14.26 / 14.51, 14.24; mean 14.51 ± 0.19 |  |
+GPU time 138.43 ms        
+50.194 ms 36.3% 480x min 80.1 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.065 ms 21.0% 480x min 43.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+8.990 ms 6.5% 960x min 4.3 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.521 ms 2.5% 480x min 6.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.519 ms 1.1% 480x min 2.8 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 13.84 ms GPU per step (mean of 10; min
+== yt2_0+64x8_1 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 512 (8) | 27.7 | 820 / 0 | 14.13 / 14.48, 14.09; mean 14.49 ± 0.23 |  |
+GPU time 138.81 ms        
+50.408 ms 36.3% 480x min 80.0 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.016 ms 20.9% 480x min 42.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.051 ms 6.5% 960x min 4.2 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.523 ms 2.5% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.505 ms 1.1% 480x min 2.5 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 13.88 ms GPU per step (mean of 10; min
+== before_0+128x8_1 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 1024 (8) | 31.9 | 772 / 0 | 21.45 / 21.71, 21.39; mean 21.75 ± 0.26 |  |
+GPU time 206.55 ms        
+71.954 ms 34.8% 480x min 125.8 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+44.338 ms 21.5% 480x min 70.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.639 ms 7.1% 960x min 4.5 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.513 ms 3.2% 480x min 12.7 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.418 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.65 ms GPU per step (mean of 10; min
+== yt1_0+128x8_1 0+128x8 X=1
+| 0 | 1024 (8) | 27.8 | 772 / 0 | 20.93 / 21.29, 20.86; mean 21.24 ± 0.25 |  |
+GPU time 200.86 ms        
+71.494 ms 35.6% 480x min 125.7 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+38.922 ms 19.4% 480x min 63.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.737 ms 7.3% 960x min 4.7 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.497 ms 3.2% 480x min 12.9 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.402 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.09 ms GPU per step (mean of 10; min
+== yt2_0+128x8_1 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 1024 (8) | 30.5 | 772 / 0 | 20.94 / 21.28, 20.88; mean 21.22 ± 0.23 |  |
+GPU time 200.34 ms        
+71.540 ms 35.7% 480x min 125.8 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+38.405 ms 19.2% 480x min 63.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.732 ms 7.4% 960x min 4.6 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.500 ms 3.2% 480x min 12.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.396 ms 1.2% 480x min 4.2 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.03 ms GPU per step (mean of 10; min
+== before_0+256x8_1 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 2048 (8) | 41.3 | 772 / 0 | 35.49 / 35.84, 35.40; mean 35.78 ± 0.21 |  |
+GPU time 346.37 ms        
+113.881 ms 32.9% 480x min 211.3 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+66.137 ms 19.1% 480x min 113.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.669 ms 7.7% 960x min 7.9 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.859 ms 3.4% 480x min 23.1 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.482 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 34.64 ms GPU per step (mean of 10; min
+== yt1_0+256x8_1 0+256x8 X=1
+| 0 | 2048 (8) | 40.6 | 772 / 0 | 34.74 / 35.11, 34.70; mean 35.03 ± 0.19 |  |
+GPU time 338.94 ms        
+114.223 ms 33.7% 480x min 210.7 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+57.928 ms 17.1% 480x min 96.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.824 ms 7.9% 960x min 8.0 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.877 ms 3.5% 480x min 23.3 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.476 ms 1.0% 480x min 6.5 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.89 ms GPU per step (mean of 10; min
+== yt2_0+256x8_1 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 2048 (8) | 40.2 | 772 / 0 | 34.59 / 34.96, 34.52; mean 34.91 ± 0.18 |  |
+GPU time 337.67 ms        
+113.913 ms 33.7% 480x min 210.7 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+56.748 ms 16.8% 480x min 94.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.829 ms 7.9% 960x min 7.9 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.902 ms 3.5% 480x min 23.0 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.481 ms 1.0% 480x min 6.5 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.77 ms GPU per step (mean of 10; min
+== before_0+64x8_2 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 512 (8) | 24.5 | 820 / 0 | 14.59 / 15.00, 14.56; mean 15.05 ± 0.29 |  |
+GPU time 142.22 ms        
+50.452 ms 35.5% 480x min 76.1 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+32.340 ms 22.7% 480x min 49.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.137 ms 6.4% 960x min 4.3 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.550 ms 2.5% 480x min 6.7 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.514 ms 1.1% 480x min 2.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 14.22 ms GPU per step (mean of 10; min
+== yt1_0+64x8_2 0+64x8 X=1
+| 0 | 512 (8) | 21.9 | 820 / 0 | 14.28 / 14.66, 14.23; mean 14.66 ± 0.23 |  |
+GPU time 140.53 ms        
+50.882 ms 36.2% 480x min 80.3 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.381 ms 20.9% 480x min 44.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.141 ms 6.5% 960x min 4.3 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.596 ms 2.6% 480x min 6.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.556 ms 1.1% 480x min 2.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 14.05 ms GPU per step (mean of 10; min
+== yt2_0+64x8_2 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 512 (8) | 22.1 | 820 / 0 | 14.27 / 14.57, 14.21; mean 14.61 ± 0.22 |  |
+GPU time 139.56 ms        
+50.608 ms 36.3% 480x min 79.3 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.129 ms 20.9% 480x min 42.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.086 ms 6.5% 960x min 4.4 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.583 ms 2.6% 480x min 6.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.538 ms 1.1% 480x min 2.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 13.96 ms GPU per step (mean of 10; min
+== before_0+128x8_2 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 1024 (8) | 31.3 | 772 / 0 | 21.48 / 21.83, 21.43; mean 21.85 ± 0.28 |  |
+GPU time 206.21 ms        
+71.851 ms 34.8% 480x min 124.3 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+44.261 ms 21.5% 480x min 69.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.645 ms 7.1% 960x min 4.8 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.507 ms 3.2% 480x min 12.7 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.384 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.62 ms GPU per step (mean of 10; min
+== yt1_0+128x8_2 0+128x8 X=1
+| 0 | 1024 (8) | 29.5 | 772 / 0 | 21.01 / 21.39, 20.95; mean 21.34 ± 0.24 |  |
+GPU time 201.99 ms        
+71.881 ms 35.6% 480x min 126.1 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+39.086 ms 19.3% 480x min 64.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.854 ms 7.4% 960x min 4.7 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.550 ms 3.2% 480x min 12.9 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.424 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.20 ms GPU per step (mean of 10; min
+== yt2_0+128x8_2 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 1024 (8) | 28.8 | 772 / 0 | 20.97 / 21.36, 20.92; mean 21.29 ± 0.24 |  |
+GPU time 202.03 ms        
+72.103 ms 35.7% 480x min 126.6 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+38.646 ms 19.1% 480x min 63.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.864 ms 7.4% 960x min 4.7 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.554 ms 3.2% 480x min 12.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.440 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.20 ms GPU per step (mean of 10; min
+== before_0+256x8_2 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 2048 (8) | 43.9 | 772 / 0 | 35.55 / 35.88, 35.49; mean 35.86 ± 0.24 |  |
+GPU time 346.83 ms        
+113.870 ms 32.8% 480x min 211.5 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+66.096 ms 19.1% 480x min 112.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.708 ms 7.7% 960x min 7.9 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.935 ms 3.4% 480x min 23.4 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.494 ms 1.0% 480x min 6.5 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 34.68 ms GPU per step (mean of 10; min
+== yt1_0+256x8_2 0+256x8 X=1
+| 0 | 2048 (8) | 43.5 | 772 / 0 | 34.74 / 35.06, 34.64; mean 35.03 ± 0.18 |  |
+GPU time 339.36 ms        
+114.137 ms 33.6% 480x min 209.7 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+57.897 ms 17.1% 480x min 97.1 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.926 ms 7.9% 960x min 8.0 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.936 ms 3.5% 480x min 23.3 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.500 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.94 ms GPU per step (mean of 10; min
+== yt2_0+256x8_2 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 2048 (8) | 40.5 | 772 / 0 | 34.70 / 35.08, 34.64; mean 34.99 ± 0.18 |  |
+GPU time 338.95 ms        
+114.402 ms 33.8% 480x min 211.3 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+56.875 ms 16.8% 480x min 94.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.966 ms 8.0% 960x min 7.9 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.953 ms 3.5% 480x min 23.3 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.508 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.90 ms GPU per step (mean of 10; min
+== before_0+64x8_3 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 512 (8) | 22.5 | 820 / 0 | 14.60 / 15.05, 14.57; mean 15.10 ± 0.31 |  |
+GPU time 143.19 ms        
+50.672 ms 35.4% 480x min 76.5 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+32.557 ms 22.7% 480x min 50.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.198 ms 6.4% 960x min 4.5 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.599 ms 2.5% 480x min 6.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.556 ms 1.1% 480x min 2.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 14.32 ms GPU per step (mean of 10; min
+== yt1_0+64x8_3 0+64x8 X=1
+| 0 | 512 (8) | 23.1 | 820 / 0 | 14.30 / 14.64, 14.25; mean 14.66 ± 0.22 |  |
+GPU time 140.40 ms        
+50.884 ms 36.2% 480x min 79.8 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.391 ms 20.9% 480x min 43.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.165 ms 6.5% 960x min 4.1 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.574 ms 2.5% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.524 ms 1.1% 480x min 2.5 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 14.04 ms GPU per step (mean of 10; min
+== yt2_0+64x8_3 0+64x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 512 (8) | 23.8 | 820 / 0 | 14.24 / 14.62, 14.20; mean 14.61 ± 0.23 |  |
+GPU time 139.87 ms        
+50.752 ms 36.3% 480x min 80.2 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+29.161 ms 20.8% 480x min 42.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+9.117 ms 6.5% 960x min 4.2 us fused[Add]+RmsNorm main T=512,U=8,R=8,empty_runs=0|2,3  
+3.580 ms 2.6% 480x min 6.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+1.541 ms 1.1% 480x min 2.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 13.99 ms GPU per step (mean of 10; min
+== before_0+128x8_3 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 1024 (8) | 28.1 | 772 / 0 | 21.61 / 21.85, 21.53; mean 21.88 ± 0.25 |  |
+GPU time 207.49 ms        
+72.195 ms 34.8% 480x min 127.0 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+44.564 ms 21.5% 480x min 70.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.702 ms 7.1% 960x min 4.4 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.562 ms 3.2% 480x min 12.6 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.412 ms 1.2% 480x min 4.2 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.75 ms GPU per step (mean of 10; min
+== yt1_0+128x8_3 0+128x8 X=1
+| 0 | 1024 (8) | 28.4 | 772 / 0 | 21.05 / 21.40, 21.01; mean 21.34 ± 0.23 |  |
+GPU time 202.46 ms        
+72.126 ms 35.6% 480x min 125.9 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+39.128 ms 19.3% 480x min 64.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.847 ms 7.3% 960x min 4.6 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.560 ms 3.2% 480x min 12.8 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.434 ms 1.2% 480x min 4.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.25 ms GPU per step (mean of 10; min
+== yt2_0+128x8_3 0+128x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 1024 (8) | 27.5 | 772 / 0 | 20.97 / 21.35, 20.91; mean 21.29 ± 0.23 |  |
+GPU time 201.37 ms        
+71.908 ms 35.7% 480x min 126.4 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+38.525 ms 19.1% 480x min 63.1 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+14.812 ms 7.4% 960x min 4.4 us fused[Add]+RmsNorm main T=1024,U=8,R=8,empty_runs=0|2,3  
+6.547 ms 3.3% 480x min 12.5 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+2.418 ms 1.2% 480x min 4.1 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 20.14 ms GPU per step (mean of 10; min
+== before_0+256x8_3 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0 SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0
+| 0 | 2048 (8) | 44.6 | 772 / 0 | 35.54 / 35.88, 35.46; mean 35.89 ± 0.23 |  |
+GPU time 346.92 ms        
+114.052 ms 32.9% 480x min 212.1 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+66.190 ms 19.1% 480x min 113.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.702 ms 7.7% 960x min 8.0 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.928 ms 3.4% 480x min 23.4 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.486 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 34.69 ms GPU per step (mean of 10; min
+== yt1_0+256x8_3 0+256x8 X=1
+| 0 | 2048 (8) | 43.7 | 772 / 0 | 34.73 / 35.12, 34.67; mean 35.06 ± 0.18 |  |
+GPU time 339.43 ms        
+114.218 ms 33.6% 480x min 210.8 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+57.921 ms 17.1% 480x min 96.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.908 ms 7.9% 960x min 8.0 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.935 ms 3.5% 480x min 23.4 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.492 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.94 ms GPU per step (mean of 10; min
+== yt2_0+256x8_3 0+256x8 SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=2
+| 0 | 2048 (8) | 42.7 | 772 / 0 | 34.64 / 35.04, 34.60; mean 34.96 ± 0.18 |  |
+GPU time 339.18 ms        
+114.458 ms 33.7% 480x min 212.0 us matmul-id [128x2048→768] nvfp4p_gs fp4 bf16
+56.900 ms 16.8% 480x min 94.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4
+26.975 ms 8.0% 960x min 8.0 us fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3  
+11.928 ms 3.5% 480x min 23.4 us matmul-id [128x2048→768] nvfp4p_gs y→fp4 quantize_fp4
+3.513 ms 1.0% 480x min 6.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4
+profile scale: profiled 33.92 ms GPU per step (mean of 10; min
+STEPSDONE

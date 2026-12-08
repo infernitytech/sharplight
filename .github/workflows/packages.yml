@@ -103,8 +103,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools
-          sparse-checkout-cone-mode: true
+          # tools/nuget-org-packages.sh reads the library set from src/*/*.csproj (#2250): the project files only, not all of src/.
+          sparse-checkout: |
+            /tools/
+            /src/*/*.csproj
+          sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v4
         with:

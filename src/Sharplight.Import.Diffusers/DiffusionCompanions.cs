@@ -71,6 +71,7 @@ internal static class DiffusionCompanions
                 CompanionFamily.Flux2 => "qwen3",
                 CompanionFamily.Flux2Dev => "mistral3",
                 CompanionFamily.Krea2 => "qwen3_vl",
+                CompanionFamily.MiniMaxH3 => "qwen3_vl",
                 _ => null,
             };
             if (languageModel is not null && !found.ContainsKey(AuxiliaryRoles.TextEncoder) && ModelType(textEncoder) == languageModel)
@@ -149,6 +150,17 @@ internal static class DiffusionCompanions
             ];
         }
 
+        if (family == CompanionFamily.MiniMaxH3)
+        {
+            return
+            [
+                new CompanionFile(AuxiliaryRoles.TextEncoder, "Text encoder (Qwen3-VL-32B cut to 50 layers)",
+                    "qwen3vl_32b_minimax_h3-Q4_K_M.gguf / -Q2_K_M.gguf, qwen3vl_32b_minimax_h3_bf16.safetensors or the pipeline's text_encoder folder"),
+                new CompanionFile(AuxiliaryRoles.Vae, "Video VAE", "minimax_h3_video_vae_fp16.safetensors"),
+                new CompanionFile(AuxiliaryRoles.AudioVae, "Audio VAE", "minimax_h3_audio_vae_fp32.safetensors"),
+            ];
+        }
+
         if (family == CompanionFamily.QwenImage21)
         {
             return
@@ -202,8 +214,14 @@ internal static class DiffusionCompanions
                 CompanionFamily.Flux2 => GgufArchitecture(file) == "qwen3" ? AuxiliaryRoles.TextEncoder : null,
                 CompanionFamily.Flux2Dev => GgufArchitecture(file) is "llama" or "mistral3" && GgufLayerWidth(file) == 5120 ? AuxiliaryRoles.TextEncoder : null,
                 CompanionFamily.Krea2 => GgufArchitecture(file) == "qwen3vl" ? AuxiliaryRoles.TextEncoder : null,
+                CompanionFamily.MiniMaxH3 => MiniMaxH3TextEncoderCheckpoint.IsFile(file, null) ? AuxiliaryRoles.TextEncoder : null,
                 _ => GgufArchitecture(file) is "t5encoder" or "t5" ? t5Role : null,
             };
+        }
+
+        if (family == CompanionFamily.MiniMaxH3)
+        {
+            return MiniMaxH3TextEncoderCheckpoint.IsFile(file, null) ? AuxiliaryRoles.TextEncoder : null;
         }
 
         if (family is CompanionFamily.ZImage or CompanionFamily.QwenImage or CompanionFamily.QwenImage21 or CompanionFamily.Flux2 or CompanionFamily.Flux2Dev or CompanionFamily.Krea2)

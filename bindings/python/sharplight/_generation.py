@@ -96,6 +96,8 @@ class ImageGenerationInfo:
     control_nets: int
     sampler: str | None
     control_modes: tuple[int, ...]
+    size_multiple: int = 0
+    """What a requested width / height must be a multiple of (64 SD 1.5 / 2.x, 32 SDXL, 16 FLUX / SD3 / ...); 0 = not known."""
 
     @property
     def guidance(self) -> bool:
@@ -349,6 +351,7 @@ class _GenerationTasks:
                 r.control_nets,
                 n.text(r.sampler),
                 modes,
+                r.size_multiple if _e._has(r, "size_multiple") else 0,
             )
         finally:
             _e._free(pointer)

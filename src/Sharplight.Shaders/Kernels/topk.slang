@@ -401,7 +401,7 @@ void topk_rows_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     }
     GroupMemoryBarrierWithGroupSync();
     uint bin = sPrefix >> TKS_SHIFT0;
-    uint n = kSel - sRemaining + sBinCount;
+    uint n = SL_UNIFORM(kSel - sRemaining + sBinCount);   // picks the branch with barriers: workgroup reads, non-uniform to WGSL (#2146)
     uint key = 0u;
     uint idx = 0xFFFFFFFFu;
     if (n <= WG)

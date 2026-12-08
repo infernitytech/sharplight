@@ -96,7 +96,7 @@ internal sealed class Krea2Adapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = Describe(src, transformer, vae, promptLength, promptSkip, schedulerAttachment),
+            Description = Describe(src, (int)multiple, transformer, vae, promptLength, promptSkip, schedulerAttachment),
         };
     }
 
@@ -121,7 +121,7 @@ internal sealed class Krea2Adapter : IModelAdapter
         }
     }
 
-    private static ModelDescription Describe(ModelSource src, Krea2HyperParameters transformer, WanVaeHyperParameters vae, int promptLength, int promptSkip,
+    private static ModelDescription Describe(ModelSource src, int sizeMultiple, Krea2HyperParameters transformer, WanVaeHyperParameters vae, int promptLength, int promptSkip,
         bool hasSchedulerAttachment)
     {
         var tokenizer = new ComponentConfigBuilder().Add(DiffusionConfigKeys.ContextLength, promptSkip + promptLength);
@@ -181,6 +181,7 @@ internal sealed class Krea2Adapter : IModelAdapter
             Config = new ComponentConfigBuilder()
                 .Add(DiffusionConfigKeys.Width, transformer.SampleSize)
                 .Add(DiffusionConfigKeys.Height, transformer.SampleSize)
+                .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
                 .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 8))
                 .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", 1.0))
                 .Add(DiffusionConfigKeys.ClassifierFreeGuidance, src.Get(Prefix + "classifier_free_guidance", false))

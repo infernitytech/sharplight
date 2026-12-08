@@ -11,8 +11,10 @@ Agent notes for `src/Sharplight.Hip` (#2065, first part). User-facing state: doc
 - What does not: running anything. `CheckAvailability` is always unavailable (its reason lists runtime, hiprtc and GPUs), `OpenDevice` throws
   `NotSupportedException`, the project is not packable and no host registers it. Next steps: #2075 (HipDevice / HipSegment, execution),
   #2076 (WMMA matrix forms), #2077 (wave64 / CDNA), #2078 (hiprtc compile time).
-- Targets: wave32 RDNA only (gfx10xx / gfx11xx / gfx12xx; code target `hsaco_<gfx>`, subgroup 32, 64 KiB LDS). The kernels' CUDA forms
-  (`SL_TARGET_CUDA` in common.slang etc.) assume 32 lanes; wave64 GPUs are listed as unsupported (`HipDeviceProperties.Unsupported`).
+- Targets: RDNA (wave32: gfx10xx / gfx11xx / gfx12xx) and CDNA (AMD Instinct, wave64: gfx908 / gfx90a / gfx942 / gfx950, #2034); code
+  target `hsaco_<gfx>`, subgroup 32, 64 KiB LDS. The kernels' CUDA forms (`SL_TARGET_CUDA` in common.slang etc.) assume 32-lane warps;
+  on wave64 they run as **two logical 32-lane warps per wavefront** (see "Wave64" below). Older GCN (gfx906 and before) is unsupported
+  (`HipDeviceProperties.Unsupported`).
 - Lowering target `ShaderTarget.HipCode`: every `_opt.Target == ShaderTarget.Ptx` rule stays off, so no hand-written CUDA C++ kernel (`.cu`)
   or PTX-specific tile rule is chosen; the HIP profiles carry no `native_*` / `matrix_*` / `tensor_copies` features either. The Slang
   compile itself runs for `CudaSource` (`SL_TARGET_CUDA=1`), as for the CUDA provider. `SlangCompiler.CompilesCuda(HipCode)` is true (the
@@ -34,8 +36,44 @@ parts, never the generated file; rerun after a Slang upgrade (the translator id 
   `__shared__ FixedArray<float4, N>` failed to instantiate.
 - `hip_epilogue.h`: `__slang_atomic_reduce_*` as HIP atomics; `threadIdx` / `blockIdx` / `blockDim` / `gridDim` as `uint3` values
   (HIP's are builtin objects without vector arithmetic; Slang writes `(blockIdx * blockDim + threadIdx).x`).
-- hiprtc options (`HiprtcTranslator.Options`, mirrored in the generator): `--offload-arch=<gfx> -O3 -std=c++17 -w -mno-wavefrontsize64` and
-  the three `SLANG_CUDA_ENABLE_*` defines. No `__CUDACC_RTC__`: Slang's RTC branch redefines `make_int2` etc., which hiprtc already has.
+- hiprtc options (`HiprtcTranslator.Options`, mirrored in the generator): `--offload-arch=<gfx> -O3 -std=c++17 -w`, `-mno-wavefrontsize64`
+  (RDNA) or `-mwavefrontsize64` (CDNA), and the three `SLANG_CUDA_ENABLE_*` defines. No `__CUDACC_RTC__`: Slang's RTC branch redefines `make_int2` etc., which hiprtc already has.
+
+## Wave64 (CDNA)
+
+The CUDA forms of the kernels hard-code 32-lane warps: `WaveGetLaneCount()` is `32u` (common.slang), Slang's `_getLaneId()` is
+`thread index & 31`, masks are 32-bit, shuffles walk offsets 16..1. On a 64-lane wavefront the same code is correct when each half
+wavefront behaves as one warp, which hip_compat.h provides: `__shfl*_sync` pass width 32 to HIP's `__shfl*` (they stay within the
+lane's 32-lane segment), `__ballot_sync` / `__activemask` take the 64-bit ballot and return the 32 bits of the lane's half
+(`sl__warp_bits`: `>> (__lane_id() & 32)` when `__builtin_amdgcn_wavefrontsize() == 64`, folded at compile time, so RDNA code is
+unchanged), `__syncwarp` is a wavefront barrier. Code that reads the hardware lane id must mask it with 31 (common.slang's
+`sl_wave_first` on HIP). The lowering keeps `SubgroupSize = 32` on every HIP target (`HipCodeGenerator.WarpSize`); profiles report
+`subgroup_size` 32 and the hardware `wavefront_size`. Native 64-lane forms (reductions / tiles over all 64 lanes) are #2077.
+
+## Kernel census
+
+`tools/hip/census.sh <dump dir>` compiles every Slang kernel of a `SHARPLIGHT_DUMP_KERNELS` dump (any provider's run; library kernels
+against today's library with the dumped macros, generated sources as dumped) for the HIP targets and counts failures by first error
+(`HipKernelCensusTests.CompilesTheKernelsOfADumpDirectory`, opt-in through `SHARPLIGHT_HIP_CENSUS_*`). hiprtc compiles one kernel at a time
+per process (~1-2 s each with the prelude, #2078), so the script runs shards as parallel processes. The dump includes kernels only the
+CUDA lowering chooses (cooperative-matrix forms on mma.sync / ldmatrix PTX, `cuda_mma.slang`): the HIP profiles have no `matrix_*`
+features, so the HIP lowering never selects them (WMMA / MFMA forms: #2076); count those apart from real failures.
+
+Census of 2026-12-07 (#2034; ROCm 7.13 pip hiprtc, Slang of main at 95d3c3169): the 7,771 Slang kernels (45 file / entry pairs) of the
+#1322 CUDA test-suite dump (`SHARPLIGHT_DUMP_KERNELS` over Cuda.Tests on an RTX 5090, so CUDA's lowering choices); raw results:
+artifact `reports/issue-2034-hip-census.tar.gz`.
+
+| Target | Compile | Fail | Cause of every failure |
+| --- | ---: | ---: | --- |
+| gfx1100 (RDNA 3, wave32) | 3,033 | 4,738 | `__cvta_generic_to_shared` (cuda_mma.slang): `gemm_cm2`, `gemm_sk`, `gemm_mmq`, `gemm_fp8`, `fe`, `fa_mqa` |
+| gfx942 (MI300, wave64), before the fp8 fix | 0 | 7,771 | `__hip_fp8_e4m3` unknown: HIP has only the FNUZ fp8 types on gfx942 |
+| gfx942 (MI300, wave64) | 3,033 | 4,738 | the same cooperative-matrix forms as on gfx1100 |
+
+All 11 failing entries need `matrix_*` / `MatrixMmaLayout` features, so no kernel the HIP lowering can choose today fails; the 34 others
+(attention `main` / decode / combine, matvec / mmvq / skinny / split-K, elementwise, data copies, norms, MoE routing / gather) compile on
+both. The dump had no `layernorm_wg`, whose `sl_wave_first` read the lane id with PTX asm (hiprtc: "invalid instruction"); fixed in
+common.slang and covered by `HipCodeTests` (wide LayerNorm in the workload). gfx942 fp8: hip_compat.h defines `__nv_fp8_e4m3` /
+`__nv_fp8_e5m2` as software OCP formats when `HIP_FP8_TYPE_OCP` is 0 (FNUZ hardware conversions and FNUZ weights are phase 2).
 
 ## Testing without AMD hardware
 

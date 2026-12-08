@@ -121,4 +121,34 @@ public sealed class WelcomeLiveTests
         Assert.NotEqual(false, chat.Package.State?.Listed);
         Assert.All(recommendation.Items, item => Assert.NotEqual(false, item.Package.State?.Listed));
     }
+
+    [Theory]
+    [InlineData(16, 12.0, "qwen3-1.7b.q8-0")]
+    [InlineData(8, 5.0, "qwen3-0.6b.q8-0")]
+    public async Task OfficialFeed_BuiltInStarterModels_OfferAListedQwen3_WithoutAGpu(long ramGib, double freeGib, string expected)
+    {
+        Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
+        var ct = TestContext.Current.CancellationToken;
+        using var fakes = new TestServices();
+        using var feed = new FeedService(fakes.Settings, new FeedOptions
+        {
+            TrustedRoots = [FeedOptions.OfficialRootKey()],
+            StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
+            CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),
+        });
+        var listing = await feed.GetListingAsync(ct);
+        Assert.Null(listing.Failure);
+        const long gib = 1L << 30;
+        var machine = new MachineProfile(null, 0, null, 0, ramGib * gib, 500 * gib, SystemFreeBytes: (long)(freeGib * gib));
+
+        // #1459: a fresh Studio without a usable GPU gets the largest listed Qwen3 under min(3 GiB, 40 % of the free memory)
+        // (docs/benchmarks/1459.md; StarterRecommenderTests.WithoutAGpu_TheBuiltInPreferences_OfferAFeedQwen3 with the manifests' figures).
+        var recommendation = new StarterRecommender(StarterPreferencesLoader.Load(null)).Recommend(listing.Packages, machine, feed.Environment);
+
+        Assert.Equal(StarterOutcome.Recommended, recommendation.Outcome);
+        var chat = recommendation.Items.Single(item => item.Role == StarterRole.Chat);
+        Assert.Equal(expected, chat.Package.Id);
+        Assert.NotEqual(false, chat.Package.State?.Listed);
+        Assert.All(recommendation.Items, item => Assert.NotEqual(false, item.Package.State?.Listed));
+    }
 }

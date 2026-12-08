@@ -21,6 +21,9 @@ namespace Sharplight.Llm;
 /// (Gemma 4's KV-shared layers; by default they compute only the output rows, #1317). Read whenever a model's graphs are built.</item>
 /// <item><c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: Moshi conversations encode and decode with the windowed Mimi graphs (up to 128 frames of encoder context per
 /// chunk) instead of the streaming ones (#955), for A/B measurements. Read when a conversation starts.</item>
+/// <item><c>SHARPLIGHT_SPEECH_CHUNK_LOG=1</c> (#2251): encoder-decoder speech recognizers that cut long recordings into overlapping chunks
+/// (<see cref="Speech.WaveformChunking"/>) write each chunk's text and, per seam, the alignment chosen (words aligned, words kept of the earlier
+/// chunk, words skipped of the later one) to stderr. Diagnostics only. Read once per process.</item>
 /// <item><c>SHARPLIGHT_SPEECH_TIMING=1</c>: encoder-decoder speech recognizers (Whisper and its derivatives) write one report per request to
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
@@ -43,6 +46,8 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_FOLDING_DEVICE_TRUNK=0</c> (#1870): ESMFold's folding trunk runs on the host (<c>Bio.FoldingTrunkBlock</c>) also when the model is on a
 /// GPU, instead of the trunk graph on the model's devices (<c>Bio.DeviceFoldingTrunk</c>); <c>1</c> takes the graph on any device, also the CPU. A/B
 /// measurements only. Read when a structure predictor is created.</item>
+/// <item><c>SHARPLIGHT_RERANK_SHARED_PREFIX=0</c> (#2074): decoder rerankers (Qwen3-Reranker) compute the judging prompt, instruction and query in front
+/// of every candidate instead of once per pass (prefix spans, <see cref="Graph.PrefixSpans"/>). A/B measurements only; peeked when a reranker is created.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -59,6 +64,12 @@ internal static class DiagnosticSwitches
     /// (<see cref="FeatureToggles.Set"/>).
     /// </summary>
     public static bool MoshiWindowedCodec => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_MOSHI_WINDOWED_CODEC")) is true;
+
+    /// <summary>
+    /// False when decoder rerankers must not share the instruction and query prefix between candidates (<c>SHARPLIGHT_RERANK_SHARED_PREFIX=0</c>, #2074);
+    /// peeked when a reranker is created, so a test can compare both in one process (<see cref="FeatureToggles.Set"/>).
+    /// </summary>
+    public static bool RerankerSharedPrefix => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_RERANK_SHARED_PREFIX")) is not false;
 
     /// <summary>The device reserve forced for the process in bytes, or null (<c>SHARPLIGHT_DEVICE_RESERVE_MIB</c>).</summary>
     public static long? DeviceReserve { get; } = FeatureToggles.ReadLong("SHARPLIGHT_DEVICE_RESERVE_MIB") is { } mib && mib >= 0 ? mib << 20 : null;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Sharplight.Graph;
@@ -14,8 +15,20 @@ namespace Sharplight.WebGpu;
 /// </summary>
 internal sealed class WebGpuDevice : IComputeDevice
 {
-    private readonly Dictionary<string, WebGpuPipeline> _pipelines = new(StringComparer.Ordinal);
+    // SHARPLIGHT_WEBGPU_PLAIN_ACCESS=0 keeps the relaxed atomic word accesses of kernels that need no atomics (#2132; an A/B switch).
+    private static readonly bool s_plainAccess = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_PLAIN_ACCESS") ?? true;
+
+    // SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS=0 keeps all buffer slots in every pipeline, the unused ones bound to dummy buffers (#2188; A/B).
+    private static readonly bool s_dropUnusedSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS") ?? true;
+
+    // SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0 keeps the WGSL switches (the slot dispatch) instead of if / else chains (#2147; A/B).
+    private static readonly bool s_switchChains = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_SWITCH_CHAINS") ?? true;
+
+    private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string Shape), WebGpuPipeline> _pipelines = [];
     private readonly CompilationArtifacts _ownArtifacts = new();
+    private readonly Dictionary<nint, ulong> _bankAddresses = [];
+    private readonly Lock _copyLock = new();
+    private Task _copies = Task.CompletedTask;
     private bool _disposed;
 
     /// <param name="context">The opened context (owned by the device from here on).</param>
@@ -26,6 +39,7 @@ internal sealed class WebGpuDevice : IComputeDevice
     public WebGpuDevice(WebGpuContext context, WebGpuAdapterSummary summary, DeviceInfo info, DeviceOptions options, bool disableUniformityAnalysis = false)
     {
         DisableUniformityAnalysis = disableUniformityAnalysis;
+        Options = options;
         Context = context;
         Summary = summary;
         Info = info;
@@ -36,6 +50,9 @@ internal sealed class WebGpuDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [Code.CreateCodeTarget(info.Provider)];
     }
+
+    /// <summary>The options the device was opened with.</summary>
+    public DeviceOptions Options { get; }
 
     /// <summary>Whether kernels are compiled with Chromium's uniformity analysis turned off.</summary>
     public bool DisableUniformityAnalysis { get; }
@@ -55,8 +72,29 @@ internal sealed class WebGpuDevice : IComputeDevice
     /// <summary>States shared by the segments of one graph on this device (keyed by <see cref="CompileOptions.StateScope"/>).</summary>
     public ConditionalWeakTable<object, Dictionary<StateDefinition, WebGpuBuffer>> SharedStates { get; } = new();
 
+    /// <summary>
+    /// Buffers shared by the segments of one graph on this device (keyed by <see cref="CompileOptions.StateScope"/>, then by purpose): the
+    /// streamed-weight memories (#2186; one buffer per weight rank and <see cref="CompileOptions.StreamBuffer"/>) and the sparse expert banks.
+    /// </summary>
+    public ConditionalWeakTable<object, Dictionary<string, SharedArena<WebGpuBuffer>>> SharedArenas { get; } = new();
+
     /// <inheritdoc />
     public DeviceInfo Info { get; }
+
+    /// <inheritdoc />
+    /// <remarks>Streamed weights are written into shared buffers with queue writes before each execution (#2186).</remarks>
+    public bool StreamsWeights => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The selected experts are written from the mapped banks into the sparse banks with queue writes; the execution, copies included, runs on a
+    /// worker thread (#2186).
+    /// </remarks>
+    public bool StreamsSelectedExperts => true;
+
+    /// <inheritdoc />
+    /// <remarks>Queue writes copy the expert cache's slots before they return, so the slots are released right after (#2186).</remarks>
+    public bool StreamsFromExpertCache => true;
 
     /// <inheritdoc />
     public IReadOnlySet<string> EnabledFeatures { get; }
@@ -71,7 +109,59 @@ internal sealed class WebGpuDevice : IComputeDevice
     public long AvailableMemory => Info.TotalMemory;
 
     /// <inheritdoc />
-    public long LargestWeightBuffer => (long)Math.Min(Summary.Limits.MaxBufferSize, long.MaxValue);
+    /// <remarks>
+    /// A launch binds each buffer as one storage binding (at most <c>maxStorageBufferBindingSize</c>) and addresses at most 2^offset bits
+    /// bytes of it (28 above 8 slots, 29 else; Kernels/wgsl_ptr.slang), so larger weights are split into row ranges (#2132: a 327 MB f16
+    /// vocabulary projection read garbage past 256 MB). <see cref="DeviceMemoryLimits.MaxAllocation"/> lowers it further.
+    /// </remarks>
+    public long LargestWeightBuffer => Math.Min(Options.MemoryLimits.MaxAllocation ?? long.MaxValue, (long)Math.Min(Summary.Limits.MaxBufferSize,
+        Math.Min(Summary.Limits.MaxStorageBufferBindingSize, 1UL << (Code.BufferSlots > 8 ? 28 : 29))));
+
+    /// <summary>
+    /// Runs <paramref name="copy"/> (writes into streamed-weight memories or sparse banks, #2186) on a worker thread after every copy queued
+    /// before it has finished: the copies of the device's segments are queue writes in the order the segments asked for them, so a copy
+    /// into a memory never interleaves with an earlier one into the same memory (a model's load-time copy of its last streamed segment
+    /// and the first pass's copy of its first one).
+    /// </summary>
+    /// <param name="copy">The copy; it takes <see cref="Gate"/> for its device calls.</param>
+    /// <returns>The copy's task (faulted when it fails; a failure does not stop the copies after it).</returns>
+    public Task QueueCopy(Action copy)
+    {
+        lock (_copyLock)
+        {
+            return _copies = _copies.ContinueWith(_ => copy(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Waits until the copies <see cref="QueueCopy"/> queued so far have finished (their failures surface through their own tasks).</summary>
+    public void WaitForCopies()
+    {
+        Task copies;
+        lock (_copyLock)
+        {
+            copies = _copies;
+        }
+
+        ((IAsyncResult)copies).AsyncWaitHandle.WaitOne();
+    }
+
+    /// <summary>
+    /// A device-wide address for a buffer, for <see cref="Runtime.Experts.IDiskExpertBankSegment.DiskBankRanges"/> (WebGPU buffers have none): buffers get
+    /// 2^40-byte ranges of their own, in the order they are first asked for.
+    /// </summary>
+    /// <param name="buffer">The buffer handle.</param>
+    public ulong AddressOf(nint buffer)
+    {
+        lock (_bankAddresses)
+        {
+            if (!_bankAddresses.TryGetValue(buffer, out ulong address))
+            {
+                _bankAddresses[buffer] = address = (ulong)(_bankAddresses.Count + 1) << 40;
+            }
+
+            return address;
+        }
+    }
 
     /// <inheritdoc />
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
@@ -90,23 +180,63 @@ internal sealed class WebGpuDevice : IComputeDevice
     public DeviceProfile CreateProfile() => WebGpuCodeGenerator.CreateProfile(Info, Code.SubgroupSize, Code.LogicalSubgroups, Code.BufferSlots, Code.MaxSharedMemory, EnabledFeatures,
         Code.SubmissionBudgetMs, Code.ConcurrentWorkgroups, Info.Capabilities);
 
-    /// <summary>The pipeline of a kernel, created on first use (the WebGPU implementation compiles the WGSL then).</summary>
+    /// <summary>
+    /// The pipeline of a kernel for one launch shape, created on first use (the WebGPU implementation compiles the WGSL then): the slots of
+    /// <paramref name="readOnlySlots"/> bound read-only where the kernel's WGSL allows it (<see cref="WebGpuPipeline.ReadOnlySlots"/> says
+    /// which) and the pointer arguments' slots compiled in (<see cref="WgslSlotSpecialization"/>).
+    /// </summary>
+    /// <param name="kernel">The kernel.</param>
+    /// <param name="readOnlySlots">The slots the launch only reads (bit k = slot k); 0 for none.</param>
+    /// <param name="pointerSlots">The slot of each pointer argument, or empty to read them from the parameters.</param>
+    /// <param name="foldedGrid">True for the variant that runs grids above the device's workgroups per dimension (<see cref="WgslGridFold"/>).</param>
+    /// <param name="bufferCount">The number of buffers the launch binds (slots 0 to <paramref name="bufferCount"/> - 1; the others are
+    /// removed, <see cref="WgslSlotSpecialization.DropUnusedSlots"/>), or -1 to keep every slot.</param>
     /// <exception cref="WebGpuException">The WGSL does not compile on this device.</exception>
-    public WebGpuPipeline Pipeline(CompiledKernel kernel)
+    /// <exception cref="NotSupportedException"><paramref name="foldedGrid"/> and the kernel's entry point cannot be folded.</exception>
+    public WebGpuPipeline Pipeline(CompiledKernel kernel, uint readOnlySlots = 0, int[]? pointerSlots = null, bool foldedGrid = false, int bufferCount = -1)
     {
+        pointerSlots ??= [];
+        bufferCount = s_dropUnusedSlots && bufferCount >= 0 ? Math.Min(bufferCount, Code.BufferSlots) : Code.BufferSlots;
+        string slots = string.Join(',', pointerSlots) + (foldedGrid ? "|fold" : "") + string.Create(CultureInfo.InvariantCulture, $"|{bufferCount}");
         lock (Gate)
         {
-            if (_pipelines.TryGetValue(kernel.CacheKey, out var known))
+            if (_pipelines.TryGetValue((kernel.CacheKey, readOnlySlots, slots), out var known))
             {
                 return known;
             }
 
             string wgsl = Encoding.UTF8.GetString(kernel.Code);
             var source = WebGpuKernelSource.Parse(wgsl, Context.StandardSubgroups, DisableUniformityAnalysis);
+            string code = WgslSlotSpecialization.DropUnusedSlots(source.Wgsl, bufferCount, out bool dropped);
+            int storageBindings = dropped ? bufferCount : Code.BufferSlots;
+            code = WgslSlotSpecialization.Apply(code, readOnlySlots, out uint applied);
+            if (applied != readOnlySlots && _pipelines.TryGetValue((kernel.CacheKey, applied, slots), out known))
+            {
+                return _pipelines[(kernel.CacheKey, readOnlySlots, slots)] = known;
+            }
+
+            if (s_plainAccess)
+            {
+                code = WgslSlotSpecialization.PlainAccess(code, out _);
+            }
+
+            code = WgslSlotSpecialization.ConstantSlots(code, pointerSlots);
+            if (foldedGrid && !WgslGridFold.TryApply(code, out code))
+            {
+                throw new NotSupportedException($"{kernel.Name}:{kernel.EntryPoint}: the entry point cannot run a grid above WebGPU's workgroups per dimension.");
+            }
+
+            if (s_switchChains)
+            {
+                code = WgslSwitchLowering.Apply(code, out _);
+            }
+
             try
             {
-                var (pipeline, layout) = Context.CreateComputePipeline(source.Wgsl, source.EntryPoint, Code.BufferSlots);
-                return _pipelines[kernel.CacheKey] = new WebGpuPipeline(pipeline, layout);
+                var (pipeline, layout) = Context.CreateComputePipeline(code, source.EntryPoint, storageBindings, applied);
+                var created = new WebGpuPipeline(pipeline, layout, storageBindings, applied);
+                _pipelines[(kernel.CacheKey, applied, slots)] = created;
+                return _pipelines[(kernel.CacheKey, readOnlySlots, slots)] = created;
             }
             catch (WebGpuException e)
             {
@@ -126,7 +256,7 @@ internal sealed class WebGpuDevice : IComputeDevice
             }
 
             _disposed = true;
-            foreach (var p in _pipelines.Values)
+            foreach (var p in _pipelines.Values.Distinct())
             {
                 Context.ReleasePipeline(p.Pipeline);
                 Context.ReleaseBindGroupLayout(p.Layout);

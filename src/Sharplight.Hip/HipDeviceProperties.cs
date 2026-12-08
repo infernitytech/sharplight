@@ -8,10 +8,10 @@ namespace Sharplight.Hip;
 /// <summary>What the HIP provider knows about one AMD GPU, from the HIP runtime (<see cref="Query"/>) or a known model (<see cref="FromKnown"/>).</summary>
 internal sealed class HipDeviceProperties
 {
-    /// <summary>LDS bytes a workgroup may use on RDNA (the kernels are lowered for it).</summary>
+    /// <summary>LDS bytes a workgroup may use on RDNA and CDNA (the kernels are lowered for it).</summary>
     public const long RdnaSharedMemory = 64 * 1024;
 
-    /// <summary>Resident threads per compute unit of RDNA 3 / 4 (32 waves of 32 lanes on each of its two SIMDs).</summary>
+    /// <summary>Resident threads per compute unit of RDNA 3 / 4 (32 waves of 32 lanes on each of its two SIMDs) and of CDNA 2 / 3 (8 waves of 64 lanes on each of its four SIMDs).</summary>
     public const int RdnaThreadsPerComputeUnit = 2048;
 
     /// <summary>The device name.</summary>
@@ -54,17 +54,30 @@ internal sealed class HipDeviceProperties
     public string RuntimeText { get; init; } = "";
 
     /// <summary>Why the provider cannot use the device, or null.</summary>
-    public string? Unsupported => WarpSize != 32
-        ? $"{Architecture} runs 64-lane wavefronts; the provider compiles wave32 kernels (RDNA) only so far"
-        : !IsRdna(Architecture) ? $"{Architecture} is not an RDNA architecture (gfx10 / gfx11 / gfx12)" : null;
+    public string? Unsupported => !IsSupported(Architecture)
+        ? $"{Architecture} is neither an RDNA architecture (gfx10 / gfx11 / gfx12) nor a CDNA one (gfx908 / gfx90a / gfx942 / gfx950)"
+        : null;
 
     /// <summary>True for the RDNA architectures (<c>gfx10xx</c>, <c>gfx11xx</c>, <c>gfx12xx</c>), the wave32 GPUs.</summary>
     public static bool IsRdna(string architecture)
         => architecture.Length == 7 && architecture.StartsWith("gfx1", StringComparison.Ordinal) && architecture[4] is '0' or '1' or '2';
 
     /// <summary>
+    /// True for the CDNA architectures of AMD Instinct (<c>gfx908</c> MI100, <c>gfx90a</c> MI200, <c>gfx942</c> MI300, <c>gfx950</c> MI350),
+    /// the wave64 GPUs: the kernels run there as two logical 32-lane warps per wavefront (hip_compat.h).
+    /// </summary>
+    public static bool IsCdna(string architecture) => architecture is "gfx908" or "gfx90a" or "gfx942" or "gfx950";
+
+    /// <summary>True for the architectures the provider compiles for (<see cref="IsRdna"/>, <see cref="IsCdna"/>).</summary>
+    public static bool IsSupported(string architecture) => IsRdna(architecture) || IsCdna(architecture);
+
+    /// <summary>The hardware wavefront size of a supported architecture: 64 on CDNA, 32 on RDNA.</summary>
+    public static int WavefrontSize(string architecture) => IsCdna(architecture) ? 64 : 32;
+
+    /// <summary>
     /// Device features with the neutral names of <see cref="DeviceFeatures"/>: half and bfloat16 arithmetic, wave collectives, the packed
-    /// int8 dot product and a fixed subgroup size of 32. No matrix cores yet (WMMA forms of the cooperative-matrix kernels follow).
+    /// int8 dot product (v_dot4 on RDNA and CDNA) and a fixed subgroup size of 32 (the hardware wavefront on RDNA, a logical half wavefront
+    /// on CDNA). No matrix cores yet (WMMA / MFMA forms of the cooperative-matrix kernels follow, #2076).
     /// </summary>
     public static IReadOnlySet<string> Features() => new HashSet<string>
     {
@@ -115,6 +128,7 @@ internal sealed class HipDeviceProperties
         Name = gpu.Name,
         Architecture = gpu.Architecture,
         ComputeUnits = gpu.ComputeUnits,
+        WarpSize = WavefrontSize(gpu.Architecture),
         TotalMemory = (long)gpu.MemoryGiB << 30,
         Integrated = gpu.Integrated,
     };
@@ -156,7 +170,9 @@ internal sealed class HipDeviceProperties
             ["gfx_arch"] = Architecture,
             ["compute_units"] = ComputeUnits.ToString(CultureInfo.InvariantCulture),
             ["threads_per_compute_unit"] = MaxThreadsPerComputeUnit.ToString(CultureInfo.InvariantCulture),
-            ["subgroup_size"] = WarpSize.ToString(CultureInfo.InvariantCulture),
+            // The subgroup the kernels are lowered for (32 lanes) and the hardware wavefront (64 on CDNA).
+            ["subgroup_size"] = HipCodeGenerator.WarpSize.ToString(CultureInfo.InvariantCulture),
+            ["wavefront_size"] = WarpSize.ToString(CultureInfo.InvariantCulture),
             ["max_shared_memory"] = SharedMemoryPerBlock.ToString(CultureInfo.InvariantCulture),
             ["max_threads_per_block"] = MaxThreadsPerBlock.ToString(CultureInfo.InvariantCulture),
             ["l2_cache_bytes"] = L2CacheBytes.ToString(CultureInfo.InvariantCulture),

@@ -35,3 +35,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   recognised by name in Studio (ControlNet path, or the model's / ControlNet's library manifest: `Repository` or a `SourceFiles` path), never
   in the engine — its diffusers config equals the depth / blur ones. The parameter `controlEncoding` is reset to the default whenever the
   model + ControlNet pair changes, so a persisted or earlier choice does not leak onto another ControlNet.
+- Search page images of documents (#2171): `OfficePageConverter` (LibreOffice → PDF, cached in `studio/pages` under `StorageLayout.CacheDirectory`,
+  with the per-process LibreOffice profile `libreoffice-profile-<pid>` beside the PDFs, #2343) + `DocumentPages` (render a PDF or converted document's page). `SearchRetrievalModelTests` case `...ThroughLibreOffice` skips without
+  PDFium or `soffice`; it uses `Fixtures/slides.pptx` (python-pptx), because LibreOffice cannot convert `DocumentFixtures.Pptx` (no slide master
+  or layouts) — such a file falls back to its text passages.
+
+## Experimental WebGPU provider (#2185)
+
+*Settings > Engine > Experimental: WebGPU provider* (`AppSettings.WebGpuProvider`, read at start: `AddStudioProviders(webGpu)` in
+StudioHost and SmokeCommand) registers WebGPU after Vulkan / CUDA in packages built with `StudioWebGpu` (linux-x64, linux-arm64, win-x64,
+osx-arm64; the card is hidden elsewhere). WebGPU adapters have no UUID; `DeviceCatalog.PairWebGpuAdapters` pairs them with the Vulkan
+(Metal) device of the same name and position. Tests: `WebGpuProviderSettingTests`. Details: docs/notes/webgpu.md "Packaging and Studio".

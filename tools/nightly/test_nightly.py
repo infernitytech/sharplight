@@ -522,30 +522,54 @@ def outcome(failed):
     return "Fail" if failed else "Pass"
 
 
-class BisectTests(unittest.TestCase):
-    """bisect() probes bad first (#1637): a test that passes alone there is no regression, and an all-pass history blames no commit."""
+ASSERT = ("Xunit.Sdk.TrueException", "3 recycles: Cα RMSD 1.1804 Å")
+DEVICE_OOM = ("Sharplight.Runtime.DeviceOutOfMemoryException",
+              "Sharplight.Runtime.DeviceOutOfMemoryException : NVIDIA GeForce RTX 5090: out of memory allocating 4.0 MiB")
+PLACEMENT = ("System.InsufficientMemoryException",
+             "System.InsufficientMemoryException : Model does not fit: needs 2.56 GiB, group 'fold0' (0.05 GiB) has no room")
+NO_DEVICE = "Skip:No cuda device."
 
-    def bisect(self, failing_at, tests=("T.a",), commits=("c1", "c2", "c3", "c4")):
+
+def case_xml(test, state, name=None):
+    """One <test> of a result XML: state "Pass", "Skip:<reason>", "NotRun" or an (exception type, message) failure."""
+    head = f'<test type="{test.rsplit(".", 1)[0]}" method="{test.rsplit(".", 1)[1]}" name="{name or test}"'
+    if isinstance(state, tuple):
+        return f'{head} result="Fail"><failure exception-type="{state[0]}"><message>{state[1]}</message></failure></test>'
+    if state.startswith("Skip:"):
+        return f'{head} result="Skip"><reason>{state[5:]}</reason></test>'
+    return f'{head} result="{state}"/>'
+
+
+class BisectTests(unittest.TestCase):
+    """bisect() probes bad first (#1637): a test that passes alone there is no regression, and an all-pass history blames no commit.
+    #2168: only a pass is good; skips, resource failures and other exceptions are inconclusive."""
+
+    def bisect(self, failing_at, tests=("T.a",), commits=("c1", "c2", "c3", "c4"), defined=None, max_probes=8):
+        """failing_at(commit, attempt) -> a set of failing tests (Assert failures, the rest pass) or {test: state} (case_xml's states;
+        a test left out does not exist at the commit). defined(commit) -> whether git grep finds the test (None: git fails)."""
         probed = []
 
         def run_suite(worktree, suite, env, xml, log, timeout, filters=(), cap=()):
             commit = current[0]
+            attempt = sum(1 for c in probed if c == commit)
             probed.append(commit)
-            bad = failing_at(commit)
-            cases = "".join(f'<test type="T" method="{t[2:]}" name="{t}" result="{outcome(t in bad)}"/>'
-                            for t in tests)
+            states = failing_at(commit, attempt) if failing_at.__code__.co_argcount == 2 else failing_at(commit)
+            if isinstance(states, (set, frozenset)):
+                states = {t: (ASSERT if t in states else "Pass") for t in tests}
+            cases = "".join(case_xml(t.split("(")[0], state, t) for t, state in states.items())
             Path(xml).write_text(f"<assemblies><assembly>{cases}</assembly></assemblies>")
             return 0, 1.0
 
         current = [None]
         patches = {"checkout": lambda worktree, commit: current.__setitem__(0, commit), "build": lambda *a: [],
-                   "run_suite": run_suite, "first_parent_commits": lambda *a: list(commits)}
+                   "run_suite": run_suite, "first_parent_commits": lambda *a: list(commits),
+                   "test_defined": lambda worktree, suite, test, commit: defined(commit) if defined else True}
         saved = {k: getattr(run, k) for k in patches}
         try:
             for k, v in patches.items():
                 setattr(run, k, v)
             with tempfile.TemporaryDirectory() as folder:
-                found = run.bisect(Path(folder), "S", {}, list(tests), "c0", commits[-1], Path(folder), None, 8, 90)
+                found = run.bisect(Path(folder), "S", {}, list(tests), "c0", commits[-1], Path(folder), None, max_probes, 90)
         finally:
             for k, v in saved.items():
                 setattr(run, k, v)
@@ -558,12 +582,84 @@ class BisectTests(unittest.TestCase):
 
     def test_a_reproduced_failure_is_bisected(self):
         found, _ = self.bisect(lambda commit: {"T.a"} if commit in ("c3", "c4") else set())
-        self.assertEqual(found, {"T.a": ("c3", "c2", True)})
+        self.assertEqual(found["T.a"][:4], ("c3", "c2", True, False))
+        self.assertIsNone(found["T.a"].note)
 
     def test_only_the_reproduced_tests_are_bisected(self):
         found, probed = self.bisect(lambda commit: {"T.a"} if commit == "c4" else set(), tests=("T.a", "T.b"))
-        self.assertEqual(found, {"T.a": ("c4", "c3", True), "T.b": None})
+        self.assertEqual(found["T.a"][:3], ("c4", "c3", True))
+        self.assertIsNone(found["T.b"])
         self.assertEqual(probed.count("c4"), 1)  # bad's probe is cached
+
+    def test_the_2162_night_blames_no_merge(self):
+        # #2162: the test failed with the same assertion everywhere; the "good" probes had been a device OOM, a placement OOM and a skip.
+        states = {"c1": NO_DEVICE, "c2": PLACEMENT, "c3": DEVICE_OOM}
+        found, probed = self.bisect(lambda c: {"T.a": states.get(c, ASSERT)}, commits=("c1", "c2", "c3", "c4", "c5", "c6"))
+        culprit = found["T.a"]
+        self.assertIsNone(culprit.first_bad)
+        self.assertIn("first bad merge unknown", culprit.note)
+        reasons = dict(culprit.inconclusive)
+        self.assertEqual(reasons["c1"], "skipped: No cuda device.")
+        self.assertEqual(reasons["c2"], "GPU OOM")
+        self.assertEqual(reasons["c3"], "GPU OOM")
+        self.assertEqual(probed.count("c2"), 2)  # retried once
+        since, origin, issues = run.describe_culprit(culprit, "c6c6c6c6c6c6", lambda c: self.fail("no merge to describe"))
+        self.assertEqual((since, issues), ("", []))
+        self.assertIn("No first bad merge", origin)
+        self.assertIn("c2: GPU OOM", origin)
+
+    def test_an_oom_that_passes_on_retry_is_good(self):
+        found, probed = self.bisect(lambda c, attempt: {"T.a": DEVICE_OOM if attempt == 0 else "Pass"} if c in ("c1", "c2")
+                                    else {"T.a": ASSERT})
+        self.assertEqual(found["T.a"][:3], ("c3", "c2", True))
+        self.assertEqual(probed, ["c4", "c2", "c2", "c3"])
+
+    def test_another_exception_is_inconclusive(self):
+        null = ("System.NullReferenceException", "System.NullReferenceException : Object reference not set")
+        states = {"c1": "Pass", "c2": null, "c3": ASSERT, "c4": ASSERT}
+        found, probed = self.bisect(lambda c: {"T.a": states[c]})
+        culprit = found["T.a"]
+        self.assertIsNone(culprit.first_bad)
+        self.assertEqual(culprit.last_good, "c1")
+        self.assertEqual(culprit.inconclusive, (("c2", "fails differently (System.NullReferenceException)"),))
+        self.assertEqual(probed.count("c2"), 1)  # a different failure is not retried
+
+    def test_the_good_end_is_probed_when_the_search_ends_next_to_it(self):
+        found, probed = self.bisect(lambda c: {"T.a": "Pass" if c == "c0" else ASSERT})
+        self.assertEqual(found["T.a"][:3], ("c1", "c0", True))
+        self.assertEqual(probed[-1], "c0")
+
+    def test_a_test_failing_at_the_good_end_is_no_regression(self):
+        found, _ = self.bisect(lambda c: {"T.a"})
+        self.assertIsNone(found["T.a"].first_bad)
+        self.assertIn("fails at the good end c0 as well", found["T.a"].note)
+
+    def test_a_skip_at_the_good_end_leaves_the_merge_unknown(self):
+        found, _ = self.bisect(lambda c: {"T.a": NO_DEVICE if c == "c0" else ASSERT})
+        self.assertIsNone(found["T.a"].first_bad)
+        self.assertEqual(found["T.a"].inconclusive, (("c0", "skipped: No cuda device."),))
+
+    def test_a_test_failing_since_it_was_added_is_no_regression(self):
+        commits = ("c1", "c2", "c3", "c4", "c5", "c6")
+        found, probed = self.bisect(lambda c: {"T.a": ASSERT} if c >= "c3" else {}, commits=commits, defined=lambda c: c >= "c3")
+        culprit = found["T.a"]
+        self.assertEqual(culprit[:4], ("c3", "c2", True, True))
+        self.assertNotIn("c1", probed)
+        self.assertNotIn("c2", probed)  # git grep, no probe
+        since, origin, _ = run.describe_culprit(culprit, "c6", lambda c: ("Merge issue-1851: ESMFold", [1851]))
+        self.assertEqual(since, " since it was added in #1851")
+        self.assertIn("fails since it was added", origin)
+
+    def test_a_test_absent_at_a_probe_counts_as_added(self):
+        found, _ = self.bisect(lambda c: {"T.a": ASSERT} if c >= "c3" else {}, defined=lambda c: None)
+        self.assertEqual(found["T.a"][:4], ("c3", "c2", True, True))
+
+    def test_only_the_cases_that_failed_at_bad_count(self):
+        # A skipped cpu row of the theory says nothing about its failing vulkan row.
+        found, _ = self.bisect(lambda c: {"T.a(vulkan)": ASSERT if c >= "c3" else "Pass",
+                                          "T.a(cpu)": "Skip:no model" if c == "c2" else "Pass"})
+        self.assertEqual(found["T.a"][:3], ("c3", "c2", True))
+        self.assertEqual(found["T.a"].inconclusive, ())
 
     def test_full_run_only_draft_is_one_medium_issue_per_suite(self):
         failures = {f"T.m{i}": (f"T.m{i}", f"System.InsufficientMemoryException : Model does not fit: needs {i}.5 GiB, has no room")
@@ -590,6 +686,36 @@ def occupancy(foreign_percent, foreign_mib=None):
     return {"used_before_mib": foreign_mib, "total_mib": 98304, "foreign_before_mib": foreign_mib, "peak_foreign_mib": foreign_mib,
             "peak_foreign_percent": foreign_percent, "samples": 3,
             "foreign": [{"pid": 4711, "name": "/home/x/.venvs/vllm/bin/python3", "mib": foreign_mib, "gpu": "0"}] if foreign_mib else []}
+
+
+class ResultsTests(unittest.TestCase):
+    """results() (#2158): the failed cases of a theory share the type.method key; none of them is dropped."""
+
+    OOM = "System.InsufficientMemoryException : Model does not fit: needs 17.74 GiB, group 'layers.23' (0.72 GiB) has no room"
+
+    def parse(self, *cases):
+        with tempfile.TemporaryDirectory() as folder:
+            xml = Path(folder) / "r.xml"
+            tests = "".join(
+                f'<test type="T" method="m" name="T.m(family: {family})" result="{"Fail" if message else "Pass"}">'
+                + (f"<failure><message>{message}</message></failure>" if message else "") + "</test>" for family, message in cases)
+            xml.write_text(f"<assemblies><assembly><collection>{tests}</collection></assembly></assemblies>")
+            return run.results(xml)
+
+    def test_every_failed_case_of_a_theory_is_kept(self):
+        failed, total = self.parse(("hunyuan", self.OOM.replace("17.74", "0.54")), ("ltx", self.OOM), ("wan", None))
+        self.assertEqual(total, 3)
+        self.assertEqual(list(failed), ["T.m"])
+        self.assertEqual(failed.cases, 2)
+        name, message = failed["T.m"]
+        self.assertEqual(name, "T.m(family: hunyuan); T.m(family: ltx)")
+        self.assertIn("0.54 GiB", message)
+        self.assertIn("17.74 GiB", message)
+
+    def test_a_real_failure_wins_over_a_placement_oom_of_another_case(self):
+        failed, _ = self.parse(("hunyuan", self.OOM), ("ltx", "Assert.True() Failure: preview tint"))
+        self.assertEqual(failed["T.m"][1], "Assert.True() Failure: preview tint")
+        self.assertFalse(run.gpu_occupancy.is_placement_oom(failed["T.m"][1]))
 
 
 class FakeWatch:
@@ -687,6 +813,9 @@ class GpuOccupancyTests(unittest.TestCase):
         self.assertTrue(run.gpu_occupancy.is_placement_oom("group 'input' (0.00 GiB) has no room"))
         self.assertTrue(run.gpu_occupancy.is_placement_oom(
             "Sharplight.Runtime.DeviceOutOfMemoryException : out of memory allocating 512 MiB (ErrorOutOfDeviceMemory)"))
+        self.assertTrue(run.gpu_occupancy.is_placement_oom(
+            "The child test run could not open the device under test, so it skipped its tests (#2161): "
+            "No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"))
         self.assertFalse(run.gpu_occupancy.is_placement_oom("Assert.Equal() Failure: expected 3, actual 4"))
 
     def test_wait_until_free_is_bounded(self):
@@ -751,18 +880,22 @@ class SharedGpuBisectTests(unittest.TestCase):
 
     def test_oom_at_head_on_an_idle_gpu_is_bisected(self):
         found, _, _ = self.bisect(lambda c: OOM if c in ("c3", "c4") else None, lambda c: occupancy(1))
-        self.assertEqual(found, {"T.a": ("c3", "c2", True)})
+        self.assertEqual(found["T.a"][:3], ("c3", "c2", True))
 
     def test_a_shared_oom_inside_the_range_is_unknown(self):
-        # c4 fails on an idle GPU (a real regression); c2's probe hits a busy GPU: unknown, so c3 is probed instead.
+        # c4 fails on an idle GPU (a real regression); c2's probe hits a busy GPU: unknown (also on its retry, #2168), so c3 is probed
+        # instead.
         found, probed, _ = self.bisect(lambda c: OOM if c in ("c2", "c3", "c4") else None,
                                        lambda c: occupancy(90 if c == "c2" else 0))
-        self.assertEqual(probed[:3], ["c4", "c2", "c3"])
-        self.assertEqual(found["T.a"][0], "c3")
+        self.assertEqual(probed[:4], ["c4", "c2", "c2", "c3"])
+        # c1 passes, so the first bad merge is c2 or c3: unknown (before #2168 c3 was blamed).
+        self.assertIsNone(found["T.a"].first_bad)
+        self.assertEqual(found["T.a"].last_good, "c1")
+        self.assertEqual(found["T.a"].inconclusive, (("c2", "GPU OOM on a shared GPU"),))
 
     def test_other_failures_on_a_shared_gpu_are_bisected(self):
         found, _, _ = self.bisect(lambda c: "Assert.Equal() Failure" if c == "c4" else None, lambda c: occupancy(90))
-        self.assertEqual(found, {"T.a": ("c4", "c3", True)})
+        self.assertEqual(found["T.a"][:3], ("c4", "c3", True))
 
     def test_shared_draft_names_the_occupancy(self):
         failures = {f"T.m{i}": (f"T.m{i}", OOM) for i in range(2)}
@@ -825,6 +958,52 @@ class SharedGpuNightTests(unittest.TestCase):
         self.assertIn("| GPU: used before / total, foreign peak |", report)
         self.assertIn("86.4 / 96.0 GiB, 86.4 GiB (90 %)", report)
         self.assertFalse(any(e["status"] == "fail" for e in state["tests"].values()))
+
+    def night_with_probe(self, culprit):
+        """The OOM night of #2159: the full run fails one test with a placement OOM on a busy GPU; bisect returns culprit for it."""
+        night = RunMainTests()
+        gpu = fake_gpu(lambda n: occupancy(87))
+        saved = run.NightGpu
+        run.NightGpu = lambda *a, **k: gpu
+        gpu.available = lambda: True
+        saved_results = run.results
+
+        def results(xml):
+            failed, total = saved_results(xml)
+            return ({k: (name, OOM) for k, (name, _) in failed.items()} if failed else failed), total
+
+        def bisect(worktree, suite, env, tests, *rest):
+            return {t: culprit for t in tests}
+        try:
+            run.results = results
+            with tempfile.TemporaryDirectory() as folder:
+                work = Path(folder)
+                night.night(work, {"Sharplight.TextToSpeech.Tests": ["Pass", "Pass"]})
+                for d in (work / "runs").iterdir():
+                    for f in d.iterdir():
+                        f.unlink()
+                    d.rmdir()
+                gpu.log.clear()
+                _, _, report, drafts = night.night(work, {"Sharplight.TextToSpeech.Tests": ["Fail", "Pass"]}, bisect=bisect)
+        finally:
+            run.NightGpu, run.results = saved, saved_results
+        return report, drafts
+
+    def test_a_shared_oom_that_passes_alone_is_the_shared_gpu_case(self):
+        # #2159: BatchBench held 87 % of the GPU during the suite; the probe at head passed once it had gone.
+        report, drafts = self.night_with_probe(None)
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("1 tests of Sharplight.TextToSpeech.Tests failed with GPU placement OOMs on a shared GPU", drafts[0]["title"])
+        self.assertIn("other processes held 87 % of VRAM", drafts[0]["title"])
+        self.assertEqual(file_pending.search_query(drafts[0]), "Sharplight.TextToSpeech.Tests on a shared GPU")
+        self.assertIn("GPU placement OOMs on a shared GPU (not bisected, #1686): 1 tests", report)
+        self.assertNotIn("Failed only in the full run", report)
+
+    def test_a_reproduced_failure_keeps_its_bisect_result(self):
+        report, drafts = self.night_with_probe(run.Culprit("0123456789abcdef", "fedcba9876543210", True))
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("fails on main", drafts[0]["title"])
+        self.assertNotIn("on a shared GPU", drafts[0]["title"])
 
 
 if __name__ == "__main__":

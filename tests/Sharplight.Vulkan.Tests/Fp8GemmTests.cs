@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -181,27 +180,10 @@ public sealed class Fp8GemmTests
 
     /// <summary><see cref="ShortTilesBelowMaxTokens"/> with the opt-in 64-row tiles (read once per process, so in a child run).</summary>
     [Fact]
-    public async Task ShortTilesBelowMaxTokensOptIn()
+    public void ShortTilesBelowMaxTokensOptIn()
     {
         Gpu.Require();
-        string method = $"{typeof(Fp8GemmTests).FullName}.{nameof(ShortTilesBelowMaxTokens)}";
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(Fp8GemmTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add(method);
-        info.Environment["SHARPLIGHT_FP8_SHORT_TILES"] = "1";
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
-        Assert.Contains("Total: 4,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(Fp8GemmTests), nameof(ShortTilesBelowMaxTokens), new Dictionary<string, string> { ["SHARPLIGHT_FP8_SHORT_TILES"] = "1" }, 4);
     }
 
     /// <summary>A grid large enough to run without split-K (and the 128-token tile with partial row and column tiles).</summary>
@@ -270,9 +252,15 @@ public sealed class Fp8GemmTests
     /// run the register-streaming <c>gemm_fp8_decode.cu</c> (K split over 4-8 warps by shape, two or four weight fragments per warp:
     /// four for N = 4096, K = 1024), 17-64 rows the decode form of
     /// <c>gemm_fp8_native.cu</c> (33-64 rows of products whose column tiles fill less than a wave: its K-split launch, #1943); with exactly representable activations they must match the f32 reference (to f16 rounding: the
-    /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x).
+    /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x). 2-8 rows (#2193): the skinny GEMM's rows run
+    /// <c>gemm_fp8_decode.cu</c> on one token fragment, through the warps' cp.async rings where K % 1024 == 0 (K = 1024: one stage per warp,
+    /// K = 2048: two), with register loads at K = 1536.
     /// </summary>
     [Theory]
+    [InlineData(3, 256, 1024)]
+    [InlineData(5, 1024, 2048)]
+    [InlineData(8, 4096, 1024)]
+    [InlineData(6, 384, 1536)]
     [InlineData(9, 256, 1536)]
     [InlineData(12, 384, 1024)]
     [InlineData(16, 256, 3072)]
@@ -283,6 +271,7 @@ public sealed class Fp8GemmTests
     [InlineData(40, 384, 1024)]
     [InlineData(48, 512, 4096)]   // CUDA: the K-split launch (8 column tiles, 8 slices; #1943)
     [InlineData(64, 2560, 10240)]   // CUDA: Gemma 4 E4B's down shape on the K-split launch (40 column tiles, 4 slices on 170 SMs)
+    [InlineData(64, 12288, 1024)]   // CUDA: 192 column tiles, two blocks per SM on 129-340 SMs (#2027)
     public void DecodeRowsGroupedWeights(int t, int n, int k)
         => Run("f8e4m3_b128", t, n, k, Rnd.ExactFp8((long)t * k, 7), atol: 1e-2, rtol: 1e-2);
 
@@ -292,9 +281,14 @@ public sealed class Fp8GemmTests
     /// <c>gemm_fp8_decode.cu</c> (N = 2048 with four weight fragments per warp; up to 32 rows on four token fragments with
     /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>). N = 12288 (384 tiles of 32 outputs) runs the tail split of #1958 where the tiles leave a short
     /// last wave (RTX 5090: 340 whole tiles, 44 in two K slices, for both the 32-row tiles at 24 rows and the 64-row tiles at 48 / 64).
+    /// N = 6144 / 10240 (192 / 320 tiles) at 33-64 rows: the 64-row tiles' two-stage ring, two blocks per SM, where their blocks fill one to
+    /// two waves (#2027; RTX 5090 and 4090: N = 6144, RTX 5090: N = 10240). 2-8 rows (#2193): the dual form of <c>gemm_fp8_decode.cu</c> on one
+    /// token fragment, through the warps' cp.async rings (K = 1024).
     /// </summary>
     [Theory]
+    [InlineData(2, 2048)]
     [InlineData(4, 384)]
+    [InlineData(8, 2048)]
     [InlineData(9, 384)]
     [InlineData(16, 384)]
     [InlineData(24, 384)]
@@ -305,6 +299,8 @@ public sealed class Fp8GemmTests
     [InlineData(24, 12288)]
     [InlineData(48, 12288)]
     [InlineData(64, 12288)]
+    [InlineData(48, 6144)]
+    [InlineData(64, 10240)]
     public void DualDecodeRowsGroupedWeights(int t, int n)
     {
         Gpu.Require();
@@ -323,8 +319,11 @@ public sealed class Fp8GemmTests
     /// A q / k / v group of grouped E4M3 weights at decode sizes: on CUDA one multi-output launch over the concatenated weight rows
     /// (9-16 rows the multi-output form of <c>gemm_fp8_decode.cu</c>, each warp in one member's matrix, four weight fragments per warp
     /// for q = 4096; 17-32 rows the 32-row token tiles of <c>gemm_fp8_native.cu</c>), exact activations, so every output matches the oracle.
+    /// 2-8 rows (#2193): each member on the one-fragment <c>gemm_fp8_decode.cu</c> launch, all reading one E4M3 copy of x.
     /// </summary>
     [Theory]
+    [InlineData(3, 4096)]
+    [InlineData(8, 1024)]
     [InlineData(9, 4096)]
     [InlineData(16, 4096)]
     [InlineData(16, 1024)]

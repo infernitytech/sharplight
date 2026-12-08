@@ -35,6 +35,7 @@ fn generate_image() {
     let model = need!(generator());
     let info = model.image_generation_info().unwrap();
     assert!(info.width > 0 && info.steps > 0 && info.sampler.is_some());
+    assert!(info.size_multiple > 0 && 64 % info.size_multiple == 0); // the 64-pixel runs below are multiples of it
     let mut progress = Vec::new();
     let options = ImageGenerationOptions { count: 2, preview_interval: 1, ..small(Some(7)) };
     let result = model.generate_image_with("a cat", &options, |p| progress.push(p.clone())).unwrap();

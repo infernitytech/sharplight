@@ -10,7 +10,7 @@ public static class HipServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the HIP execution provider (<see cref="HipProvider"/>) with <see cref="HipProviderOptions"/> from
-        /// Microsoft.Extensions.Options. It compiles models for AMD RDNA GPUs (precompilation for known models) but does not run them
+        /// Microsoft.Extensions.Options. It compiles models for AMD RDNA and Instinct (CDNA) GPUs (precompilation for known models) but does not run them
         /// yet, so it always reports itself unavailable and never becomes the default provider. Idempotent; each call adds
         /// <paramref name="configure"/>.
         /// </summary>

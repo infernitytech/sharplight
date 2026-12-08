@@ -766,7 +766,7 @@ internal sealed partial class GraphLowerer
             ("QS0", q.Strides[0]), ("QS1", q.Strides[1]), ("SCALE", n.Attributes.Get("scale", 1f)), ("KV_F16", k.Type == DataType.F16), ("KV_FMT", KvFormat(k.Type)),
             ("FULL_ATTN", full), ("RT_N_PAST", full || seq is not null ? 0 : Slot(n)), ("WINDOW", window), ("CHUNK", n.Attributes.Get("chunk", 0)),
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
-            ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
+            ("SPANS", spans is not null), ("SPAN_PREFIX", spans is not null && PrefixSpans.Has(n)), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
             ("MASK_SEQ", mask is not null && BatchedAttention.HasSequenceMask(n)), ("MASK_HEADS", mask is not null && BatchedAttention.HasHeadMask(n)),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
@@ -1187,7 +1187,8 @@ internal sealed partial class GraphLowerer
     /// 32-key tiles, against staged: Gemma 4 q8_0 329 → 262 ms (conversion included), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134.
     /// #1217 at head size 512 (Gemma 4 12B, per layer): 32 x 16 13.9 ms, split score product 9.1, 32 x 32 with 4 slices 7.0, 32 x 64 with 2 6.3.
     /// 32-key tiles over staged K / V, 4 or 16 SIMD-groups, and 64 queries at head size 512 (128 accumulators per thread, 24-29 ms even split)
-    /// were slower.
+    /// were slower. #2277 (docs/benchmarks/2277.md): once the softmax of a tile needs no cross-lane reductions (attention.slang
+    /// <c>fmt_softmax</c>), 32 staged queries take 64-key tiles where the sliced scores fit beside them (head sizes up to 128).
     /// </summary>
     private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan, bool convert = false)
     {
@@ -1204,6 +1205,13 @@ internal sealed partial class GraphLowerer
             {
                 return fixedTile;
             }
+        }
+
+        // #2277: 64-key tiles for staged queries where K / V come from device memory and the tile's sliced scores fit (head sizes up to 128).
+        if (Frag8WithScoreSlices(plan, Frag8WithDeviceKv(plan, new(32, 64, Frag8TensorQueries.Staged), convert)) is { DeviceKv: true, ScoreSlices: > 1 } wide
+            && Frag8FlashTensorSharedBytes(plan, wide) <= _opt.MaxSharedMemory)
+        {
+            return wide;
         }
 
         foreach (var candidate in (ReadOnlySpan<Frag8TensorTile>)[new(32, 32, Frag8TensorQueries.Staged), new(64, 16, Frag8TensorQueries.Staged),
@@ -1527,7 +1535,7 @@ internal sealed partial class GraphLowerer
     private bool EncoderFlash(AttentionPlan plan)
     {
         var a = plan.Node.Attributes;
-        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0)) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
+        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0 && !PrefixSpans.Has(plan.Node))) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         return DiagnosticSwitches.AttentionEncoderFlash && plain && FlashTileFits(plan) && !SmallFragments;

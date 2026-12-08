@@ -306,11 +306,27 @@ public sealed class CompiledModel : IDisposable
         if (!segment.WeightsResident)
         {
             _tier?.Invalidate(buffer);
+            Displace(buffer, i);
         }
 
         segment.BeginStreaming();
         // A segment with experts on disk copies only for the pass (see the constructor): its memory counts as free after it.
         _residentIn[buffer] = _diskStreamed[i] ? -1 : i;
+    }
+
+    /// <summary>
+    /// Before streamed segment <paramref name="i"/> copies into streamed-weight memory <paramref name="buffer"/>: the segment whose weights the
+    /// memory holds gives them up (<see cref="IStreamedSegment.WeightsResident"/> false), which also ends a copy it started that no execution
+    /// consumed. The copy made at load for the last segment of a memory is such a copy: a provider that copies on a worker thread could
+    /// otherwise finish it after the first pass's copy of an earlier segment, which then ran on the last segment's weights (#2322).
+    /// </summary>
+    private void Displace(int buffer, int i)
+    {
+        int held = _residentIn[buffer];
+        if (held >= 0 && held != i && _streamed[held] is IStreamedSegment previous)
+        {
+            previous.WeightsResident = false;
+        }
     }
 
     /// <summary>Whether an expert product of <paramref name="segment"/> reads a weight whose experts stay on disk (<see cref="CompileOptions.DiskExperts"/>).</summary>
@@ -344,6 +360,7 @@ public sealed class CompiledModel : IDisposable
 
         segment.WeightsResident = false;
         _tier?.Invalidate(buffer);
+        Displace(buffer, i);
         segment.BeginStreaming(expertIds);
         _residentIn[buffer] = -1;
     }

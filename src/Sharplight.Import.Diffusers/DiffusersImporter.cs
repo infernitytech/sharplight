@@ -35,7 +35,7 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
     /// <see cref="Open"/> rejects by name, instead of leaving them to an importer that would fail on an unknown architecture.
     /// </remarks>
     public bool CanOpen(string path)
-        => DiffusersFolder.IsFolder(path) || ComponentFolder.WeightsFile(path) is not null || SingleFileCheckpoint.Kind(path, torch) is not null || DiffusionTransformerCheckpoint.FamilyOf(path) is not null;
+        => DiffusersFolder.IsFolder(path) || MiniMaxH3VideoVaeCheckpoint.IsFolder(path) || ComponentFolder.WeightsFile(path) is not null || SingleFileCheckpoint.Kind(path, torch) is not null || DiffusionTransformerCheckpoint.FamilyOf(path) is not null;
 
     /// <summary>Opens a diffusers folder, a single-file checkpoint, a transformer-only FLUX file or a stand-alone component file.</summary>
     /// <param name="path">The pipeline folder, or a <c>.safetensors</c> / <c>.ckpt</c> / <c>.gguf</c> checkpoint.</param>
@@ -43,6 +43,11 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
     /// <exception cref="NotSupportedException">The model is not a supported diffusion model (e.g. a diffusion transformer other than FLUX.1, not supported yet).</exception>
     public ModelSource Open(string path)
     {
+        if (MiniMaxH3VideoVaeCheckpoint.IsFolder(path))
+        {
+            return MiniMaxH3VideoVaeCheckpoint.OpenFolder(path, torch);
+        }
+
         if (ComponentFolder.WeightsFile(path) is { } componentFile)
         {
             return Open(componentFile);
@@ -60,7 +65,8 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             || kind == ChromaConfig.Architecture || kind == ZImageConfig.Architecture || kind == WanConfig.Architecture || kind == HunyuanVideoFolder.Architecture || kind == LtxFolder.Architecture
             || kind == CogVideoXFolder.Architecture
             || kind == QwenImageConfig.Architecture || kind == QwenImage21Config.Architecture || kind == Flux2Config.Architecture
-            || kind == Krea2Config.Architecture || kind == ControlNetCheckpoint.Architecture;
+            || kind == Krea2Config.Architecture || kind == ControlNetCheckpoint.Architecture || kind == MiniMaxH3Config.Architecture
+            || kind == MiniMaxH3TextEncoderCheckpoint.Kind;
         if (family is not null && !supported)
         {
             throw new NotSupportedException($"Not supported yet: {family}. Sharplight generates images with the Stable Diffusion UNet models "
@@ -80,6 +86,8 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             TinyAutoencoderCheckpoint.Architecture => TinyAutoencoderCheckpoint.Open(path, torch),
             ControlNetCheckpoint.Architecture => ControlNetCheckpoint.Open(path, torch),
             WanConfig.Architecture => WanCheckpoint.Open(path, torch),
+            MiniMaxH3Config.Architecture => MiniMaxH3Checkpoint.Open(path, torch),
+            MiniMaxH3TextEncoderCheckpoint.Kind => MiniMaxH3TextEncoderCheckpoint.Open(path, torch),
             HunyuanVideoFolder.Architecture => HunyuanVideoCheckpoint.Open(path, torch),
             CogVideoXFolder.Architecture => CogVideoXCheckpoint.Open(path, torch),
             LtxFolder.Architecture => LtxCheckpoint.Open(path, torch),
@@ -103,6 +111,7 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             QwenImage21Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.QwenImage21),
             Flux2Config.Architecture => DiffusionCompanions.Describe(Flux2Checkpoint.IsDev(path, torch) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
             Krea2Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.Krea2),
+            MiniMaxH3Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.MiniMaxH3),
             Sd3Config.Architecture => DiffusionCompanions.Describe(CompanionFamily.Sd3),
             _ => [],
         };
@@ -122,6 +131,7 @@ public sealed class DiffusersImporter(TorchCheckpointOptions? torch = null) : IM
             QwenImage21Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.QwenImage21),
             Flux2Config.Architecture => DiffusionCompanions.Find(path, Flux2Checkpoint.IsDev(path, torch) ? CompanionFamily.Flux2Dev : CompanionFamily.Flux2),
             Krea2Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.Krea2),
+            MiniMaxH3Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.MiniMaxH3),
             Sd3Config.Architecture => DiffusionCompanions.Find(path, CompanionFamily.Sd3),
             _ => new Dictionary<string, string>(),
         };

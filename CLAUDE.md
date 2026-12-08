@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, not registered by the hosts). Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native (`Sharplight.WebGpu.Runtime` package), registered by the CLI (`--provider webgpu`), the C API on request only and Studio behind an opt-in setting). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -141,7 +141,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
   Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
   `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
-  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
+  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `BigVganBlocks` (anti-aliased SnakeBeta, AMP block,
+  Kaiser filter, edge indices), `Window.Hann` / `Hamming` instead of private
   wrappers. Diffusion transformers / VAEs (#2145): `b.Sinusoids` (`DiffusionTimesteps`), `b.PatchifyChannelsFirst` / `UnpatchifyChannelsFirst` /
   `UnpatchifyChannelsLast` (`LatentPatches`), `AttentionPrecision.F16Safe`, `b.ConcatFrames` (`VideoFrames`); detectors `b.Mlp` (`ReluMlp`),
   `ObjectDetectorDefinition.Create`. GPU segments share `KernelProgramBounds` / `ProfileTable` / `InputStatisticsReadback` (Shaders/Lowering).
@@ -197,8 +198,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
-  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
-  `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
+  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers, stop-string tokens and
+  HTML table markup declared special (DeepSeek-OCR's `<td>` / `<tr>`, `SpecialTokenSets.Markup`, #2181) (`SpecialTokenSets`, `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
@@ -224,6 +225,13 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   idle slots' bin/obj (~38 GB) and `~/scratch/<issue>` folders of done issues (~35 GB). The machine is shared with other projects
   (`~/r260`, `~/vr_*`, `~/*22*`, g3max / stockly / vidrestore workspaces, `~/.local/share/Steam`) — leave those alone; `~/scratch/nightly`
   belongs to the nightly timer.
+  Housekeeping (#2228, after the disk filled up again): `tools/infra/disk-guard.sh` runs hourly as the systemd user timer
+  `sharplight-disk-guard.timer` (install / update: `DISK_GUARD_MIN_FREE_GB=300 DISK_GUARD_WARN_GB=100 DISK_GUARD_DELETE_MODELS=0
+  DISK_GUARD_WORKSPACES=~/.multiclaude/workspaces/sharplight~multi:~/scratch/nightly tools/infra/disk-guard-install.sh`; log
+  `~/.local/state/sharplight-disk-guard/deleted.log`). It never deletes models here (the nightly cpu run reads most of `~/models`):
+  put new checkpoints in `~/models` only when a test needs them, delete one-off downloads / HF hub copies / scratch yourself, and
+  keep `~/scratch/<issue>` for one issue. `du` overstates on this btrfs (compression, reflinked build outputs): measure with
+  `btrfs filesystem du -s` or `df`. Podman test databases leave anonymous volumes; the guard prunes unused ones after a day.
 - fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (vLLM comparisons belong to the serving benchmarks of sharplight-server); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
@@ -257,7 +265,7 @@ Read the note of every area your change touches before you start:
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
-| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, testing with ROCm pip wheels |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps, kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
 | [webgpu.md](docs/notes/webgpu.md) | WebGPU provider: pointer emulation in WGSL (WgslSourceRewriter), wgpu-native quirks, testing on the fallback adapter, the browser build (emdawnwebgpu, JSPI, precompiled WGSL; tools/webgpu-browser) |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |

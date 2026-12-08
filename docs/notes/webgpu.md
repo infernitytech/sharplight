@@ -2,8 +2,10 @@
 
 `src/Sharplight.WebGpu` runs the Slang SIMT kernels (the Vulkan provider's kernels) through the standard `webgpu.h` C API.
 Its target is the browser (WebAssembly, #2092: emdawnwebgpu links `webgpu.h` into `dotnet.native.wasm`); on the desktop it runs over
-wgpu-native or Dawn's `webgpu_dawn`. Provider name `webgpu`; not registered by `SharplightDefaults` or the hosts yet. Browser build:
-see "Browser" below (#2130).
+wgpu-native or Dawn's `webgpu_dawn`. Provider name `webgpu`; not registered by `SharplightDefaults`. The CLI registers it last
+(`--provider webgpu`; the default GPU provider stays Metal / Vulkan) and the C API when `providers` names it (#2132); Studio behind the
+opt-in setting *Settings > Engine > Experimental: WebGPU provider* (#2185, see "Packaging and Studio").
+Browser build: see "Browser" below (#2130).
 
 ## Kernels: pointers emulated in WGSL
 
@@ -22,7 +24,8 @@ rewrite or prelude change):
 - Integer addresses (`uint64_t(p)`, `(T*)addr`) are `slot << SL_WG_OFFSET_BITS | offset` in 32 bits (29 offset bits, 28 above 8 slots).
 - `*x` → `(x)[0]` (also `*(ptr)` opening a `#define` body), casts, `nullptr` → `SlNull()` (implicit to every `SlPtr`),
   `Interlocked*` on groupshared → `Atomic<uint>`, on pointers → `sl_atomic_*`, 64-bit / 8-bit / 16-bit ints → 32-bit or marker
-  element types (`SlU8`, `SlF16`, ...), `144ull` → `144u` (also in macro values), `WaveIsFirstLane` → lane == first lane
+  element types (`SlU8`, `SlF16`, ...; `int64_t*` → `SlI64`: 8-byte elements read as their low word, stored with the sign-extended
+  high word; `uint64_t*` → `SlU64`: both words as a `uint2`, for the lowering's bit-exact 8-byte copies, #2179), `144ull` → `144u` (also in macro values), `WaveIsFirstLane` → lane == first lane
   (naga has no `subgroupElect`).
 - `uniform Params p` → a read-only `ByteAddressBuffer` at binding 0, `p = buf.Load<Params>(0)` (naga's SPIR-V backend panics on
   pointers to std430 struct members, which Slang's uniform-pointer form produces).
@@ -62,8 +65,72 @@ feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(
 
 `WebGpuSegment` allocates one buffer per `BufferDecl`; per launch the distinct buffers become slots, each bound as a window from its
 lowest used offset (aligned to `minStorageBufferOffsetAlignment`, at most `maxStorageBufferBindingSize` and 2^offset bits).
-Params are 256-byte blocks in one buffer; unused slots get a dummy buffer; launches of a run share one compute pass.
-Not supported yet: weight streaming, sparse experts, input statistics, grids above 65,535 workgroups per axis.
+Params are 256-byte blocks in one buffer (the last 20 bytes are reserved for a folded grid, so arguments may take 236); a pipeline's layout
+has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
+cached per (launch, pipeline layout, block). The parameter buffer keeps its blocks between executions:
+only blocks whose bytes changed (symbols) are written. Launches of a run share one compute pass, submitted every 64 launches
+(`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
+so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
+Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, activation arenas.
+
+Weight streaming and sparse experts (#2186; design in memory.md): WebGPU has no host-mapped device memory, so every copy is a
+`wgpuQueueWriteBuffer` (8 MiB chunks, each under `WebGpuDevice.Gate`, an empty submit every 64 MiB so wgpu frees its staging). A queue
+write copies the bytes before it returns and takes effect after the submissions before it, so a segment writing a memory an earlier
+segment still reads on the GPU needs no wait (Vulkan's `WaitForStreamedMemory` has no counterpart). Streamed weights share one buffer per
+weight rank and `StreamBuffer` (`WebGpuDevice.SharedArenas`, as Vulkan's arenas); `BeginStreaming` writes on a worker thread; selected
+experts of banks with a host address per expert (`WeightSourceMemory.PartPointer`) are written apart. All copies go through
+`WebGpuDevice.QueueCopy`, one chain per device, so they run in the order they were started: a model's load-time copy of its last streamed
+segment and the first pass's copy of its first one target the same memory, and their chunks interleaved before the chain (a
+`DiskExpertStreamingTests` mismatch on the first pass). Copies on the calling thread (`StreamWeights` without a started copy, experts on
+disk, `FillDiskExperts`) call `WaitForCopies` first. Sparse segments (`SparseExpertSlots`) write the selected experts and then run on that
+chain (`ExecutesAsynchronously`; the next call waits), so `CopiesAsynchronously` holds and `CompiledModel` splits small passes with the
+CPU. Experts on disk (`StreamsFromExpertCache`) are written from the cache's slots, never pinned (`ExpertStore.IsPinnedFor` stays
+false); the decode tier's bank ranges are `WebGpuDevice.AddressOf` (2^40 bytes per buffer, WebGPU buffers have no addresses).
+`DeviceMemoryLimits.MaxAllocation` lowers `LargestWeightBuffer` (row-split banks). Tests: `SHARPLIGHT_TEST_PROVIDER=webgpu` on
+`StreamedExpertsTests`, `DiskExpertStreamingTests`, `DiskExpertDecodeTierTests` (20 cases, lavapipe, ~30 s).
+
+## Speed: specializing the WGSL per launch (#2132)
+
+The pointer emulation made every load a relaxed atomic word load inside a `switch` over the slots. On NVIDIA (wgpu-native → Vulkan)
+relaxed atomics bypass L1, so a matvec re-read its activation vector from L2 once per output row: SmolLM2-135M's logits matvec
+(576 → 49,152) took 1.46 ms, ~50x its weight-read time. `WebGpuDevice.Pipeline(kernel, readOnlySlots, pointerSlots, foldedGrid)` now
+compiles one pipeline per launch shape from text passes over Slang's WGSL (`WgslSlotSpecialization`, `WgslGridFold`):
+
+- **Plain access** (`SHARPLIGHT_WEBGPU_PLAIN_ACCESS`, default on): a kernel whose only accesses through pointers are whole-word loads and
+  stores (no narrow stores, which `atomicAnd` / `atomicOr` their word, and no `Interlocked*`) gets `array<u32>` slots with plain `s[i]`
+  loads and stores. This is the 3.4x. Kernels storing f16 / u8 / u16 through a pointer keep atomic access (a non-atomic read-modify-write
+  of a shared word would race with the lane writing its other half).
+- **Read-only weights** (`SHARPLIGHT_WEBGPU_READONLY_WEIGHTS`): slots holding `BufferKind.Weight` buffers are `var<storage, read>` with
+  their (dead) stores removed; the bind group layout marks them read-only. No measurable gain on the RTX 4090.
+- **Constant slots** (`SHARPLIGHT_WEBGPU_CONSTANT_SLOTS`): the parameter words holding each pointer argument's slot (word 2j of pointer
+  j) become literals, so the compiler can fold the slot switches: 25-30 % on top of plain access (nothing while loads were atomic).
+- **Folded grids**: a grid with more than `maxComputeWorkgroupsPerDimension` (65,535) workgroups along any dimension is numbered linearly
+  (`l = x + X * (y + Y * z)`) and dispatched as width x height x depth within the limit (`WgslGridFold.Split`); the entry point rebuilds
+  `workgroup_id` / `global_invocation_id` from `l` and returns at once past the grid (Qwen3's 151,936-token logits; Y and Z since #2188).
+  The fold words (X, Y, Z, width, height) are the last 20 bytes of the launch's parameter block.
+- **Only the launch's slots** (`SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS`, #2188): a launch's pointers only address the slots the host assigned,
+  so the `case u32(K)` blocks and declarations of slots K >= its buffer count are removed (`WgslSlotSpecialization.DropUnusedSlots`)
+  and the pipeline layout / bind group have 1 + buffer count bindings instead of 1 + 16 (unused ones were bound to dummy buffers, and
+  wgpu validates and tracks every binding per dispatch). Host recording of a SmolLM2 step 0.90 → 0.73 ms; wall time unchanged, because
+  the GPU, not the host, is the limit at 64-launch submissions.
+
+A pass that meets WGSL of another shape leaves the kernel as it was (only the folded grid throws). The toggles are A/B switches.
+What is left of the gap to Vulkan (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
+
+- **A barrier per dispatch**: WebGPU orders every dispatch of a pass. Forcing a barrier before each of the Vulkan provider's 395
+  dispatches (274 normally) costs it 0.70 → 0.85 ms per step, so ordering explains about 0.15 ms of the ~0.75 ms gap.
+- **GPU time per step** is ~1.1 ms (one submission per run: 0.59 ms recording, 1.71 ms wall) against 0.85 ms for Vulkan with all
+  barriers; every kernel is ~1-1.5 us slower per dispatch in the per-launch profile, small ones included.
+- **Not the parameters**: reading the parameter block as a uniform buffer (constant cache, as push constants on Vulkan) instead of
+  read-only storage measured level (tried in #2188 and dropped).
+- **Host recording** (~0.6-0.7 ms per step, WebGPU has no reusable command buffers) overlaps the GPU; one submission per run instead of
+  64-launch pieces costs 1.36 → 1.71 ms.
+- **Narrow stores keep atomic access**: of SmolLM2's kernels only `cache_write` (f16 V cache) and `rope_row` (rope + f16 K cache) do;
+  they take ~95 / ~100 us per step in the profile against ~51 / ~52 us on Vulkan.
+
+`SHARPLIGHT_WEBGPU_PROFILE=1` (or `IProfiledSegment.Profile`) times every launch with timestamp queries, one compute pass per launch;
+the CLI's `--bench` prints the per-launch table, and `SHARPLIGHT_SEGMENT_TIMING=1` the host time per run. Numbers:
+[benchmarks/2132.md](../benchmarks/2132.md).
 
 ## Browser (#2130)
 
@@ -94,16 +161,46 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   on the host, code target `wgsl_sg<N>_s<slots>`); the load then finds every kernel in the package. The subgroup size and slot count must
   match the browser's adapter, so a package carries one set per target it should run on. Tint (Dawn) needs two things naga does not:
   `diagnostic(off, subgroup_uniformity);` (added by `WebGpuKernelSource` with the standard `subgroups` feature) and barriers in provably
-  uniform control flow — kernels that leave early on a value loaded through an emulated pointer (read-write storage, e.g. the decode
-  attention's row table) fail. `WebGpuProviderOptions.DisableUniformityAnalysis` adds `enable chromium_disable_uniformity_analysis;`,
-  which Chrome accepts only with `--enable-unsafe-webgpu` (#2146 makes the kernels uniform-provable).
+  uniform control flow (#2146). Every value loaded through an emulated pointer is non-uniform to Tint (read-write storage, atomic loads), so
+  a kernel that returns or bounds a loop on one before a barrier (the attention's key range from the row table, the grouped GEMM's routed
+  tile count, the sampler's parameter row) passes it through `SL_UNIFORM(x)` (common.slang: the identity; wgsl_ptr.slang: a workgroup atomic word read back with
+  `workgroupUniformLoad`, two barriers, so only in uniform control flow and for values the whole workgroup shares). Workgroup memory
+  read back after a barrier is non-uniform to Tint too (plain loads as well as atomics): reductions whose result guards a branch or a
+  `break` before a barrier (sample.slang's arg-max / sum / min / scan totals, the radix select's digit) return `SL_UNIFORM(r)`. Check WGSL with
+  `tools/webgpu-browser/check-wgsl.sh DIR` (Tint in headless Chrome, shader modules only; dump a model's kernels with
+  `SHARPLIGHT_DUMP_KERNELS=DIR` while precompiling, e.g. the browser host's `prepare`). The kernel suite compiles for a profile without
+  a device: `SHARPLIGHT_TEST_PROVIDER=webgpu-profile SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json> SHARPLIGHT_DUMP_KERNELS=DIR dotnet run
+  --project tests/Sharplight.Vulkan.Tests -c Release` dumps the WGSL of every kernel the suite compiles (its tests then fail where they
+  run the graphs; only the dump matters), the widest corpus for check-wgsl.sh. 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
+  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass (at `sg1` too since #2166: Tint's parser stops at a nesting
+  depth of ~128, and Slang folds an unrolled `r = max(r, a[i])` / `s = fma(w[i], x[i], s)` loop into one nested expression, so such loops
+  over more than 32 steps stay rolled on WGSL, `SL_WGSL_LONG_CHAIN(n)` in common.slang: attention's `WG / SG` partials at `sg1`,
+  `recurrent_conv1d`'s taps). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
+  `sg8v_s9`, `sg32_s9`, checked with `GPU=1` so f16 kernels are covered) has no uniformity error left; 12 per profile fail otherwise:
+  `int64_t*` parameters (#2179, fixed: `SlI64` / `SlU64`), NaN constants (fixed by #2176: Tint folds `asfloat(0x7FC00000u)` /
+  `asfloat(0x7F800000u)` and rejects the constant, so kernels write `SL_NAN` / `SL_INF` (common.slang; on WGSL the bitcast of a function
+  parameter, which is no constant expression, and `1.0 / 0.0`, Slang's `_slang_getInfinity` helper) or `1.0 / 0.0` / `-1.0 / 0.0`) and
+  128-tap `fma` chains in `recurrent_conv1d` (fixed by #2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
+  (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
+  keeps the analysis on unless `UNIFORMITY=off`.
 - **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile
   `wgsl_sg4_s9`) is the test adapter (no GPU touched), but its shader compiler is slow on the emulated-pointer kernels: every pointer
   access is a switch over the slots. With two switches per narrow store (`sl_wg_store_narrow`), `rope_row` compiled for ~45 s and the
-  GPU process died (`exit_code=5`; the request fails with "Instance dropped"). One switch per store fixes that. The decode attention's
-  pipeline still crashes the GPU process, within seconds (#2147).
+  GPU process died (`exit_code=5`; the request fails with "Instance dropped"). One switch per store fixes that. #2147: the GPU
+  process dies of memory, not time (RSS grows to ~13.5 GB, then `exit_code=133`, a trap; `--disable-gpu-watchdog` changes nothing).
+  SwiftShader's compile memory grows **exponentially with the number of conditional loads in one loop body**: decode_combine's wide-row
+  loop with 4 / 8 / 12 / 16 unrolled `if (active && s < ns) num += ... load4(...)` compiles in 1.4 / 2.2 / 12 s / dies, with or without a
+  slot dispatch (plain loads from one slot die too); the same 16 loads outside a loop take 1 s. Kernels mark such a nested constant
+  loop `SL_UNROLL_IN_LOOP` (common.slang: `[ForceUnroll]`; wgsl_ptr.slang: `[loop]`), which compiles in 0.3 s. Slot `switch`es that
+  produce a value (loads) count the same way: as Slang emits them (9 slots, atomics) 21 of SmolLM2's 75 WGSL kernels died standalone
+  (rope_row, the matvecs, attention / combine), all compile in 0.15-5.4 s as `if` / `else` chains. `WebGpuDevice.Pipeline` therefore
+  rewrites switches as chains as its last pass (`WgslSwitchLowering`, `SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0` keeps them); a launch's own
+  WGSL (unused slots dropped, plain access, constant slots) did not need it for SmolLM2 (run.sh passes with `TOGGLES="SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0"`,
+  also with `SHARPLIGHT_WEBGPU_CONSTANT_SLOTS=0`), so it guards kernels that bind many slots or keep atomic access. Find such kernels with
+  `check-wgsl.sh` `PIPELINES=1` (creates each pipeline, prints its milliseconds; the file of a GPU process crash is the last one
+  logged; `ONLY=<text>` picks files; it applies the same switch rewrite unless `SWITCH_CHAINS=0`).
 
-`tools/webgpu-browser/run.sh MODEL [TOKENS]` (projects not in the slnx): publishes `Sharplight.WebGpuBrowser`, reads the profile from
+`tools/webgpu-browser/run.sh MODEL [TOKENS]` (projects not in the slnx; `TOGGLES="NAME=VALUE ..."` sets feature toggles in the page's runtime): publishes `Sharplight.WebGpuBrowser`, reads the profile from
 headless Chrome (`CHROME=<binary>`, SwiftShader unless `GPU=1`), precompiles the converted model on the host (`Sharplight.WebGpuBrowser.Host
 prepare`), generates in Chrome through `ITextGenerator` and compares the ids with the host CPU (`... reference`; WebGpuLlmTests' prompt).
 Both sides also teacher-force the CPU's tokens through a one-slot `LlmModel.CreateBatchDecoder()` (`SequentialEngine` starts a thread,
@@ -119,20 +216,44 @@ Status (2026-12-07, Chrome for Testing 158):
   stage: native mode, `wgsl_sg32_s9`. SmolLM2-135M Q8_0, 16 greedy tokens: the first 3 match the CPU; step 3 is a near tie
   (` and` 0.086 above `.` on the CPU, `.` 0.088 above ` and` on WebGPU) and the rest follows `.`. Teacher-forced logits are within
   0.88 of the CPU at every step (the Vulkan-vs-CPU distance on lavapipe is 0.89). Package load 0.33 s, prefill (23 tokens) 0.13 s
-  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). Uniformity analysis off (run.sh default) until #2146:
-  with `UNIFORMITY=on` Tint rejects the decode attention (`workgroupBarrier` after `if (split >= ns)` on `decode_range`'s outputs).
-- **SwiftShader**: device, subgroup probe (dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation
-  stops at the decode attention's pipeline (#2147).
+  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). With Tint's uniformity analysis on (run.sh default since
+  #2146, as in end users' browsers), same result: first different token at the step-3 near tie, teacher-forced logits within 0.881,
+  decode 22 tok/s, compare pass.
+- **SwiftShader** (Linux, Chrome for Testing 159, #2147): works. SmolLM2-135M Q8_0, 16 greedy tokens: the same 16 ids as the host CPU;
+  teacher-forced logits within 0.885 of the CPU at every step (closest margin 0.044 at step 3), compare pass. Package load 0.3-0.5 s,
+  pipelines created on first use (the attention kernels 2-6 s each on SwiftShader).
+
+## Packaging and Studio (#2185)
+
+- **NuGet**: `Sharplight.WebGpu` is packable and depends on `Sharplight.WebGpu.Runtime` (`src/Sharplight.WebGpu.Runtime`, modeled on
+  `Sharplight.Cuda.Runtime`): wgpu-native `v29.0.0.0` (`WgpuNativeVersion`) under `runtimes/<rid>/native/` for linux-x64, linux-arm64,
+  win-x64 and osx-arm64, the MIT / Apache-2.0 license texts and `THIRD-PARTY-NOTICES.md` at the root (~13 MB package). Nothing binary is
+  committed: the release zips are downloaded from GitHub and checked against the pinned SHA-256 (GitHub's asset digests) on pack, on a
+  build with `WebGpuTargetRid` / `-r <rid>`, or with `-p:SharplightBundleWebGpuRuntime=true`. Plain builds of the repository (CI, tests)
+  download nothing. To update: `WgpuNativeVersion` and the four `Sha256` values together, then the quirks below.
+  An application with a runtime identifier gets the library next to it; without one it stays under `runtimes/<rid>/native/`, which
+  `WebGpuLibrary` also searches. Browser apps ignore the native assets (emdawnwebgpu is linked in; `browser/`, `buildTransitive/` are
+  unchanged). New package: no API compatibility baseline (api/ApiCompat.props lists 0.3.3's packages only).
+- **C API**: the archives (`packaging/c-api/package.sh`) and `Sharplight.Native` do not bundle wgpu-native — `webgpu` is opt-in there and
+  ~9 MB per runtime would grow every archive; a C caller puts `libwgpu_native` next to `libsharplight` or sets `SHARPLIGHT_WEBGPU_LIBRARY`
+  (a .NET consumer can take it from `Sharplight.WebGpu.Runtime`).
+- **Studio**: `StudioWebGpu` (Sharplight.Studio.csproj; the same four runtimes) references the provider and the runtime package, so the
+  packages carry wgpu-native; `AddStudioProviders(settings.WebGpuProvider)` registers the provider after CUDA only with the opt-in setting
+  (no "unavailable" note for anyone else). webgpu.h reports no UUID, so `DeviceCatalog.PairWebGpuAdapters` gives the n-th adapter of a
+  name the GPU key of the n-th device of that name of its backend's provider (`webgpu_backend`: Vulkan / Metal; else the first other
+  provider listing it): the GPU shows one row with a *WebGPU* entry and a *WebGPU* provider choice (`ProviderChoice.WebGpu`).
 
 ## wgpu-native quirks (v29)
 
 `wgpuInstanceWaitAny` is unimplemented (poll with `wgpuDevicePoll`), error filter `Internal` panics, subgroups only via the native
-feature `0x00030021`, adapter info reports subgroup sizes 0 (the probe measures them: NVIDIA 32, lavapipe — the fallback adapter — 8).
+feature `0x00030021`, adapter info reports subgroup sizes 0 (the probe measures them: NVIDIA 32, lavapipe — the fallback adapter — 8),
+`wgpuQuerySetDestroy` followed by `wgpuQuerySetRelease` panics ("Cannot remove a vacant resource"; release only).
 
 ## Testing
 
-No WebGPU library ships with the repo. Download wgpu-native (`wgpu-linux-x86_64-release.zip` from its GitHub releases) and point
-`SHARPLIGHT_WEBGPU_LIBRARY` at `libwgpu_native.so`. Tests use the fallback adapter (lavapipe, CPU; needs mesa's Vulkan lavapipe ICD) so
+Test builds do not fetch wgpu-native. Build `src/Sharplight.WebGpu.Runtime` once with `-p:SharplightBundleWebGpuRuntime=true` (the pinned
+library lands in its `obj/wgpu-native/<version>/<rid>/`) or download a release zip, and point `SHARPLIGHT_WEBGPU_LIBRARY` at
+`libwgpu_native.so`. Tests use the fallback adapter (lavapipe, CPU; needs mesa's Vulkan lavapipe ICD) so
 they never touch a GPU other sessions own; `SHARPLIGHT_WEBGPU_TEST_GPU=1` picks the real adapter. wgpu ignores `CUDA_VISIBLE_DEVICES`
 and `SHARPLIGHT_VK_DEVICES`. On a multi-GPU machine, pin it to your GPU with Mesa's device-select layer:
 `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 DRI_PRIME=pci-0000_02_00_0` (the PCI address from `nvidia-smi --query-gpu=index,pci.bus_id --format=csv`).
@@ -141,4 +262,6 @@ With it, Vulkan exposes only that GPU.
 - `tests/Sharplight.WebGpu.Tests`: code generation (no library needed), interop, struct layouts, rewriter, and
   `WebGpuLlmTests` (SmolLM2-135M Q8_0 greedy vs the CPU; Vulkan on lavapipe is as far from the CPU as WebGPU).
 - The Vulkan kernel suite on WebGPU: `SHARPLIGHT_TEST_PROVIDER=webgpu dotnet run --project tests/Sharplight.Vulkan.Tests -- -class "*.MatMulTests"`.
+  `MatMulTests.OutputsBeyondTheWorkgroupLimit` covers folded grids.
+- Speed against Vulkan on the same GPU: `sharplight <model> --provider webgpu --bench 16` (and `--provider vulkan`).
   `ElementwiseTests` Asin / Acos fail on lavapipe for the Vulkan provider too (driver precision).
