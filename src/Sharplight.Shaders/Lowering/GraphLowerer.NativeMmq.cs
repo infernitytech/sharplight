@@ -91,16 +91,36 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeMmqSharedBytes(int tileRows, bool raw, DataType type)
     {
-        var (activationStages, weightStages, _) = NativeMmqRawStages(tileRows, raw, type);
-        return NativeMmqSharedBytes(tileRows, raw, type, activationStages, weightStages);
+        var (activationStages, weightStages, pairs) = NativeMmqRawStages(tileRows, raw, type);
+        return NativeMmqSharedBytes(tileRows, raw, type, activationStages, weightStages, pairs);
     }
 
-    /// <summary><see cref="NativeMmqSharedBytes(int, bool, DataType)"/> with the raw ring's stages given.</summary>
-    private static int NativeMmqSharedBytes(int tileRows, bool raw, DataType type, int activationStages, int weightStages)
+    /// <summary>
+    /// <see cref="NativeMmqSharedBytes(int, bool, DataType)"/> with the raw ring's stages given. Q4Z_G32C's pair ring on an even number
+    /// of weight stages takes block slots (<see cref="NativeMmqBlockSlots"/>): half as many slots of 176 bytes per row instead of stages of
+    /// 112.
+    /// </summary>
+    private static int NativeMmqSharedBytes(int tileRows, bool raw, DataType type, int activationStages, int weightStages, bool pairs)
         => raw && type == DataType.Q6_K ? 2 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 80) + 2 * NativeMmqColumns * 112 + 2 * NativeMmqColumns * 4 * 8
-           : raw ? activationStages * (tileRows * 128 + tileRows * 32) + weightStages * NativeMmqColumns * (type == ShaderTypes.Q4Z_G32C ? 112 : 64 + 16)
+           : raw ? activationStages * (tileRows * 128 + tileRows * 32) + NativeMmqWeightRingBytes(type, weightStages, pairs)
                    + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0) + 2 * NativeMmqColumns * 4 * 8
            : 2 * NativeMmqStageBytes(tileRows) + (type == ShaderTypes.Q8_0R ? 2 * NativeMmqColumns * 8 : 0);
+
+    /// <summary>Shared memory of the raw ring's weight stages (<c>MQN_RWSL * MQN_RWST</c>).</summary>
+    private static int NativeMmqWeightRingBytes(DataType type, int weightStages, bool pairs)
+        => NativeMmqBlockSlots(type, weightStages, pairs) ? weightStages / 2 * NativeMmqColumns * 176
+           : weightStages * NativeMmqColumns * (type == ShaderTypes.Q4Z_G32C ? 112 : 64 + 16);
+
+    /// <summary>
+    /// True when the raw ring copies Q4Z_G32C weights into block slots (<c>MQN_WBLK</c>, #2386, docs/benchmarks/2386.md): the pair ring on an
+    /// even number of weight stages copies each row's 148-byte block once per step pair (its 10 16-byte chunks into a 176-byte slot row)
+    /// instead of the two 84-byte steps' 6-chunk windows (12 chunks), so 2 slots take 44 KiB on 128-column tiles and 128-row token tiles take
+    /// the pair ring too (92 KiB). RTX 4090, Qwen3-8B-AWQ as group 32, dual gate / up: 64 rows 90-95 → 82 µs sustained, 2,048 rows
+    /// 1,501 → 1,417 µs. Bit-identical. <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_WBLK=0</c> keeps the windows.
+    /// </summary>
+    private static bool NativeMmqBlockSlots(DataType type, int weightStages, bool pairs)
+        => pairs && type == ShaderTypes.Q4Z_G32C && weightStages % 2 == 0
+           && !(DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_WBLK", out var blocks) && blocks == "0");
 
     /// <summary>
     /// Activation and weight stages of the raw ring (<c>MQN_RXN</c>, <c>MQN_RWN</c>) and whether its weights are copied in step pairs
@@ -112,8 +132,8 @@ internal sealed partial class GraphLowerer
     /// cut the 32-byte sectors) on 2 and 4 stages, wherever they fit the shared memory (64-row tiles 68 KiB, 128-row tiles 88 KiB). RTX 4090,
     /// Qwen3.8-27B-AWQ-INT4 shapes at 64 rows, sustained µs: dual gate / up 226 → 176, down 118 → 87, in_proj 97 → 70, out 44 → 39 (from the
     /// 3 / 4 ring of #1959, which Q4Z_G32 had); 128 rows gate / up 282 → 245 (isolated), 512 / 2,048 rows unchanged. Bit-identical (only the
-    /// copy schedule changes). Q4Z_G32C (#2344's compact blocks) the same where it fits (64-row tiles 84 KiB; 128-row ones would take
-    /// 104 KiB): 64 rows dual gate / up 232 → 178 µs. <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=2,MQN_RWN=3</c> (or 3 / 4; with <c>MQN_WPAIR=0</c> for Q4Z_G32) forces
+    /// copy schedule changes). Q4Z_G32C (#2344's compact blocks) the same: 64 rows dual gate / up 232 → 178 µs; with
+    /// block slots (<see cref="NativeMmqBlockSlots"/>, #2386) 64-row tiles take 72 KiB and 128-row ones 92 KiB (the windows' 104 KiB did not fit). <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=2,MQN_RWN=3</c> (or 3 / 4; with <c>MQN_WPAIR=0</c> for Q4Z_G32) forces
     /// the stages; with the pair form <c>MQN_RXN=3</c> and <c>MQN_RWN</c> of 4-6 (the weights lead by <c>MQN_RWN</c> - 2 steps).
     /// Q4_K / Q5_K / Q4Z_G128 the same since #2405 (docs/benchmarks/2405.md; a pair: one superblock's 144 / 176 contiguous bytes, two
     /// 68-byte Q4Z_G128 blocks), on 2 and 4 stages wherever they fit (128-row tiles: 88 KiB, Q5_K 96 KiB with its two high-bit slots, which
@@ -132,7 +152,7 @@ internal sealed partial class GraphLowerer
             int pairActivation = extra.TryGetValue("MQN_RXN", out var prxn) && prxn == "3" ? 3 : 2;
             // Q5_K's high-bit slots: 4 weight stages only (the weights lead by 2 steps at most).
             int pairWeight = type != DataType.Q5_K && extra.TryGetValue("MQN_RWN", out var prwn) && prwn is "5" or "6" ? int.Parse(prwn, CultureInfo.InvariantCulture) : 4;
-            if (NativeMmqSharedBytes(tileRows, raw, type, pairActivation, pairWeight) <= _opt.MaxSharedMemory)
+            if (NativeMmqSharedBytes(tileRows, raw, type, pairActivation, pairWeight, pairs: true) <= _opt.MaxSharedMemory)
             {
                 return (pairActivation, pairWeight, true);
             }
@@ -561,8 +581,8 @@ internal sealed partial class GraphLowerer
         long columns = Grid.Div(dual ? 2 * outputs : outputs, NativeMmqColumns);
         // The step-pair copies for the dual form only (#2405, NativeMmqRawStages).
         AddNativeMmqRawStages(macros, NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: dual);
-        var (moeActivationStages, moeWeightStages, _) = NativeMmqRawStages(NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: dual);
-        int moeSharedBytes = NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type, moeActivationStages, moeWeightStages);
+        var (moeActivationStages, moeWeightStages, moePairs) = NativeMmqRawStages(NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: dual);
+        int moeSharedBytes = NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type, moeActivationStages, moeWeightStages, pairs: moePairs);
         KernelVariant Variant(int y8, Func<Bindings, bool> pick)
         {
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", epilogue, "gemm_mmq_native", NativeMmqThreads, moeSharedBytes,

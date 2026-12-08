@@ -1,0 +1,7 @@
+ready=1 after 52 s
+== closed c1
+{"concurrency": 1, "requests": 6, "errors": 0, "wall_s": 32.50604772000224, "agg_tok_s": 47.252745496181596, "out_tokens": 1536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 47.27250316232806, "ttft_p50_ms": 150.1303929981077, "ttft_p95_ms": 151.4
+== poisson c1 rate 0.1292/s
+{"concurrency": 1, "requests": 7, "errors": 0, "wall_s": 38.51441246102331, "agg_tok_s": 46.52803679177266, "out_tokens": 1792, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 47.58180351088922, "ttft_p50_ms": 5262.963496468728, "ttft_p95_ms": 13751.
+done qwen27b-fp8.vllm
+rc=0

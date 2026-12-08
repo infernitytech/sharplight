@@ -1,0 +1,5 @@
+ready=1 after 22 s
+== long c16
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 7.684086137014674, "agg_tok_s": 1066.0994494242686, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8001, "shared_prefix_words": 0, "per_stream_tok_s": 89.00384765268038, "ttft_p50_ms": 352.48761498951353, "ttft_p95_ms": 23
+done e4b-nvfp4.sharplight-cuda
+rc=0

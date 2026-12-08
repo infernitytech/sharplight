@@ -6,6 +6,7 @@
 // -DMQN_SK=1 [-DSKG=g]: the stream-K form on g blocks (default: the SM count; #1959).
 // -DMQN_FMT=61|62 -DMQN_ZINT=1: Q4Z_G32 / Q4Z_G128 (AWQ / GPTQ int4, integer zero points; #1959); 161: Q4Z_G32C (#2344's compact blocks).
 // -DMQN_WPAIR=2 -DMQN_RWN=4: weights copied in step pairs (#2361: Q4Z_G32 / Q4Z_G32C; #2405: Q4_K / Q5_K / Q4Z_G128).
+// -DMQN_FMT=161 with the pair ring on even MQN_RWN takes block slots (#2386, MQN_WBLK); -DMQN_WBLK=0: the steps' 6-chunk windows.
 // -DMQN_DUAL=1 -DMQN_Y8=1: the dual form's q8_1 rows, checked byte for byte against quantize_q8_1's arithmetic on its f32 output.
 // -DMQN_DUAL=1: the gate / up form (two matrices, SiLU(a) * b in the store); -DMQN_SPLIT=s: K split; -DMQN_BM=64; -DMQN_RAW=0: Q4_K's / Q5_K's
 // staged form (-DMQN_RXN=2|3: activation stages of the raw ring). WARMUP launches (200) bring the GPU to its sustained clock first; "cycles per block" (SM clock64 of each block, minimum
