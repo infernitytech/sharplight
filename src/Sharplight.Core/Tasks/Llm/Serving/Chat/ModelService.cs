@@ -259,6 +259,7 @@ public sealed class ModelService
         {
             ContinuesText = r.ContinueFinalMessage,
             Images = [.. images.Select(p => DecodeImage(p.Image))],
+            ImageTokens = [.. images.Select(p => ImageTokensFor(p.Image))],
             Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
             Videos = [.. videos.Select(p => DecodeVideo(p.Video))],
         };
@@ -404,6 +405,27 @@ public sealed class ModelService
         return Tokenizer.Encode(text, addSpecial, parseSpecial: true);
     }
 
+    /// <summary>
+    /// The token budget of an image part (#2115): its <see cref="ImageData.MaxTokens"/>, else its <see cref="ImageData.Detail"/> level
+    /// (<see cref="ModelServiceOptions.LowDetailImageTokens"/>, <see cref="ModelServiceOptions.DefaultImageTokens"/>); null = the encoder's compiled bound.
+    /// </summary>
+    /// <exception cref="EngineException">A budget is not positive (code <c>invalid_request</c>).</exception>
+    private int? ImageTokensFor(ImageData? image)
+    {
+        int? tokens = image?.MaxTokens ?? (image?.Detail ?? ImageDetail.Auto) switch
+        {
+            ImageDetail.Low => Options.LowDetailImageTokens,
+            ImageDetail.High => null,
+            _ => Options.DefaultImageTokens,
+        };
+        if (tokens is <= 0)
+        {
+            throw new EngineException($"An image's token budget must be positive, got {tokens}.", "invalid_request");
+        }
+
+        return tokens;
+    }
+
     /// <summary>The pixels of an image part.</summary>
     /// <exception cref="EngineException">The part has no inline image, or it cannot be decoded (code <c>invalid_request</c>).</exception>
     private Vision.RgbImage DecodeImage(ImageData? image)
@@ -442,7 +464,7 @@ public sealed class ModelService
         try
         {
             var audioRows = prompt.Videos.Select(v => v.Audio is { } track ? _audio!.RowsFor(track) : 0).ToList();
-            return _images!.WithImages(request, prompt.Images, prompt.Videos, audioRows);
+            return _images!.WithImages(request, prompt.Images, prompt.Videos, audioRows, prompt.ImageTokens);
         }
         catch (ArgumentException e)
         {

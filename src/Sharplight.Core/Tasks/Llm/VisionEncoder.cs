@@ -199,6 +199,18 @@ public sealed class VisionEncoder : IDisposable
     internal PreprocessedImage Preprocess(RgbImage image) => Preprocessor.Process(image);
 
     /// <summary>
+    /// Resizes, normalizes and patchifies an image within at most <paramref name="maxTokens"/> output tokens (a per-request budget, #2115; capped by the
+    /// compiled bound), or within the compiled bound when null.
+    /// </summary>
+    internal PreprocessedImage PreprocessWithin(RgbImage image, int? maxTokens) => (maxTokens is int n ? Preprocessor.Within(n) : Preprocessor).Process(image);
+
+    /// <summary>
+    /// Most output tokens one image becomes (the compiled per-image bound, <see cref="LlmLoadOptions.ImageTokens"/>; larger images are scaled down),
+    /// or null for towers whose images have a fixed size or tile grid.
+    /// </summary>
+    public int? MaxImageTokens => Parameters.Sam is null && Parameters.TileSize <= 0 && Parameters.TileLayout.Length == 0 && Parameters.ImageSize <= 0 ? Preprocessor.TokenBudget : null;
+
+    /// <summary>
     /// Preprocesses and encodes an image: [tokens, <see cref="EmbeddingSize"/>] row-major, rented from <see cref="BufferPool"/>. The caller
     /// owns the result and disposes it once the rows are consumed (uploaded to the decoder).
     /// </summary>
