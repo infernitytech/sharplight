@@ -29,10 +29,17 @@ internal sealed partial class GraphLowerer
     private static readonly int NvTileK = DiagnosticSwitches.WorkgroupMatrixTile[2];
 
     /// <summary>
-    /// Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch(long)"/>): three, or one on a device that orders every
-    /// launch (<see cref="LoweringOptions.OrdersEveryDispatch"/>).
+    /// Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch(long, DataType?)"/>): three; none on a device that
+    /// orders every launch (<see cref="LoweringOptions.OrdersEveryDispatch"/>), whose partials live in the arena.
     /// </summary>
     private BufferDecl?[] _splitScratch = new BufferDecl?[3];
+
+    /// <summary>The arena allocation of the split-K partials of the unit being lowered (<see cref="LoweringOptions.OrdersEveryDispatch"/>).</summary>
+    private (object Key, long Offset, long Bytes)? _unitSplitScratch;
+
+    /// <summary>The references handed out on <see cref="_unitSplitScratch"/>, and those whose allocation is released (see <see cref="CheckSplitScratchHeld"/>).</summary>
+    private readonly List<TensorRef> _unitSplitRefs = [];
+    private readonly HashSet<TensorRef> _releasedSplitRefs = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Arrival counters of the fused split-K reduction, one per split-K scratch slot (see <see cref="SplitArrivals"/>).</summary>
     private BufferDecl?[] _splitArrivals = new BufferDecl?[3];
@@ -2240,8 +2247,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         var splitMacros = (int split) => new Dictionary<string, string>(WithoutSplit(p.Macros)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
         // The partial slices are dense rows of N (splitk_reduce reads them so); only the reduction stores rows of Y_STRIDE (a split weight's
         // product in its columns of the concatenation, #759).
@@ -2289,7 +2295,7 @@ internal sealed partial class GraphLowerer
 
         if (FusedSplitKUsable(p))
         {
-            EmitFusedSplitKMatMul(p, activations, epilogue, tiledSplits, scratch, partial, notMulti);
+            EmitFusedSplitKMatMul(p, activations, epilogue, tiledSplits, partial, notMulti);
             var fusedCondition = _launchCondition;
             return b => (fusedCondition?.Invoke(b) ?? true) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1;
         }
@@ -2313,7 +2319,7 @@ internal sealed partial class GraphLowerer
         TensorRef[] scaleReads = p.WeightScales is { } scaleRead ? [scaleRead] : [];
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
             [.. partialVariants],
-            [Pointer(activations), Pointer(p.WeightParts ?? p.W), new PointerArg(scratch, 0), .. scaleArgs, TokenArg(p.X, rowsPerLead)],
+            [Pointer(activations), Pointer(p.WeightParts ?? p.W), Pointer(partial), .. scaleArgs, TokenArg(p.X, rowsPerLead)],
             [activations, p.WeightParts ?? p.W, .. scaleReads], [partial]);
 
         CompiledKernel Reduce(Dictionary<string, string> macros)
@@ -2373,7 +2379,7 @@ internal sealed partial class GraphLowerer
         KernelArg weightArg = Pointer(p.WeightParts ?? p.W);
         KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : kvStore is { } kvCopy ? [Pointer(kvCopy.Copy)]
             : reduceHalf is { } halfStore ? [.. halfStore.Writes.Select(w => Pointer(w))] : [];
-        KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, rowsPerLead)];
+        KernelArg[] reduceArgs = [Pointer(partial), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, rowsPerLead)];
         if (ranged && UsesGrid((p.WeightParts ?? p.W).Type))
         {
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
@@ -2489,7 +2495,7 @@ internal sealed partial class GraphLowerer
     /// output tile: one launch instead of the partial GEMM and <c>splitk_reduce</c>, bit-identical to them (same slice order).
     /// </summary>
     private void EmitFusedSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, SortedSet<(int TileRows, int Split, bool Part)> tiledSplits,
-        BufferDecl scratch, TensorRef partial, Func<Bindings, bool> notMulti)
+        TensorRef partial, Func<Bindings, bool> notMulti)
     {
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         long tiles = tiledSplits.Max(ts => Grid.Div(p.N, Gemm2Columns(ts.TileRows)) * Grid.Div(rowsMax, ts.TileRows));
@@ -2510,7 +2516,7 @@ internal sealed partial class GraphLowerer
                 b => Gemm2Grid(p, b, (uint)ts.Split), ts.Part);
         });
         Emit($"{MatMulLabel(p)} split-k{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], [.. variants],
-            [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), .. MatMulEpilogueArgs(epilogue), Pointer(y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+            [Pointer(activations), Pointer(p.W), Pointer(partial), .. MatMulEpilogueArgs(epilogue), Pointer(y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W, .. epilogue?.Args ?? []], [partial, y, arrivals]);
     }
 
@@ -2537,7 +2543,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Arrival counters ([output tiles] u32) of the fused split-K reduction (splitk.slang) of the next split matmul: zero when created,
-    /// and every launch leaves them zero. One buffer per split-K scratch slot (<see cref="SplitScratch(long)"/>), so sibling matmuls
+    /// and every launch leaves them zero. One buffer per split-K scratch slot (<see cref="SplitScratch(long, DataType?)"/>), so sibling matmuls
     /// count in different buffers; matmuls on the same slot are ordered by their scratch.
     /// </summary>
     private TensorRef SplitArrivals(long tiles)
@@ -2553,16 +2559,72 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The split-K partial-sum buffer for the next matmul, grown to <paramref name="bytes"/>. Consecutive matmuls get different
-    /// buffers (three in rotation), so sibling matmuls of one dependency level (Q/K/V, gate/up) do not order each other through
-    /// the scratch and can share barriers; one buffer on a device that orders every launch anyway (<see cref="LoweringOptions.OrdersEveryDispatch"/>).
+    /// The split-K partial sums of the next matmul: <paramref name="bytes"/> of <paramref name="elements"/> elements (null: f32). Consecutive matmuls get
+    /// different buffers (three in rotation, each grown to its largest use), so sibling matmuls of one dependency level (Q/K/V, gate/up)
+    /// do not order each other through the scratch and can share barriers.
+    /// <para>
+    /// On a device that orders every launch anyway (<see cref="LoweringOptions.OrdersEveryDispatch"/>) the partials are a scratch
+    /// allocation of the activation arena instead (#2453), held until the unit and the multi-output launches emitted after it are
+    /// lowered (<see cref="FreeSplitScratch"/>): they are live only from a matmul's partial launch to its reduction, so the arena
+    /// needs the largest sum of live activations and one unit's partials instead of a buffer of the largest partials beside it. The
+    /// split launches of one unit share the allocation, as all launches shared the one buffer before.
+    /// </para>
     /// </summary>
-    private BufferDecl SplitScratch(long bytes)
+    private TensorRef SplitScratch(long bytes, DataType? elements = null)
     {
+        var type = elements ?? DataType.F32;
+        long count = bytes / type.ByteSize(1);
+        if (_opt.OrdersEveryDispatch)
+        {
+            _splitScratchNext++;
+            long needed = Math.Max(16, bytes);
+            if (_unitSplitScratch is not { } held || held.Bytes < needed)
+            {
+                // The launches on the smaller allocation are emitted and done before any launch of the larger one runs.
+                FreeSplitScratch();
+                var key = new object();
+                held = (key, _alloc.Allocate(key, needed, scratch: true), needed);
+                _unitSplitScratch = held;
+            }
+
+            var partials = new TensorRef(_arena, held.Offset, type, [count], [1], null);
+            _unitSplitRefs.Add(partials);
+            return partials;
+        }
+
         int slot = _splitScratchNext++ % _splitScratch.Length;
         var buffer = _splitScratch[slot] ??= NewBuffer(BufferKind.Activations, "splitk" + slot, 0);
         buffer.Bytes = Math.Max(buffer.Bytes, bytes);
-        return buffer;
+        return new TensorRef(buffer, 0, type, [count], [1], null);
+    }
+
+    /// <summary>
+    /// Releases the arena allocation of the split-K partials (<see cref="SplitScratch(long, DataType?)"/> under
+    /// <see cref="LoweringOptions.OrdersEveryDispatch"/>) once every launch of the unit that uses it is emitted. Its bytes do not count
+    /// as freshly freed: where every launch is ordered, the next writer waits for nothing it would not wait for anyway, and the next
+    /// matmul's partials should take the same place rather than one beside it.
+    /// </summary>
+    private void FreeSplitScratch()
+    {
+        if (_unitSplitScratch is { } held)
+        {
+            _alloc.Free(held.Key, fresh: false);
+            _unitSplitScratch = null;
+            _releasedSplitRefs.UnionWith(_unitSplitRefs);
+            _unitSplitRefs.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Throws when launch <paramref name="name"/> accesses split-K partials whose arena bytes are released already
+    /// (<see cref="FreeSplitScratch"/>): a launch emitted after its unit, which another allocation's launches could overwrite.
+    /// </summary>
+    private void CheckSplitScratchHeld(string name, IEnumerable<TensorRef> reads, IEnumerable<TensorRef> writes)
+    {
+        if (_releasedSplitRefs.Count > 0 && reads.Concat(writes).Any(_releasedSplitRefs.Contains))
+        {
+            throw new InvalidOperationException($"Launch '{name}' uses split-K partials after their arena allocation was released.");
+        }
     }
 
     /// <summary>The row counts <see cref="NextSplitProbe"/> visits from <paramref name="first"/> to <paramref name="rowsMax"/>.</summary>

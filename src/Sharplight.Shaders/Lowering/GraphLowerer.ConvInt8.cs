@@ -648,8 +648,7 @@ internal sealed partial class GraphLowerer
         TensorRef? part = null, arrivals = null;
         if (anySplit)
         {
-            var buffer = SplitScratch(partBytes);
-            part = new TensorRef(buffer, 0, DataType.I32, [partBytes / 4], [1], null);
+            part = SplitScratch(partBytes, DataType.I32);
             arrivals = SplitArrivals(tiles);
         }
 

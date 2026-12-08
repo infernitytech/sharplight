@@ -582,8 +582,7 @@ internal sealed partial class GraphLowerer
         }
 
         long scratchBytes = Math.Max(16, configs.Max(c => c.Split > 1 ? c.Split * rowsMax * tileRowsTotal * 4 : 0));
-        var buffer = SplitScratch(scratchBytes);
-        var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var scratch = SplitScratch(scratchBytes);
         var arrivals = SplitArrivals(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)));
         var variants = configs.Select(c =>
         {

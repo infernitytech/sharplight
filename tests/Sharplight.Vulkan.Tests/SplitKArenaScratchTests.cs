@@ -1,0 +1,102 @@
+using Sharplight.Graph;
+using Sharplight.Runtime;
+using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
+using Sharplight.Tensors;
+
+namespace Sharplight.Vulkan.Tests;
+
+/// <summary>
+/// On a device that orders every launch (<see cref="LoweringOptions.OrdersEveryDispatch"/>, WebGPU) the split-K partial sums are a
+/// scratch allocation of the activation arena, held for their unit (#2453); other devices keep their own buffers in rotation. Lowers
+/// without a device.
+/// </summary>
+public sealed class SplitKArenaScratchTests
+{
+    private const int MaxRows = 512;
+
+    private static KernelProgram Lower(bool ordered, out Value[] products)
+    {
+        // Three sibling products of one input and a product of their sum: four split matmuls in three dependency levels.
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, 1024);
+        var siblings = Enumerable.Range(0, 3).Select(i => tg.B.MatMul(x, tg.RandW("w" + i, DataType.F16, 0.03f, 1024, 1024))).ToArray();
+        var sum = tg.B.Add(tg.B.Add(siblings[0], siblings[1]), siblings[2]);
+        var y = tg.B.MatMul(sum, tg.RandW("w3", DataType.F16, 0.03f, 4096, 1024));
+        tg.B.Output("y", y);
+        var graph = tg.B.Build();
+        products = [.. siblings, y];
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        return GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps },
+            MaxSharedMemory = 32768,
+            ComputeUnits = 128,
+            OrdersEveryDispatch = ordered,
+            Compile = new CompileOptions { MaxTokens = MaxRows },
+        });
+    }
+
+    private static List<KernelLaunch> SplitLaunches(KernelProgram program)
+        => [.. program.Launches.Where(l => l.Name.Contains("split-k", StringComparison.Ordinal))];
+
+    [Fact]
+    public void RotatingDevicesKeepTheirOwnBuffers()
+    {
+        var program = Lower(ordered: false, out _);
+        Assert.NotEmpty(SplitLaunches(program));
+        Assert.Contains(program.Buffers, b => b.Name.StartsWith("splitk", StringComparison.Ordinal) && b.Bytes > 0);
+    }
+
+    [Fact]
+    public void OrderedDevicesKeepThePartialsInTheArena()
+    {
+        var rotating = Lower(ordered: false, out _);
+        var program = Lower(ordered: true, out _);
+        var split = SplitLaunches(program);
+        Assert.NotEmpty(split);
+        Assert.DoesNotContain(program.Buffers, b => b.Name.StartsWith("splitk", StringComparison.Ordinal));
+        var arena = Assert.Single(program.Buffers, b => b.Name == "activations");
+        long scratchBytes = rotating.Buffers.Where(b => b.Name.StartsWith("splitk", StringComparison.Ordinal)).Max(b => b.Bytes);
+        long rotatingArena = rotating.Buffers.Single(b => b.Name == "activations").Bytes;
+
+        // The partials are the largest range a split launch writes; they lie in the arena and miss everything else the launch touches.
+        foreach (var launch in split.Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)))
+        {
+            var partial = launch.Writes.Where(r => r.Buffer == arena).MaxBy(r => r.End - r.Start);
+            Assert.True(partial.End <= arena.Bytes, $"{launch.Name}: partials end at {partial.End} of {arena.Bytes}");
+            Assert.DoesNotContain(launch.Reads.Concat(launch.Writes), r => !r.Equals(partial) && r.Overlaps(partial));
+        }
+
+        // The arena holds the largest partials beside the values live with them, and no more than the two buffers together did.
+        Assert.True(arena.Bytes >= scratchBytes, $"arena {arena.Bytes} < partials {scratchBytes}");
+        Assert.True(arena.Bytes <= rotatingArena + scratchBytes, $"arena {arena.Bytes} > {rotatingArena} + {scratchBytes}");
+
+        // The partials are read by their own matmul only: a later launch reading those bytes reads what a launch in between wrote there.
+        for (int j = 0; j < program.Launches.Count; j++)
+        {
+            var writer = program.Launches[j];
+            if (!split.Contains(writer) || writer.Name.EndsWith("reduce", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var partial = writer.Writes.Where(r => r.Buffer == arena).MaxBy(r => r.End - r.Start);
+            for (int i = j + 1; i < program.Launches.Count; i++)
+            {
+                var reader = program.Launches[i];
+                if (reader.Writes.Any(w => w.Start <= partial.Start && w.End >= partial.End) && !reader.Reads.Any(r => r.Overlaps(partial)))
+                {
+                    break;   // rewritten whole
+                }
+
+                foreach (var read in reader.Reads.Where(r => r.Overlaps(partial)))
+                {
+                    bool rewritten = Enumerable.Range(j + 1, i - j - 1).Any(m => program.Launches[m].Writes.Any(w => w.Overlaps(read)));
+                    Assert.True(rewritten || (reader.Name.Contains("split-k", StringComparison.Ordinal) && reader.Nodes.SequenceEqual(writer.Nodes)),
+                        $"{reader.Name} reads the partials of {writer.Name}");
+                }
+            }
+        }
+    }
+}

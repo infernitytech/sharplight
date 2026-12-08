@@ -54,9 +54,10 @@ internal sealed record LoweringOptions
     public bool AlignedVectorAccess { get; init; }
     /// <summary>
     /// True when the device runs every launch after the previous one has finished (WebGPU: each dispatch of a pass sees the storage
-    /// writes of the one before). Sibling matmuls then gain nothing from separate split-K scratch buffers, so the split-K launches share
-    /// one (<c>GraphLowerer.SplitScratch</c>, #2291: 24-30 MiB less per segment for SmolLM2-135M / Qwen3-0.6B at 512 rows). False
-    /// (default): three buffers in rotation, so a backend that runs launches by their conflicts can overlap sibling matmuls.
+    /// writes of the one before). Sibling matmuls then gain nothing from separate split-K scratch buffers (#2291: 48-60 MiB per segment
+    /// for SmolLM2-135M / Qwen3-0.6B at 512 rows), so the split-K partials are a scratch allocation of the activation arena, held for
+    /// the unit that uses them (<c>GraphLowerer.SplitScratch</c>, #2453). False (default): three buffers in rotation, so a backend
+    /// that runs launches by their conflicts can overlap sibling matmuls.
     /// </summary>
     public bool OrdersEveryDispatch { get; init; }
     /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>

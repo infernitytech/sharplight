@@ -286,6 +286,8 @@ internal sealed partial class GraphLowerer
                 NoteMatMulLowered(lowered);
             }
 
+            FreeSplitScratch();
+
             foreach (var root in _lastUse.EndingAt(index))
             {
                 deferred.Add((root, unit.Level));
@@ -910,6 +912,7 @@ internal sealed partial class GraphLowerer
             variants = [.. variants.Select(v => v with { When = b => cond(b) && v.When(b) })];
         }
 
+        CheckSplitScratchHeld(name, reads, writes);
         BufferRange[] written = [.. writes.Select(Range)];
         BufferRange[] read = [.. reads.Select(Range)];
         Node[] launchNodes = [.. nodes];

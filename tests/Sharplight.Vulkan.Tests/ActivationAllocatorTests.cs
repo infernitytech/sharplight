@@ -25,6 +25,23 @@ public sealed class ActivationAllocatorTests
         Assert.Equal(a, alloc.Allocate("d", 1024, scratch));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Bytes_freed_as_not_fresh_are_taken_at_once(bool fresh)
+    {
+        // The split-K partials of a device that orders every launch (#2453): the next matmul's take the same place.
+        var alloc = new ActivationAllocator(2);
+        alloc.Allocate("x", 1024);
+        long first = alloc.Allocate("partials", 4096, scratch: true);
+        alloc.Allocate("keep", 1024);
+        long spare = alloc.Allocate("spare", 4096);
+        alloc.Free("spare");
+        alloc.Level = 3;   // the spare bytes above "keep" are old now
+        alloc.Free("partials", owner: 0, fresh);
+        Assert.Equal(fresh ? spare : first, alloc.Allocate("next", 4096, scratch: true));
+    }
+
     [Fact]
     public void Freed_neighbours_coalesce_into_one_block()
     {

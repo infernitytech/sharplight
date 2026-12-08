@@ -73,9 +73,13 @@ inputs / outputs that cross segments, which are `WebGpuBuffer.View`s (an offset)
 become slots, each bound as a window from its lowest used offset (the view's offset included; aligned down to
 `minStorageBufferOffsetAlignment`, at most `maxStorageBufferBindingSize` and 2^offset bits). Where these limits cut a window short of its
 buffer's end, a launch whose `Reads` / `Writes` range reaches past the window fails at compile time (`NotSupportedException` naming the
-launch) instead of wrapping its offsets. Split-K: WebGPU orders every dispatch, so the lowering uses one split-K scratch buffer instead
-of three in rotation (`LoweringOptions.OrdersEveryDispatch`). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291,
-[benchmarks/2291.md](../benchmarks/2291.md)): SmolLM2-135M 269.0 → 221.0 MiB, Qwen3-0.6B 947.8 → 887.8 MiB. With `SHARPLIGHT_LOAD_TIMING=1`
+launch) instead of wrapping its offsets. Split-K: WebGPU orders every dispatch (`LoweringOptions.OrdersEveryDispatch`), so the lowering needs no three split-K scratch
+buffers in rotation: #2291 used one, and since #2453 the partials are a scratch allocation of the activation arena, held for the
+unit whose launches use them (`GraphLowerer.SplitScratch` / `FreeSplitScratch`; a launch that names released partials throws at
+lowering). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291, [benchmarks/2291.md](../benchmarks/2291.md)): SmolLM2-135M
+269.0 → 221.0 MiB, Qwen3-0.6B 947.8 → 887.8 MiB. The arena placement saves little on top (#2453,
+[benchmarks/2453.md](../benchmarks/2453.md), Apple M6: SmolLM2-135M 215.0 → 209.0 MiB, Qwen3-0.6B unchanged): the largest partials
+(the MLP's gate / up) are needed where the arena has its peak anyway. With `SHARPLIGHT_LOAD_TIMING=1`
 (`TaskLoadOptions.LoadTiming`) each segment logs its allocated bytes and buffers by kind (`[load] webgpu segment N: ...`).
 Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so arguments may take 236). On wgpu-native they are
 immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they

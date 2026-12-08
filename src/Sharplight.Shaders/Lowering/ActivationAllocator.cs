@@ -227,14 +227,15 @@ internal sealed class ActivationAllocator
     /// <summary>Frees <paramref name="v"/>'s bytes.</summary>
     /// <param name="v">The allocation's key.</param>
     /// <param name="owner">Who accessed the bytes, for <see cref="Settled"/> (null: always fresh).</param>
-    public void Free(object v, object? owner = null)
+    /// <param name="fresh">False: the bytes never count as freshly freed (the next allocation may take them at once).</param>
+    public void Free(object v, object? owner = null, bool fresh = true)
     {
         if (!_live.Remove(v, out var a))
         {
             return;
         }
 
-        if (FreshLevels > 0)
+        if (fresh && FreshLevels > 0)
         {
             if (_recent.Count >= 256)
             {

@@ -843,8 +843,7 @@ internal sealed partial class GraphLowerer
             group.StoresBias.Add(family);
         }
 
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         bool fused = DiagnosticSwitches.MultiGemmFused && _opt.CrossWorkgroupFences;
         var arrivals = fused ? SplitArrivals(tiles) : null;
         var serves = group.Serves[family];
@@ -881,7 +880,7 @@ internal sealed partial class GraphLowerer
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] biases = bias ? [.. parts.Select(pt => Pointer(pt.Bias!))] : [];
         Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} split-k", group.Members, [.. variants],
-            [Pointer(first.Activations), Pointer(first.Weight), new PointerArg(scratch, 0), Pointer(first.Output), .. arrivals is null ? (KernelArg[])[] : [Pointer(arrivals)],
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(partial), Pointer(first.Output), .. arrivals is null ? (KernelArg[])[] : [Pointer(arrivals)],
              .. weights, .. outputs, .. biases, first.Tokens],
             [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []],
             fused ? [partial, .. parts.Select(pt => pt.Output), arrivals!] : [partial]);
@@ -914,7 +913,7 @@ internal sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(rowsOf(b) * n, 256)));
         });
         Emit($"matmul multi [{k}→{string.Join("+", widths)}] split-k reduce", group.Members, [.. reduceVariants],
-            [new PointerArg(scratch, 0), ranged && !fp8 ? Pointer(first.Activations) : Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output),
+            [Pointer(partial), ranged && !fp8 ? Pointer(first.Activations) : Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output),
              .. weights, .. outputs, .. biases, first.Tokens],
             [partial, .. ranged && !fp8 ? [first.Activations] : (TensorRef[])[], .. bias ? parts.Select(pt => pt.Bias!) : []],
             [.. parts.Select(pt => pt.Output)]);

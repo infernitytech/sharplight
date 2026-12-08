@@ -728,8 +728,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        var buffer = SplitScratch(scratchBytes);
-        var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var scratch = SplitScratch(scratchBytes);
         // (MQN_SK: one flag per warp and block in the arrival counters.)
         var arrivals = SplitArrivals(Math.Max(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)), configs.Any(c => c.StreamK) ? sms * 8 : 0));
         // The matmul's other launches (the f16 GEMM below minRows, emitted next) take the same slot: they never run in the same step,
@@ -929,8 +928,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        var buffer = SplitScratch(scratchBytes);
-        var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var scratch = SplitScratch(scratchBytes);
         var arrivals = SplitArrivals(Grid.Div(n, NativeMmqColumns) * Grid.Div(first.MaxRows, configs.Min(c => c.TileRows)));
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         bool raw = NativeMmqRaw(type);

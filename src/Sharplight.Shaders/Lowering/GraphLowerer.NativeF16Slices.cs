@@ -170,11 +170,10 @@ internal sealed partial class GraphLowerer
         if (slices > 1)
         {
             long bytes = sliceTiles * slices * NativeF16DecodeTileRows * NativeF16SliceColumns * 4;
-            var scratch = SplitScratch(bytes);
-            var partial = new TensorRef(scratch, 0, DataType.F32, [bytes / 4], [1], null);
+            var partial = SplitScratch(bytes);
             // One count per tile, and with the fix-up in the launch one for the tiles' stores after them.
             var arrivals = SplitArrivals(fixInLaunch ? sliceTiles + 1 : sliceTiles);
-            splitArgs = [new PointerArg(scratch, 0), Pointer(arrivals)];
+            splitArgs = [Pointer(partial), Pointer(arrivals)];
             splitWrites = [partial, arrivals];
         }
 

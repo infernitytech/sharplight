@@ -526,8 +526,7 @@ internal sealed partial class GraphLowerer
             return storeServed;
         }
 
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         var condition = _launchCondition;
         var notMulti = fp8
             ? NoteMultiGemmPart(p.Node, new MultiGemmPart(true, quantized, p.W, p.Y, null, p.Macros,
@@ -542,7 +541,7 @@ internal sealed partial class GraphLowerer
                 fusedKernel(ts.TileRows, ts.Split),
                 b => TileGrid(p.RowCount(b), ts.TileRows, Columns(ts.TileRows), (uint)ts.Split)));
             Emit($"{label} {name} split-k", [p.Node], [.. fusedVariants],
-                [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+                [Pointer(quantized), Pointer(p.W), Pointer(partial), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
                 [quantized, p.W], [partial, p.Y, arrivals]);
             return storeServed;
         }
@@ -552,7 +551,7 @@ internal sealed partial class GraphLowerer
             kernel(ts.TileRows, ts.Split),
             b => TileGrid(p.RowCount(b), ts.TileRows, Columns(ts.TileRows), (uint)ts.Split)));
         Emit($"{label} {name} split-k", [p.Node], [.. partialVariants],
-            [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), TokenArg(p.X, p.RowsPerLead)],
+            [Pointer(quantized), Pointer(p.W), Pointer(partial), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [partial]);
 
         // #1746: the reduction applies the store epilogue (DINOv2-L's int8 products at batch 1 split K).
@@ -586,7 +585,7 @@ internal sealed partial class GraphLowerer
         TensorRef[] reducedY = reduceStore?.Writes ?? [p.Y];
         KernelArg[] relativeArgs = relative is { } relArg ? [Pointer(relArg.Copy.Copy)] : [];
         Emit($"matmul {p.Node.Output.Name} {name} split-k reduce{reduceStore?.Label}{(relative is null ? "" : " →f16 relattn")}", [p.Node, .. reduceStore?.Group ?? []], [.. reduceVariants],
-            [new PointerArg(scratch, 0), Pointer(p.W), .. reducedY.Select(y => (KernelArg)Pointer(y)), .. reduceStore?.Args.Select(a => (KernelArg)Pointer(a)) ?? [],
+            [Pointer(partial), Pointer(p.W), .. reducedY.Select(y => (KernelArg)Pointer(y)), .. reduceStore?.Args.Select(a => (KernelArg)Pointer(a)) ?? [],
                 .. relativeArgs, TokenArg(p.X, p.RowsPerLead), .. reduceStore?.Scalars ?? []],
             [partial, .. reduceStore?.Args ?? []], relative is { } relWrite ? [.. reducedY, relWrite.Copy.Copy] : reducedY);
         if (reduceStore is not null)

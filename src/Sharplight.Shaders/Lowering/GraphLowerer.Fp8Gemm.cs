@@ -273,8 +273,7 @@ internal sealed partial class GraphLowerer
 
         long n = p.N;
         long scratchBytes = split * max * n * 4;
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         var extra = new Dictionary<string, string> { ["F8N_KS"] = split.ToString(CultureInfo.InvariantCulture) };
         int columns = NativeFp8DecodeColumns;
         bool InRange(Bindings b) => p.RowCount(b) >= min && p.RowCount(b) <= max;
@@ -293,7 +292,7 @@ internal sealed partial class GraphLowerer
 
         var arrivals = SplitArrivals(Grid.Div(n, columns));
         Emit($"{MatMulLabel(p)} fp8 native split-k", [p.Node], variants,
-            [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+            [Pointer(quantized), Pointer(p.W), Pointer(partial), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [partial, p.Y, arrivals]);
     }
 
@@ -362,20 +361,19 @@ internal sealed partial class GraphLowerer
         }).ToArray();
         // The slices' partials: per slice and row (at most the band's rows, not the session's) both matrices' outputs of the split tiles.
         long scratchBytes = bands.Max(band => band.Split * (n - band.Whole * (columns / 2)) * 2 * band.Max) * 4;
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         var arrivals = SplitArrivals(tiles);
         if (store is { } stored)
         {
             Emit(label + " e4m3 out", nodes, variants,
-                [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), Pointer(stored.Copy),
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(partial), Pointer(y), Pointer(arrivals), Pointer(stored.Copy),
                     Pointer(stored.Arrivals), TokenArg(x, rowsPerLead)],
                 [quantized, weightA, weightB], [partial, y, arrivals, stored.Copy, stored.Arrivals]);
             return Serves;
         }
 
         Emit(label, nodes, variants,
-            [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
+            [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(partial), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
             [quantized, weightA, weightB], [partial, y, arrivals]);
         return Serves;
     }
@@ -613,8 +611,7 @@ internal sealed partial class GraphLowerer
 
         if (splits.Count > 0)
         {
-            var scratch = SplitScratch(scratchBytes);
-            var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+            var partial = SplitScratch(scratchBytes);
             var arrivals = SplitArrivals(Grid.Div(n, outputs64));
             var splitVariants = splits.Select(s =>
             {
@@ -627,7 +624,7 @@ internal sealed partial class GraphLowerer
                 return new KernelVariant(b => DualSplit(rows(b)) == s, kernel, b => new Grid(Grid.Div(rows(b), DualFp8AlwaysMaxRows), Grid.Div(n, outputs64), (uint)s));
             });
             Emit($"{label} fp8 split-k", nodes, [.. splitVariants],
-                [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(partial), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
                 [quantized, weightA, weightB], [partial, y, arrivals]);
         }
 

@@ -515,8 +515,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        var scratch = SplitScratch(scratchBytes);
-        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var partial = SplitScratch(scratchBytes);
         if (SmallMatrixSplitKFusedUsable)
         {
             // One launch: the last workgroup of each output tile reduces the slices (splitk.slang, same slice order as splitk_reduce).
@@ -526,7 +525,7 @@ internal sealed partial class GraphLowerer
                 [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
                     b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
                     SmallMatrixKernel(p, v.Split, v.Tile, fused: true), b => SmallMatrixGrid(p, b, (uint)v.Split, v.Tile)))],
-                [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+                [Pointer(activations), Pointer(p.W), Pointer(partial), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
                 [activations, p.W], [partial, p.Y, arrivals]);
             return null;
         }
@@ -535,14 +534,14 @@ internal sealed partial class GraphLowerer
             [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
                 b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
                 SmallMatrixKernel(p, v.Split, v.Tile), b => SmallMatrixGrid(p, b, (uint)v.Split, v.Tile)))],
-            [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), TokenArg(p.X, p.RowsPerLead)],
+            [Pointer(activations), Pointer(p.W), Pointer(partial), TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W], [partial]);
 
         // w: unused by the reduction, except that a row-ranged f16 copy (X_RS) goes there for its row scales; the lookup grid of an IQ
         // weight still leads the arguments (the kernel is built for the weight's format).
         bool ranged = p.Macros.ContainsKey("X_RS");
         KernelArg weightArg = Pointer(p.W);
-        KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)];
+        KernelArg[] reduceArgs = [Pointer(partial), ranged ? Pointer(activations) : weightArg, Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)];
         if (ranged && UsesGrid(p.W.Type))
         {
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];

@@ -1,6 +1,5 @@
 using System.Globalization;
 using Sharplight.Graph;
-using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -95,19 +94,18 @@ internal sealed partial class GraphLowerer
         {
             // Decode-sized batches: the split-K dual launch (partials of w, then of w2) and the dual reduction applying the group.
             long scratchBytes = 2L * split * splitMax * n * 4;
-            var scratch = SplitScratch(scratchBytes);
-            var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+            var partial = SplitScratch(scratchBytes);
             var splitMacros = new Dictionary<string, string>(macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
             var tiles = new SortedSet<int>(new long[] { 1, 33, 49, 65 }.Where(r => r <= splitMax).Select(r => Gemm2TileRowsFor(r)));
             Emit($"{label} split-k", nodes,
                 [.. tiles.Select(tileRows => new KernelVariant(b => !InSlices(rows(b)) && Gemm2TileRowsFor(rows(b)) == tileRows,
                     DualLib("gemm_cm2", new Dictionary<string, string>(Gemm2Macros(macros, tileRows, split)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) }),
                     b => DualGrid(b, tileRows, (uint)split)))],
-                [Pointer(half), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), TokenArg(tx, rowsPerLead)],
+                [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(partial), TokenArg(tx, rowsPerLead)],
                 [half, weightA, weightB], [partial]);
             // w: unused by the reduction, except that a row-ranged copy goes there for its row scales (as for splitk_reduce).
             KernelArg weightArg = Pointer(weightA);
-            KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(half) : weightArg, Pointer(weightB), Pointer(y), TokenArg(tx, rowsPerLead)];
+            KernelArg[] reduceArgs = [Pointer(partial), ranged ? Pointer(half) : weightArg, Pointer(weightB), Pointer(y), TokenArg(tx, rowsPerLead)];
             if (ranged && UsesGrid(weightA.Type))
             {
                 reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
