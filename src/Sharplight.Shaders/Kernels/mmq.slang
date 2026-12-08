@@ -124,7 +124,7 @@ using namespace linalg;
 #else
 #define MQ_UB 1
 #endif
-#if WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128
+#if WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C || WFMT == FMT_Q4Z_G128
 #define MQ_MIN 1
 #else
 #define MQ_MIN 0
@@ -300,6 +300,15 @@ void load_unit(uint8_t* w, uint row, uint b, out uint4 q[2 * MQ_UB], out float2 
     uint4 qs = uint4(q8[0], q8[1]);
     iq4_codes(qs, q[0], q[1]);
     s[0] = float2(f16tof32(head & 0xFFFF) * float(int(ls) - 32), 0);
+#elif WFMT == FMT_Q4Z_G32C
+    // Q4Z_G32C (#2344): Q4Z_G32 in the compact 148-byte blocks of 8 groups (quant_group.slang), the same d, z and codes.
+    uint8_t* blk = r + uint64_t(b >> 3) * 148;
+    uint* qs = (uint*)(blk + q4zc_codes_offset(b & 7));
+    uint4 c = uint4(qs[0], qs[1], qs[2], qs[3]);
+    q[0] = c & 0x0F0F0F0Fu;
+    q[1] = (c >> 4) & 0x0F0F0F0Fu;
+    float d = f16tof32(uint(*(uint16_t*)(blk + 64 + 2 * (b & 7))));
+    s[0] = float2(d, d * float(q4zc_zero(uint64_t(blk), b & 7)));
 #elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128
     // Q4Z (#1330): { f16 d; f16 z; u8 qs[16 or 64] } (20 / 68 bytes, 4-byte aligned) of 32 / 128 values, value = (q - z) * d; each run
     // of 32 values is 16 code bytes, values 0..15 the low nibbles, 16..31 the high ones. The zero point is the minimum term z * d.

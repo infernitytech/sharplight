@@ -459,6 +459,11 @@ def _device(d: n.Device) -> Device:
         free_memory=d.free_memory,
         free_memory_is_exact=bool(d.free_memory_is_exact),
         features=tuple(n.strings(d.features, d.feature_count)),
+        capabilities=(
+            dict(zip(n.strings(d.capability_names, d.capability_count), n.strings(d.capability_values, d.capability_count)))
+            if _has(d, "reserved")
+            else {}
+        ),
     )
 
 

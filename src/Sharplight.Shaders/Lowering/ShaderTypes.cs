@@ -29,4 +29,10 @@ internal static class ShaderTypes
     /// row-group strides come from <see cref="WeightRepacker.DeviceRowsBytes"/>, never from <see cref="DataType.ByteSize"/> (#1269).
     /// </summary>
     public static readonly DataType NVFP4P_GS = DataType.Register("nvfp4p_gs", DataTypeKind.Quantized, 64, 40);
+
+    /// <summary>
+    /// Q4Z_G32 in <see cref="WeightRepack.Q4zG32Compact"/> layout: 148-byte blocks of 256 values (8 groups of 32) with 4-bit zero points,
+    /// 0.578 bytes per value instead of Q4Z_G32's 0.625 (#2344).
+    /// </summary>
+    public static readonly DataType Q4Z_G32C = DataType.Register("q4z_g32c", DataTypeKind.Quantized, 256, 148);
 }

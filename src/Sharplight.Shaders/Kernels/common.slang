@@ -278,6 +278,8 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 // Group-scaled formats of quantized Hugging Face checkpoints, decoded in quant_group.slang.
 #define FMT_NVFP4_GS 60
 #define FMT_Q4Z_G32 61
+// Q4Z_G32 in the compact 148-byte blocks of 8 groups (WeightRepack.Q4zG32Compact, quant_group.slang; CUDA only, #2344).
+#define FMT_Q4Z_G32C 161
 #define FMT_Q4Z_G128 62
 #define FMT_Q8Z_G32 63
 #define FMT_Q8Z_G128 64
@@ -1037,7 +1039,8 @@ uint8_t* rowStart(uint8_t* base, uint64_t rowBytes, uint row)
     return (uint8_t*)(uint64_t(base) + rowBytes * row);
 }
 
-#if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128)
+#if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q6_K || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C \
+    || WFMT == FMT_Q4Z_G128)
 // Packed-half decoding of quantized codes for the tensor-core GEMMs (needs Float16).
 
 // Bytes 0,1 (hi false) or 2,3 of u (codes 0..255) as half2 (code - offset) * scale + add.
@@ -1216,6 +1219,8 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     load8_nvfp4_gs(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4Z_G32
     load8_q4z(base, rowBytes, row, g, 1, v);
+#elif WFMT == FMT_Q4Z_G32C
+    load8_q4zc(base, rowBytes, row, g, v);
 #elif WFMT == FMT_Q4Z_G128
     load8_q4z(base, rowBytes, row, g, 4, v);
 #elif WFMT == FMT_Q8Z_G32

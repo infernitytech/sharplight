@@ -72,13 +72,15 @@ cd "$(dirname "$0")/../.."
 python3 tools/c-api-check/check-ownership.py
 source tools/aot-check/publish.sh
 rid="${RID:-linux-x64}"
-# nvrtc: the CUDA runtime compiler next to the library (linux-x64 / win-x64 only, #1120).
+# nvrtc: the CUDA runtime compiler next to the library (linux-x64 / win-x64 only, #1120); cpu_native: the native CPU kernel library
+# (SME / AMX, #2390), checked when the publish has it.
 nvrtc=''
+cpu_native=''
 case "$rid" in
     linux-bionic-*) library=libSharplight.Native.so slang='' host=smoke ;;
-    linux-x64) library=libSharplight.Native.so slang=libslang-compiler.so nvrtc=libnvrtc.so.13 host=smoke ;;
+    linux-x64) library=libSharplight.Native.so slang=libslang-compiler.so nvrtc=libnvrtc.so.13 cpu_native=libsharplight_cpu.so host=smoke ;;
     linux-*) library=libSharplight.Native.so slang=libslang-compiler.so host=smoke ;;
-    osx-*) library=libSharplight.Native.dylib slang=libslang-compiler.dylib host=smoke ;;
+    osx-*) library=libSharplight.Native.dylib slang=libslang-compiler.dylib cpu_native=libsharplight_cpu.dylib host=smoke ;;
     win-x64) library=Sharplight.Native.dll slang=slang-compiler.dll nvrtc=nvrtc64_130_0.dll host=smoke.exe ;;
     win-*) library=Sharplight.Native.dll slang=slang-compiler.dll host=smoke.exe ;;
     *) echo "c-api-check: unknown RID $rid" >&2; exit 1 ;;
@@ -199,6 +201,13 @@ for device in "${devices[@]}"; do
     if [[ -n "$nvrtc" ]]; then
         grep -q 'Sharplight library folder: .*; NVRTC next to it: yes' "$out/stdout.txt" \
             || { echo "c-api-check: the library did not find NVRTC next to itself" >&2; exit 1; }
+    fi
+    # The native CPU kernel library (SME / AMX, #2390): when the package ships it beside the library (PublishCpuNativeFlat*), the CPU
+    # device must have loaded it from there, though the host lies elsewhere (#2395).
+    if [[ -n "$cpu_native" && -f "$lib/$cpu_native" ]]; then
+        grep -qx 'native CPU library: loaded' "$out/stdout.txt" \
+            || { echo "c-api-check: $cpu_native ships next to the library but the CPU device did not load it: $(grep '^native CPU library: ' "$out/stdout.txt" || echo 'no native_cpu_library capability')" >&2; exit 1; }
+        echo "c-api-check: $cpu_native loaded"
     fi
 done
 

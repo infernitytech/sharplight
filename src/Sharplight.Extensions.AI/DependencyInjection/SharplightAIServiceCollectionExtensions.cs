@@ -5,6 +5,7 @@ using Sharplight.Embeddings;
 using Sharplight.Extensions.AI;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 
@@ -58,6 +59,7 @@ public static class SharplightAIServiceCollectionExtensions
                 var load = provider.GetRequiredService<IOptionsMonitor<LlmLoadOptions>>().Get(name);
                 var options = provider.GetRequiredService<IOptionsMonitor<SharplightChatClientOptions>>().Get(name);
                 RequirePath(load.ModelPath);
+                options.ImageDecoder ??= ImageDecoding.From(provider.GetService<IImageDecoder>());
                 return new SharplightChatClient(new LlmModel(TaskModel.Load(provider.GetRequiredService<ModelLoader>(), load)), options, ownsModel: true);
             }
 
@@ -71,10 +73,11 @@ public static class SharplightAIServiceCollectionExtensions
         public ChatClientBuilder AddSharplightChatClient(LlmModel model, Action<SharplightChatClientOptions>? configure = null)
         {
             ArgumentNullException.ThrowIfNull(model);
-            return services.AddChatClient(_ =>
+            return services.AddChatClient(provider =>
             {
                 var options = new SharplightChatClientOptions();
                 configure?.Invoke(options);
+                options.ImageDecoder ??= ImageDecoding.From(provider.GetService<IImageDecoder>());
                 return new SharplightChatClient(model, options);
             });
         }
@@ -125,24 +128,32 @@ public static class SharplightAIServiceCollectionExtensions
 
         /// <summary>
         /// Registers a Microsoft.Extensions.AI <see cref="IImageGenerator"/> over the container's Sharplight image generator (register one
-        /// with <c>services.AddImageGenerator(...)</c>); with <paramref name="serviceKey"/>, both are keyed services of that key.
+        /// with <c>services.AddImageGenerator(...)</c>); with <paramref name="serviceKey"/>, both are keyed services of that key. Original
+        /// images of image-to-image requests decode through the container's <see cref="IImageDecoder"/>
+        /// (<c>services.AddImageCodecs()</c>, part of <c>services.AddSharplight()</c>); without one only PNG originals are read.
         /// </summary>
         /// <param name="serviceKey">The service key of the Sharplight generator and the adapter, or <see langword="null"/>.</param>
         public IServiceCollection AddSharplightImageGenerator(object? serviceKey = null)
-            => services.AddAdapter<IImageGenerator, Sharplight.ImageGeneration.IImageGenerator>(serviceKey, generator => new SharplightImageGenerator(generator));
+            => services.AddAdapter<IImageGenerator, Sharplight.ImageGeneration.IImageGenerator>(serviceKey,
+                (generator, provider) => new SharplightImageGenerator(generator, provider.GetService<IImageDecoder>()));
 
         private IServiceCollection AddAdapter<TAdapter, TClient>(object? serviceKey, Func<TClient, TAdapter> create)
+            where TAdapter : class
+            where TClient : class
+            => services.AddAdapter<TAdapter, TClient>(serviceKey, (client, _) => create(client));
+
+        private IServiceCollection AddAdapter<TAdapter, TClient>(object? serviceKey, Func<TClient, IServiceProvider, TAdapter> create)
             where TAdapter : class
             where TClient : class
         {
             ArgumentNullException.ThrowIfNull(services);
             if (serviceKey is null)
             {
-                services.TryAddSingleton(provider => create(provider.GetRequiredService<TClient>()));
+                services.TryAddSingleton(provider => create(provider.GetRequiredService<TClient>(), provider));
             }
             else
             {
-                services.TryAddKeyedSingleton(serviceKey, (provider, key) => create(provider.GetRequiredKeyedService<TClient>(key)));
+                services.TryAddKeyedSingleton(serviceKey, (provider, key) => create(provider.GetRequiredKeyedService<TClient>(key), provider));
             }
 
             return services;

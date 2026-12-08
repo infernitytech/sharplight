@@ -707,7 +707,7 @@ moon-landing image at 912×672 (266 rows) vs libmtmd (llama.cpp HEAD 15fcfc735, 
 themselves move libmtmd's embeddings by 0.74 (`Gemma4E4bVisionTests`); clamp mapping and semantics on a tiny file (`Gemma4ClippableLinearTests`).
 **Gemma 4 E2B / E4B audio chat (`gemma4a`, #1337).** The mmproj's audio half is llama.cpp's `mtmd_graph_gemma4a` conformer (E4B: 12 blocks, width
 1024, 8 heads, 128 mel bins), tower `gemma4-conformer` (`Gemma4AudioTowerGraph`, host `Gemma4AudioEncoder`): log-mel of 20-ms Hann frames in a
-512-point FFT every 10 ms (HTK mel, ln(max(mel, 0.001))), two stride-2 3×3 convolutions with channel LayerNorms, conformer blocks (two half-step
+512-point FFT every 10 ms (HTK mel, ln(mel + 0.001) as transformers' feature extractor, not llama.cpp's ln(max(mel, 0.001)): #2379), two stride-2 3×3 convolutions with channel LayerNorms, conformer blocks (two half-step
 FFNs, chunked local attention over 12-row blocks with the previous block as context, relative positions and a 50 soft cap, a causal depthwise
 convolution module), every linear clamped like the vision tower's, then `a.pre_encode.out`, a weightless RMS norm and `mm.a.input_projection`:
 one row per 40 ms. Recordings are encoded in independent 30-s segments (libmtmd's `segment_seconds`), all rows in one `<|audio>` … `<audio|>`

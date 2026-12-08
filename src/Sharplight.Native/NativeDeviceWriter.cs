@@ -4,7 +4,10 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Native;
 
-/// <summary>Writes devices into one native allocation: the header, the device structs, their feature arrays, then the strings.</summary>
+/// <summary>
+/// Writes devices into one native allocation: the header, the device structs, their feature and capability arrays (names, then values), then
+/// the strings.
+/// </summary>
 internal static unsafe class NativeDeviceWriter
 {
     /// <summary>A <c>sharplight_device_list</c>.</summary>
@@ -28,16 +31,19 @@ internal static unsafe class NativeDeviceWriter
     private static byte* Allocate(IReadOnlyList<(HostDevice Device, DeviceStatus? Status)> devices, int headerSize, out NativeDevice* first)
     {
         var features = devices.Select(entry => entry.Device.Info.Features.Order(StringComparer.Ordinal).ToArray()).ToArray();
+        var capabilities = devices.Select(entry => entry.Device.Info.Capabilities.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray()).ToArray();
         int size = headerSize;
         for (int i = 0; i < devices.Count; i++)
         {
-            size += sizeof(NativeDevice) + features[i].Length * sizeof(byte*) + features[i].Sum(Utf8.SizeOf) + Strings(devices[i].Device).Sum(text => text is null ? 0 : Utf8.SizeOf(text));
+            size += sizeof(NativeDevice) + (features[i].Length + 2 * capabilities[i].Length) * sizeof(byte*) + features[i].Sum(Utf8.SizeOf)
+                + capabilities[i].Sum(pair => Utf8.SizeOf(pair.Key) + Utf8.SizeOf(pair.Value ?? ""))
+                + Strings(devices[i].Device).Sum(text => text is null ? 0 : Utf8.SizeOf(text));
         }
 
         var block = (byte*)NativeMemory.Alloc((nuint)size);
         first = (NativeDevice*)(block + headerSize);
         var arrays = (byte**)(first + devices.Count);
-        byte* text = (byte*)(arrays + features.Sum(f => f.Length));
+        byte* text = (byte*)(arrays + features.Sum(f => f.Length) + 2 * capabilities.Sum(c => c.Length));
         for (int i = 0; i < devices.Count; i++)
         {
             var (device, status) = devices[i];
@@ -57,11 +63,23 @@ internal static unsafe class NativeDeviceWriter
                 FreeMemoryIsExact = status is { IsExact: true } ? 1 : 0,
                 FeatureCount = (uint)features[i].Length,
                 Features = arrays,
+                CapabilityNames = arrays + features[i].Length,
+                CapabilityValues = arrays + features[i].Length + capabilities[i].Length,
+                CapabilityCount = (uint)capabilities[i].Length,
             };
             foreach (var feature in features[i])
             {
                 *arrays++ = Utf8Block.Put(feature, ref text);
             }
+
+            var values = arrays + capabilities[i].Length;
+            foreach (var (name, value) in capabilities[i])
+            {
+                *arrays++ = Utf8Block.Put(name, ref text);
+                *values++ = Utf8Block.Put(value ?? "", ref text);
+            }
+
+            arrays = values;
         }
 
         return block;

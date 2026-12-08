@@ -46,7 +46,6 @@ internal static class ThirdPartyCredits
         new("Microsoft.Data.Sqlite", "SQLite access", "MIT", "https://github.com/dotnet/efcore", "Microsoft.Data.Sqlite", "Microsoft.Data.Sqlite.Core"),
         new("SQLitePCLRaw", "SQLite bindings", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw",
             "SQLitePCLRaw.bundle_e_sqlite3", "SQLitePCLRaw.config.e_sqlite3", "SQLitePCLRaw.core", "SQLitePCLRaw.provider.e_sqlite3"),
-        new("StbImageSharp", "Image decoding", "Public domain", "https://github.com/StbSharp/StbImageSharp", "StbImageSharp"),
 
         // Engine: GPUs and kernels
         new("Slang", "Shader compiler for the Vulkan and Metal kernels", "Apache-2.0 WITH LLVM-exception", "https://github.com/shader-slang/slang"),

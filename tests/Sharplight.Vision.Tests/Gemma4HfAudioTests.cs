@@ -21,8 +21,8 @@ public class Gemma4HfAudioTests
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     [Theory]
-    [InlineData("gemma-4-E4B-it", false, 3e-2)]
-    [InlineData("gemma-4-E4B-it", true, 3e-2)]
+    [InlineData("gemma-4-E4B-it", false, 1e-4)]
+    [InlineData("gemma-4-E4B-it", true, 2e-3)]
     [InlineData("gemma-4-12B-it", false, 1e-5)]
     [InlineData("gemma-4-12B-it", true, 2e-3)]
     public void Gemma4_hf_audio_tower_matches_transformers(string name, bool gpu, double limit)
@@ -48,10 +48,9 @@ public class Gemma4HfAudioTests
         var ours = Encode(model, audio, recording);
         var (maxAbs, _, rms) = Env.Compare(ours, expected);
         Console.Error.WriteLine($"{name} HF audio tower ({(gpu ? TestGpu.ProviderName : "CPU")}) vs transformers: max |diff| {maxAbs:E2}, relative rms {rms:E2}");
-        // E4B: 2.57e-2 on CPU and Vulkan (fedora-blackwell). That is the log-mel front end, not the tower: libmtmd's rows of the same
-        // recording (Gemma4E4bAudioTests' jfk.embeddings.bin), which these match, differ from transformers' by the same 2.57e-2, worst in the first
-        // rows (transformers' feature extractor pads the waveform semicausally; Gemma4AudioFeatures follows llama.cpp). The mapping itself is
-        // checked against the mmproj tower below (1.3e-6). 12B (no front end beyond framing): 4.3e-7 on the CPU, 1.6e-4 on Vulkan.
+        // E4B: 9.0e-6 on the CPU, 4.6e-4 on Vulkan (fedora-blackwell). 2.57e-2 before #2379: Gemma4AudioFeatures took llama.cpp's
+        // ln(max(mel, 0.001)), transformers' Gemma4AudioFeatureExtractor takes ln(mel + 0.001) (up to 0.69 apart in quiet frames). The mapping itself is
+        // checked against the mmproj tower below (2.4e-6). 12B (no front end beyond framing): 4.3e-7 on the CPU, 1.6e-4 on Vulkan.
         Assert.True(rms < limit, $"relative rms {rms}");
     }
 

@@ -94,11 +94,50 @@ public class TaskClientAdapterTests
 
         var seen = generator.LastRequest!;
         Assert.Equal(("a red fox", "blurry"), (seen.Prompt, seen.NegativePrompt));
-        Assert.Equal(original.Rgb, seen.Image!.Rgb);
+        Assert.Equal(original.Rgb.ToArray(), generator.LastImage!.Value.Rgb);
         var seenOptions = generator.LastOptions!;
         Assert.Equal((20, 7.5f, 40L), (seenOptions.Steps!.Value, seenOptions.GuidanceScale!.Value, seenOptions.Seed!.Value));
         await Assert.ThrowsAsync<NotSupportedException>(() => adapter.GenerateAsync(request, new MeaiImageGenerationOptions { MediaType = "image/jpeg" },
             TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ImageGeneratorDecodesOriginalsWithTheHostsDecoder()
+    {
+        // #2335: no codec in the package. Without a decoder only PNG originals are read; the container's IImageDecoder reads the rest.
+        var cancellation = TestContext.Current.CancellationToken;
+        var request = new MeaiImageGenerationRequest("a red fox", [new DataContent(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, "image/jpeg")]);
+        var generator = new FakeImageGenerator();
+        using (var plain = new SharplightImageGenerator(generator))
+        {
+            var ex = await Assert.ThrowsAsync<NotSupportedException>(() => plain.GenerateAsync(request, null, cancellation));
+            Assert.Contains("AddImageCodecs()", ex.Message);
+            Assert.Null(generator.LastRequest);
+        }
+
+        var decoder = new FakeImageDecoder();
+        var services = new ServiceCollection()
+            .AddSingleton<ImageGeneration.IImageGenerator>(generator)
+            .AddSingleton<Runtime.IImageDecoder>(decoder)
+            .AddSharplightImageGenerator();
+        using var provider = services.BuildServiceProvider();
+        await provider.GetRequiredService<IImageGenerator>().GenerateAsync(request, null, cancellation);
+        Assert.Equal(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, decoder.Seen);
+        var seen = generator.LastImage!.Value;
+        Assert.Equal((1, 1), (seen.Width, seen.Height));
+        Assert.Equal(new byte[] { 7, 8, 9 }, seen.Rgb);
+    }
+
+    private sealed class FakeImageDecoder : Runtime.IImageDecoder
+    {
+        public byte[]? Seen { get; private set; }
+
+        public Runtime.ImageDecodeResult Decode(ReadOnlySpan<byte> encoded, string pixelFormat, long maxPixels)
+        {
+            Assert.Equal("rgb", pixelFormat);
+            Seen = encoded.ToArray();
+            return new Runtime.ImageDecodeResult(1, 1, 3, new byte[] { 7, 8, 9 });
+        }
     }
 
     [Fact]

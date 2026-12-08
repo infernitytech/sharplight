@@ -134,7 +134,8 @@ internal sealed partial class GraphLowerer
     /// Device memory a CUDA compilation allocates for weight <paramref name="w"/> read by <paramref name="readers"/> (every node of the graph
     /// that reads it), as the lowering decides it (<see cref="IComputeDevice.ResidentWeightBytes"/>, #1576): an NVFP4_GS weight that takes
     /// <see cref="WeightRepack.Nvfp4GsPlanar"/> (<see cref="NativeFp4PlanarWeight"/>) holds <see cref="WeightRepacker.RepackedBytes"/>, ~9 %
-    /// less than its stored bytes (#1269); every other weight, and every weight of a compilation that streams its weights (stored layout), its
+    /// less than its stored bytes (#1269), a Q4Z_G32 weight that takes <see cref="WeightRepack.Q4zG32Compact"/> (<see cref="CompactQ4zWeight"/>)
+    /// 7.5 % less (#2344); every other weight, and every weight of a compilation that streams its weights (stored layout), its
     /// <see cref="WeightInfo.ByteSize"/>. Readers from the whole graph make the answer conservative: a segment repacks a weight only when its
     /// own readers qualify, and those are among them.
     /// </summary>
@@ -147,6 +148,11 @@ internal sealed partial class GraphLowerer
     internal static long ResidentWeightBytes(WeightInfo w, IEnumerable<Node> readers, IReadOnlySet<string> features, long maxSharedMemory, bool compilesCuda,
         CompileOptions compile)
     {
+        if (compilesCuda && CompactQ4zReaders(w, readers, v => v.Weight == w, compile))
+        {
+            return WeightRepacker.RepackedBytes(WeightRepack.Q4zG32Compact, w.Shape[-1].Fixed, w.ByteSize);
+        }
+
         if (w.Type != DataType.NVFP4_GS || compile.StreamWeights || !DiagnosticSwitches.NativeFp4 || !features.Contains(DeviceFeatures.BlockScaledFp4)
             || !compilesCuda || maxSharedMemory < NativeFp4SharedBytes || !LowPrecisionActivationsAllowedUnder(w, compile)
             || !PlanarFp4Readers(w, readers, v => v.Weight == w, compile))

@@ -30,15 +30,25 @@ internal static class WeightRepacker
         WeightRepack.Bf16ToF16 => 2 * k,
         WeightRepack.Nvfp4Planar => Fp4GroupRows * (k / 64 * 36),
         WeightRepack.Nvfp4GsPlanar => Fp4GroupRows * (k / 64 * 40),
+        WeightRepack.Q4zG32Compact => k / 32 * 20,
         _ => throw new ArgumentOutOfRangeException(nameof(r)),
     };
 
     /// <summary>
     /// Bytes of one unit (see <see cref="RowBytes"/>) after repacking: the source unit's bytes for every layout but
-    /// <see cref="WeightRepack.Nvfp4GsPlanar"/>, whose 128-row groups drop the source's repeated per-block g (<see cref="PlanarFp4GsGroupBytes"/>).
+    /// <see cref="WeightRepack.Nvfp4GsPlanar"/>, whose 128-row groups drop the source's repeated per-block g (<see cref="PlanarFp4GsGroupBytes"/>),
+    /// and <see cref="WeightRepack.Q4zG32Compact"/> (148 bytes per 256 values instead of 160).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">Unknown layout.</exception>
-    public static long RepackedRowBytes(WeightRepack r, long k) => r == WeightRepack.Nvfp4GsPlanar ? PlanarFp4GsGroupBytes(k) : RowBytes(r, k);
+    public static long RepackedRowBytes(WeightRepack r, long k) => r switch
+    {
+        WeightRepack.Nvfp4GsPlanar => PlanarFp4GsGroupBytes(k),
+        WeightRepack.Q4zG32Compact => k / 256 * Q4zCompactBlockBytes,
+        _ => RowBytes(r, k),
+    };
+
+    /// <summary>Bytes of one <see cref="ShaderTypes.Q4Z_G32C"/> block (256 values).</summary>
+    public const int Q4zCompactBlockBytes = 148;
 
     /// <summary>
     /// Bytes of <paramref name="sourceBytes"/> source bytes (whole units) after repacking with <paramref name="r"/>; <paramref name="sourceBytes"/>
@@ -143,6 +153,12 @@ internal static class WeightRepacker
             return;
         }
 
+        if (r == WeightRepack.Q4zG32Compact)
+        {
+            CompactQ4z(src, dst);
+            return;
+        }
+
         if (r == WeightRepack.Bf16ToF16)
         {
             ConvertBf16ToF16(MemoryMarshal.Cast<byte, ushort>(src), MemoryMarshal.Cast<byte, Half>(dst));
@@ -172,6 +188,31 @@ internal static class WeightRepacker
                 scales[b * 2] = blk[0];
                 scales[b * 2 + 1] = blk[1];
                 blk[2..].CopyTo(quants.Slice(b * 32, 32));
+            }
+        }
+    }
+
+    // Q4Z_G32 rows (20-byte blocks { f16 d; f16 z; u8 qs[16] }) → 148-byte blocks of 8 groups { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] }
+    // (WeightRepack.Q4zG32Compact). Every zero point must be an integer code 0..15.
+    private static void CompactQ4z(ReadOnlySpan<byte> src, Span<byte> dst)
+    {
+        int blocks = dst.Length / Q4zCompactBlockBytes;
+        for (int b = 0; b < blocks; b++)
+        {
+            var o = dst.Slice(b * Q4zCompactBlockBytes, Q4zCompactBlockBytes);
+            o.Slice(80, 4).Clear();
+            for (int i = 0; i < 8; i++)
+            {
+                var g = src.Slice((b * 8 + i) * 20, 20);
+                g[4..].CopyTo(o.Slice(16 * i + (i >= 4 ? 20 : 0), 16));
+                g[..2].CopyTo(o.Slice(64 + 2 * i, 2));
+                float z = (float)BitConverter.ToHalf(g.Slice(2, 2));
+                if (!(z >= 0 && z <= 15 && z == MathF.Floor(z)))
+                {
+                    throw new InvalidDataException($"Q4Z_G32 compact layout: zero point {z} of group {b * 8 + i} is not an integer code 0..15.");
+                }
+
+                o[80 + i / 2] |= (byte)((int)z << (4 * (i & 1)));
             }
         }
     }
