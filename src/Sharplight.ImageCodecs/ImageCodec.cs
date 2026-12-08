@@ -4,9 +4,9 @@ namespace Sharplight.ImageCodecs;
 
 /// <summary>
 /// Decodes an encoded image file to an <see cref="RgbImage"/> (8-bit RGB, the pixels every vision task takes) by sniffing its format: the one way an
-/// application turns image bytes into an image. JPEG, JPEG 2000, WebP, Netpbm and TIFF use this library's own decoders (bit-exact with Pillow and the
-/// libraries it wraps: libjpeg-turbo, OpenJPEG, libwebp); PNG, BMP, GIF (first frame), PSD and TGA go through StbImageSharp. Encoding PNG is
-/// <see cref="Imaging.PngCodec"/>'s job. Thread-safe (no shared state).
+/// application turns image bytes into an image. Decoding is Skia's (SkiaSharp, a native library per platform, #2296): JPEG, PNG, WebP, GIF (first
+/// frame), BMP, ICO and WBMP; JPEG and WebP through libjpeg-turbo and libwebp, bit-exact with Pillow. JPEG 2000, TIFF, Netpbm, PSD, TGA, HEIF / AVIF
+/// and JPEG XL are not supported. Encoding PNG is <see cref="Imaging.PngCodec"/>'s job. Thread-safe (no shared state).
 /// </summary>
 public static class ImageCodec
 {
@@ -29,9 +29,8 @@ public static class ImageCodec
     /// <summary>Decodes an image file to 8-bit RGB and returns its transparency as a separate plane.</summary>
     /// <param name="data">The encoded image (a complete file).</param>
     /// <param name="alpha">
-    /// The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque), for the formats read through StbImageSharp (PNG with an alpha channel or a
-    /// <c>tRNS</c> chunk, GIF, BMP, PSD, TGA); <see langword="null"/> when the file has no transparency, every pixel is opaque, or the format's
-    /// transparency is not read (WebP, TIFF).
+    /// The opacity of every pixel, <c>Width · Height</c> bytes (255 opaque, not premultiplied: PNG alpha or <c>tRNS</c>, WebP, GIF, BMP, ICO);
+    /// <see langword="null"/> when the file has no transparency or every pixel is opaque.
     /// </param>
     /// <param name="maxPixels">The largest width · height accepted, checked before allocation (see <see cref="Decode(ReadOnlySpan{byte}, long)"/>).</param>
     /// <exception cref="NotSupportedException">The format (or a feature of it) is not supported.</exception>
@@ -40,15 +39,8 @@ public static class ImageCodec
     public static RgbImage Decode(ReadOnlySpan<byte> data, out byte[]? alpha, long maxPixels = PixelLimit.None)
     {
         CheckLimit(maxPixels);
-        if (data.Length >= 2 && IsStbFormat(data))
-        {
-            var (width, height, rgb, plane) = StbImageDecoder.DecodeWithAlpha(data, maxPixels);
-            alpha = plane;
-            return new RgbImage(width, height, PooledBuffer<byte>.FromArray(rgb));
-        }
-
-        alpha = null;
-        return Decode(data, maxPixels);
+        var image = SkiaImageDecoder.Decode(data, maxPixels, wantAlpha: true, out alpha);
+        return new RgbImage(image.Width, image.Height, image.TakePixels());
     }
 
     /// <summary>Reads an image file to 8-bit RGB (see <see cref="Decode(ReadOnlySpan{byte}, long)"/>).</summary>
@@ -69,43 +61,7 @@ public static class ImageCodec
     internal static DecodedImage DecodeSamples(ReadOnlySpan<byte> data, long maxPixels = PixelLimit.None)
     {
         CheckLimit(maxPixels);
-        if (data.Length < 2)
-        {
-            throw new InvalidDataException("image data is empty or truncated");
-        }
-
-        if (data[0] == 0xFF && data[1] == 0xD8)
-        {
-            return JpegDecoder.Decode(data, maxPixels);
-        }
-
-        if (data[0] == 'P' && data[1] is >= (byte)'1' and <= (byte)'6')
-        {
-            return PnmDecoder.Decode(data, maxPixels);
-        }
-
-        if (data.StartsWith("II*\0"u8) || data.StartsWith("MM\0*"u8))
-        {
-            return TiffDecoder.Decode(data, maxPixels);
-        }
-
-        if (data.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20]) || data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x4F, 0xFF, 0x51]))
-        {
-            return Jpeg2000.Jpeg2000Decoder.Decode(data, maxPixels);
-        }
-
-        if (data.Length >= 12 && data.StartsWith("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
-        {
-            return WebP.WebPDecoder.Decode(data, maxPixels);
-        }
-
-        string? unsupported = UnsupportedFormatName(data);
-        if (unsupported is not null)
-        {
-            throw new NotSupportedException($"image format {unsupported} is not supported");
-        }
-
-        return StbImageDecoder.Decode(data, IsStbFormat(data), maxPixels);
+        return SkiaImageDecoder.Decode(data, maxPixels, wantAlpha: false, out _);
     }
 
     /// <summary>Decodes <paramref name="data"/> and converts it to <paramref name="format"/> (3 channels, or 1 for grayscale).</summary>
@@ -191,30 +147,5 @@ public static class ImageCodec
 
         image.Owner?.Dispose();
         return new DecodedImage(image.Width, image.Height, 1, buffer);
-    }
-
-    /// <summary>Names well-known formats nothing here decodes.</summary>
-    private static string? UnsupportedFormatName(ReadOnlySpan<byte> data)
-    {
-        if (data.Length >= 12 && data.Slice(4, 4).SequenceEqual("ftyp"u8))
-        {
-            return "HEIF/AVIF";
-        }
-
-        if (data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x0A]) || data.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20]))
-        {
-            return "JPEG XL";
-        }
-
-        return null;
-    }
-
-    /// <summary>Formats with a signature that StbImageSharp decodes (TGA has none and is tried last).</summary>
-    private static bool IsStbFormat(ReadOnlySpan<byte> data)
-    {
-        return data.StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G'])
-            || data.StartsWith("BM"u8)
-            || data.StartsWith("GIF8"u8)
-            || data.StartsWith("8BPS"u8);
     }
 }

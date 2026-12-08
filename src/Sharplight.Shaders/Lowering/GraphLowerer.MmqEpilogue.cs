@@ -47,7 +47,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The store epilogue of <paramref name="epilogue"/> over the product of plan <paramref name="p"/> for the Slang int8 GEMM, or null when
-    /// it does not apply: CUDA compiles (the hand-written GEMM has its own, <see cref="NativeMmqEpilogueSource"/>), an operand that is neither
+    /// it does not apply: CUDA compiles with <c>SHARPLIGHT_MMQ_CUDA_EPILOGUE=0</c> (there the hand-written GEMM has its own,
+    /// <see cref="NativeMmqEpilogueSource"/>, and this one serves the rows below it, #2102), an operand that is neither
     /// a scalar, a vector along the output columns nor a tensor of the product's shape, more than <see cref="MaxNativeMmqEpilogueArgs"/> tensors
     /// (#1746: DINOv2's scale, bias, layer-scale gamma and residual), a product that is not dense rows of N, a member of a q / k / v group or
     /// of split columns, or <c>SHARPLIGHT_MMQ_EPILOGUE=0</c>. A product sliced into column members (<see cref="LoweringUnit.SlicedEpilogues"/>)
@@ -57,7 +58,7 @@ internal sealed partial class GraphLowerer
     private MmqEpilogueCode? MmqEpilogueSource(MatMulPlan p, MatMulEpilogue epilogue)
     {
         var matmul = p.Node;
-        if (!DiagnosticSwitches.MmqEpilogue || _compiler.CompilesCuda(_opt.Target) || !p.Y.IsDense
+        if (!DiagnosticSwitches.MmqEpilogue || (_compiler.CompilesCuda(_opt.Target) && !DiagnosticSwitches.MmqCudaEpilogue) || !p.Y.IsDense
             || p.Macros["Y_STRIDE"] != p.N.ToString(CultureInfo.InvariantCulture) || _multiGemmOf.ContainsKey(matmul) || _columnSlices.Contains(matmul.Output)
             || _columnSlices.Contains(epilogue.Output) || !epilogue.Output.Shape.Equals(matmul.Output.Shape)
             || MatMulEpilogueTensorCount(matmul, epilogue) > MaxNativeMmqEpilogueArgs)

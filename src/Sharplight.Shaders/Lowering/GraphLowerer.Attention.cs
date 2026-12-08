@@ -1187,7 +1187,8 @@ internal sealed partial class GraphLowerer
     /// 32-key tiles, against staged: Gemma 4 q8_0 329 → 262 ms (conversion included), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134.
     /// #1217 at head size 512 (Gemma 4 12B, per layer): 32 x 16 13.9 ms, split score product 9.1, 32 x 32 with 4 slices 7.0, 32 x 64 with 2 6.3.
     /// 32-key tiles over staged K / V, 4 or 16 SIMD-groups, and 64 queries at head size 512 (128 accumulators per thread, 24-29 ms even split)
-    /// were slower.
+    /// were slower. #2277 (docs/benchmarks/2277.md): once the softmax of a tile needs no cross-lane reductions (attention.slang
+    /// <c>fmt_softmax</c>), 32 staged queries take 64-key tiles where the sliced scores fit beside them (head sizes up to 128).
     /// </summary>
     private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan, bool convert = false)
     {
@@ -1204,6 +1205,13 @@ internal sealed partial class GraphLowerer
             {
                 return fixedTile;
             }
+        }
+
+        // #2277: 64-key tiles for staged queries where K / V come from device memory and the tile's sliced scores fit (head sizes up to 128).
+        if (Frag8WithScoreSlices(plan, Frag8WithDeviceKv(plan, new(32, 64, Frag8TensorQueries.Staged), convert)) is { DeviceKv: true, ScoreSlices: > 1 } wide
+            && Frag8FlashTensorSharedBytes(plan, wide) <= _opt.MaxSharedMemory)
+        {
+            return wide;
         }
 
         foreach (var candidate in (ReadOnlySpan<Frag8TensorTile>)[new(32, 32, Frag8TensorQueries.Staged), new(64, 16, Frag8TensorQueries.Staged),

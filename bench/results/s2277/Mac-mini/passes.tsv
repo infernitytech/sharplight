@@ -1,0 +1,7 @@
+# name	engine	geometric mean tok/s per pass over the points every pass measured	points taken from each pass
+qwen17b-mlx-4bit	mlx-metal	pass1=588.44 pass2=584.93	pass1:5 pass2:1
+qwen17b-mlx-4bit	sharplight-metal	pass1=463.75 pass2=453.55	pass1:6 pass2:1
+qwen4b-mlx-4bit	mlx-metal	pass1=260.43 pass2=256.38	pass1:3 pass2:3
+qwen4b-mlx-4bit	sharplight-metal	pass1=191.53 pass2=204.57	pass1:1 pass2:6
+qwen8b-mlx-4bit	mlx-metal	pass1=149.70 pass2=158.90	pass1:1 pass2:5
+qwen8b-mlx-4bit	sharplight-metal	pass1=120.23 pass2=115.14	pass1:5 pass2:2

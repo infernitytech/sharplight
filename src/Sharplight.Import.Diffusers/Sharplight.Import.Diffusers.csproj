@@ -12,6 +12,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources/clip-merges.txt.gz" LogicalName="Sharplight.Import.Diffusers.clip-merges.txt.gz" />
     <EmbeddedResource Include="Resources/t5-tokenizer.json.gz" LogicalName="Sharplight.Import.Diffusers.t5-tokenizer.json.gz" />
+    <EmbeddedResource Include="Resources/qwen3-vl-tokenizer.json.gz" LogicalName="Sharplight.Import.Diffusers.qwen3-vl-tokenizer.json.gz" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.ImageGeneration.Tests" />

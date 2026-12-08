@@ -93,3 +93,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   too, or `WarmUpTests.FirstImageCompilesNothing` fails. Requests at other sizes, with input / control / reference images or the tiny
   autoencoder compile their graphs on first use. Models that alternate stages (`_releaseTextEncoders`, `_holdOneStage`) compile only the
   text encoders, since the first request releases everything else before encoding.
+- MiniMax H3 (#2289, docs/model-support/2289.md): transformer only so far. Tiny transformers and diffusers references from
+  `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3.py` (seconds; diffusers ≥ 0.43 has the classes) into
+  `~/models/video/tiny-random-minimax-h3` (`Env.TinyMiniMaxH3`; artifact `models/tiny-random-minimax-h3-issue-2289.tar.gz`). The tool converts
+  diffusers' state dict to the original layout the files use (`to_q/k/v` → `qkv_proj`, `ff.net.0.proj` [value; gate] → `mlp.fc1` [gate; value]).
+  The graph's row order differs from diffusers' packed order on purpose (positions are an input, attention has no mask): compare through the
+  `text_indices` / `video_indices` / `audio_indices` of `reference/index.json`. The released GGUFs carry no metadata: hyper-parameters come from
+  shapes, rotary frequencies from the length of `rope.inv_freq`, the variant from the file name.
+  Text encoder (#2338, docs/model-support/2338.md): the released Qwen3-VL-32B files are cut to 50 layers in transformers' names (also the GGUF,
+  no metadata) and load through `MiniMaxH3TextEncoderCheckpoint` with the embedded Qwen3-VL tokenizer; tiny model and transformers references
+  from `~/venvs/diffusers-cuda/bin/python tools/make-tiny-minimax-h3-text-encoder.py` into `~/models/video/tiny-random-minimax-h3-te`
+  (`Env.TinyMiniMaxH3TextEncoder`; artifact `models/tiny-random-minimax-h3-te-issue-2338.tar.gz`; the tokenizer comes from
+  `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer`). gguf-py cannot quantize K-quants: the tool writes random valid blocks and gives the reference
+  their dequantized values.

@@ -70,7 +70,23 @@ cached per (launch, pipeline layout, block). The parameter buffer keeps its bloc
 only blocks whose bytes changed (symbols) are written. Launches of a run share one compute pass, submitted every 64 launches
 (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
-Not supported yet: weight streaming, sparse experts (both throw `NotSupportedException`), grids of more than 2^32 - 1 workgroups.
+Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, activation arenas.
+
+Weight streaming and sparse experts (#2186; design in memory.md): WebGPU has no host-mapped device memory, so every copy is a
+`wgpuQueueWriteBuffer` (8 MiB chunks, each under `WebGpuDevice.Gate`, an empty submit every 64 MiB so wgpu frees its staging). A queue
+write copies the bytes before it returns and takes effect after the submissions before it, so a segment writing a memory an earlier
+segment still reads on the GPU needs no wait (Vulkan's `WaitForStreamedMemory` has no counterpart). Streamed weights share one buffer per
+weight rank and `StreamBuffer` (`WebGpuDevice.SharedArenas`, as Vulkan's arenas); `BeginStreaming` writes on a worker thread; selected
+experts of banks with a host address per expert (`WeightSourceMemory.PartPointer`) are written apart. All copies go through
+`WebGpuDevice.QueueCopy`, one chain per device, so they run in the order they were started: a model's load-time copy of its last streamed
+segment and the first pass's copy of its first one target the same memory, and their chunks interleaved before the chain (a
+`DiskExpertStreamingTests` mismatch on the first pass). Copies on the calling thread (`StreamWeights` without a started copy, experts on
+disk, `FillDiskExperts`) call `WaitForCopies` first. Sparse segments (`SparseExpertSlots`) write the selected experts and then run on that
+chain (`ExecutesAsynchronously`; the next call waits), so `CopiesAsynchronously` holds and `CompiledModel` splits small passes with the
+CPU. Experts on disk (`StreamsFromExpertCache`) are written from the cache's slots, never pinned (`ExpertStore.IsPinnedFor` stays
+false); the decode tier's bank ranges are `WebGpuDevice.AddressOf` (2^40 bytes per buffer, WebGPU buffers have no addresses).
+`DeviceMemoryLimits.MaxAllocation` lowers `LargestWeightBuffer` (row-split banks). Tests: `SHARPLIGHT_TEST_PROVIDER=webgpu` on
+`StreamedExpertsTests`, `DiskExpertStreamingTests`, `DiskExpertDecodeTierTests` (20 cases, lavapipe, ~30 s).
 
 ## Speed: specializing the WGSL per launch (#2132)
 
@@ -155,13 +171,15 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   a device: `SHARPLIGHT_TEST_PROVIDER=webgpu-profile SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json> SHARPLIGHT_DUMP_KERNELS=DIR dotnet run
   --project tests/Sharplight.Vulkan.Tests -c Release` dumps the WGSL of every kernel the suite compiles (its tests then fail where they
   run the graphs; only the dump matters), the widest corpus for check-wgsl.sh. 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
-  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
-  parser depth on an unrolled 128-deep `max` chain, #2166). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
+  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass (at `sg1` too since #2166: Tint's parser stops at a nesting
+  depth of ~128, and Slang folds an unrolled `r = max(r, a[i])` / `s = fma(w[i], x[i], s)` loop into one nested expression, so such loops
+  over more than 32 steps stay rolled on WGSL, `SL_WGSL_LONG_CHAIN(n)` in common.slang: attention's `WG / SG` partials at `sg1`,
+  `recurrent_conv1d`'s taps). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
   `sg8v_s9`, `sg32_s9`, checked with `GPU=1` so f16 kernels are covered) has no uniformity error left; 12 per profile fail otherwise:
   `int64_t*` parameters (#2179, fixed: `SlI64` / `SlU64`), NaN constants (fixed by #2176: Tint folds `asfloat(0x7FC00000u)` /
   `asfloat(0x7F800000u)` and rejects the constant, so kernels write `SL_NAN` / `SL_INF` (common.slang; on WGSL the bitcast of a function
   parameter, which is no constant expression, and `1.0 / 0.0`, Slang's `_slang_getInfinity` helper) or `1.0 / 0.0` / `-1.0 / 0.0`) and
-  128-tap `fma` chains in `recurrent_conv1d` (#2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
+  128-tap `fma` chains in `recurrent_conv1d` (fixed by #2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
   (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
   keeps the analysis on unless `UNIFORMITY=off`.
 - **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile

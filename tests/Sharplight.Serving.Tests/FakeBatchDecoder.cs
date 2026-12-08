@@ -88,6 +88,9 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     /// <summary>Every row fed, per step input: slot, cache position, rope position (first axis), first value of its embedding row or NaN.</summary>
     public RecordedList<(int Slot, int Position, int Rope, float Embedding)> Rows { get; } = new();
     public RecordedList<int[]> LogitsRowsPerStep { get; } = new();
+    /// <summary>The rows a truncation to the given length keeps (a decoder that keeps less, <see cref="IBatchDecoder.Truncate"/>); null: what was asked.</summary>
+    public Func<int, int>? TruncateKeeps { get; set; }
+    /// <summary>Every truncation: the slot and the length it kept.</summary>
     public RecordedList<(int Slot, int Length)> Truncations { get; } = new();
     public RecordedList<int> Resets { get; } = new();
     /// <summary>The reasoning efforts the decoder claims to steer by (null: none).</summary>
@@ -140,6 +143,7 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
             throw new NotSupportedException();
         }
 
+        length = TruncateKeeps?.Invoke(length) ?? length;
         _ctx[slot].RemoveRange(length, _ctx[slot].Count - length);
         lock (Truncations)
         {

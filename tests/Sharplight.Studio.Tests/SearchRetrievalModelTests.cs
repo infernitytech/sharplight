@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Embeddings;
 using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
@@ -436,6 +437,8 @@ public sealed class SearchRetrievalModelTests
         Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
         Assert.SkipUnless(OfficePageConverter.IsAvailable, "LibreOffice is not installed");
         using var services = new TestServices();
+        // Not the user's cache folder (the default is the storage layout of the process).
+        using var pages = new PageCache(Path.Combine(services.Directory, "pages"));
         var colpali = new FakeVisualDocumentEmbedder();
         services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = colpali } });
         string folder = Path.Combine(services.Directory, "docs");
@@ -493,6 +496,39 @@ public sealed class SearchRetrievalModelTests
             Assert.True(File.Exists(Path.ChangeExtension(OfficePageConverter.CachePath(plain), ".failed")));
             await Assert.ThrowsAsync<InvalidDataException>(() => OfficePageConverter.ConvertAsync(plain, TestContext.Current.CancellationToken));
         }
+    }
+
+    [Fact]
+    public void OfficePageConverter_KeepsItsProfileInTheCacheFolder_AndDeletesThoseOfEndedProcesses()
+    {
+        using var services = new TestServices();
+        // The default follows the storage layout (#2343), not the temp folder.
+        Assert.EndsWith(Path.Combine("studio", "pages"), OfficePageConverter.CacheDirectory, StringComparison.Ordinal);
+        string cache = Path.Combine(services.Directory, "pages");
+        using (new PageCache(cache))
+        {
+            string ended = Path.Combine(cache, "libreoffice-profile-999999999");
+            string other = Path.Combine(cache, "libreoffice-profile-notes");
+            Directory.CreateDirectory(Path.Combine(ended, "user"));
+            Directory.CreateDirectory(other);
+
+            string profile = OfficePageConverter.Profile();
+            Assert.Equal(Path.Combine(cache, "libreoffice-profile-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture)), profile);
+            Assert.Contains("DisableMacrosExecution", File.ReadAllText(Path.Combine(profile, "user", "registrymodifications.xcu")), StringComparison.Ordinal);
+            Assert.False(Directory.Exists(ended));
+            Assert.True(Directory.Exists(other));
+            Assert.Equal(profile, OfficePageConverter.Profile());
+        }
+    }
+
+    // Points the converter's cache at a folder of the test, and back afterwards.
+    private sealed class PageCache : IDisposable
+    {
+        private readonly string _before = OfficePageConverter.CacheDirectory;
+
+        public PageCache(string directory) => OfficePageConverter.CacheDirectory = directory;
+
+        public void Dispose() => OfficePageConverter.CacheDirectory = _before;
     }
 
     [Fact]

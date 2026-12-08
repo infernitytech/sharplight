@@ -6,8 +6,9 @@ using Sharplight.Vision;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// Single-slot <see cref="IBatchDecoder"/> over an <see cref="InferenceSession"/>: inputs of a step run one after another, and
-/// a context can only be reset, not truncated, so prefix reuse is limited to whole-context matches. The fallback of
+/// Single-slot <see cref="IBatchDecoder"/> over an <see cref="InferenceSession"/>: inputs of a step run one after another. A context whose
+/// state is position-addressed KV caches can drop its end (<see cref="CanTruncate"/>, #2345: the same prompt again, another conversation with
+/// the same start); other contexts (recurrent state) can only be reset, so their prefix reuse is limited to whole-context matches. The fallback of
 /// <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> for models whose graph has no multi-sequence form and for encoder-decoder models (the
 /// prompt chunks of a new context are collected and encoded together; such contexts are never reused as prefixes). Not thread-safe.
 /// </summary>
@@ -34,7 +35,11 @@ internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSes
     /// <inheritdoc/>
     public bool BatchesSequences => false;
     /// <inheritdoc/>
-    public bool CanTruncate => false;
+    /// <remarks>The session's <see cref="InferenceSession.CanTruncate"/>, a property of its compiled graph.</remarks>
+    public bool CanTruncate => session.CanTruncate;
+    /// <inheritdoc/>
+    /// <remarks>0: the open engine does not decode speculatively.</remarks>
+    public int MaxSpeculativeRows => 0;
     /// <inheritdoc/>
     public bool ReusesPrefixes => !session.IsEncoderDecoder;
     /// <inheritdoc/>
@@ -106,21 +111,14 @@ internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSes
     }
 
     /// <inheritdoc/>
-    /// <exception cref="NotSupportedException"><paramref name="length"/> is neither 0 nor the current length.</exception>
+    /// <remarks>
+    /// <see cref="InferenceSession.Truncate"/>: where dropping the end is not exact (no <see cref="CanTruncate"/>, or a window-sized cache whose
+    /// ring no longer holds the keys before <paramref name="length"/>) the context is reset, so read <see cref="Length"/> afterwards.
+    /// </remarks>
     public void Truncate(int slot, int length)
     {
         Check(slot);
-        if (length == session.Position)
-        {
-            return;
-        }
-
-        if (length != 0)
-        {
-            throw new NotSupportedException("This decoder cannot truncate a context.");
-        }
-
-        session.Reset();
+        session.Truncate(length);
     }
 
     /// <inheritdoc/>

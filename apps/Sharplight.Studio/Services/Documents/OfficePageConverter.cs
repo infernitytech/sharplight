@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 
 namespace Sharplight.Studio.Services.Documents;
 
@@ -12,8 +13,8 @@ namespace Sharplight.Studio.Services.Documents;
 /// (ColPali, ColQwen2) like PDF pages: layout (slide composition, tables, charts, columns) carries meaning that the extracted text loses. The PDF
 /// of a file is kept in a cache folder keyed by the file's path, size and modification time, so thumbnails and *Ask* render the pages again without
 /// a second conversion. LibreOffice is not shipped with Studio (MPL; it is run as a separate program): <see cref="EnvironmentVariable"/> names it,
-/// else the usual install places and the <c>PATH</c> are searched. Each Studio process uses one LibreOffice profile of its own (a temporary
-/// folder with macros off and untrusted referer links blocked); conversions run one at a time, since one profile cannot be shared by two
+/// else the usual install places and the <c>PATH</c> are searched. Each Studio process uses one LibreOffice profile of its own (a folder
+/// beside the PDFs with macros off and untrusted referer links blocked, deleted by a later process once its own has ended); conversions run one at a time, since one profile cannot be shared by two
 /// LibreOffice processes. Spreadsheets are not converted: their pages are cut by the print layout, and their tables are indexed better as text.
 /// </summary>
 internal static class OfficePageConverter
@@ -43,14 +44,24 @@ internal static class OfficePageConverter
         </oor:items>
         """;
 
+    private const string ProfilePrefix = "libreoffice-profile-";
+
     private static readonly HashSet<string> s_presentations = new(StringComparer.OrdinalIgnoreCase) { ".pptx", ".ppt", ".odp" };
     private static readonly HashSet<string> s_documents = new(StringComparer.OrdinalIgnoreCase) { ".docx", ".doc", ".odt", ".rtf" };
     private static readonly SemaphoreSlim s_gate = new(1, 1);
     private static readonly Lazy<string?> s_program = new(() => Locate(FeatureToggles.Read(EnvironmentVariable)));
     private static string? s_profile;
+    private static string? s_cacheDirectory;
 
-    /// <summary>The folder the converted PDFs are kept in (tests point it elsewhere).</summary>
-    internal static string CacheDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "sharplight-studio-pages");
+    /// <summary>
+    /// The folder the converted PDFs and the LibreOffice profiles are kept in: <c>studio/pages</c> in the cache folder of the storage layout, so
+    /// it follows the storage mode and Settings > Storage measures and clears it with the other caches (tests point it elsewhere).
+    /// </summary>
+    internal static string CacheDirectory
+    {
+        get => s_cacheDirectory ??= Path.Combine(StorageLayout.Resolve(StorageEnvironment.Process).CacheDirectory, "studio", "pages");
+        set => s_cacheDirectory = value;
+    }
 
     /// <summary>The <c>soffice</c> program, or null when LibreOffice is not installed or turned off.</summary>
     public static string? Program => s_program.Value;
@@ -88,8 +99,10 @@ internal static class OfficePageConverter
             .Select(folder => Path.Combine(folder, name));
         if (OperatingSystem.IsWindows())
         {
-            candidates = candidates.Concat(new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
-                .Select(folder => Path.Combine(Environment.GetFolderPath(folder), "LibreOffice", "program", name)));
+            // LibreOffice's install folder (read only), by the variables Windows names its program folders with.
+            candidates = candidates.Concat(new[] { "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)" }
+                .Select(Environment.GetEnvironmentVariable).Where(folder => !string.IsNullOrWhiteSpace(folder)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(folder => Path.Combine(folder!, "LibreOffice", "program", name)));
         }
         else if (OperatingSystem.IsMacOS())
         {
@@ -261,17 +274,56 @@ internal static class OfficePageConverter
     }
 
     // The process's LibreOffice profile: created on the first conversion with the security settings, reused after that (a first start takes seconds).
-    private static string Profile()
+    internal static string Profile()
     {
-        if (s_profile is null || !Directory.Exists(s_profile))
+        string profile = Path.Combine(CacheDirectory, ProfilePrefix + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        if (s_profile != profile || !Directory.Exists(profile))
         {
-            string profile = Path.Combine(Path.GetTempPath(), "sharplight-studio-libreoffice-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            DeleteAbandonedProfiles();
             Directory.CreateDirectory(Path.Combine(profile, "user"));
             File.WriteAllText(Path.Combine(profile, "user", "registrymodifications.xcu"), Settings);
             s_profile = profile;
         }
 
         return s_profile;
+    }
+
+    // Profiles of Studio processes that have ended (the folder's name ends with the process id): nothing deletes them at exit.
+    private static void DeleteAbandonedProfiles()
+    {
+        try
+        {
+            foreach (string folder in Directory.EnumerateDirectories(CacheDirectory, ProfilePrefix + "*"))
+            {
+                if (int.TryParse(Path.GetFileName(folder).AsSpan(ProfilePrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+                    && id != Environment.ProcessId && !IsRunning(id))
+                {
+                    TryDelete(folder);
+                }
+            }
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // Left for the next process.
+        }
+    }
+
+    private static bool IsRunning(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (Exception failure) when (failure is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Not ours to look at: it runs.
+            return true;
+        }
     }
 
     private static void Touch(string file)

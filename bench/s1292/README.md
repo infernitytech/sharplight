@@ -37,6 +37,18 @@ sizes (512 / 4K / 16K / 32K tokens by default). The protocol is #1251's (`bench/
 | | NVFP4 | `nvfp4` | unsloth/gemma-4-E4B-it-NVFP4 (compressed-tensors) | vLLM CUDA, Sharplight |
 | | | `nvfp4-gguf` | local: unsloth/gemma-4-E4B-it-NVFP4 converted by `convert_e4b_nvfp4.sh` (#1293; artifact `models/s1292/gemma-4-E4B-it-NVFP4-b12948.gguf`) | llama.cpp, Sharplight |
 | | | `mlx-nvfp4` | mlx-community/gemma-4-e4b-it-nvfp4 | vllm-metal |
+| Qwen4-35B-A3B (MoE, #2330; `MODELS=qwen4`, not in the default set) | 4-bit | `q4_k_m` | lmstudio-community/Qwen4-35B-A3B-GGUF Q4_K_M (36.1 GB, one file) | Sharplight, llama.cpp |
+| | | `w4a16` | Brian6145/Qwen4-35B-A3B-AWQ-INT4 (compressed-tensors pack-quantized, int4 group 32 with zero points; no official 4-bit exists) | vLLM CUDA, Sharplight |
+| | 8-bit | `q8_0` | lmstudio-community/Qwen4-35B-A3B-GGUF Q8_0 (split in 2 files, 60 GB; `fetch.py` downloads every shard) | Sharplight, llama.cpp |
+| | | `fp8` | Qwen/Qwen4-35B-A3B-FP8 (official, block-128 FP8, 60.2 GB) | vLLM CUDA, Sharplight |
+| | NVFP4 | `nvfp4` | RadixArk/Qwen4-35B-A3B-NVFP4 (compressed-tensors NVFP4 on the experts, 46.9 GB) | vLLM CUDA, Sharplight |
+
+Qwen4-35B-A3B (#2330): the BF16 release (114 GB) does not fit the 96 GB GPU, so it has no row. Its only NVFP4 GGUF
+(noctem-alveare/Qwen4-35B-A3B-NVFP4-GGUF) keeps the per-layer-embedding table in a second file (`ple-*.gguf`) that is not a
+GGUF split, so the NVFP4 family has no GGUF row. The safetensors repos hold Qwen's remote-code tiktoken
+tokenizer and a `tokenizer-compat/` folder with a standard `tokenizer.json` (`fetch.py` keeps it); the vLLM driver feeds token ids, so
+should vLLM refuse to load the remote-code tokenizer, run that cell directly:
+`bench/s1251_matrix.sh vllm qwen4-<row> <dir> --tokenizer <dir>/tokenizer-compat` (`run.sh` passes no extra arguments). The 16 GB Mac mini does not run it.
 
 NVFP4 GGUFs (#1293): llama.cpp b12948 reads NVFP4 only with per-tensor weight scales (`<tensor>.scale`). The earlier published files
 (cdiamond's Qwen MTP GGUF, FreedomAISVR's and WhiskyAKM's E4B GGUFs) lack them and fail with "requires a weight scale ... re-convert the

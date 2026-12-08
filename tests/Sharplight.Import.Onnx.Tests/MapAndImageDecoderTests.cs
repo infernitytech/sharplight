@@ -1,4 +1,3 @@
-using System.Text;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Xunit;
@@ -68,9 +67,9 @@ public sealed class MapAndImageDecoderTests
     [InlineData("Grayscale", new[] { 77, 2, 48, 8 })]
     public void ImageDecoder_DecodesConstantBytes(string pixelFormat, int[] expected)
     {
-        byte[] ppm = [.. Encoding.ASCII.GetBytes("P6\n2 2\n255\n"), 255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9];
+        byte[] png = Imaging.PngCodec.Encode(new Vision.RgbImage(2, 2, new byte[] { 255, 0, 10, 1, 2, 3, 40, 50, 60, 7, 8, 9 })).ToArray();
         int channels = pixelFormat == "Grayscale" ? 1 : 3;
-        var model = new TestModel().Opset(20).InitRaw(TestModel.TensorProto("bytes", UInt8, [ppm.Length], ppm))
+        var model = new TestModel().Opset(20).InitRaw(TestModel.TensorProto("bytes", UInt8, [png.Length], png))
             .Output(TestModel.ValueInfo("y", UInt8, 2, 2, channels))
             .Node("ImageDecoder", ["bytes"], ["y"], TestModel.AttrS("pixel_format", pixelFormat));
         using var run = Compile(model, new OnnxImportOptions());

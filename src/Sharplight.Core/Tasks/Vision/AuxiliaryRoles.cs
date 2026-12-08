@@ -33,6 +33,9 @@ public static class AuxiliaryRoles
     /// <summary>The autoencoder of an image generator distributed without it (FLUX's 16-channel VAE).</summary>
     public const string Vae = "vae";
 
+    /// <summary>The audio autoencoder of a video generator with sound distributed without it (MiniMax H3's <c>minimax_h3_audio_vae_fp32.safetensors</c>).</summary>
+    public const string AudioVae = "audio-vae";
+
     /// <summary>
     /// A low-rank adaptation (LoRA) merged into the primary's weights at load (<see cref="Models.IWeightPatch"/>). Several LoRAs take
     /// distinct roles that start with this name (<c>lora</c>, <c>lora:2</c>, ...); a <c>@scale</c> suffix sets the strength (default 1,

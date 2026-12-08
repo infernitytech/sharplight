@@ -24,7 +24,6 @@ call `services.AddSharplight()`.
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
-| `Sharplight.Bashkit` | Sandboxed in-process bash for agent tools: the binding of bashkit's C ABI with its native library, independent of the engine ([bashkit.md](bashkit.md)) | `BashkitShell`, `BashkitShellOptions`, `BashkitExecution`, `BashTool.AsAIFunction()` |
 
 ## Registration
 
@@ -303,7 +302,7 @@ Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples
 `WAVE_FORMAT_EXTENSIBLE`, written as `AudioEncodingFormat.WavPcm16`, `WavPcm24`, `WavPcm32` or `WavFloat32`; `services.AddSharplightAudio()` adds FLAC, MP3, Ogg Vorbis and Opus decoding and Ogg Opus encoding;
 `AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB or RGBA); `RgbImage.FromPlanar` / `ToPlanar` convert 8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range.
 Image files are decoded by `Sharplight.ImageCodecs.ImageCodec` (package `Sharplight.ImageCodecs`): `Decode(bytes)` / `Read(path)` return the
-`RgbImage` every vision task takes (PNG, JPEG, JPEG 2000, WebP, TIFF, Netpbm, BMP, GIF, PSD, TGA; gray replicated to RGB), `Decode(bytes, out alpha)`
+`RgbImage` every vision task takes (through SkiaSharp since #2296: PNG, JPEG, WebP, GIF, BMP, ICO, WBMP; gray replicated to RGB; JPEG 2000, TIFF, Netpbm, PSD, TGA, HEIF / AVIF are not supported), `Decode(bytes, out alpha)`
 also returns the transparency plane, and `maxPixels` rejects oversized headers before decoding (#1085: the one decode API; `PngCodec` only encodes).
 Engine layers that decode images (served chat image parts, visual document embeddings, the ONNX `ImageDecode` op) carry no codecs: they use the
 registered `Sharplight.Runtime.IImageDecoder` (`DecodeRgb(bytes, maxPixels)`), which `services.AddImageCodecs()` registers (`ImageCodecDecoder`;
@@ -995,7 +994,11 @@ instead of a text generator whenever more than one caller is involved. `LlmModel
 model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
 requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
 independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
-(multi-turn reuse when the new prompt continues it), decodes one token per step and keeps output constraints.
+(a request runs on the idle session whose context holds most of its prompt, so a conversation or a warmed-up prefix is found again with
+several sessions, #2320; the session keeps the start the prompt shares with its context and drops the rest, #2345: the next turn, the
+same prompt again, another conversation with the same system message; models with recurrent state reuse a context only when the prompt
+continues all of it, docs/kv-cache.md section 1), decodes one token per step and keeps output constraints.
+`GenerationRequest.PromptOnly` computes a prompt into a session without generating (what `ModelService.WarmUpAsync` submits).
 Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
 scheduling, micro-batches) and speculative decoding (draft heads, n-gram drafts) are Sharplight Server features (#1947); they are not in
 the open packages. The open packages keep the pieces a batching engine is built from (the multi-sequence graph transforms, paged-attention
@@ -1607,7 +1610,7 @@ tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedic
 and a sparse request to a dense model (`encoding_format: "sparse"`) or the reverse is a 400. `POST /v1/multi-vector` is Jina's
 multi-vector API (`embedding_type`, `input_type`; items `{"object": "embeddings", "embeddings": [[...]]}`) and serves multi-vector models
 only. Image items (#528; Jina's shape) are documents (`input_type` `query` with an image is a 400), are never fetched from URLs, and are
-decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, TIFF, BMP, GIF...; without one image
+decoded by the registered `IImageDecoder` (`services.AddImageCodecs()`, part of `AddSharplight()`: PNG, JPEG, WebP, GIF, BMP...; without one image
 items are a 400 naming that call) within `RetrievalApiOptions.MaxImageInputs` (256 per request) and
 `MaxImagePixels` (64 Mi per image; larger groups are embedded in parts); every other model answers them with a 400.
 Token-id inputs are refused for both kinds. A ColBERT model reranks on `/v1/rerank` (MaxSim) when it is registered with

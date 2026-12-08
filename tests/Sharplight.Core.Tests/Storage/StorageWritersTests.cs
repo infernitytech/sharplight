@@ -13,6 +13,7 @@ public sealed partial class StorageWritersTests
     /// <summary>Files allowed to use the patterns, with the reason.</summary>
     private static readonly Dictionary<string, string> s_allowed = new(StringComparer.Ordinal)
     {
+        ["src/Sharplight.Import.Diffusers/Qwen3VlVocabulary.cs"] = "Not a data path: a directory name that cannot exist, so the Hugging Face readers find no companion files for the embedded Qwen3-VL vocabulary and MiniMax H3's synthesized text-encoder configuration.",
         ["src/Sharplight.Import.Diffusers/T5Vocabulary.cs"] = "Not a data path: a directory name that cannot exist, so the tokenizer translator finds no companion files for the embedded T5 vocabulary.",
         ["src/Sharplight.Core/Storage/StorageEnvironment.cs"] = "the one place that reads the process environment for the layout",
         ["src/Sharplight.Core/Storage/SystemStorageFolders.cs"] = "the platform conventions of the system folders",
@@ -28,7 +29,6 @@ public sealed partial class StorageWritersTests
         ["apps/Sharplight.Studio/Services/CodingTools/CodingToolsService.cs"] = "Settings > Coding tools (#1003): the user's home, where ~/.claude/settings.json and ~/.codex/config.toml live (third-party config, not Sharplight data)",
         ["apps/Sharplight.Studio/Services/Server/KestrelApiServer.cs"] = "ASP.NET content root (read only, no static files)",
         ["samples/Sharplight.Cli/HttpServer.cs"] = "ASP.NET content root (read only, no static files)",
-        ["src/Sharplight.Bashkit/BashkitLibrary.cs"] = "loads the bashkit native library shipped next to the app (read only, #2167 / #2258)",
     };
 
     [Fact]

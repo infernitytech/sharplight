@@ -203,17 +203,34 @@ public sealed class DeltaOutputBf16Tests
     /// <summary>
     /// BF16 output projection (#1558), switch on (opt-in) and off under Reduced: decode-sized steps bit-identical, prefill steps differ (the
     /// norm reads the bf16 output before writing the f16 copy); the multi-sequence steps with the switch on against the CPU.
+    /// Where no row norm writes an f16 copy (<see cref="NormWritesHalfCopies"/> false: M1-M4 on Metal, MoltenVK; #2321) the output stays
+    /// f32 with the switch on, and every step is bit-identical.
     /// </summary>
     [Fact]
     public void Bf16WeightsOnlyPrefillStepsChange()
     {
         Gpu.Require();
         Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
-        AssertOnlyPrefillStepsChange(nameof(Bf16WeightsSingleSequenceMatchesCpu));
+        AssertOnlyPrefillStepsChange(nameof(Bf16WeightsSingleSequenceMatchesCpu), NormWritesHalfCopies);
         RunChild(new() { ["SHARPLIGHT_DELTA_OUT_BF16"] = "1" }, nameof(Bf16WeightsMultiSequenceMatchesCpu), 1);
     }
 
-    private static void AssertOnlyPrefillStepsChange(string method)
+    /// <summary>
+    /// True when the device's row norms write the f16 copies of their GEMM readers (the lowerer's <c>NormCopyDevice</c>: f16 tensor-core
+    /// matrices, or <c>gemm_sg</c> on Metal tensor operations, M5 / M6 without <c>SHARPLIGHT_GEMM_TM=0</c>): only there can the output of a
+    /// rule whose norm feeds f16 GEMMs be stored as bf16.
+    /// </summary>
+    private static bool NormWritesHalfCopies
+    {
+        get
+        {
+            var features = Gpu.Device!.EnabledFeatures;
+            return features.Contains(DeviceFeatures.Float16) && (features.Contains(DeviceFeatures.MatrixF16)
+                || (features.Contains(DeviceFeatures.MatrixTensorOps) && Sharplight.Shaders.DiagnosticSwitches.TensorOpsGemm));
+        }
+    }
+
+    private static void AssertOnlyPrefillStepsChange(string method, bool prefillChanges = true)
     {
         string dir = Path.Combine(Path.GetTempPath(), $"sl-delta-out-bf16-{Environment.ProcessId}");
         Directory.CreateDirectory(dir);
@@ -226,7 +243,7 @@ public sealed class DeltaOutputBf16Tests
             {
                 for (int s = 0; s < s_steps.Length; s++)
                 {
-                    if (s_steps[s] <= 8)
+                    if (s_steps[s] <= 8 || !prefillChanges)
                     {
                         Assert.Equal(Read("f32", hv, s), Read("bf16", hv, s));
                     }

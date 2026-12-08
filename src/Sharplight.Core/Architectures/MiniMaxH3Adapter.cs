@@ -1,0 +1,203 @@
+using Sharplight.ImageGeneration;
+using Sharplight.Models;
+using Sharplight.VideoGeneration;
+
+namespace Sharplight.Architectures;
+
+/// <summary>
+/// Builds MiniMax H3 (architecture <c>minimax_h3</c>), a joint video and stereo audio generator, as a
+/// <see cref="ModelKinds.VideoGeneration"/> model. So far it builds the denoiser of both released checkpoints — the first / last frame
+/// one (<c>fl2va</c>: text and zero, one or two keyframes) and the reference one (<c>ref2va</c>: text and reference pictures, videos
+/// and audio), which differ only in their weights — as <see cref="VideoDiffusionGraphs.Denoise"/>
+/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>), and with its text encoder (Qwen3-VL-32B's language model, a companion file,
+/// <see cref="MiniMaxH3CompanionAdapter"/>) the text-only <see cref="VideoDiffusionGraphs.TextEncode"/> graph (the hidden state after
+/// layer 50, <c>context</c> of the denoiser). No video generator serves the model yet.
+/// </summary>
+/// <remarks>
+/// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:
+/// <c>minimax_h3.transformer.*</c> (<see cref="MiniMaxH3HyperParameters"/>), <c>minimax_h3.text_encoder_source.*</c> (the text encoder's own
+/// canonical metadata, weights under <c>text_encoder.</c>) and <c>minimax_h3.text_encoder.layer</c>, <c>minimax_h3.variant</c> (<c>fl2va</c> or <c>ref2va</c>),
+/// <c>minimax_h3.scheduler.shift</c> and <c>audio_shift</c>, <c>minimax_h3.vae.spatial_downscale</c>, and the defaults
+/// <c>minimax_h3.default_width</c>, <c>default_height</c>, <c>default_frames</c>, <c>default_steps</c>. The denoiser is rebuilt per
+/// row layout with the dimensions <see cref="VideoDiffusionGraphs.FramesDimension"/>, <see cref="VideoDiffusionGraphs.Height"/>,
+/// <see cref="VideoDiffusionGraphs.Width"/>, <see cref="VideoDiffusionGraphs.ContextLengthDimension"/>,
+/// <see cref="VideoDiffusionGraphs.VisionRowsDimension"/>, <see cref="VideoDiffusionGraphs.ConditionRowsDimension"/>,
+/// <see cref="VideoDiffusionGraphs.AudioRowsDimension"/> and <see cref="VideoDiffusionGraphs.AudioConditionRowsDimension"/>
+/// (<see cref="MiniMaxH3Layout"/> computes them and the positions for a request).
+/// </remarks>
+internal sealed class MiniMaxH3Adapter : IModelAdapter
+{
+    /// <summary>The canonical architecture id.</summary>
+    public const string Architecture = "minimax_h3";
+
+    /// <summary>The variant of the first / last frame checkpoint.</summary>
+    public const string FirstLastFrameVariant = "fl2va";
+
+    /// <summary>The variant of the reference checkpoint.</summary>
+    public const string ReferenceVariant = "ref2va";
+
+    /// <summary>Model config key: the checkpoint's variant (<see cref="FirstLastFrameVariant"/> or <see cref="ReferenceVariant"/>).</summary>
+    public const string VariantKey = "variant";
+
+    /// <summary>Scheduler config key: the shift of the audio stream's sigma schedule.</summary>
+    public const string AudioShiftKey = "audioShift";
+
+    /// <summary>The canonical weight prefix of the text encoder (a decoder language model).</summary>
+    public const string TextEncoderPrefix = "text_encoder.";
+
+    /// <summary>The metadata prefix of the text encoder's own canonical metadata.</summary>
+    public const string TextEncoderSourcePrefix = Prefix + "text_encoder_source.";
+
+    /// <summary>The decoder layer whose output conditions the transformer (diffusers' <c>text_encoder_layer</c>: Qwen3-VL-32B's <c>hidden_states[50]</c>).</summary>
+    public const int DefaultTextEncoderLayer = 50;
+
+    private const string Prefix = Architecture + ".";
+    private const string TransformerPrefix = "transformer.";
+    private const int DefaultContextLength = 128;
+
+    /// <inheritdoc/>
+    public string Name => "MiniMax H3 (packed audio-video DiT)";
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> Architectures { get; } = [Architecture];
+
+    /// <inheritdoc/>
+    public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        var src = sources.Primary;
+        var transformer = MiniMaxH3HyperParameters.Read(src, Prefix);
+        int downscale = src.Get(Prefix + "vae.spatial_downscale", 16);
+        int multiple = downscale * transformer.PatchSize;
+        var dims = options.Dimensions;
+        long height = dims.GetValueOrDefault(VideoDiffusionGraphs.Height, src.Get(Prefix + "default_height", 768));
+        long width = dims.GetValueOrDefault(VideoDiffusionGraphs.Width, src.Get(Prefix + "default_width", 1376));
+        int defaultFrames = MiniMaxH3Layout.AlignFrames(src.Get(Prefix + "default_frames", 124));
+        long latentFrames = dims.GetValueOrDefault(VideoDiffusionGraphs.FramesDimension, MiniMaxH3Layout.LatentFrames(defaultFrames));
+        if (height <= 0 || width <= 0 || height % multiple != 0 || width % multiple != 0 || latentFrames <= 0)
+        {
+            throw new ArgumentException($"Video size {width}x{height} must be a positive multiple of {multiple} pixels for {src.Get(CanonicalKeys.Name, src.Architecture)}.");
+        }
+
+        long audioRows = dims.TryGetValue(VideoDiffusionGraphs.AudioRowsDimension, out long rows)
+            ? rows
+            : 2L * MiniMaxH3Layout.AudioFrames(MiniMaxH3Layout.PixelFrames((int)latentFrames));
+        var sequence = new MiniMaxH3Sequence
+        {
+            TextRows = (int)dims.GetValueOrDefault(VideoDiffusionGraphs.ContextLengthDimension, DefaultContextLength),
+            VisionRows = (int)dims.GetValueOrDefault(VideoDiffusionGraphs.VisionRowsDimension, 0),
+            Frames = (int)latentFrames,
+            LatentHeight = (int)(height / downscale),
+            LatentWidth = (int)(width / downscale),
+            ConditionRows = (int)dims.GetValueOrDefault(VideoDiffusionGraphs.ConditionRowsDimension, 0),
+            AudioRows = (int)audioRows,
+            AudioConditionRows = (int)dims.GetValueOrDefault(VideoDiffusionGraphs.AudioConditionRowsDimension, 0),
+        };
+        var graphs = new Dictionary<string, Graph.ComputeGraph>
+        {
+            [VideoDiffusionGraphs.Denoise] = MiniMaxH3TransformerGraphBuilder.Build(src.Weight, transformer, sequence),
+        };
+        bool hasTextEncoder = src.Has(TextEncoderSourcePrefix + "architecture");
+        if (hasTextEncoder)
+        {
+            graphs[VideoDiffusionGraphs.TextEncode] = BuildTextEncoder(src, transformer, sequence.TextRows);
+        }
+
+        return new ModelDefinition
+        {
+            Architecture = src.Architecture,
+            Name = src.Get(CanonicalKeys.Name, src.Architecture),
+            Weights = src.Weights,
+            Graphs = graphs,
+            SourceMetadata = src.Metadata,
+            OwnedResources = src.OwnedResources,
+            Description = Describe(src, transformer, multiple, defaultFrames, hasTextEncoder),
+        };
+    }
+
+    /// <summary>
+    /// The text-encoder graph over one prompt of <paramref name="rows"/> tokens (the prompt verbatim, no template, no padding): the residual
+    /// stream after decoder layer <c>minimax_h3.text_encoder.layer</c> (default <see cref="DefaultTextEncoderLayer"/>), before any final
+    /// norm. A stack cut for its hidden states (no <c>output_norm.weight</c>: the released text-encoder files hold Qwen3-VL-32B's first 50
+    /// layers) gives the output of its last layer.
+    /// </summary>
+    private static Graph.ComputeGraph BuildTextEncoder(ModelSource src, MiniMaxH3HyperParameters transformer, int rows)
+    {
+        var textSource = DecoderTextEncoder.Source(src, TextEncoderSourcePrefix, TextEncoderPrefix);
+        var decoder = DecoderHyperParameters.Read(textSource);
+        if (decoder.NEmbd != transformer.TextDim)
+        {
+            throw new InvalidDataException($"The MiniMax H3 transformer takes text states of width {transformer.TextDim}; the text encoder's are {decoder.NEmbd} wide "
+                + "(it needs Qwen3-VL-32B's language model).");
+        }
+
+        int layer = src.Get(Prefix + "text_encoder.layer", DefaultTextEncoderLayer);
+        if (decoder.LogicalLayers < layer)
+        {
+            layer = textSource.Weights.ContainsKey("output_norm.weight")
+                ? throw new InvalidDataException($"MiniMax H3 conditions on the hidden state after text-encoder layer {layer}; the text encoder has {decoder.LogicalLayers} layers.")
+                : decoder.LogicalLayers;
+        }
+
+        return new DecoderGraphBuilder(textSource, new AdapterOptions { IncludeAuxiliaryGraphs = false }, decoder)
+            .BuildLayerHiddenStates(VideoDiffusionGraphs.TextEncode, VideoDiffusionGraphs.Tokens, VideoDiffusionGraphs.Hidden, rows, layer);
+    }
+
+    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, int multiple, int defaultFrames, bool hasTextEncoder)
+    {
+        string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
+        var scheduler = new ComponentConfigBuilder()
+            .Add(DiffusionConfigKeys.TrainSteps, 1000)
+            .Add(DiffusionConfigKeys.PredictionType, "flow")
+            .Add(DiffusionConfigKeys.Shift, src.Get(Prefix + "scheduler.shift", 12.0))
+            .Add(AudioShiftKey, src.Get(Prefix + "scheduler.audio_shift", 3.0))
+            .Add(DiffusionConfigKeys.Sampler, Samplers.Euler);
+        var model = new ComponentConfigBuilder()
+            .Add(VariantKey, variant)
+            .Add(DiffusionConfigKeys.Width, src.Get(Prefix + "default_width", 1376))
+            .Add(DiffusionConfigKeys.Height, src.Get(Prefix + "default_height", 768))
+            .Add(VideoConfigKeys.Frames, defaultFrames)
+            .Add(VideoConfigKeys.FramesPerSecond, (double)MiniMaxH3Layout.FramesPerSecond)
+            .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", 8))
+            // Both checkpoints are guidance-distilled: one evaluation per step, no negative prompt.
+            .Add(DiffusionConfigKeys.GuidanceScale, 1.0)
+            .Add(VideoConfigKeys.FirstFrameConditioning, variant == FirstLastFrameVariant)
+            .Add(VideoConfigKeys.LastFrameConditioning, variant == FirstLastFrameVariant);
+        var components = new List<ModelComponent>();
+        if (hasTextEncoder)
+        {
+            // The prompt goes in verbatim at its own length (no template, no special tokens, no padding): the graph is rebuilt per
+            // length (dimension VideoDiffusionGraphs.ContextLengthDimension), as the denoiser.
+            components.Add(new ModelComponent
+            {
+                Role = ModelComponentRoles.TextEncoder,
+                Graphs = [VideoDiffusionGraphs.TextEncode],
+                WeightPrefixes = [TextEncoderPrefix],
+            });
+            components.Add(new ModelComponent { Role = ModelComponentRoles.Tokenizer });
+        }
+
+        return new ModelDescription
+        {
+            Kind = ModelKinds.VideoGeneration,
+            Components =
+            [
+                .. components,
+                new ModelComponent
+                {
+                    Role = ModelComponentRoles.Transformer,
+                    Graphs = [VideoDiffusionGraphs.Denoise],
+                    WeightPrefixes = [TransformerPrefix],
+                    Config = new ComponentConfigBuilder()
+                        .Add(DiffusionConfigKeys.LatentChannels, transformer.LatentChannels)
+                        .Add(DiffusionConfigKeys.PatchSize, transformer.PatchSize)
+                        .Add(DiffusionConfigKeys.Downscale, multiple / transformer.PatchSize)
+                        .Build(),
+                },
+                new ModelComponent { Role = ModelComponentRoles.Scheduler, Config = scheduler.Build() },
+            ],
+            Config = model.Build(),
+        };
+    }
+}

@@ -313,7 +313,11 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool>? served = null;
         var condition = _launchCondition;
         bool integer = MmqIntegerProduct(p);
-        var store = epilogue is not null && integer ? MmqEpilogueSource(p, epilogue) : null;
+        // #2102: on CUDA also for block-scaled products (the group of a matmul folded for the hand-written GEMM's store,
+        // NativeMmqEpilogueWeights): the Slang GEMM serves the rows below that GEMM's, e.g. a Q8_0 LM head at 33-127 decode rows on
+        // Blackwell, whose soft cap (Gemma) was a launch of its own over the [rows, vocab] logits (62 µs at 64 rows on the RTX 5090).
+        var store = epilogue is not null && (integer || (_compiler.CompilesCuda(_opt.Target) && DiagnosticSwitches.MmqCudaEpilogue))
+            ? MmqEpilogueSource(p, epilogue) : null;
         // The unsplit launches of the Slang GEMM apply the store (no hand-written GEMM on such targets): the steps the split rows of #1747 serve.
         int blockK = MmqBlockK(p.W.Type, p.K);
         long minRows = QuantizedGemmMinRows(p, ActivationCode.Q8_1);
