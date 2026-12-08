@@ -2091,8 +2091,15 @@ using namespace linalg;
 #ifndef SG_TM2_K
 #define SG_TM2_K 64
 #endif
+#ifndef SG_TM2_ORD
+#define SG_TM2_ORD 1
+#endif
 #ifndef SG_TM2_G
+#if SG_TM2_ORD
+#define SG_TM2_G 2
+#else
 #define SG_TM2_G 8
+#endif
 #endif
 #if GEMM_TM == 2
 #define SBK SG_TM2_K
@@ -2676,11 +2683,18 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint lane = tid % 32;
 #if GEMM_TM == 2
     // Tile order: groups of SG_TM2_G token tiles, the column tiles of a group in turn, its token tiles fastest within each. Running
-    // tiles then share x rows and weight rows within an L2-sized set: E4B's ffn_down [10240→2560] at 2,048 rows 10.1 → 8.5 ms on the
-    // M6 against plain column-fastest order (where the 40 column tiles of a token tile re-read its 2.6 MB of x from memory; 4, 6, 12
-    // and 16 token tiles per group were slower).
+    // tiles then share x rows and weight rows within a cache-sized set instead of re-reading a token tile's x (2-3 MB at K ~10K) from
+    // memory per column tile. The order has to be laid over the order the GPU starts threadgroups in, and the M6 starts them y-fastest
+    // (two grid columns at a time, all rows of them; bench/s2435/tg_order.swift), not x-fastest (#2435): SG_TM2_ORD 1 takes
+    // gid.x * rows + gid.y as the start index. Until #2435 the index was gid.y * columns + gid.x with groups of 8, which under the
+    // real start order ran scattered tiles whose locality depended on the column count (Qwen3-8B's ffn_down [12288→4096] at 2,048
+    // rows: 14.0 ms, 11.8 with the start index and groups of 2; [9728→2560] 6.7 → 6.1; groups of 1 / 4 within 2 %, 8 / 16 slower).
     uint colTiles = (uint(N) + SBN - 1) / SBN, tokTiles = (p.T + SBM - 1) / SBM;
+#if SG_TM2_ORD
+    uint lin = gid.x * tokTiles + gid.y;
+#else
     uint lin = gid.y * colTiles + gid.x;
+#endif
     uint grp = lin / (SG_TM2_G * colTiles), rem = lin % (SG_TM2_G * colTiles);
     uint gsize = min(uint(SG_TM2_G), tokTiles - grp * SG_TM2_G);
     uint n0 = (rem / gsize) * SBN;

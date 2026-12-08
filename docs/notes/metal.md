@@ -165,7 +165,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `simdgroup_float8x8` rate, ~5), 8-row products (`execution_simdgroups<1>`) half rate; 16-row products on 2 SIMD-groups 18-21, 32 rows and up full rate.
   `gemm_sg` form 2 (#1310, benchmarks §381, default; `SHARPLIGHT_GEMM_TM_FORM=1` = the 64 x 128 form): 128 tokens x 64 rows on 4
   SIMD-groups, only W staged (dequantized f16), `matmul2d` reads x from device memory (the f16 copy, as llama.cpp's tensor kernel); K steps of
-  64 where K allows (`SG_TM2_K`); tiles in groups of 8 token tiles (`SG_TM2_G`; column-fastest order re-reads x: ffn_down 10.1 → 8.5 ms).
+  64 where K allows (`SG_TM2_K`); tiles in groups of 2 token tiles, the column tiles of a group in turn (`SG_TM2_G`), laid over the order the GPU starts threadgroups in
+  (`SG_TM2_ORD` 1, #2435, benchmarks/2435.md): **the M6 starts a dispatch's threadgroups y-fastest** — two grid columns at a time, all rows of
+  them (`bench/s2435/tg_order.swift`) — not x-fastest. Until #2435 the order was computed from `gid.y * columns + gid.x` with groups of 8,
+  which ran scattered tiles (best group size differed by column count: 8 at 40 column tiles, 16 at 64). With the start index: Qwen3-8B
+  ffn_down [12288→4096] at 2,048 rows 14.0 → 11.8 ms (the rate of the other GEMMs), a 2,048-row pass −5.9 % / −2.9 % / −0.3 % on Qwen3-8B /
+  4B / 1.7B; bit-identical. Any kernel that maps `threadgroup_position_in_grid` to work items for locality has to assume that start order
+  (measured on the M6 only; `SHARPLIGHT_GEMM_SG_MACROS=SG_TM2_ORD=0` restores the old index, with `SG_TM2_G=8`).
   Slang cannot build an `__intrinsic_asm` string from adjacent literals: one full-string macro per (BN, K, SIMD-groups) case. The dual form
   (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0`) runs a gate / up pair as 128 x 32 tiles of each matrix with the epilogue and the
   f16 copy for the down projection in its store; 64 rows of each spill (2-3x slower) and 128 x 32 tiles on 8 SIMD-groups gave NaN.
@@ -423,6 +429,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Per-kernel sums leave out the sustained-load slowdown (#1296, benchmarks §387): the profile mode idles the GPU between launches, while
   15+ s of back-to-back prompt passes on the M6 slow identical passes down by up to 7 %. So a profile sum below a long prompt's wall time
   is not host overhead. `--bench --segment-timing` prints the host vs device time per prompt pass.
+  #2435 (benchmarks/2435.md, tools `bench/s2435`) measured what that slowdown is: the GPU's performance state. From idle the M6 GPU holds P13
+  (~26.7 W) for ~20 s of full load, then steps down to P10-P11 (~20.5 W) and stays there; passes take 8-10 % longer, with no idle GPU and
+  no host time between them (a 16K prefill of 8 passes: < 4 ms of idle GPU, wall = GPU time) and thermal pressure level 0. mlx-lm steps
+  down the same way (11.8 → 12.8 s over consecutive 16K prefills of Qwen3-4B). A decode run at depth draws ~9 W (P7-P8), so decode
+  steps between prefills are a rest: `mlx_bench.py` decodes after each timed prefill, `--bench` times its prefills back to back.
+  `SHARPLIGHT_MTL_CB_LOG=1` prints each command buffer's commit / kernel / GPU times on the host's clock (`bench/s2435/cb_passes.py`),
+  `bench/s2435/gpu_power.c` samples watts and P-states without root, `bench/s2435/ab.sh` alternates the engines with the same run.
   The opposite holds for microsecond layers (#1046, benchmarks/1046.md): executions of a few µs, each followed by a host wait, leave the
   M6 at a lower clock. The same kernel then times 1.4-3x slower, and which clock a case gets depends on the cases before it (128 → 128 k3
   Conv1d at 1 row: 16 or 5 µs). Even 300 ms of warmup runs doesn't fix it, and 64 layers per execution still runs at the low clock.

@@ -14,6 +14,8 @@ internal sealed class MetalPendingWork
     private readonly Lock _lock = new();
     /// <summary>The pending execution's command buffers (retained) in commit order; each completes after those before it.</summary>
     private readonly List<nint> _committed = [];
+    /// <summary>Per command buffer of <see cref="_committed"/>: host clock at its commit and its launches (<c>SHARPLIGHT_MTL_CB_LOG=1</c> only).</summary>
+    private readonly List<(long CommitTicks, int Launches)>? _log = DiagnosticSwitches.CommandBufferLog ? [] : null;
     private MetalSegment? _owner;
 
     /// <summary>
@@ -22,10 +24,12 @@ internal sealed class MetalPendingWork
     /// </summary>
     /// <param name="owner">The segment the work belongs to (gets its GPU time when it completes).</param>
     /// <param name="commandBuffer">The command buffer.</param>
-    internal void Add(MetalSegment owner, nint commandBuffer)
+    /// <param name="launches">Its launches (for the command buffer log).</param>
+    internal void Add(MetalSegment owner, nint commandBuffer, int launches)
     {
         lock (_lock)
         {
+            _log?.Add((Stopwatch.GetTimestamp(), launches));
             _committed.Add(ObjCRuntime.Send(commandBuffer, Selectors.Retain));
             _owner = owner;
         }
@@ -55,6 +59,11 @@ internal sealed class MetalPendingWork
                 }
 
                 double waitMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (_log is not null)
+                {
+                    WriteLog(started);
+                }
+
                 foreach (nint commandBuffer in _committed)
                 {
                     CheckCompleted(owner.Device, commandBuffer);
@@ -71,7 +80,28 @@ internal sealed class MetalPendingWork
                 }
 
                 _committed.Clear();
+                _log?.Clear();
             }
+        }
+    }
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MTL_CB_LOG=1</c> (#2435): one line per command buffer on standard error with the host's clock at its commit, at the
+    /// start and at the end of the wait, and Metal's kernel (scheduling) and GPU start / end times, all in ms on the host's uptime clock
+    /// (Metal's times and <see cref="Stopwatch"/> share it on macOS). Shows where a pass's wall time goes beyond its GPU time: host time
+    /// before the commit, scheduling, idle GPU between command buffers.
+    /// </summary>
+    private void WriteLog(long waitStarted)
+    {
+        double toMs = 1000.0 / Stopwatch.Frequency;
+        double done = Stopwatch.GetTimestamp() * toMs;
+        for (int i = 0; i < _committed.Count; i++)
+        {
+            nint commandBuffer = _committed[i];
+            Console.Error.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"[mtl-cb] launches {_log![i].Launches} commit {_log[i].CommitTicks * toMs:F3} wait {waitStarted * toMs:F3} done {done:F3}"
+                + $" kernel {ObjCRuntime.SendDouble(commandBuffer, Selectors.KernelStartTime) * 1000:F3} {ObjCRuntime.SendDouble(commandBuffer, Selectors.KernelEndTime) * 1000:F3}"
+                + $" gpu {ObjCRuntime.SendDouble(commandBuffer, Selectors.GpuStartTime) * 1000:F3} {ObjCRuntime.SendDouble(commandBuffer, Selectors.GpuEndTime) * 1000:F3}"));
         }
     }
 

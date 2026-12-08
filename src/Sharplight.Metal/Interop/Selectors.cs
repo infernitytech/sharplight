@@ -155,6 +155,8 @@ internal static class Selectors
 
     /// <summary><c>GPUEndTime</c>.</summary>
     internal static readonly nint GpuEndTime = ObjCRuntime.RegisterSelector("GPUEndTime");
+    internal static readonly nint KernelStartTime = ObjCRuntime.RegisterSelector("kernelStartTime");
+    internal static readonly nint KernelEndTime = ObjCRuntime.RegisterSelector("kernelEndTime");
 
     /// <summary><c>setUrl:</c>.</summary>
     internal static readonly nint SetUrl = ObjCRuntime.RegisterSelector("setUrl:");

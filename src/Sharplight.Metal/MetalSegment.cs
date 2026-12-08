@@ -961,7 +961,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
                 : Math.Min(MaxLaunchesPerCommandBuffer, launches.Length - start);
             nint commandBuffer = Encode(launches.Slice(start, count), waitForPrevious: start > 0, signalNext: start + count < launches.Length);
             ObjCRuntime.SendVoid(commandBuffer, Selectors.Commit);
-            _pending.Add(this, commandBuffer);   // retained before the pool releases it
+            _pending.Add(this, commandBuffer, count);   // retained before the pool releases it
             start += count;
         }
         while (start < launches.Length);

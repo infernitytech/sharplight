@@ -20,6 +20,8 @@ namespace Sharplight.Metal;
 /// instead of in commit order. Off by default (measurements in docs/benchmarks/1424.md).</item>
 /// <item><c>SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1</c>: with asynchronous submission, encode a step into one command buffer (up to 8192
 /// launches) instead of committing its first 64 launches early.</item>
+/// <item><c>SHARPLIGHT_MTL_CB_LOG=1</c> (#2435): one line per command buffer on standard error: host clock at commit / wait / completion and
+/// Metal's kernel and GPU start / end times on the same clock (<see cref="MetalPendingWork"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_NO_COPY=0</c>: copy the weights into Metal buffers instead of wrapping each mapped model file once with
 /// <c>newBufferWithBytesNoCopy</c> (on the CI's Apple GPU, warm page cache: 56 ms against 301 ms for the 0.49 GB smoke model).</item>
 /// <item><c>SHARPLIGHT_MTL_PREFAULT_READ=0</c> (#932): bring a mapped model file in by touching its pages only (one small read-ahead cluster per
@@ -75,6 +77,8 @@ internal static class DiagnosticSwitches
     public static bool QueuePerModel { get; } = ReadBool("SHARPLIGHT_MTL_QUEUE_PER_MODEL") is true;
 
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
+
+    public static bool CommandBufferLog { get; } = IsSet("SHARPLIGHT_MTL_CB_LOG");
 
     public static bool Metallibs { get; } = ReadBool("SHARPLIGHT_MTL_METALLIB") is not false;
 
