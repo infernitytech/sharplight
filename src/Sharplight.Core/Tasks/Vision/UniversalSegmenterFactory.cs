@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Vision;
@@ -19,4 +20,14 @@ internal sealed class UniversalSegmenterFactory : ITaskClientFactory
             && model.Description.Components.Any(c => c.Role == ModelComponentRoles.FeatureExtractor);
 
     public ITaskClient Create(TaskModel model) => new UniversalSegmenterClient(model);
+
+    /// <summary>
+    /// The semantic graph (prepared at load) and the query graph of instance and panoptic requests, both at the built input size (#2449): a host serves
+    /// all three from the one client.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+        => new GraphFootprint(model)
+            .Hold(ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph)
+            .Hold(ModelComponentRoles.VisionEncoder, WellKnown.SegmentQueriesGraph)
+            .Total;
 }

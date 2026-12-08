@@ -157,7 +157,10 @@ Task model memory (#2446, [benchmarks/2446.md](benchmarks/2446.md)): image gener
 load — text encoders, denoiser and VAE decoder at the native image size, each estimated like a compilation (`PlacementPlanner.Estimate`: weights, the
 liveness-packed activation arena, 256 MiB) and added up (`ITaskClientFactory.EstimateFootprint`, `TaskModel.EstimateComponent`); the definition loads without
 devices for that (0.1-0.4 s). The file rule missed the activations of a 1024² denoiser (SDXL base Q8_0: 6.3 GB estimated, 10.3 GB used) and counted a T5 encoder's
-weights for activations it does not have. Other task kinds keep the file estimate. After the load every task model reports what it holds as its resident
+weights for activations it does not have. Since #2449 ([benchmarks/2449.md](benchmarks/2449.md)) video generators (`video-generation`: text encoders,
+transformer(s) and VAE decoders of a default request, frames × width × height), image upscalers (the default tile window) and segmenters
+(`image-segmentation`, `image-segmentation-semantic`: their encoder, decoder and query graphs at the built input size) are sized the same way; the
+file rule was 3-13 times under for video activations. Other task kinds keep the file estimate. After the load every task model reports what it holds as its resident
 bytes (as chat models do): the larger of its compilations' device memory (`TaskModel.DeviceMemoryBytes`) and what its devices' pools allocated during the
 load (`DeviceMemoryInfo.UsedByUs`), the estimate only when neither is known. Linked model files (symbolic links) count the file they point to.
 
