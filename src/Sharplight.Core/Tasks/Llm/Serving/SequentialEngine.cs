@@ -744,8 +744,17 @@ internal sealed class SequentialEngine : IGenerationEngine
             }
             else
             {
+                // A decoder may keep less than asked (IBatchDecoder.Truncate: a session's window-sized caches no longer hold the keys before
+                // `keep`, and it starts over), so the context is what it reports. A failed truncation fails the request like a failed reset.
+                context.NeedsReset = true;
                 decoder.Truncate(0, keep);
+                keep = Math.Min(keep, decoder.Length(0));
                 context.Tokens.RemoveRange(keep, context.Tokens.Count - keep);
+                context.NeedsReset = false;
+                if (keep == 0)
+                {
+                    session.Tokens = 0;
+                }
             }
         }
 
