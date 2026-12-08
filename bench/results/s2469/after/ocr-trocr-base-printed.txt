@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/trocr-base-printed (ocr)
+baseline: process 386 MiB
+estimate 2007 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2431 ms): process 2126 MiB (+1740), UsedByUs +1575 MiB (peak +1575), tracked 1574 MiB (peak 1574), resident 1575 MiB
+ocr 1024x768 (41 ms): process 2136 MiB (+1750), UsedByUs +1582 MiB (peak +1582), tracked 1574 MiB (peak 1574), resident 1575 MiB
+ocr 640x480 (12 ms): process 2136 MiB (+1750), UsedByUs +1582 MiB (peak +1582), tracked 1574 MiB (peak 1574), resident 1575 MiB
+peak: UsedByUs +1582 MiB, compilations 1574 MiB; estimate 2007 MiB (at or above the peak)

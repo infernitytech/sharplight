@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/dpt-hybrid-midas (depth-estimation)
+baseline: process 386 MiB
+estimate 843 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6279 ms): process 1134 MiB (+748), UsedByUs +618 MiB (peak +618), tracked 617 MiB (peak 617), resident 618 MiB
+depth-estimation 1024x768 (22 ms): process 1138 MiB (+752), UsedByUs +622 MiB (peak +622), tracked 617 MiB (peak 617), resident 618 MiB
+depth-estimation 640x480 (12 ms): process 1138 MiB (+752), UsedByUs +622 MiB (peak +622), tracked 617 MiB (peak 617), resident 618 MiB
+peak: UsedByUs +622 MiB, compilations 617 MiB; estimate 843 MiB (at or above the peak)

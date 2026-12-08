@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/dpt-large (depth-estimation)
+baseline: process 386 MiB
+estimate 1890 MiB (TaskModelLoader.Prepare)
+loaded + prepared (7068 ms): process 1904 MiB (+1518), UsedByUs +1472 MiB (peak +1472), tracked 1471 MiB (peak 1471), resident 1472 MiB
+depth-estimation 1024x768 (33 ms): process 1908 MiB (+1522), UsedByUs +1476 MiB (peak +1476), tracked 1471 MiB (peak 1471), resident 1472 MiB
+depth-estimation 640x480 (23 ms): process 1908 MiB (+1522), UsedByUs +1476 MiB (peak +1476), tracked 1471 MiB (peak 1471), resident 1472 MiB
+peak: UsedByUs +1476 MiB, compilations 1471 MiB; estimate 1890 MiB (at or above the peak)

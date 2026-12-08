@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/PP-OCRv5_server_det_safetensors (ocr)
+baseline: process 386 MiB
+estimate 360 MiB (TaskModelLoader.Prepare)
+loaded + prepared (11240 ms): process 508 MiB (+122), UsedByUs +106 MiB (peak +106), tracked 106 MiB (peak 106), resident 106 MiB
+ocr 1024x768 (9154 ms): process 1120 MiB (+734), UsedByUs +698 MiB (peak +698), tracked 697 MiB (peak 697), resident 106 MiB
+ocr 640x480 (9649 ms): process 1328 MiB (+942), UsedByUs +897 MiB (peak +897), tracked 895 MiB (peak 895), resident 106 MiB
+peak: UsedByUs +897 MiB, compilations 895 MiB; estimate 360 MiB (BELOW the peak)
