@@ -32,6 +32,8 @@ rewrite or prelude change):
 - `uniform Params p` → a read-only `ByteAddressBuffer` at binding 0, `p = buf.Load<Params>(0)` (naga's SPIR-V backend panics on
   pointers to std430 struct members, which Slang's uniform-pointer form produces).
 - Lowering: `CrossWorkgroupFences = false`, code target `wgsl_sg<subgroup size>[v]_s<slots>`.
+- A dereference right after `)` is read as a multiplication: `if (c) *(T*)p = v;` fails to compile ("no overload for '*'"); write the
+  braces (mmvq.slang's `quantize_q8_1`, #2462).
 
 ## Subgroups (#2131)
 
@@ -174,6 +176,27 @@ immediates took ~0.1), gaps at the 64-launch submissions (~0.13 ms, #2461), host
 throughput (~0.08 ms, #2462). Not the cause: naga's bounds checks (it emits none: wgpu turns on robustBufferAccess2, and turning that
 off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproducible), bind group changes (free).
 
+**Kernel throughput** (#2462, [benchmarks/2462.md](../benchmarks/2462.md); per-kernel tools in `bench/s2292`: `BL_MODULES`, `BL_SKIP`,
+`BL_STATS`). Two causes found:
+
+- **Integer addresses hide the slot.** An integer address is `slot << SL_WG_OFFSET_BITS | offset`; `(T*)(uint64_t(p) + n)` turns the slot
+  into `address >> 28`, which no compiler folds (the add might carry into it), so the constant-slot specialization is lost and every load
+  through the result branches over the slots. common.slang's `rowStart` (every `load8` decoder) and `byteAt` use pointer arithmetic on
+  WGSL (offsets are 32 bits there anyway; the integer form stays on the other targets for >4 GiB tensors). SmolLM2-135M Q8_0 decode GPU busy
+  821 → 755 µs per step. New kernel code should not round-trip pointers through integers on WGSL; ~50 such sites remain (#2482).
+- **No int-dot matvec**: the f32 split-K matvec of a 1536 → 576 Q8_0 projection costs WebGPU ~65 µs of a barrier-free SmolLM2 step against
+  ~29 µs for the Vulkan provider's int-dot matvec. WebGPU now reports `int_dot` (`WebGpuAdapterSummary.IntDot`) for GPUs behind Vulkan /
+  D3D12: naga compiles WGSL's `dot4I8Packed` to `OpSDot`. Not behind Metal (no packed int8 dot on Apple GPUs), not on CPU adapters
+  (lavapipe, so the tests' path is unchanged), not in the browser build yet (the page's `wgslLanguageFeatures` would have to be asked;
+  wgpu-native v29's `wgpuInstanceHasWGSLLanguageFeature` aborts the process, "not implemented"). K-quants gain (Qwen3-0.6B Q4_K_M decode
+  ~435 → ~610 tok/s with the slot fix). Single rows of Q8_0 stay on the f32 matvec (`ExactSingleRowActivations`, as on every non-SPIR-V target): the
+  int-dot path's separate `quantize_q8_1` launch adds a barrier-separated dispatch per input, which costs more than the matvec saves
+  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free; #2481). Norms write the
+  q8_1 rows of their int-dot readers only from the readers' first int-dot row count on (`Q8ReaderRow`). The 2-8-row int-dot launches
+  still cost Q8_0-only models 3-5 % of decode in per-step variant selection on the host (#2484).
+
+The rest of the barrier-free gap (SmolLM2 ~251 vs 178 µs) is codegen in the same kernels (dual gate / up matvec, mmvq; #2483).
+
 The #2188 view of the same gap (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
 
 - **A barrier per dispatch**: WebGPU orders every dispatch of a pass. Forcing a barrier before each of the Vulkan provider's 395
@@ -306,7 +329,8 @@ Status (2026-12-07, Chrome for Testing 158):
 
 `wgpuInstanceWaitAny` is unimplemented (poll with `wgpuDevicePoll`), error filter `Internal` panics, subgroups only via the native
 feature `0x00030021`, adapter info reports subgroup sizes 0 (the probe measures them: NVIDIA 32, lavapipe — the fallback adapter — 8),
-`wgpuQuerySetDestroy` followed by `wgpuQuerySetRelease` panics ("Cannot remove a vacant resource"; release only).
+`wgpuQuerySetDestroy` followed by `wgpuQuerySetRelease` panics ("Cannot remove a vacant resource"; release only),
+`wgpuInstanceHasWGSLLanguageFeature` is exported but panics ("not implemented"; the process aborts).
 
 ## Testing
 
