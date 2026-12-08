@@ -112,9 +112,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   block) and the completing block reads the group's f32 rows back from L2 and quantizes them with quantize_fp8's arithmetic: bit for bit its
   codes and scales (`Fp8DecodeStoreTests`, which compares against the same graph with gate · up as a segment output). Default only on
   `gemm_fp8_decode.cu`'s rows (9-16): its many small blocks per SM hide each block's fence + counter round trip. `gemm_fp8_native.cu`'s
-  decode tiles and tail split (`SHARPLIGHT_FP8_DECODE_QSTORE=2`) run one or two blocks per SM in waves, and that round trip delays every
-  wave: slower than the separate launch on the RTX 4090. The completing block must issue all its row loads before quantizing any (a
-  per-row load loop cost the 64-row pair +6 µs).
+  decode tiles and tail split (`SHARPLIGHT_FP8_DECODE_QSTORE=2`) run one or two blocks per SM in waves, so since #2421 (docs/benchmarks/2421.md)
+  their blocks only signal (`f8q_signal`: barrier, one `red.release.gpu`, leave) and a designated block per group, with a higher index than
+  every block it waits for, polls and runs the pass (`f8q_wait_pass`): the plain tiles' last tile of the group; in the tail split the last
+  wave's split blocks take the groups of whole tiles (in their prologue, while the first copies fly) and the fix-up of a group's last split
+  tile the rest. Deadlock-free only because blocks are dispatched in index order — keep every wait pointed at lower block indices. Still
+  +0.03 ms per 64-row step on the RTX 4090 (the split groups' pass at the end of the last wave, ~1.9 µs), so the default stays off there.
+  The completing block must issue all its row loads before quantizing any (a per-row load loop cost the 64-row pair +6 µs).
 - Groups after a Q8_0 LM head (#2102, docs/benchmarks/2102.md; Gemma's logit soft cap `cap · tanh(logits / cap)`): folded for the
   hand-written int8 GEMM's store (`NativeMmqEpilogueWeights`), they are also applied by the Slang int8 GEMM's store on CUDA (`MmqEpilogueSource`
   for block-scaled products, the rows below the hand-written GEMM's: 33-127 on Blackwell; `SHARPLIGHT_MMQ_CUDA_EPILOGUE=0` off) and by
