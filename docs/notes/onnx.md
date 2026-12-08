@@ -181,3 +181,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Session creation includes CoreML's compile (1-2 min ViT-B, 5-13 min DINOv2-L, no cache) and the result moves between compiles: the same
   fp16 file ran 362 or 210 img/s at batch 8 (GPU vs Neural Engine placement), so compare its best pass. `--coreml-units CPUAndGPU`
   measures without the Neural Engine.
+- Position against TensorRT / ONNX Runtime (#2439, benchmarks/2439.md): the one-page summary of #1491 and §98 / §99.5, plus the gap fixes
+  merged since. Update it when a new same-GPU TensorRT run lands (#2440). TensorRT harnesses: `bench/s1491/trt_cell.py` (native
+  TensorRT 10.16; 11.x builds strongly typed networks only) and `bench/onnx/parity_bench.py` engine `ort-trt`.
