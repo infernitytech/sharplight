@@ -828,7 +828,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         for (uint m = 0; m < S_ROWS; m++)
         {
             [ForceUnroll]
-            for (uint ci = 0; ci < CB; ci++) S[m][ci] = MC(asfloat(0x7FC00000u));
+            for (uint ci = 0; ci < CB; ci++) S[m][ci] = MC(SL_NAN);
         }
     }
 #endif

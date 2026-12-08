@@ -252,6 +252,13 @@ float sl_uniform(float v) { return asfloat(sl_uniform(asuint(v))); }
 
 #define SL_UNIFORM(x) sl_uniform(x)
 
+// SL_NAN / SL_INF (common.slang, #2176): Tint evaluates bitcast<f32>(u32(0x7FC00000)) as a constant expression and rejects the NaN; the
+// bitcast of a function parameter is no constant expression (a call of a user function never is).
+float sl_float_bits(uint bits) { return asfloat(bits); }
+
+#define SL_NAN sl_float_bits(0x7FC00000u)
+#define SL_INF (1.0 / 0.0)
+
 /// An element type of an emulated pointer: its size in bytes and how a value of type V is loaded and stored.
 interface ISlElem
 {

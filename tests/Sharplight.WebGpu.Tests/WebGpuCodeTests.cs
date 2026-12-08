@@ -84,6 +84,39 @@ public sealed class WebGpuCodeTests
     public void MalformedCodeTargetsAreRejected(string target)
         => Assert.False(WebGpuCodeGenerator.TryParseCodeTarget(target, out _, out _, out _));
 
+    /// <summary>
+    /// Tint (Chrome / Edge) evaluates <c>bitcast&lt;f32&gt;(u32(0x7FC00000))</c> as a constant expression and rejects it ("value nan cannot
+    /// be represented as 'f32'", likewise the infinities; naga accepts them): Pow's NaN (pow_onnx, a negative base with a fractional
+    /// exponent) reaches WGSL as the bitcast of a function parameter (SL_NAN) and its infinity through Slang's helper (#2176).
+    /// </summary>
+    [Fact]
+    public void NonFiniteConstantsAreNoConstantExpressionsInWgsl()
+    {
+        using var device = new WebGpuProfileDevice(Profile(), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        using var model = CompiledModel.Compile(BuildPow(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+        var sources = artifacts.PortableCodeFor(device).Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        Assert.Contains(sources, s => s.Contains("pow_onnx", StringComparison.Ordinal) && s.Contains("sl_float_bits", StringComparison.Ordinal));
+        foreach (var bits in new[] { 0x7FC00000u, 0x7F800000u, 0xFF800000u, 0xFFC00000u })
+        {
+            // The forms Slang writes an asfloat(<constant>) in: decimal and hexadecimal.
+            Assert.All(sources, s => Assert.DoesNotContain($"bitcast<f32>(u32({bits}", s, StringComparison.Ordinal));
+            Assert.All(sources, s => Assert.DoesNotContain($"bitcast<f32>(u32(0x{bits:x}", s, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static ComputeGraph BuildPow()
+    {
+        var tg = new TG("wgsl-pow");
+        tg.B.Output("y", tg.B.Emit1("Pow", [tg.InF("a", TG.T, 64), tg.InF("b", TG.T, 64)]));
+        return tg.B.Build();
+    }
+
     internal static (ComputeGraph Graph, bool Reduced) Build(string name) => name switch
     {
         "block" => (BuildBlock(), false),

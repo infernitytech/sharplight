@@ -4168,7 +4168,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         float2 f2 = float2(toPart ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), toPart ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
         if (!layoutOk)
         {
-            f2 = float2(asfloat(0x7FC00000u));
+            f2 = float2(SL_NAN);
         }
         uint c2 = 2 * (lane % 4);
 #if FA_KSPLIT > 1
