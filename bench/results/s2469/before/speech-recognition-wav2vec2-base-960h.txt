@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/wav2vec2-base-960h (speech-recognition)
+baseline: process 386 MiB
+estimate 706 MiB (TaskModelLoader.Prepare)
+loaded + prepared (10731 ms): process 1490 MiB (+1104), UsedByUs +1024 MiB (peak +1024), tracked 1023 MiB (peak 1023), resident 1024 MiB
+transcribe obama-45s.wav (45.0 s, 641 chars, 192 ms): process 1490 MiB (+1104), UsedByUs +1024 MiB (peak +1024), tracked 1023 MiB (peak 1023), resident 1024 MiB
+peak: UsedByUs +1024 MiB, compilations 1023 MiB; estimate 706 MiB (BELOW the peak)

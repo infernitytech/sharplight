@@ -47,7 +47,7 @@ body { background: var(--sl-color-app-background); color: var(--sl-color-text-pr
 
 - Themes: dark is the default; `data-theme="light"` (or `"dark"`) on any element switches the colours below it; without the attribute
   the page follows `prefers-color-scheme`.
-- Accents: `data-accent="ocean"` (`violet`, `ocean`, `emerald`, `amber`, `rose`) sets `--sl-color-accent`, `--sl-color-accent-secondary`
+- Accents: `data-accent="ocean"` (`violet`, `ocean`, `emerald`, `amber`, `rose`, `indigo`, `cyan`, `fuchsia`, `slate`) sets `--sl-color-accent`, `--sl-color-accent-secondary`
   and the steps `--sl-color-accent-light-1..3` / `--sl-color-accent-dark-1..3`; `--sl-color-accent-soft` and `--sl-gradient-accent`
   follow.
 - Icons: `<svg class="sl-icon"><use href="_content/Sharplight.DesignTokens/sharplight-icons.svg#sl-icon-chat" /></svg>` (stroke icons

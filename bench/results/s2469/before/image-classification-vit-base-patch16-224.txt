@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/vit-base-patch16-224 (image-classification)
+baseline: process 386 MiB
+estimate 669 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2001 ms): process 818 MiB (+432), UsedByUs +364 MiB (peak +364), tracked 363 MiB (peak 363), resident 364 MiB
+image-classification 1024x768 (15 ms): process 818 MiB (+432), UsedByUs +367 MiB (peak +367), tracked 363 MiB (peak 363), resident 364 MiB
+image-classification 640x480 (3 ms): process 818 MiB (+432), UsedByUs +367 MiB (peak +367), tracked 363 MiB (peak 363), resident 364 MiB
+peak: UsedByUs +367 MiB, compilations 363 MiB; estimate 669 MiB (at or above the peak)

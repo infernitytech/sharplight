@@ -1,0 +1,20 @@
+model /home/bglueck/models/tts/Qwen3-TTS-12Hz-0.6B-Base (speech-synthesis)
+baseline: process 386 MiB
+estimate 3255 MiB (TaskModelLoader.Prepare)
+loaded + prepared (983 ms): process 386 MiB (+0), UsedByUs +0 MiB (peak +0), tracked 0 MiB (peak 0), resident 3255 MiB
+Unhandled exception. System.ArgumentException: A Qwen3-TTS voice-cloning model speaks with the voice of a recording: set SpeechSynthesisOptions.Voice to a recording (SpeechVoice.FromRecording, with its text for the in-context prompt) or a saved voice.
+   at Sharplight.Architectures.Qwen3TtsSynthesizer.SpeakerOf(String voice, Qwen3TtsReference reference) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Architectures/Qwen3TtsSynthesizer.cs:line 454
+   at Sharplight.Architectures.Qwen3TtsSynthesizer.BuildPrompt(String text, SpeechSynthesisOptions options, Qwen3TtsReference reference) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Architectures/Qwen3TtsSynthesizer.cs:line 361
+   at Sharplight.Architectures.Qwen3TtsSynthesizer.BuildPrompt(String text, SpeechSynthesisOptions options, CancellationToken cancellationToken) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Architectures/Qwen3TtsSynthesizer.cs:line 344
+   at Sharplight.Architectures.Qwen3TtsSynthesizer.<>c__DisplayClass56_0.<SynthesizeAsync>b__0() in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Architectures/Qwen3TtsSynthesizer.cs:line 160
+   at System.Threading.Tasks.Task`1.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Sharplight.Tasks.BackgroundCompute.RunAsync[T](SemaphoreSlim gate, Func`1 work, CancellationToken cancellationToken) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Tasks/BackgroundCompute.cs:line 35
+   at Sharplight.Architectures.Qwen3TtsSynthesizer.SynthesizeAsync(String text, SpeechSynthesisOptions options, CancellationToken cancellationToken) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/src/Sharplight.Core/Architectures/Qwen3TtsSynthesizer.cs:line 158
+   at Program.<Main>$(String[] args) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/bench/s2449/TaskFootprintProbe/Program.cs:line 179
+   at Program.<Main>(String[] args)
+timeout: the monitored command dumped core

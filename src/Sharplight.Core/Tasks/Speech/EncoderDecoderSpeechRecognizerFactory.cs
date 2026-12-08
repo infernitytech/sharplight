@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Speech;
@@ -35,4 +36,10 @@ internal sealed class EncoderDecoderSpeechRecognizerFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new EncoderDecoderSpeechRecognizer(model, _services);
+
+    /// <summary>
+    /// The encoder and decoder graphs <see cref="EncoderDecoderSpeechRecognizer"/> compiles at its warm-up and keeps, the decoder with its KV cache
+    /// (<see cref="SpeechFootprints.EncoderDecoder"/>; #2469). The word-alignment graph of a word-timestamp request compiles beside them.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model) => SpeechFootprints.EncoderDecoder(model);
 }

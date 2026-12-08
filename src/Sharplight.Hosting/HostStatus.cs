@@ -10,9 +10,10 @@ public sealed record HostStatus
 
     /// <summary>
     /// The configured reserve kept free on every device, in bytes (<see cref="SharplightHostingOptions.ReserveBytes"/>), or null when each device keeps
-    /// its own figure (<see cref="DeviceStatus.ReserveBytes"/>).
+    /// its own figure (<see cref="DeviceStatus.ReserveBytes"/>). Not <c>required</c>: <see cref="ToJson"/> leaves nulls out, so
+    /// <see cref="FromJson"/> must accept the property missing (#2513).
     /// </summary>
-    public required long? ReserveBytes { get; init; }
+    public long? ReserveBytes { get; init; }
 
     /// <summary>Resident model limit (0 = none).</summary>
     public required int MaxLoadedModels { get; init; }

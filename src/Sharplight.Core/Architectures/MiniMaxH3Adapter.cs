@@ -67,7 +67,11 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
     private const string Prefix = Architecture + ".";
     private const string TransformerPrefix = "transformer.";
     private const string VaePrefix = "vae.";
-    private const int DefaultContextLength = 128;
+    /// <summary>
+    /// The text rows the definition is built for without a <see cref="VideoDiffusionGraphs.ContextLengthDimension"/> (requests rebuild the text
+    /// encoder and the denoiser for their prompt's rows).
+    /// </summary>
+    internal const int DefaultContextLength = 128;
     private const string AudioVaePrefix = Prefix + "audio_vae.";
 
     // Stereo: the mono audio VAE codes each channel on its own.

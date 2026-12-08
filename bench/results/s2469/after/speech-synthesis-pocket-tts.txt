@@ -1,0 +1,6 @@
+model /home/bglueck/models/tts/pocket-tts (speech-synthesis)
+baseline: process 386 MiB
+estimate 1815 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2295 ms): process 1610 MiB (+1224), UsedByUs +1201 MiB (peak +1201), tracked 1195 MiB (peak 1195), resident 1201 MiB
+synthesize 169 chars (71 ms): process 1610 MiB (+1224), UsedByUs +1200 MiB (peak +1201), tracked 1195 MiB (peak 1195), resident 1201 MiB
+peak: UsedByUs +1201 MiB, compilations 1195 MiB; estimate 1815 MiB (at or above the peak)

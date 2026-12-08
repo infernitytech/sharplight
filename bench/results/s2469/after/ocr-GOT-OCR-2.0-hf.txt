@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/GOT-OCR-2.0-hf (ocr)
+baseline: process 386 MiB
+estimate 6008 MiB (TaskModelLoader.Prepare)
+loaded + prepared (4335 ms): process 5044 MiB (+4658), UsedByUs +4549 MiB (peak +4549), tracked 0 MiB (peak 0), resident 4549 MiB
+ocr 1024x768 (108 ms): process 5052 MiB (+4666), UsedByUs +4555 MiB (peak +4555), tracked 0 MiB (peak 0), resident 4549 MiB
+ocr 640x480 (235 ms): process 5052 MiB (+4666), UsedByUs +4555 MiB (peak +4555), tracked 0 MiB (peak 0), resident 4549 MiB
+peak: UsedByUs +4555 MiB, compilations 0 MiB; estimate 6008 MiB (at or above the peak)
