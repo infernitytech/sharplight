@@ -774,12 +774,13 @@ static void check_chat(sharplight_model *model) {
     snprintf(first, sizeof(first), "%s", result->text);
     sharplight_free(result);
 
-    /* Again (its whole prompt may come from the cache now, whose other row counts may flip a near tie, so the text can differ); without the
-       schema hint the answer still matches the schema (the grammar enforces it). */
+    /* Again. The session that answered holds the prompt and its answer; it drops the answer and keeps the prompt up to its last token, which
+       is computed for the logits (#2345; SmolLM2's state is KV caches only), so the text is the first one's unless the other row count of the
+       prefill flips a near tie. Without the schema hint the answer still matches the schema (the grammar enforces it). */
     request.on_text = NULL;
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
     print_result("chat again", result);
-    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens);
+    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens && result->cached_tokens < result->prompt_tokens);
     printf("same text as the first: %s\n", strcmp(result->text, first) == 0 ? "yes" : "no");
     sharplight_free(result);
     request.flags = SHARPLIGHT_CHAT_NO_SCHEMA_HINT;

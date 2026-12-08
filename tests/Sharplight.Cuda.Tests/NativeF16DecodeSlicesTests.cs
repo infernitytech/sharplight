@@ -10,6 +10,8 @@ namespace Sharplight.Cuda.Tests;
 /// y = gate · W2ᵀ ([256 → 2560], K too short for gemm_cm2 to split: unsplit, the ranged copy's row scales undone in the store, no
 /// f16_range_unscale launch). One row of x reaches 2^15 (its f16 copy is row-scaled) and one row of the gate does (its copy is flagged and
 /// completed by the range fix-up). Decode batches of 9-64 rows, one ending inside a 16-row fragment, against the CPU and the generated GEMMs.
+/// Sliced (#2101): p is a column slice of a wider input, as Gemma 4's per-layer input of one layer is of the [T, layers · 256] tensor; the
+/// store reads it at its row stride (no dense_f32 copy).
 /// </summary>
 public sealed class NativeF16DecodeSlicesTests
 {
@@ -17,11 +19,13 @@ public sealed class NativeF16DecodeSlicesTests
     private const int Inner = 256;
 
     [Theory]
-    [InlineData(9)]
-    [InlineData(16)]
-    [InlineData(37)]
-    [InlineData(64)]
-    public void PerLayerInputProductsMatchTheCpuAndTheGeneratedGemms(int rows)
+    [InlineData(9, false)]
+    [InlineData(16, false)]
+    [InlineData(37, false)]
+    [InlineData(64, false)]
+    [InlineData(16, true)]
+    [InlineData(37, true)]
+    public void PerLayerInputProductsMatchTheCpuAndTheGeneratedGemms(int rows, bool sliced)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -29,17 +33,18 @@ public sealed class NativeF16DecodeSlicesTests
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
         var cpuProvider = new Cpu.CpuProvider();
 
-        var expected = Run(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, null);
+        var expected = Run(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, sliced, null);
         var launches = new List<string>();
-        var actual = Run(provider.OpenDevice(info), rows, launches);
+        var actual = Run(provider.OpenDevice(info), rows, sliced, launches);
         var generated = new DeviceOptions();
         generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
-        var reference = Run(provider.OpenDevice(info, generated), rows, null);
+        var reference = Run(provider.OpenDevice(info, generated), rows, sliced, null);
 
         Assert.Contains(launches, l => l.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && l.Contains(" slices fused[GeluTanh,Mul] f16 copy", StringComparison.Ordinal));
         Assert.Contains(launches, l => l.Contains($"[{Inner}→{Hidden}]", StringComparison.Ordinal) && l.Contains(" slices", StringComparison.Ordinal));
         Assert.DoesNotContain(launches, l => l.Contains("f16_range_unscale", StringComparison.Ordinal));
         Assert.DoesNotContain(launches, l => l.Contains("gemm_cm2", StringComparison.Ordinal));
+        Assert.DoesNotContain(launches, l => l.Contains("dense_f32", StringComparison.Ordinal));
         for (int t = 0; t < rows; t++)
         {
             // Per row: the scaled rows are orders of magnitude larger than the others.
@@ -53,14 +58,19 @@ public sealed class NativeF16DecodeSlicesTests
         }
     }
 
-    /// <summary>y = (GELU(tanh)(x · W1ᵀ) · p) · W2ᵀ on bf16 weights; x row 3 reaches 4.5 · 10^4, p row 5 scales its gate past 2^15.</summary>
-    private static float[] Run(IComputeDevice device, int rows, List<string>? launches)
+    /// <summary>
+    /// y = (GELU(tanh)(x · W1ᵀ) · p) · W2ᵀ on bf16 weights; x row 3 reaches 4.5 · 10^4, p row 5 scales its gate past 2^15. With
+    /// <paramref name="sliced"/> p is columns [256, 512) of an input of 768 columns.
+    /// </summary>
+    private static float[] Run(IComputeDevice device, int rows, bool sliced, List<string>? launches)
     {
         using (device)
         {
             var tg = new TG("cuda-f16-decode-slices");
             var x = tg.InF("x", TG.T, Hidden);
-            var p = tg.InF("p", TG.T, Inner);
+            int pColumns = sliced ? 3 * Inner : Inner;
+            var pIn = tg.InF("p", TG.T, pColumns);
+            var p = sliced ? tg.B.Slice(pIn, 1, Inner, Inner) : pIn;
             var gate = tg.B.Mul(tg.B.Unary("GeluTanh", tg.B.MatMul(x, tg.RandW("w1", DataType.BF16, 0.05f, Inner, Hidden))), p);
             tg.B.Output("y", tg.B.MatMul(gate, tg.RandW("w2", DataType.BF16, 0.05f, Hidden, Inner)));
             var graph = tg.B.Build();
@@ -76,10 +86,11 @@ public sealed class NativeF16DecodeSlicesTests
                 xs[i] = (i % 7 - 3) * 0.25f * (i / Hidden == 3 ? 6e4f : 1f);
             }
 
-            var ps = new float[rows * Inner];
+            var ps = new float[rows * pColumns];
             for (int i = 0; i < ps.Length; i++)
             {
-                ps[i] = (i % 5 - 2) * 0.5f * (i / Inner == 5 ? 1e5f : 1f);
+                int c = i % pColumns;
+                ps[i] = (c % 5 - 2) * 0.5f * (i / pColumns == 5 ? 1e5f : 1f) * (sliced && c / Inner != 1 ? 3f : 1f);
             }
 
             model.SetInput(graph.Inputs.Single(i => i.Name == "x"), System.Runtime.InteropServices.MemoryMarshal.AsBytes(xs.AsSpan()));

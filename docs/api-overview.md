@@ -994,7 +994,11 @@ instead of a text generator whenever more than one caller is involved. `LlmModel
 model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
 requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
 independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
-(multi-turn reuse when the new prompt continues it), decodes one token per step and keeps output constraints.
+(a request runs on the idle session whose context holds most of its prompt, so a conversation or a warmed-up prefix is found again with
+several sessions, #2320; the session keeps the start the prompt shares with its context and drops the rest, #2345: the next turn, the
+same prompt again, another conversation with the same system message; models with recurrent state reuse a context only when the prompt
+continues all of it, docs/kv-cache.md section 1), decodes one token per step and keeps output constraints.
+`GenerationRequest.PromptOnly` computes a prompt into a session without generating (what `ModelService.WarmUpAsync` submits).
 Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
 scheduling, micro-batches) and speculative decoding (draft heads, n-gram drafts) are Sharplight Server features (#1947); they are not in
 the open packages. The open packages keep the pieces a batching engine is built from (the multi-sequence graph transforms, paged-attention

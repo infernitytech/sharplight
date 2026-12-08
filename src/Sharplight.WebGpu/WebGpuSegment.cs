@@ -2,7 +2,9 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Runtime.Experts;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
 using Sharplight.WebGpu.Interop;
@@ -17,15 +19,29 @@ namespace Sharplight.WebGpu;
 /// and the buffers its pointers address at bindings 1 + slot, each as a window that starts at the lowest address the launch uses.
 /// </summary>
 /// <remarks>
-/// First part (#2093, #2132): no weight streaming, no sparse experts, no shared weights or arenas between segments (each segment owns its
-/// buffers; states are shared by the segments of one graph), no transfer-queue overlap and no recording reuse beyond cached bind groups.
+/// <para>
+/// Streamed weights (#2186, <see cref="CompileOptions.StreamWeights"/>): the streamed segments of a graph share one buffer per weight rank and
+/// <see cref="CompileOptions.StreamBuffer"/> (<see cref="WebGpuDevice.SharedArenas"/>), filled with queue writes before each execution
+/// (WebGPU has no host-mapped device memory). Queue writes copy the bytes when called and take effect in queue order, after the
+/// submissions before them and before the ones after, so a segment writing a memory another one used has nothing to wait for. Within the
+/// dispatches the memory is still read-only (<see cref="LaunchPlan.ReadOnlySlots"/>). Sparse expert banks (<see cref="CompileOptions.SparseExpertSlots"/>)
+/// hold the selected experts in slot order, written the same way at each execution, which then runs on a worker thread (the host's copies
+/// overlap the CPU's share of the pass); experts on disk are written from the expert cache's slots.
+/// </para>
+/// <para>
+/// Not yet (#2093, #2132): shared weights between models, arenas for activations, no transfer-queue overlap and no recording reuse beyond
+/// cached bind groups.
+/// </para>
 /// </remarks>
-internal sealed class WebGpuSegment : IProfiledSegment
+internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 {
     /// <summary>Bytes reserved per launch in the parameter buffer (WebGPU's default storage offset alignment).</summary>
     private const int ParameterStride = WgslGridFold.ParameterBlock;
 
     private const long UploadChunkBytes = 8 << 20;
+
+    /// <summary>Queue-written bytes after which they are submitted, so the implementation can free their staging memory.</summary>
+    private const long SubmitWriteBytes = 64 << 20;
 
     /// <summary>Launches timed per query set resolve when profiling (two of WebGPU's at most 4,096 queries per set each).</summary>
     private const int ProfileChunk = 1024;
@@ -45,6 +61,20 @@ internal sealed class WebGpuSegment : IProfiledSegment
     private readonly CompileOptions _options;
     private readonly Dictionary<BufferDecl, WebGpuBuffer> _buffers = [];
     private readonly HashSet<BufferDecl> _borrowed = [];
+    /// <summary>Buffers shared with the graph's other segments on the device (<see cref="WebGpuDevice.SharedArenas"/>): streamed weights, sparse banks.</summary>
+    private readonly Dictionary<BufferDecl, SharedArenaBuffer<WebGpuBuffer>> _sharedArenas = [];
+    /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, written in before every execution (see <see cref="StreamWeights"/>).</summary>
+    private readonly List<BufferDecl> _streamedWeights = [];
+    /// <summary>The expert banks of the streamed weights with a host address per expert and their experts (<see cref="BeginStreaming(ReadOnlySpan{int})"/>).</summary>
+    private readonly Dictionary<BufferDecl, int> _streamedBanks = [];
+    /// <summary>The whole expert banks of a streamed compilation whose experts are on disk, filled from the expert cache's slots.</summary>
+    private readonly List<StreamedDiskBank<BufferDecl>> _streamedDisk = [];
+    /// <summary>With <see cref="CompileOptions.SparseExpertSlots"/>: the expert ids input, the experts of the banks and the gathered tables.</summary>
+    private readonly SparseExpertLayout? _sparse;
+    /// <summary>The experts the last <see cref="SetInput"/> of the ids selected, in slot order (written in at the next execution).</summary>
+    private readonly SparseExpertSelection? _sparseSelection;
+    /// <summary>With <see cref="CompileOptions.SparseExpertSlots"/>: the expert banks and tables, with the bytes of one expert.</summary>
+    private readonly List<(BufferDecl Buffer, long ExpertBytes)> _sparseWeights = [];
     private readonly Dictionary<KernelLaunch, LaunchPlan> _plans = [];
     private readonly Dictionary<(KernelLaunch Launch, CompiledKernel Kernel, bool Folded), WebGpuPipeline> _pipelines = [];
     private readonly Dictionary<(KernelLaunch Launch, nint Layout, int Base), nint> _bindGroups = [];
@@ -57,19 +87,26 @@ internal sealed class WebGpuSegment : IProfiledSegment
     private IDisposable? _inputStatistics;
     private int _parameterLaunches;
     private byte[] _parameterShadow = [];
+    private long _unsubmittedWrites;
+    /// <summary>The copy <see cref="BeginStreaming()"/> started on a worker thread, until an execution waits for it.</summary>
+    private Task? _streaming;
+    /// <summary>A sparse segment's execution running on a worker thread (<see cref="ExecutesAsynchronously"/>), until the next call waits for it.</summary>
+    private Task? _pendingRun;
+    private bool _weightsResident;
     private bool _disposed;
 
     internal WebGpuSegment(WebGpuDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
     {
-        if (options.StreamWeights || options.SparseExpertSlots > 0)
-        {
-            throw new NotSupportedException("The WebGPU provider does not stream weights or experts yet (#2093).");
-        }
-
         _dev = dev;
         _program = program;
         _options = options;
         Segment = segment;
+        if (options.StreamWeights && options.SparseExpertSlots > 0)
+        {
+            _sparse = SparseExpertLayout.Of(segment);
+            _sparseSelection = new SparseExpertSelection(_sparse.Experts, options.SparseExpertSlots);
+        }
+
         var ctx = dev.Context;
         _dummies = new nint[dev.Code.BufferSlots];
         lock (dev.Gate)
@@ -77,9 +114,41 @@ internal sealed class WebGpuSegment : IProfiledSegment
             try
             {
                 long bytes = 0;
+                IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? streamRanks = null;
+                IReadOnlyDictionary<WeightInfo, int>? banks = null;
                 foreach (var b in program.Buffers)
                 {
                     ulong size = AlignUp((ulong)Math.Max(16, b.Bytes), 4);
+                    if (b.Kind == BufferKind.Weight && b.Weight is not null && _sparse is { } sparse)
+                    {
+                        // A segment's own scope when the graph gives none: its banks are then its own.
+                        bytes += AllocateSparseWeight(b, sparse, options.StateScope ?? this);
+                        continue;
+                    }
+
+                    // Streamed weights: the streamed segments of one graph on this device share the buffers, by the weights' rank in size.
+                    if (b.Kind == BufferKind.Weight && options.StreamWeights && _sparse is null && options.StateScope is { } streamScope)
+                    {
+                        streamRanks ??= StreamedWeightRanks.Of(program, options);
+                        bytes += ShareArena(streamScope, $"stream{options.StreamBuffer}:{streamRanks[b].Rank}", AlignUp((ulong)Math.Max(16, streamRanks[b].Bytes), 4), b);
+                        _streamedWeights.Add(b);
+                        if (b.Weight is { } onDisk && b.Repack == WeightRepack.None && b.InitialData is null && options.DiskExperts?.Find(onDisk) is { } disk
+                            && b.Bytes == onDisk.ByteSize && b.Bytes % disk.Experts == 0)
+                        {
+                            _streamedDisk.Add(new StreamedDiskBank<BufferDecl>(b, disk));
+                            continue;
+                        }
+
+                        banks ??= StreamedExpertBanks.Of(segment);
+                        if (b.Weight is { } streamed && banks.TryGetValue(streamed, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
+                            && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0 && WeightSourceMemory.HasPartPointers(streamed.Source, experts))
+                        {
+                            _streamedBanks[b] = experts;
+                        }
+
+                        continue;
+                    }
+
                     var sharedStates = b.Kind == BufferKind.State && b.State is not null && options.StateScope is { } scope
                         ? dev.SharedStates.GetOrCreateValue(scope) : null;
                     if (sharedStates is not null && sharedStates.TryGetValue(b.State!, out var existing))
@@ -181,6 +250,12 @@ internal sealed class WebGpuSegment : IProfiledSegment
             return;
         }
 
+        WaitForPendingRun();
+        if (_sparse is { } sparse && value == sparse.Ids)
+        {
+            data = _sparseSelection!.Remap(data);
+        }
+
         lock (_dev.Gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -195,28 +270,48 @@ internal sealed class WebGpuSegment : IProfiledSegment
     }
 
     /// <inheritdoc />
+    /// <remarks>A sparse segment (<see cref="CompileOptions.SparseExpertSlots"/>) returns at once: see <see cref="ExecutesAsynchronously"/>.</remarks>
     public void Execute(RunParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        WaitForPendingRun();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_streamedWeights.Count > 0)
+        {
+            StreamWeights();
+        }
+
+        var slots = new uint[64];
+        foreach (var (name, slot) in _program.ScalarSlots)
+        {
+            slots[slot] = parameters.Scalars.TryGetValue(name, out var v) ? (uint)v
+                : throw new ArgumentException($"Runtime scalar '{name}' not provided.");
+        }
+
+        var symbols = new Dictionary<string, long>(parameters.Symbols);
+        foreach (var symbol in _program.ProducedSymbols.Keys)
+        {
+            symbols[symbol] = _options.Bound(symbol);
+        }
+
+        int[] selected = _sparseSelection is { } selection ? [.. selection.Selected] : [];
+        if (ExecutesAsynchronously)
+        {
+            _pendingRun = _dev.QueueCopy(() =>
+            {
+                lock (_dev.Gate)
+                {
+                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    RunExecution(slots, symbols, selected);
+                }
+            });
+            return;
+        }
+
         lock (_dev.Gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            Span<uint> slots = stackalloc uint[64];
-            foreach (var (name, slot) in _program.ScalarSlots)
-            {
-                slots[slot] = parameters.Scalars.TryGetValue(name, out var v) ? (uint)v
-                    : throw new ArgumentException($"Runtime scalar '{name}' not provided.");
-            }
-
-            var rt = _buffers[_program.RuntimeBuffer];
-            Write(rt, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(slots[..(int)Math.Min(64, rt.Size / 4)]));
-            var symbols = new Dictionary<string, long>(parameters.Symbols);
-            foreach (var symbol in _program.ProducedSymbols.Keys)
-            {
-                symbols[symbol] = _options.Bound(symbol);
-            }
-
-            Run(_program.Launches, new Bindings(symbols));
+            RunExecution(slots, symbols, selected);
             long waited = Stopwatch.GetTimestamp();
             Span<byte> count = stackalloc byte[4];
             foreach (var (symbol, slot) in _program.ProducedSymbols)
@@ -233,8 +328,39 @@ internal sealed class WebGpuSegment : IProfiledSegment
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// True for sparse segments without data-dependent counts: the selected experts are written in (host copies of their bytes) and the
+    /// launches recorded on a worker thread, so the caller computes the CPU's share of the pass meanwhile; the next call of the segment waits.
+    /// </remarks>
+    public bool ExecutesAsynchronously => _sparse is not null && _program.ProducedSymbols.Count == 0;
+
+    // Writes the selected experts (sparse segments), the runtime scalars, then records and submits the launches; under the device's gate.
+    private void RunExecution(uint[] slots, Dictionary<string, long> symbols, int[] selected)
+    {
+        if (_sparse is not null)
+        {
+            CopySelectedExperts(selected);
+        }
+
+        var rt = _buffers[_program.RuntimeBuffer];
+        Write(rt, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(slots.AsSpan(0, (int)Math.Min(64, rt.Size / 4))));
+        Run(_program.Launches, new Bindings(symbols));
+    }
+
+    // Waits for the execution a sparse segment runs on a worker thread (rethrowing its failure).
+    private void WaitForPendingRun()
+    {
+        if (_pendingRun is { } pending)
+        {
+            _pendingRun = null;
+            pending.GetAwaiter().GetResult();
+        }
+    }
+
+    /// <inheritdoc />
     public void GetOutput(Value value, Span<byte> destination)
     {
+        WaitForPendingRun();
         lock (_dev.Gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -246,6 +372,7 @@ internal sealed class WebGpuSegment : IProfiledSegment
     /// <inheritdoc />
     public void ResetState()
     {
+        WaitForPendingRun();
         lock (_dev.Gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -581,47 +708,404 @@ internal sealed class WebGpuSegment : IProfiledSegment
         _dev.Context.WriteBuffer(_parameters, 0, _parameterShadow);
     }
 
+    // The weights the segment keeps: streamed weights and sparse banks are written in at every execution.
     private void UploadWeights()
     {
-        var weights = _program.Buffers.Where(b => b.Kind == BufferKind.Weight).ToList();
-        var ct = _options.CancellationToken;
+        var weights = _program.Buffers.Where(b => b.Kind == BufferKind.Weight && !_streamedWeights.Contains(b) && _sparseWeights.TrueForAll(w => w.Buffer != b)).ToList();
         var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
         foreach (var b in weights)
         {
-            ct.ThrowIfCancellationRequested();
-            long total = b.Weight?.ByteSize ?? b.InitialData?.Length ?? 0;
-            var source = b.Weight?.Source;
-            nint pointer = source?.TryGetPointer() ?? 0;
-            long rowBytes = b.Repack != WeightRepack.None ? WeightRepacker.RowBytes(b.Repack, b.RepackRowElements) : 1;
-            long chunkBytes = Math.Max(rowBytes, UploadChunkBytes - UploadChunkBytes % rowBytes);
-            for (long done = 0; done < total; done += chunkBytes)
-            {
-                long chunk = Math.Min(chunkBytes, total - done);
-                long deviceStart = WeightCopier.DeviceBytes(b, done);
-                long deviceBytes = WeightCopier.DeviceBytes(b, done + chunk) - deviceStart;
-                byte[] staging = ArrayPool<byte>.Shared.Rent((int)deviceBytes + 8);
-                try
-                {
-                    unsafe
-                    {
-                        fixed (byte* destination = staging)
-                        {
-                            WeightCopier.CopyChunk(b, source, pointer, done, chunk, destination, rowBytes);
-                        }
-                    }
-
-                    Write(_buffers[b], (ulong)deviceStart, staging.AsSpan(0, (int)deviceBytes));
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(staging);
-                }
-            }
-
+            _options.CancellationToken.ThrowIfCancellationRequested();
+            CopyWeight(b);
             progress.Add(b.Bytes);
         }
 
+        SubmitWrites();
         progress.Complete();
+    }
+
+    // Writes a weight into its buffer (repacked where its layout says so), a chunk at a time, each under the device's gate.
+    private void CopyWeight(BufferDecl b)
+    {
+        long total = b.Weight?.ByteSize ?? b.InitialData?.Length ?? 0;
+        var source = b.Weight?.Source;
+        nint pointer = source?.TryGetPointer() ?? 0;
+        if (b.Repack == WeightRepack.None && pointer != 0 && b.InitialData is null)
+        {
+            WriteHost(_buffers[b], 0, pointer, total);
+            return;
+        }
+
+        long rowBytes = b.Repack != WeightRepack.None ? WeightRepacker.RowBytes(b.Repack, b.RepackRowElements) : 1;
+        long chunkBytes = Math.Max(rowBytes, UploadChunkBytes - UploadChunkBytes % rowBytes);
+        for (long done = 0; done < total; done += chunkBytes)
+        {
+            long chunk = Math.Min(chunkBytes, total - done);
+            long deviceStart = WeightCopier.DeviceBytes(b, done);
+            long deviceBytes = WeightCopier.DeviceBytes(b, done + chunk) - deviceStart;
+            byte[] staging = ArrayPool<byte>.Shared.Rent((int)deviceBytes + 8);
+            try
+            {
+                unsafe
+                {
+                    fixed (byte* destination = staging)
+                    {
+                        WeightCopier.CopyChunk(b, source, pointer, done, chunk, destination, rowBytes);
+                    }
+                }
+
+                lock (_dev.Gate)
+                {
+                    Write(_buffers[b], (ulong)deviceStart, staging.AsSpan(0, (int)deviceBytes));
+                    CountWrite(deviceBytes);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(staging);
+            }
+        }
+    }
+
+    // Writes host bytes into a buffer, a chunk at a time, each under the device's gate (a queue write copies the bytes before it returns).
+    private unsafe void WriteHost(WebGpuBuffer buffer, ulong offset, nint source, long bytes)
+    {
+        for (long done = 0; done < bytes; done += UploadChunkBytes)
+        {
+            int chunk = (int)Math.Min(UploadChunkBytes, bytes - done);
+            lock (_dev.Gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                Write(buffer, offset + (ulong)done, new ReadOnlySpan<byte>((byte*)source + done, chunk));
+                CountWrite(chunk);
+            }
+        }
+    }
+
+    // Submits the queue writes every SubmitWriteBytes, so their staging memory does not pile up over gigabytes of streamed weights.
+    private void CountWrite(long bytes)
+    {
+        _unsubmittedWrites += bytes;
+        if (_unsubmittedWrites >= SubmitWriteBytes)
+        {
+            SubmitWrites();
+        }
+    }
+
+    private void SubmitWrites()
+    {
+        lock (_dev.Gate)
+        {
+            _dev.Context.SubmitWrites();
+            _unsubmittedWrites = 0;
+        }
+    }
+
+    /// <summary>Takes the buffer of <paramref name="b"/> from the arena <paramref name="key"/> of <paramref name="scope"/> on the device; returns the bytes newly allocated.</summary>
+    private long ShareArena(object scope, string key, ulong size, BufferDecl b)
+    {
+        var arenas = _dev.SharedArenas.GetOrCreateValue(scope);
+        SharedArena<WebGpuBuffer>? arena;
+        lock (arenas)
+        {
+            if (!arenas.TryGetValue(key, out arena))
+            {
+                arenas[key] = arena = new SharedArena<WebGpuBuffer>();
+            }
+        }
+
+        var ctx = _dev.Context;
+        var shared = arena.Acquire((long)size, n => new WebGpuBuffer(ctx.CreateBuffer((ulong)n, WgpuBufferUsage.Storage | WgpuBufferUsage.CopyDst | WgpuBufferUsage.CopySrc), (ulong)n),
+            buffer => ctx.ReleaseBuffer(buffer.Handle), out bool allocated);
+        _sharedArenas[b] = shared;
+        _buffers[b] = shared.Buffer;
+        return allocated ? (long)size : 0;
+    }
+
+    /// <summary>
+    /// Allocates a weight buffer of a sparse segment: an expert bank holds <see cref="CompileOptions.SparseExpertSlots"/> experts (shared with
+    /// the model's other sparse segments on the device, by bank ordinal); a gathered per-expert table keeps all its rows, zeroed once: gathers
+    /// clamp the ids to the table, so the ids of -1 (no expert) read the rows past the slots, which stay zero. Returns the bytes newly allocated.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The weight is repacked or its experts are not in host memory.</exception>
+    private long AllocateSparseWeight(BufferDecl b, SparseExpertLayout sparse, object scope)
+    {
+        if (b.Repack != WeightRepack.None || b.InitialData is not null || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize
+            || !WeightSourceMemory.HasPartPointers(b.Weight.Source, sparse.Experts))
+        {
+            throw new NotSupportedException($"Sparse expert streaming: {b.Name} is repacked or not memory-mapped.");
+        }
+
+        long expertBytes = b.Bytes / sparse.Experts;
+        bool table = sparse.Tables.Contains(b.Weight);
+        ulong size = AlignUp((ulong)Math.Max(16, table ? b.Bytes : _options.SparseExpertSlots * expertBytes), 4);
+        long added = ShareArena(scope, "sparse:" + _sparseWeights.Count, size, b);
+        _sparseWeights.Add((b, expertBytes));
+        if (table && added > 0)
+        {
+            _dev.Context.ClearBuffer(_buffers[b].Handle, 0, size);
+        }
+
+        return added;
+    }
+
+    /// <summary>
+    /// Writes experts [<paramref name="first"/>, + <paramref name="count"/>) of an expert bank of <paramref name="experts"/> experts to
+    /// <paramref name="destinationOffset"/> of its buffer: one range of a mapped bank, or each expert's rows of a piece of rows of every expert
+    /// (#768, <see cref="WeightSourceMemory.PartPointer"/>) from where they lie in the bank.
+    /// </summary>
+    private void CopyExperts(BufferDecl b, int experts, int first, int count, ulong destinationOffset)
+    {
+        long expertBytes = b.Bytes / experts;
+        var source = b.Weight!.Source;
+        nint pointer = source.TryGetPointer();
+        if (pointer != 0)
+        {
+            WriteHost(_buffers[b], destinationOffset, pointer + (nint)(first * expertBytes), count * expertBytes);
+            return;
+        }
+
+        for (int e = 0; e < count; e++)
+        {
+            WriteHost(_buffers[b], destinationOffset + (ulong)(e * expertBytes), WeightSourceMemory.PartPointer(source, first + e, experts), expertBytes);
+        }
+    }
+
+    /// <summary>Writes the <paramref name="selected"/> experts of every sparse bank and table into their slots (runs of consecutive experts in one write).</summary>
+    private void CopySelectedExperts(int[] selected)
+    {
+        foreach (var (b, expertBytes) in _sparseWeights)
+        {
+            int experts = (int)(b.Bytes / expertBytes);
+            for (int slot = 0; slot < selected.Length; slot++)
+            {
+                int run = 1;
+                while (slot + run < selected.Length && selected[slot + run] == selected[slot] + run)
+                {
+                    run++;
+                }
+
+                CopyExperts(b, experts, selected[slot], run, (ulong)(slot * expertBytes));
+                slot += run - 1;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The writes run on a worker thread (<see cref="WebGpuDevice.QueueCopy"/>, after the device's earlier copies), while the caller runs the
+    /// segment before this one (each chunk takes the device's gate, so they interleave with that segment's executions); experts on disk are
+    /// written on the calling thread.
+    /// </remarks>
+    public void BeginStreaming()
+    {
+        if (_streamedWeights.Count > 0 && _streaming is null && !WeightsResident)
+        {
+            CopyDiskExperts([], selected: false);
+            _streaming = OnlyDiskBanks ? Task.CompletedTask : _dev.QueueCopy(() => CopyStreamedWeights(null));
+        }
+    }
+
+    /// <summary>Whether every streamed weight is an expert bank on disk.</summary>
+    private bool OnlyDiskBanks => _streamedWeights.Count == _streamedDisk.Count;
+
+    /// <inheritdoc />
+    /// <remarks>True when an expert bank of the streamed weights has a host address per expert or is on disk (its experts are written apart).</remarks>
+    public bool StreamsSelectedExperts => _sparse is null && (_streamedBanks.Count > 0 || _streamedDisk.Count > 0);
+
+    /// <inheritdoc />
+    public void BeginStreaming(ReadOnlySpan<int> expertIds)
+    {
+        if (!StreamsSelectedExperts || _streaming is not null || WeightsResident)
+        {
+            BeginStreaming();
+            return;
+        }
+
+        CopyDiskExperts(expertIds, selected: true);
+        if (OnlyDiskBanks)
+        {
+            _streaming = Task.CompletedTask;
+            return;
+        }
+
+        var used = new bool[_streamedBanks.Values.DefaultIfEmpty(0).Max()];
+        foreach (int id in expertIds)
+        {
+            if ((uint)id < (uint)used.Length)
+            {
+                used[id] = true;
+            }
+        }
+
+        _streaming = _dev.QueueCopy(() => CopyStreamedWeights(used));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// False also drops a copy <see cref="BeginStreaming()"/> started that no execution consumed (waiting for it first): the memory has been
+    /// overwritten since, so the next <see cref="BeginStreaming()"/> copies again.
+    /// </remarks>
+    public bool WeightsResident
+    {
+        get => _weightsResident;
+        set
+        {
+            _weightsResident = value;
+            if (!value && _streaming is { } stale)
+            {
+                _streaming = null;
+                stale.GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    /// <summary>Waits for the copy <see cref="BeginStreaming()"/> started, or copies the streamed weights now unless they are <see cref="WeightsResident"/>.</summary>
+    private void StreamWeights()
+    {
+        var streaming = _streaming;
+        _streaming = null;
+        if (streaming is null && WeightsResident)
+        {
+            return;
+        }
+
+        if (streaming is null)
+        {
+            CopyDiskExperts([], selected: false);
+            _dev.WaitForCopies();
+            CopyStreamedWeights(null);
+        }
+        else
+        {
+            streaming.GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// Writes the streamed weights that are not on disk into their shared buffers: with <paramref name="usedExperts"/>, of the expert banks
+    /// (<see cref="_streamedBanks"/>) only the experts it marks, in runs of consecutive experts at their places in the bank.
+    /// </summary>
+    private void CopyStreamedWeights(bool[]? usedExperts)
+    {
+        long total = 0;
+        var timer = Stopwatch.StartNew();
+        foreach (var buffer in _streamedWeights)
+        {
+            if (_streamedDisk.Exists(d => d.Buffer == buffer))
+            {
+                continue;
+            }
+
+            if (usedExperts is null || !_streamedBanks.TryGetValue(buffer, out int experts))
+            {
+                CopyWeight(buffer);
+                total += buffer.Bytes;
+                continue;
+            }
+
+            long expertBytes = buffer.Bytes / experts;
+            for (int e = 0; e < experts; e++)
+            {
+                int run = 0;
+                while (e + run < experts && run + e < usedExperts.Length && usedExperts[e + run])
+                {
+                    run++;
+                }
+
+                if (run > 0)
+                {
+                    CopyExperts(buffer, experts, e, run, (ulong)(e * expertBytes));
+                    total += run * expertBytes;
+                    e += run;
+                }
+            }
+        }
+
+        SubmitWrites();
+        if (_options.EffectiveTimingLog is { } timingLog)
+        {
+            string selected = usedExperts is null ? "" : $", {usedExperts.Count(u => u)} experts of {usedExperts.Length} selected";
+            timingLog(string.Create(CultureInfo.InvariantCulture, $"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}"));
+        }
+    }
+
+    /// <summary>Fills the banks on disk (<see cref="_streamedDisk"/>) with the experts a pass selects from the expert cache's slots (<see cref="StreamedDiskBanks.Fill"/>).</summary>
+    private void CopyDiskExperts(ReadOnlySpan<int> expertIds, bool selected)
+    {
+        if (_streamedDisk.Count == 0)
+        {
+            return;
+        }
+
+        // Copies queued before into the same memory go first.
+        _dev.WaitForCopies();
+        var timer = Stopwatch.StartNew();
+        long bytes = 0;
+        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) => bytes += CopyDiskChunk(bank, experts));
+        if (_options.EffectiveTimingLog is { } timingLog)
+        {
+            timingLog(string.Create(CultureInfo.InvariantCulture, $"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
+                + $"{mostExperts} experts of {_streamedDisk.Max(b => b.Tensor.Experts)}, {_streamedDisk.Count} banks from the expert cache"));
+        }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="experts"/> of a bank on disk from their cache slots (<see cref="StreamedDiskBank{TBuffer}.Slots"/>, held by the
+    /// caller) to their places in the bank; returns the bytes. The queue writes have copied the slots when it returns.
+    /// </summary>
+    private long CopyDiskChunk(StreamedDiskBank<BufferDecl> bank, int[] experts)
+    {
+        long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+        foreach (int e in experts)
+        {
+            WriteHost(_buffers[bank.Buffer], (ulong)(e * expertBytes), bank.Slots[e], expertBytes);
+        }
+
+        return experts.Length * expertBytes;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// WebGPU buffers have no device addresses: the start is the device's address for the bank's buffer (<see cref="WebGpuDevice.AddressOf"/>).
+    /// The streamed compilations of a graph share one buffer per weight rank, so two layers' banks of the same rank start at the same address
+    /// and those of different ranks never overlap.
+    /// </remarks>
+    public IReadOnlyList<(ulong Start, long ExpertBytes)> DiskBankRanges => _streamedDisk.Count > 0 && OnlyDiskBanks
+        ? [.. _streamedDisk.Select(d => (_dev.AddressOf(_buffers[d.Buffer].Handle), d.Buffer.Bytes / d.Tensor.Experts))]
+        : [];
+
+    /// <inheritdoc />
+    public int DiskBankExperts => _streamedDisk.Count > 0 ? _streamedDisk[0].Tensor.Experts : 0;
+
+    /// <inheritdoc />
+    /// <remarks>Bank by bank, a chunk of the cache at a time (<see cref="ExpertStore.ChunkExperts"/>), each chunk held while it is written.</remarks>
+    public unsafe void FillDiskExperts(ReadOnlySpan<int> experts)
+    {
+        var store = _options.DiskExperts!;
+        int[] all = experts.ToArray();
+        _dev.WaitForCopies();
+        foreach (var bank in _streamedDisk)
+        {
+            int chunk = store.ChunkExperts(bank.Tensor);
+            for (int c = 0; c < all.Length; c += chunk)
+            {
+                int[] part = all[c..Math.Min(all.Length, c + chunk)];
+                fixed (nint* pointers = bank.Slots)
+                {
+                    store.Acquire(bank.Tensor, null, part, (byte**)pointers, null, prefetchLayer: false);
+                }
+
+                try
+                {
+                    CopyDiskChunk(bank, part);
+                }
+                finally
+                {
+                    store.Release(bank.Tensor, null, part);
+                }
+            }
+        }
     }
 
     // WebGPU writes and copies whole words: an unaligned range is widened to its words (the bytes around it read back first).
@@ -681,6 +1165,21 @@ internal sealed class WebGpuSegment : IProfiledSegment
     /// <inheritdoc />
     public void Dispose()
     {
+        // Work on worker threads takes the gate: wait for it outside (its failure no longer matters).
+        foreach (var task in new[] { _pendingRun, _streaming })
+        {
+            try
+            {
+                task?.GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+                // Disposing anyway.
+            }
+        }
+
+        _pendingRun = null;
+        _streaming = null;
         lock (_dev.Gate)
         {
             if (_disposed)
@@ -702,10 +1201,15 @@ internal sealed class WebGpuSegment : IProfiledSegment
             ReleaseBindGroups();
             foreach (var (b, buffer) in _buffers)
             {
-                if (!_borrowed.Contains(b) && (b.Kind != BufferKind.State || b.State is null || _options.StateScope is null))
+                if (!_borrowed.Contains(b) && !_sharedArenas.ContainsKey(b) && (b.Kind != BufferKind.State || b.State is null || _options.StateScope is null))
                 {
                     _dev.Context.ReleaseBuffer(buffer.Handle);
                 }
+            }
+
+            foreach (var shared in _sharedArenas.Values)
+            {
+                shared.Release();
             }
 
             foreach (nint dummy in _dummies.Where(d => d != 0))

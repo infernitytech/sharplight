@@ -2,12 +2,14 @@
 """Download one checkpoint of the #1292 manifest (bench/s1292/models.tsv) from huggingface.co, standard library only.
 
 usage: fetch.py <repo> <file|-> <dest dir>
-  GGUF rows (<file> given): <dest>/<file>; prints that path.
+  GGUF rows (<file> given): <dest>/<file>; prints that path. A split GGUF (<file> = <stem>-00001-of-0000N.gguf) downloads every
+  shard of it; the printed path is the first shard, which llama.cpp and Sharplight open (#2330).
   hf / mlx rows (<file> = -): every config / tokenizer / *.safetensors file of the repo into <dest>/; prints <dest>.
   Image / audio projector files (mmproj*) and other GGUFs of a safetensors repo are skipped. Files whose size already matches
   are not downloaded again. HF_TOKEN (optional) is sent as a bearer token for gated repos."""
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -41,6 +43,22 @@ def download(repo, name, size, dest):
     return path
 
 
+SPLIT = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$")
+
+
+def shards(file, siblings):
+    """The files of a split GGUF named by its first shard (<stem>-00001-of-0000N.gguf), else [file]."""
+    m = SPLIT.match(file)
+    if not m:
+        return [file]
+    stem, count = m.group(1), int(m.group(3))
+    names = [f"{stem}-{i:05d}-of-{count:05d}.gguf" for i in range(1, count + 1)]
+    missing = [n for n in names if n not in siblings]
+    if missing:
+        raise SystemExit(f"split GGUF {file}: shards missing in the repo: {', '.join(missing)}")
+    return names
+
+
 def main():
     repo, file, dest = sys.argv[1:4]
     if repo.startswith("local/"):
@@ -55,7 +73,9 @@ def main():
     if file != "-":
         if file not in siblings:
             raise SystemExit(f"{repo} has no {file}")
-        print(download(repo, file, siblings[file], dest))
+        for shard in shards(file, siblings):
+            download(repo, shard, siblings[shard], dest)
+        print(os.path.join(dest, file))
         return
     for name, size in sorted(siblings.items()):
         base = os.path.basename(name)

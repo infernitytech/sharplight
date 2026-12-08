@@ -21,7 +21,22 @@ session keeps its own context and reuses it for a next turn that continues it (`
   chat traffic touches a few percent. Slots, not memory, limit concurrency.
 - Prefix reuse in the open engine is per session: a finished session keeps its tokens, and a next request whose prompt starts with them
   skips the shared part (`GenerationUsage.CachedTokens`), when both requests have the same cache namespace (partition and salt) and the
-  same non-text content up to that point. Sessions do not share their caches with each other.
+  same non-text content up to that point. Sessions do not share their caches with each other; with several sessions a request runs on
+  the idle one whose context holds most of its prompt (#2320; among equals the one with the shortest context). A session drops the end
+  of its context and keeps the start it shares with the new prompt (#2345, `InferenceSession.Truncate`): the same prompt again
+  (regenerate), another conversation with the same system message, or a turn whose template renders the previous answer differently
+  from what was generated (reasoning stripped, other end tokens) compute only what follows the common start. Nothing is copied: the
+  caches are addressed by position, so the next pass overwrites the dropped rows before a query can read them, and the result is
+  bit for bit that of a context which never held them. This holds where the graph's state is KV caches with a row per position, written
+  by `CacheWrite` and read by causal `CachedAttention` (`InferenceSession.TruncatesExactly`). Elsewhere the prompt must continue the whole
+  context, or the session starts over: recurrent state (Mamba, RWKV, gated delta nets, causal convolutions), compressed or pooled caches,
+  chunked or selecting attention and key indexers, bidirectional runs, encoder-decoder models, and sessions that wrap their cache
+  positions. With window-sized caches (section 2.3, `SessionKvLayout`) a cut is kept while the ring still holds the keys the window before
+  it sees: position q survives until position q + ring is written, so the context may have grown ring − window rows past the cut
+  (about one pass: `MaxBatchTokens` rows) since its last reset; a longer answer dropped this way starts the prompt over. A request that
+  generates computes at least its last prompt token (for the logits); a warm-up (`GenerationRequest.PromptOnly`,
+  `ModelService.WarmUpAsync`) needs none, so a repeated one finds its whole prefix cached. `IBatchDecoder.Truncate` may keep less than
+  asked, and the engine continues from `Length`.
 - Storage is `LlmLoadOptions.KvCacheType` / `AdapterOptions.KvCacheType`: F16 (default), F32, Q8_0 or Q4_0 (section 2.4),
   on the CPU and on Vulkan.
 - Recurrent state (Mamba, RWKV, gated delta nets, conv) has a leading `[S]` slot dimension and is small and fixed; it is not
@@ -171,8 +186,9 @@ pool (trimming, the margin, sharing of window blocks between sequences, sizing w
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,
   R = ceil((window + rows per pass − 1) / block) + 1, every position one pass reads or writes (the window before its first row and its
   own rows), so the ring never overwrites a row a query of the pass can still see. Used where the ring at most halves the window
-  layers' caches (the one-slot paged form costs ~2 % of a CUDA decode step against the contiguous cache). The session only appends (no truncation), so the
-  results are those of the paged form with full-length caches bit for bit (`SessionWindowKvTests`). Gemma 4 31B Q4_K_M at 32K: 21.1 GiB
+  layers' caches (the one-slot paged form costs ~2 % of a CUDA decode step against the contiguous cache). An appending session's
+  results are those of the paged form with full-length caches bit for bit (`SessionWindowKvTests`); dropping the end of the context
+  (section 1, #2345) is kept only while the ring holds the keys before the cut, else the session starts over (`SessionTruncateTests`). Gemma 4 31B Q4_K_M at 32K: 21.1 GiB
   of weights and state instead of 44.8 GiB (50 window layers at 2,064 ring rows instead of 32,768), and 128K fits a 32 GB card (28.2 GiB
   with f16 caches, 23.2 GiB with q8_0); benchmarks.md section 77. `EstimateFootprint(slots: 1)` and the automatic rows per pass count the
   ring. Fallbacks: the plain graph (a row per position everywhere) when `window_kv` or `paged_kv` is disabled, for encoder-decoder graphs,
