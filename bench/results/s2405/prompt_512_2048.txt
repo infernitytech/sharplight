@@ -1,0 +1,75 @@
+== 4
+[4096x12288 T512 -DMQN_DUAL=1] sustained 426.3 us  436.5 us  236.1 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 406.4 us  431.1 us  239.1 
+[12288x4096 T512] sustained 195.4 us  207.9 us  247.9 
+[12288x4096 T512 PAIR] sustained 192.8 us  200.7 us  256.8 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1604.4 us  1703.9 us  242.0 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1574.4 us  1653.8 us  249.3 
+[12288x4096 T2048] sustained 766.0 us  824.7 us  250.0 
+[12288x4096 T2048 PAIR] sustained 764.8 us  822.3 us  250.7 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 417.8 us  445.6 us  231.3 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 408.5 us  458.7 us  224.7 
+[12288x4096 T512] sustained 195.5 us  201.7 us  255.5 
+[12288x4096 T512 PAIR] sustained 203.8 us  210.9 us  244.3 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1614.3 us  1706.0 us  241.7 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1632.8 us  1659.9 us  248.4 
+[12288x4096 T2048] sustained 796.7 us  845.1 us  244.0 
+[12288x4096 T2048 PAIR] sustained 766.2 us  821.2 us  251.0 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 420.1 us  449.5 us  229.3 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 410.0 us  441.5 us  233.5 
+[12288x4096 T512] sustained 195.3 us  204.7 us  251.7 
+[12288x4096 T512 PAIR] sustained 194.6 us  205.8 us  250.4 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1615.4 us  1711.1 us  241.0 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1591.1 us  1666.0 us  247.5 
+[12288x4096 T2048] sustained 819.1 us  828.4 us  248.9 
+[12288x4096 T2048 PAIR] sustained 789.1 us  821.2 us  251.0 
+== 5
+[4096x12288 T512 -DMQN_DUAL=1] sustained 472.5 us  498.7 us  206.7 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 503.0 us  503.8 us  204.6 
+[12288x4096 T512] sustained 217.2 us  220.2 us  234.1 
+[12288x4096 T512 PAIR] sustained 223.0 us  237.6 us  216.9 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1871.7 us  1920.0 us  214.7 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1835.7 us  1924.1 us  214.3 
+[12288x4096 T2048] sustained 855.7 us  905.2 us  227.7 
+[12288x4096 T2048 PAIR] sustained 862.9 us  911.4 us  226.2 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 498.3 us  500.7 us  205.9 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 469.0 us  500.7 us  205.9 
+[12288x4096 T512] sustained 229.7 us  233.8 us  220.4 
+[12288x4096 T512 PAIR] sustained 223.6 us  232.4 us  221.7 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1868.4 us  1909.8 us  215.9 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1835.5 us  1905.7 us  216.4 
+[12288x4096 T2048] sustained 853.0 us  921.6 us  223.7 
+[12288x4096 T2048 PAIR] sustained 862.5 us  907.3 us  227.2 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 469.4 us  508.9 us  202.5 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 469.8 us  504.8 us  204.2 
+[12288x4096 T512] sustained 217.5 us  233.6 us  220.7 
+[12288x4096 T512 PAIR] sustained 222.0 us  223.9 us  230.2 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1881.6 us  1929.4 us  213.7 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1836.3 us  1914.9 us  215.3 
+[12288x4096 T2048] sustained 862.7 us  914.4 us  225.4 
+[12288x4096 T2048 PAIR] sustained 864.3 us  949.5 us  217.1 
+== 62
+[4096x12288 T512 -DMQN_DUAL=1] sustained 373.4 us  394.2 us  261.5 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 369.6 us  398.2 us  258.9 
+[12288x4096 T512] sustained 173.7 us  182.3 us  282.8 
+[12288x4096 T512 PAIR] sustained 173.1 us  182.3 us  282.8 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1436.3 us  1493.0 us  276.2 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1441.4 us  1481.7 us  278.3 
+[12288x4096 T2048] sustained 686.1 us  738.3 us  279.2 
+[12288x4096 T2048 PAIR] sustained 683.0 us  727.0 us  283.6 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 398.6 us  401.4 us  256.8 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 369.8 us  397.3 us  259.4 
+[12288x4096 T512] sustained 173.3 us  180.2 us  286.0 
+[12288x4096 T512 PAIR] sustained 173.1 us  180.2 us  286.0 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1422.3 us  1499.1 us  275.0 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1440.5 us  1471.5 us  280.2 
+[12288x4096 T2048] sustained 684.3 us  741.4 us  278.1 
+[12288x4096 T2048 PAIR] sustained 682.2 us  724.0 us  284.8 
+[4096x12288 T512 -DMQN_DUAL=1] sustained 369.7 us  367.3 us  280.7 
+[4096x12288 T512 -DMQN_DUAL=1 PAIR] sustained 368.1 us  395.5 us  260.6 
+[12288x4096 T512] sustained 173.3 us  183.3 us  281.2 
+[12288x4096 T512 PAIR] sustained 173.1 us  180.2 us  286.0 
+[4096x12288 T2048 -DMQN_DUAL=1] sustained 1420.9 us  1496.1 us  275.6 
+[4096x12288 T2048 -DMQN_DUAL=1 PAIR] sustained 1413.2 us  1482.8 us  278.1 
+[12288x4096 T2048] sustained 722.9 us  737.3 us  279.6 
+[12288x4096 T2048 PAIR] sustained 680.7 us  719.9 us  286.4 
