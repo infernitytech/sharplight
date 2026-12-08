@@ -86,4 +86,22 @@ internal static class GgufMappingHelpers
 
         return Enumerable.Repeat(g.Float(key, 0f), layerCount).ToArray();
     }
+
+    /// <summary>
+    /// The canonical name of a tensor of a mapping whose names are either global (looked up whole) or <c>blk.{n}.{suffix}</c> block tensors
+    /// (<c>layers.{n}.{canonical suffix}</c>); null when the tensor is in neither table.
+    /// </summary>
+    /// <param name="name">The GGUF tensor name.</param>
+    /// <param name="globalNames">The canonical names of the tensors outside the blocks, by GGUF name.</param>
+    /// <param name="layerNames">The canonical names of the block tensors, by GGUF suffix.</param>
+    public static string? MapBlockWeightName(string name, IReadOnlyDictionary<string, string> globalNames, IReadOnlyDictionary<string, string> layerNames)
+    {
+        if (globalNames.TryGetValue(name, out var globalName))
+        {
+            return globalName;
+        }
+
+        var m = GgufTensorNames.Block().Match(name);
+        return m.Success && layerNames.TryGetValue(m.Groups[2].Value, out var c) ? $"layers.{m.Groups[1].Value}.{c}" : null;
+    }
 }

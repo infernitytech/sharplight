@@ -110,21 +110,7 @@ internal sealed partial class ClipBpeTokenizer : ITokenizer
 
     /// <inheritdoc/>
     public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
-    {
-        ArgumentNullException.ThrowIfNull(destination);
-        int written = 0;
-        foreach (int id in ids)
-        {
-            if (!(skipSpecial && IsSpecial(id)))
-            {
-                var piece = TokenBytes(id);
-                destination.Write(piece);
-                written += piece.Length;
-            }
-        }
-
-        return written;
-    }
+        => TokenizerDecoding.DecodeBytes(this, ids, destination, skipSpecial);
 
     /// <inheritdoc/>
     public string Decode(ReadOnlySpan<int> ids, bool skipSpecial = false) => Encoding.UTF8.GetString(DecodeBytes(ids, skipSpecial)).TrimEnd();
