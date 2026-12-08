@@ -1,0 +1,6 @@
+qwen17b-mlx-4bit	sharplight-metal	17.8984
+qwen17b-mlx-4bit	mlx-metal	17.92082131091949
+qwen4b-mlx-4bit	sharplight-metal	13.6879
+qwen4b-mlx-4bit	mlx-metal	13.686922551789527
+qwen8b-mlx-4bit	sharplight-metal	9.6677
+qwen8b-mlx-4bit	mlx-metal	9.670777574792378

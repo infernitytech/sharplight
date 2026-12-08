@@ -259,6 +259,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   N = 256 products (`sl_fmt_halves`). `newComputePipelineState`'s `maxTotalThreadsPerThreadgroup` stays 1024 for every `fm` variant (no register
   signal on the M6); time parts of a kernel by compiling them out instead (skip the score product / softmax / P·V, compare per-layer profiles). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
+  #2277 (benchmarks/2277.md): over a deep cache (2,048 rows x 4K-16K keys) both products are near the `matmul2d` rate (score product ~22,
+  P·V ~15 TFLOPS); the cost was the softmax's per-tile cross-lane reductions (8 `WaveReadLaneAt` per row and tile: 1,140 of 3,160 ms on
+  Qwen3-1.7B at 16K). `fmt_softmax` keeps a reference per row that moves only when a tile's score passes it by more than `FMT_HEAD`
+  (one `WaveActiveAnyTrue` per pass), stores P · 2^`FMT_PBITS` and sums per lane (reduced once after the last tile); e^`FMT_HEAD` ·
+  2^`FMT_PBITS` must stay below 65,504. With it 32 x 64 staged-query tiles are the default up to head size 128. Measured and not
+  taken: 64-query tiles (2.5-2.8 s against 2.2), 96- / 128-key tiles (2.4 / 3.3 s), dropping the per-tile accumulator rescale in
+  `sl_fmt_pv_vd` (no change). Profile mode adds ~70 ms of wall time per 2,048-row pass (a command buffer per launch) and a busy
+  machine (load average above ~4 from other slots) 10-15 % to kernel times: compare profiles' kernel sums taken in the same minutes.
   Lookahead attention (#1258): `LowerAttention` lowers the passes without image rows with `plan.With(lookahead: null, ...)`, because
   `Frag8Flash` rules out any plan carrying a lookahead outside `EmitLookaheadAttention`. With a projector loaded, serving runs every text
   prompt on the multimodal graph, so a plan that keeps the lookahead silently costs text prefill (Gemma 4 12B: 1/3).
