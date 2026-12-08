@@ -1,0 +1,1 @@
+RESULT {"name": "e4b-mlx-8bit", "engine": "mlx-lm", "mlx_lm": "0.32.3.dev12+g4cfc64784", "mlx": "0.32.4", "load_s": 3.045858860015869, "batch": 2048, "results": {}, "ppl": {"ppl": 63.2574884720785, "nll": 4.147213515414987, "predictions": 4092, "bos": true}, "peak_gb": 13.633836144}

@@ -1,0 +1,8 @@
+qwen17b-mlx-8bit	sharplight-metal	15.3277
+qwen17b-mlx-8bit	mlx-metal	15.33951496756738
+qwen4b-mlx-8bit	sharplight-metal	12.7051
+qwen4b-mlx-8bit	mlx-metal	12.73955224066452
+qwen8b-mlx-8bit	sharplight-metal	9.3227
+qwen8b-mlx-8bit	mlx-metal	9.343722217765116
+e4b-mlx-8bit	sharplight-metal	63.1805
+e4b-mlx-8bit	mlx-metal	63.2574884720785
