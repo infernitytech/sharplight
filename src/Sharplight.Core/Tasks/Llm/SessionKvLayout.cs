@@ -9,8 +9,9 @@ namespace Sharplight.Llm;
 /// rows instead of a row per position. Both block tables are fixed: the full caches map position p to row p (identity), the window
 /// caches map block b to block b mod (<see cref="WindowRows"/> / <see cref="BlockSize"/>), so a window row is reused once every query
 /// that can see it has run. The ring holds every position one pass can see (the window before its first row and its own rows), so a
-/// session that only appends (it has no truncation) computes exactly what full-length caches compute; the paged kernels are the ones
-/// the serving decoder runs.
+/// session that appends computes exactly what full-length caches compute; the paged kernels are the ones the serving decoder runs.
+/// Dropping the end of a context (<see cref="InferenceSession.Truncate"/>) is exact only while the ring still holds the window before the
+/// cut: position q's row is overwritten when position q + <see cref="WindowRows"/> is written.
 /// </summary>
 internal sealed class SessionKvLayout
 {

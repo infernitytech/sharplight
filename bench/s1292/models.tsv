@@ -19,3 +19,8 @@ e4b	8bit	mlx-8bit	mlx	lmstudio-community/gemma-4-E4B-it-MLX-8bit	-	vllm
 e4b	nvfp4	nvfp4	hf	unsloth/gemma-4-E4B-it-NVFP4	-	sl,vllm
 e4b	nvfp4	nvfp4-gguf	gguf	local/gemma-4-E4B-it-NVFP4-GGUF-b12948	gemma-4-E4B-it-NVFP4.gguf	sl,llama
 e4b	nvfp4	mlx-nvfp4	mlx	mlx-community/gemma-4-e4b-it-nvfp4	-	vllm
+qwen4	q4	q4_k_m	gguf	lmstudio-community/Qwen4-35B-A3B-GGUF	Qwen4-35B-A3B-Q4_K_M.gguf	sl,llama
+qwen4	q4	w4a16	hf	Brian6145/Qwen4-35B-A3B-AWQ-INT4	-	sl,vllm
+qwen4	8bit	q8_0	gguf	lmstudio-community/Qwen4-35B-A3B-GGUF	Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf	sl,llama
+qwen4	8bit	fp8	hf	Qwen/Qwen4-35B-A3B-FP8	-	sl,vllm
+qwen4	nvfp4	nvfp4	hf	RadixArk/Qwen4-35B-A3B-NVFP4	-	sl,vllm
