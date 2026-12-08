@@ -14,7 +14,8 @@ namespace Sharplight.Vision.Tests;
 /// 16 kHz s16 mono) and <c>jfk.embeddings.bin</c> (libmtmd's 275 rows, tests/Sharplight.Families.Tests/tools/mtmd_image_embeddings.c against
 /// llama.cpp b12774's CPU build). mtmd_greedy.c on the Q8_0 GGUF and the chat template's prompt
 /// <c>&lt;|turn&gt;user\n&lt;__media__&gt;Transcribe this audio.&lt;turn|&gt;\n&lt;|turn&gt;model\n</c> (291 prompt rows) answers with <see cref="ExpectedAnswer"/>
-/// and the end of turn (smallest greedy margin 1.01 logits, 0.89 for the end of turn).
+/// and the end of turn (smallest greedy margin 1.01 logits, 0.89 for the end of turn). Since #2379 the log-mel floor follows transformers, not libmtmd
+/// (see <see cref="Audio_rows_match_libmtmd"/>); the Q4_K_M answer is the same text either way.
 /// </summary>
 public class Gemma4E4bAudioTests
 {
@@ -74,9 +75,11 @@ public class Gemma4E4bAudioTests
 
         var (maxAbs, _, rms) = Env.Compare(ours, expected);
         Console.Error.WriteLine($"Gemma 4 E4B audio rows ({(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2}, relative rms {rms:E2}");
-        // CPU: 1.06e-3 on the Mac mini M6 (libmtmd rounds the activations to f16 for its f16 weights).
-        // Metal on the M6 1.42e-3 (#1346), the CPU 1.06e-3.
-        Assert.True(rms < (gpu ? 3e-3 : 5e-3), $"relative rms {rms}");
+        // Gemma4AudioFeatures takes ln(mel + 0.001) like transformers' Gemma4AudioFeatureExtractor (#2379), libmtmd ln(max(mel, 0.001)): up to 0.69
+        // apart in quiet frames, so the rows differ by 2.57e-2 (CPU) / 2.59e-2 (Vulkan) on fedora-blackwell, worst in the leading silence. Before #2379
+        // (llama.cpp's floor) 1.06e-3 on the M6's CPU, 1.42e-3 on Metal (libmtmd rounds the activations to f16 for its f16 weights). The tower
+        // against transformers: Gemma4HfAudioTests.
+        Assert.True(rms < 3e-2, $"relative rms {rms}");
     }
 
     [Fact]
