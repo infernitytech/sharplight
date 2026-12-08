@@ -180,24 +180,16 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
     /// <inheritdoc />
     IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> IProfiledSegment.ProfileData => ProfileData;
+
+    /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
+    /// <param name="top">Rows to list.</param>
+    public string ProfileReport(int top = 30) => ProfileTable.Format(ProfileData, top);
+
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
 
     /// <summary>The full labels of the program's launches, in program order (tests count launches the profile keys merge).</summary>
     internal IEnumerable<string> LaunchLabels => _program.Launches.Select(l => l.Name);
-
-    /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
-    public string ProfileReport(int top = 30)
-    {
-        double total = ProfileData.Values.Sum(v => v.Ms);
-        var sb = new System.Text.StringBuilder($"GPU time {total:F2} ms\n");
-        foreach (var (k, v) in ProfileData.OrderByDescending(kv => kv.Value.Ms).Take(top))
-        {
-            sb.AppendLine($"{v.Ms,10:F3} ms {100 * v.Ms / total,5:F1}% {v.Count,6}x  min {v.MinMs * 1000,8:F1} us  {k}");
-        }
-
-        return sb.ToString();
-    }
 
     internal VulkanSegment(VulkanDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
     {
@@ -369,7 +361,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             if (program.InputStatistics.Count > 0)
             {
                 ZeroInputStatistics([.. program.InputStatistics.Select(st => st.Buffer)]);
-                _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+                _inputStatistics = InputStatisticsReadback.Register(program, () => Volatile.Read(ref _disposed) != 0, FlushInputStatisticsNow);
             }
         }
         catch
@@ -381,17 +373,6 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
     /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
     private IDisposable? _inputStatistics;
-
-    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
-    private void FlushInputStatistics()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        FlushInputStatisticsNow();
-    }
 
     private void FlushInputStatisticsNow()
     {
@@ -1221,29 +1202,9 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                 : throw new ArgumentException($"Runtime scalar '{name}' not provided.");
         }
 
-        var bindings = new Bindings(RecordingSymbols(parameters));
+        var bindings = new Bindings(_program.RecordingSymbols(parameters, _options));
         ExecuteBound(bindings, skipDownloads);
         PublishProducedSymbols(parameters);
-    }
-
-    /// <summary>
-    /// The caller's symbol bindings, plus the data-dependent symbols this segment computes at their compile-time bounds: only the
-    /// producing launch's own output depends on them, so recording them at the bound keeps one recording for every count.
-    /// </summary>
-    private IReadOnlyDictionary<string, long> RecordingSymbols(RunParameters parameters)
-    {
-        if (_program.ProducedSymbols.Count == 0)
-        {
-            return parameters.Symbols;
-        }
-
-        var symbols = new Dictionary<string, long>(parameters.Symbols);
-        foreach (var symbol in _program.ProducedSymbols.Keys)
-        {
-            symbols[symbol] = _options.Bound(symbol);
-        }
-
-        return symbols;
     }
 
     /// <summary>Reads back the data-dependent counts computed by the execution and binds them for the later segments and the caller.</summary>
@@ -1314,7 +1275,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             return cbs;
         }
 
-        CheckWithinCompiledBounds(bindings);
+        _program.CheckWithinCompiledBounds(bindings, _options);
         EvictOldestRecording();
         long recordStart = System.Diagnostics.Stopwatch.GetTimestamp();
         bool transfer = UsesTransferQueue(bindings, skipDownloads);
@@ -1343,7 +1304,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             return;
         }
 
-        var bindings = new Bindings(RecordingSymbols(parameters));
+        var bindings = new Bindings(_program.RecordingSymbols(parameters, _options));
         var key = RecordingKey(bindings, skipDownloads);
         if (!_recorded.ContainsKey(key))
         {
@@ -1429,17 +1390,6 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         FreeCbs(_recorded[oldest]);
         _recorded.Remove(oldest);
         FreeDownload(oldest);
-    }
-
-    private void CheckWithinCompiledBounds(Bindings bindings)
-    {
-        foreach (var symbol in _program.Symbols)
-        {
-            if (bindings[symbol] > _options.Bound(symbol))
-            {
-                throw new ArgumentException($"Symbol {symbol}={bindings[symbol]} exceeds the compiled bound.");
-            }
-        }
     }
 
     private void ExecuteProfiled(Bindings bindings, IReadOnlySet<Value> skipDownloads)
@@ -1606,7 +1556,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     /// </summary>
     private void ExecuteBudgeted(string key, Bindings bindings, IReadOnlySet<Value> skipDownloads)
     {
-        CheckWithinCompiledBounds(bindings);
+        _program.CheckWithinCompiledBounds(bindings, _options);
 
         var sw = Stopwatch.StartNew();
         if (!_plans.TryGetValue(key, out var plan))
@@ -2119,6 +2069,5 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             _dev.Api.vkDestroyCommandPool(_transferPool, null);
             _dev.Api.vkDestroySemaphore(_computeDone, null);
         }
-
     }
 }

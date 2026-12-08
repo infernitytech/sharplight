@@ -262,7 +262,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             dev.Synchronize();
             KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
             RunLaunches(program.ResetLaunches);
-            _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+            _inputStatistics = InputStatisticsReadback.Register(program, () => Volatile.Read(ref _disposed) != 0, FlushInputStatisticsNow);
         }
         catch
         {
@@ -273,17 +273,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
     /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
     private IDisposable? _inputStatistics;
-
-    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
-    private void FlushInputStatistics()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        FlushInputStatisticsNow();
-    }
 
     private void FlushInputStatisticsNow()
     {
@@ -367,6 +356,10 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <inheritdoc />
     IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> IProfiledSegment.ProfileData => ProfileData;
 
+    /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
+    /// <param name="top">Rows to list.</param>
+    public string ProfileReport(int top = 30) => ProfileTable.Format(ProfileData, top);
+
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
 
@@ -375,20 +368,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
     /// <summary>The kernel variants each launch chooses from, by label, in program order (tests check which forms were planned).</summary>
     internal IEnumerable<(string Label, int Variants)> LaunchVariantCounts => _program.Launches.Select(l => (l.Name, l.Variants.Count));
-
-    /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
-    /// <param name="top">Rows to list.</param>
-    public string ProfileReport(int top = 30)
-    {
-        double total = ProfileData.Values.Sum(v => v.Ms);
-        var sb = new System.Text.StringBuilder($"GPU time {total:F2} ms\n");
-        foreach (var (k, v) in ProfileData.OrderByDescending(kv => kv.Value.Ms).Take(top))
-        {
-            sb.AppendLine($"{v.Ms,10:F3} ms {100 * v.Ms / total,5:F1}% {v.Count,6}x  min {v.MinMs * 1000,8:F1} us  {k}");
-        }
-
-        return sb.ToString();
-    }
 
     /// <summary>What a buffer holds, for out-of-memory messages.</summary>
     private static string Purpose(BufferDecl buffer) => $"{buffer.Kind.ToString().ToLowerInvariant()} buffer {buffer.Name}";
@@ -1423,7 +1402,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             StreamWeights();
         }
 
-        var bindings = new Bindings(RecordingSymbols(parameters));
+        var bindings = new Bindings(_program.RecordingSymbols(parameters, _options));
         var downloads = Downloads(bindings, skipDownloads);
         var key = RecordingKey(bindings, downloads);
         var (launches, trial, placement) = Placement(key);
@@ -1434,7 +1413,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         {
             QueueInputCopies(bindings);
             recorded = true;
-            CheckWithinCompiledBounds(bindings);
+            _program.CheckWithinCompiledBounds(bindings, _options);
             EvictOldestRecording();
             // A shape's first run is launched launch by launch anyway: each launch goes out as soon as it is resolved, so the device
             // starts while the rest is still being recorded (mixed serving steps of a new row count record ~700 launches).
@@ -1604,14 +1583,14 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             return;
         }
 
-        var bindings = new Bindings(RecordingSymbols(parameters));
+        var bindings = new Bindings(_program.RecordingSymbols(parameters, _options));
         var key = RecordingKey(bindings, Downloads(bindings, skipDownloads));
         if (_recorded.ContainsKey(key))
         {
             return;
         }
 
-        CheckWithinCompiledBounds(bindings);
+        _program.CheckWithinCompiledBounds(bindings, _options);
         EvictOldestRecording();
         _dev.Enter();
         _recorded[key] = Record(_program.Launches, bindings);
@@ -1731,26 +1710,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
     }
 
-    /// <summary>
-    /// The caller's symbol bindings, plus the data-dependent symbols this segment computes at their compile-time bounds: only the
-    /// producing launch's own output depends on them, so recording them at the bound keeps one recording for every count.
-    /// </summary>
-    private IReadOnlyDictionary<string, long> RecordingSymbols(RunParameters parameters)
-    {
-        if (_program.ProducedSymbols.Count == 0)
-        {
-            return parameters.Symbols;
-        }
-
-        var symbols = new Dictionary<string, long>(parameters.Symbols);
-        foreach (var symbol in _program.ProducedSymbols.Keys)
-        {
-            symbols[symbol] = _options.Bound(symbol);
-        }
-
-        return symbols;
-    }
-
     /// <summary>Reads the data-dependent counts computed by the execution and binds them for the later segments and the caller.</summary>
     private void PublishProducedSymbols(RunParameters parameters)
     {
@@ -1778,17 +1737,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             if (size > 0 && source != target)
             {
                 CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(target, source, (nuint)size, _stream), "cuMemcpyDtoDAsync");
-            }
-        }
-    }
-
-    private void CheckWithinCompiledBounds(Bindings bindings)
-    {
-        foreach (var symbol in _program.Symbols)
-        {
-            if (bindings[symbol] > _options.Bound(symbol))
-            {
-                throw new ArgumentException($"Symbol {symbol}={bindings[symbol]} exceeds the compiled bound.");
             }
         }
     }

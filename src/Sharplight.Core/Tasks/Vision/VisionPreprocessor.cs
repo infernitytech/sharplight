@@ -17,6 +17,42 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
     /// <summary>The vision tower parameters this preprocessor follows.</summary>
     public VisionParameters Parameters => p;
 
+    /// <summary>
+    /// Output tokens of one image this preprocessor resizes within: <see cref="ImageTokenLimits.MaxTokens"/>, else the model's own pixel budget
+    /// (<see cref="VisionParameters.MaxPixels"/>, rounded up to whole tokens); null when neither bounds it.
+    /// </summary>
+    internal int? TokenBudget
+    {
+        get
+        {
+            if (limits?.MaxTokens is int xt)
+            {
+                return xt;
+            }
+
+            long unit = (long)p.PatchSize * p.SpatialMergeSize * p.PatchSize * p.SpatialMergeSize;
+            return p.MaxPixels > 0 && unit > 0 ? (int)Math.Min(int.MaxValue, (p.MaxPixels + unit - 1) / unit) : null;
+        }
+    }
+
+    /// <summary>
+    /// This preprocessor with images resized within at most <paramref name="maxTokens"/> output tokens (a per-request budget, #2115): itself when that is
+    /// not below <see cref="TokenBudget"/>, else a copy whose token limit is <paramref name="maxTokens"/> (its lower limit capped by it too). Towers with a
+    /// fixed image size or tile grid ignore the limit.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxTokens"/> is not positive.</exception>
+    internal VisionPreprocessor Within(int maxTokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTokens);
+        if (TokenBudget is int budget && maxTokens >= budget)
+        {
+            return this;
+        }
+
+        int? minTokens = limits?.MinTokens is int mt ? Math.Min(mt, maxTokens) : null;
+        return new VisionPreprocessor(p, new ImageTokenLimits(minTokens, maxTokens));
+    }
+
     /// <summary>Target size in pixels for an input size (smart resize).</summary>
     internal (int Width, int Height) TargetSize(int width, int height)
     {

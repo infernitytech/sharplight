@@ -112,6 +112,12 @@ internal sealed record AppSettings
     /// <summary>Local model files and packages added to the library (outside the store).</summary>
     public IReadOnlyList<string> LocalModels { get; init; } = [];
 
+    /// <summary>
+    /// The companion files last loaded with a transformer-only model file (FLUX / SD3 / Qwen-Image transformers, the MiniMax H3 video
+    /// transformer): model path → auxiliary role → file. The load panel fills them in again when they still exist.
+    /// </summary>
+    public IReadOnlyDictionary<string, Dictionary<string, string>> ModelCompanions { get; init; } = new Dictionary<string, Dictionary<string, string>>();
+
     /// <summary>Sampling presets saved by the user (the built-in ones are not stored).</summary>
     public IReadOnlyList<SamplingPreset> Presets { get; init; } = [];
 

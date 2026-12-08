@@ -348,7 +348,7 @@ internal sealed class SlangCompiler : IDisposable
             () =>
             {
                 long start = Stopwatch.GetTimestamp();
-                var code = CompileUncached(SlangWorkerPool.Session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros);
+                var code = CompileUncached(SlangWorkerPool.Session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros, kernel.Target);
                 Interlocked.Add(ref s_compileTicks, Stopwatch.GetTimestamp() - start);
                 Interlocked.Increment(ref s_compiled);
                 if (translator is not null)
@@ -442,7 +442,10 @@ internal sealed class SlangCompiler : IDisposable
     /// </summary>
     internal const string VulkanMemoryModelMacro = "SL_VULKAN_MEMORY_MODEL";
 
-    private byte[] CompileUncached(SlangGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
+    // codeTarget: the target of the finished code, target itself or the one a translator turns Slang's output into (HipCode adds
+    // SL_TARGET_HIP, see TargetMacros).
+    private byte[] CompileUncached(SlangGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros,
+        ShaderTarget codeTarget)
     {
         try
         {
@@ -456,7 +459,7 @@ internal sealed class SlangCompiler : IDisposable
             IEnumerable<KeyValuePair<string, string>> targetMacros = target == ShaderTarget.Wgsl
                 ? [.. TargetMacros(target), new KeyValuePair<string, string>("SL_WG_SLOTS", WgslBufferSlots.ToString(CultureInfo.InvariantCulture)),
                     new KeyValuePair<string, string>("SL_WAVE_LOGICAL", WgslLogicalSubgroups ? "1" : "0")]
-                : TargetMacros(target);
+                : codeTarget == ShaderTarget.HipCode ? [.. TargetMacros(target), .. TargetMacros(codeTarget)] : TargetMacros(target);
             IEnumerable<KeyValuePair<string, string>> kernelMacros = target == ShaderTarget.Wgsl
                 ? macros.Select(kv => new KeyValuePair<string, string>(kv.Key, WgslSourceRewriter.RewriteLiterals(kv.Value)))
                 : macros;
@@ -485,13 +488,16 @@ internal sealed class SlangCompiler : IDisposable
     /// <summary>
     /// Macros naming the code generation target, for the kernels with target-specific forms: <c>SL_TARGET_CUDA</c> for CUDA C++ (the
     /// cooperative-matrix fragments of <c>cuda_mma.slang</c>), <c>SL_TARGET_METAL</c> for MSL (the IQ4 codebook lookup of
-    /// <c>common.slang</c>, #1299). The target is part of every cache key, so they are not.
+    /// <c>common.slang</c>, #1299). <c>SL_TARGET_HIP</c> for the HIP provider's code (<see cref="ShaderTarget.HipCode"/>), whose Slang
+    /// output is CUDA C++ too (<c>SL_TARGET_CUDA</c> as well): the WMMA forms of the fragments (<c>hip_wmma.slang</c>, #2076). The target is
+    /// part of every cache key, so they are not.
     /// </summary>
     private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target) => target switch
     {
         ShaderTarget.CudaSource => [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")],
         ShaderTarget.Metal => [new KeyValuePair<string, string>("SL_TARGET_METAL", "1")],
         ShaderTarget.Wgsl => [new KeyValuePair<string, string>("SL_TARGET_WGSL", "1")],
+        ShaderTarget.HipCode => [new KeyValuePair<string, string>("SL_TARGET_HIP", "1")],
         _ => [],
     };
 

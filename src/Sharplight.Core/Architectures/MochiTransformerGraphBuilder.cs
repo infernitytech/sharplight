@@ -84,7 +84,7 @@ internal sealed class MochiTransformerGraphBuilder
         using (_b.Group("conditioning"))
         {
             // Mochi's model timestep is (1 − σ) · 1000.
-            var time = Linear(_b.Silu(Linear(Sinusoids(_b.Scale(timestep, -1f, 1000f)), P + "time_embed.timestep_embedder.linear_1")),
+            var time = Linear(_b.Silu(Linear(_b.Sinusoids(_b.Scale(timestep, -1f, 1000f), "time_frequencies", FrequencyChannels), P + "time_embed.timestep_embedder.linear_1")),
                 P + "time_embed.timestep_embedder.linear_2");
             var conditioning = _b.Add(time, Pool(context, mask, textKeyBias));
             _modulationInput = _b.Silu(conditioning);
@@ -282,21 +282,6 @@ internal sealed class MochiTransformerGraphBuilder
     private Value Chunk(Value modulation, int index, int width) => _b.Slice(modulation, 1, (long)index * width, width);
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
-
-    /// <summary>The sinusoidal embedding of values [1] into 256 channels, cosines first (diffusers' <c>Timesteps(256, flip_sin_to_cos=True, 0)</c>).</summary>
-    private Value Sinusoids(Value values)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
 
     /// <summary>Latents [C, T, h, w] → patch rows [T · h/p · w/p, C·p·p], features ordered (channel, row in patch, column in patch).</summary>
     private Value Patchify(Value latent)

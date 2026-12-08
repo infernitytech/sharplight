@@ -61,7 +61,8 @@
   <!--
     macOS: Sharplight.Cpu's SME int8 kernel (#1803, libsharplight_cpu.dylib) comes through the project reference as
     runtimes/osx-arm64/native/ (a RID-less library build). The C API ships it next to libSharplight.Native.dylib, where SmeInt8 finds it
-    (@loader_path), and packaging/c-api/package.sh lists it there.
+    (@loader_path), and packaging/c-api/package.sh lists it there. Linux x64: the AMX kernels (#2036, libsharplight_cpu.so) the same way
+    (PublishCpuNativeFlatLinux), and package.sh lists them.
   -->
   <Target Name="PublishCpuNativeFlat" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('osx')) And Exists('$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib')">
     <Copy SourceFiles="$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib" DestinationFolder="$(PublishDir)" />
@@ -70,5 +71,14 @@
       <_SharplightRuntimesLeft Include="$(PublishDir)runtimes/**/*" />
     </ItemGroup>
     <RemoveDir Condition="'@(_SharplightRuntimesLeft)' == ''" Directories="$(PublishDir)runtimes" />
+  </Target>
+  <!-- Linux x64 (#2036): the AMX kernels arrive as runtimes/linux-x64/native/ (RID-less project reference); flat like the dylib above. -->
+  <Target Name="PublishCpuNativeFlatLinux" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'linux-x64' And Exists('$(PublishDir)runtimes/linux-x64/native/libsharplight_cpu.so')">
+    <Copy SourceFiles="$(PublishDir)runtimes/linux-x64/native/libsharplight_cpu.so" DestinationFolder="$(PublishDir)" />
+    <Delete Files="$(PublishDir)runtimes/linux-x64/native/libsharplight_cpu.so" />
+    <ItemGroup>
+      <_SharplightRuntimesLeftLinux Include="$(PublishDir)runtimes/**/*" />
+    </ItemGroup>
+    <RemoveDir Condition="'@(_SharplightRuntimesLeftLinux)' == ''" Directories="$(PublishDir)runtimes" />
   </Target>
 </Project>

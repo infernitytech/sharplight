@@ -22,10 +22,10 @@ decode steps:
   ref2va   a reference picture and a reference audio clip
   ref2va_video   a reference video with its soundtrack
 
-Keyframes, reference pictures and the labels of reference sound are presented to the text encoder as the pipeline does (diffusers'
-_build_presentation, transformers' image processor, mm_token_type_ids). The frames of a reference video are not: the engine does not
-present them yet, so ref2va_video announces the soundtrack ("<Audio 1>: ") and leaves out the "<Video 1>: " blocks of diffusers'
-pipeline. Everything after the text rows is the pipeline's in every case.
+Keyframes, reference pictures, reference videos and the labels of reference sound are presented to the text encoder as the pipeline
+does (diffusers' _gather_vision_features and _build_presentation, transformers' Qwen3-VL image and video processors, mm_token_type_ids):
+a reference video as "<Audio 1>: " (its soundtrack), "<Video 1>: " and one "<t seconds>" + vision block per pair of the frames sampled
+at 2 fps (#2376). Everything after the text rows is the pipeline's in every case.
 
 Reference tensors per case: <case>_noise [C, T, h, w], <case>_audio_noise [2N, Ca], per visual condition i
 <case>_posterior_<i> / <case>_condition_<i> (the posterior sample's noise under seed 42 and the augmentation noise), the media
@@ -33,7 +33,9 @@ Reference tensors per case: <case>_noise [C, T, h, w], <case>_audio_noise [2N, C
 <case>_latent [C, T, h, w], <case>_audio_latent [2N, Ca], <case>_frames [F, 3, H, W] in [0, 1], <case>_audio [S, 2] interleaved.
 
 Requires torch, diffusers >= 0.43, transformers and safetensors (~/venvs/diffusers), and Qwen3-VL's tokenizer and preprocessor
-configuration (--tokenizer: tokenizer.json, tokenizer_config.json, preprocessor_config.json of Qwen/Qwen3-VL-32B-Instruct).
+configuration (--tokenizer: tokenizer.json, tokenizer_config.json, preprocessor_config.json and video_preprocessor_config.json of
+Qwen/Qwen3-VL-32B-Instruct; without the last, the video processor takes tools/make-tiny-minimax-h3-text-encoder.py's VIDEO_PROCESSOR,
+the same values).
 """
 
 import argparse
@@ -224,13 +226,12 @@ def run_case(name, case, parts, reference, generator):
     # 1. The media, in packed order.
     media = []
     visual = []
-    presented, pictures = [], []
+    presented = []
     for i in range(case["keyframes"]):
         image = smooth_pixels(generator, 1, case["height"], case["width"])[0]
         reference.add(f"{name}_image_{i}", image)
         visual.append(image.permute(2, 0, 1)[None, :, None])
-        pictures.append(Image.fromarray(image.numpy()))
-        presented.append(SimpleNamespace(kind="image", has_audio=False))
+        presented.append(SimpleNamespace(kind="image", has_audio=False, image=Image.fromarray(image.numpy())))
         media.append(dict(kind="keyframe", image=i))
     references = []
     audio_condition_rows = []
@@ -243,8 +244,6 @@ def run_case(name, case, parts, reference, generator):
             image = smooth_pixels(generator, 1, entry["height"], entry["width"])[0]
             reference.add(f"{name}_image_{counts['image']}", image)
             visual.append(image.permute(2, 0, 1)[None, :, None])
-            pictures.append(Image.fromarray(image.numpy()))
-            presented.append(SimpleNamespace(kind="image", has_audio=False))
             item["image"] = counts["image"]
             counts["image"] += 1
         elif kind == "video":
@@ -263,26 +262,31 @@ def run_case(name, case, parts, reference, generator):
             encoded = posterior.mode().float().transpose(1, 2)
             audio_condition_rows.append(((encoded - audio_mean) / audio_std).reshape(-1, audio_channels))
         references.append(SimpleNamespace(kind=kind, has_audio=waveform is not None))
-        if kind != "image" and waveform is not None:
-            # A sound clip or a video's soundtrack: its label alone (the video's own blocks are not presented, see the module text).
+        if kind == "image":
+            presented.append(SimpleNamespace(kind="image", has_audio=False, image=Image.fromarray(image.numpy())))
+        elif kind == "video":
+            # The clip is already what before_encoder.py's _normalize_video_condition gives (24 fps, the canvas of its aspect ratio,
+            # no longer than the generated video), so it is presented as it is.
+            presented.append(SimpleNamespace(kind="video", has_audio=waveform is not None, frames=clip.numpy()))
+        else:
             presented.append(SimpleNamespace(kind="audio", has_audio=True))
         media.append(item)
 
-    # 2. The presentation and the text encoder's states: pictures and sound labels, then the prompt verbatim.
+    # 2. The presentation and the text encoder's states: pictures, videos and sound labels, then the prompt verbatim.
     vision = {}
-    counts_per_picture = []
-    if pictures:
-        processed = processor(images=pictures, return_tensors="pt")
-        vision = dict(pixel_values=processed["pixel_values"], image_grid_thw=processed["image_grid_thw"])
-        counts_per_picture = [int(grid.prod()) // processor.merge_size ** 2 for grid in processed["image_grid_thw"]]
     if presented:
-        ids, tag_list = MiniMaxH3Ref2VATextEncoderStep._build_presentation(tokenizer, case["prompt"], presented, counts_per_picture, [], [])
+        step = MiniMaxH3Ref2VATextEncoderStep()
+        vision, image_counts, video_counts, timestamps = step._gather_vision_features(processor, presented, FPS)
+        ids, tag_list = MiniMaxH3Ref2VATextEncoderStep._build_presentation(tokenizer, case["prompt"], presented, image_counts,
+                                                                           video_counts, timestamps)
     else:
         ids = tokenizer(case["prompt"], add_special_tokens=False)["input_ids"]
         tag_list = [TEXT_TAG] * len(ids)
     input_ids = torch.tensor([ids])
-    if pictures:
-        vision["mm_token_type_ids"] = (input_ids == tokenizer.convert_tokens_to_ids("<|image_pad|>")).long()
+    if vision:
+        # The processor's create_mm_token_type_ids: 1 on image pads, 2 on video pads, 0 elsewhere.
+        vision["mm_token_type_ids"] = ((input_ids == tokenizer.convert_tokens_to_ids("<|image_pad|>")).long()
+                                       + 2 * (input_ids == tokenizer.convert_tokens_to_ids("<|video_pad|>")).long())
     outputs = text_encoder.model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), use_cache=False, output_hidden_states=True, **vision)
     context = outputs.hidden_states[te.CUT][0].float()
     tags = torch.tensor(tag_list, dtype=torch.long)
@@ -361,7 +365,7 @@ def main():
 
     from diffusers import MiniMaxH3Transformer3DModel
     from safetensors.torch import save_file
-    from transformers import AutoImageProcessor, AutoTokenizer
+    from transformers import AutoImageProcessor, AutoTokenizer, AutoVideoProcessor, Qwen3VLVideoProcessor
 
     tiny_h3 = load("make-tiny-minimax-h3")
     te = load("make-tiny-minimax-h3-text-encoder")
@@ -382,7 +386,10 @@ def main():
         save_file(state, os.path.join(folder, "minimax_h3_ref2va_tiny.safetensors"))
 
         tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
-        processor = AutoImageProcessor.from_pretrained(args.tokenizer)
+        video_processor = (AutoVideoProcessor.from_pretrained(args.tokenizer)
+                           if os.path.exists(os.path.join(args.tokenizer, "video_preprocessor_config.json"))
+                           else Qwen3VLVideoProcessor(**te.VIDEO_PROCESSOR))
+        processor = SimpleNamespace(image_processor=AutoImageProcessor.from_pretrained(args.tokenizer), video_processor=video_processor)
 
         reference = tiny_h3.Reference(os.path.join(args.out, "reference"))
         generator = torch.Generator().manual_seed(2339)

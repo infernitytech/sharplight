@@ -43,7 +43,8 @@ case "$rid" in
         symbols=(libSharplight.Native.so.dbg)
         dropped='^libslang-compiler\.so$' ;;
     linux-x64)
-        runtime=(libSharplight.Native.so libslang-compiler.so libnvrtc.so.13 libnvrtc-builtins.so.13.0 "${cuda_headers[@]}")
+        # libsharplight_cpu.so: the AMX int8 / bf16 kernels of Intel Xeon 4th gen+ (#2036, native/sharplight_cpu; the CPU provider runs without it).
+        runtime=(libSharplight.Native.so libslang-compiler.so libsharplight_cpu.so libnvrtc.so.13 libnvrtc-builtins.so.13.0 "${cuda_headers[@]}")
         symbols=(libSharplight.Native.so.dbg)
         cuda=true ;;
     linux-*)
