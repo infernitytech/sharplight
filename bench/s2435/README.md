@@ -10,7 +10,7 @@ slower GPU?" for Sharplight and put mlx-lm beside it in the same GPU power state
 | `cb_passes.py` | per-pass table from a `SHARPLIGHT_MTL_CB_LOG=1` log: wall, GPU time, idle GPU between passes, host time, commit → start, end → wake-up |
 | `mlx_passes.py` | mlx-lm's time per 2,048-row pass over consecutive 16K prefills |
 | `ab.sh` | Sharplight and mlx-lm alternated on one checkpoint with the same run on both sides (1 untimed + 3 timed prefills back to back), power and memory recorded; `COOL=<s>` idles before each run |
-| `tg_order.swift` | the order in which the GPU starts the threadgroups of a dispatch (the M6: y-fastest, two grid columns at a time) |
+| `tg_order.swift` | the order in which the GPU starts the threadgroups of a dispatch (the M6: y-fastest, two grid columns at a time); `tg_order W H [spin] [depth] [threads] [--quiet]` also prints the distance from the start index `(x * D + z) * H + y` and how many groups run at once (#2444) |
 
 ```bash
 clang -O2 -o /tmp/gpu_power bench/s2435/gpu_power.c -framework CoreFoundation -lIOReport

@@ -1,0 +1,55 @@
+== gemma-4-E4B-it-Q8_0.gguf 2048 rows: default (groups of 4 for 8-bit weights) vs groups of 2
+launches       base.1     before.1       base.2     before.2       base.3     before.3  class
+                678.5        688.8        680.5        688.2        678.0        689.6  GPU ms of the pass
+      24       291.47       293.65       291.40       293.97       291.45       293.49  matmul2 mul [2560→10240]x2 q8_0r fused[GeluTanh,Mul] gemm_sg T=2048,P=1,R=1
+      42       165.82       171.99       167.73       172.16       165.78       172.73  matmul ffn_out [10240→2560] q8_0r T=2048,P=1,R=1
+      27        24.89        25.32        25.29        24.89        25.04        25.22  attention attn T=2048,P=1,R=
+      35        25.08        25.18        25.06        25.12        24.97        25.24  matmul matmul [2560→2048] q8_0r T=2048,P=1,R=1
+      31        24.56        24.71        24.49        24.65        24.57        24.63  matmul attn_out [2048→2560] q8_0r T=2048,P=1,R=1
+      24        14.14        14.04        14.18        14.02        14.12        14.06  matmul matmul [2560→256] f32 fused[GeluTanh,Mul] T=2048,P=1,R=1
+      40        13.69        13.70        13.70        13.68        13.64        13.77  matmul matmul [2560→512] q8_0r T=2048,P=1,R=1
+      24        12.33        12.66        12.33        12.53        12.31        12.53  matmul matmul [256→2560] f32 T=2048,P=1,R=1
+       7         9.96        10.08         9.98        10.04         9.99        10.04  matmul attn_out [4096→2560] q8_0r T=2048,P=1,R=1
+       7         9.89         9.91         9.86         9.90         9.83         9.90  matmul matmul [2560→4096] q8_0r T=2048,P=1,R=1
+== Qwen3-4B-Q8_0.gguf 2048 rows
+launches       base.1     before.1       base.2     before.2       base.3     before.3  class
+                991.8       1006.4        990.0       1005.9        995.0       1010.6  GPU ms of the pass
+      36       412.47       416.35       412.59       417.15       413.92       418.93  matmul2 mul [2560→9728]x2 q8_0r fused[Silu,Mul] gemm_sg
+      36       227.71       237.57       226.09       235.50       227.96       237.00  matmul ffn_out [9728→2560] q8_0r
+      36        87.42        88.05        87.42        88.10        88.15        88.57  matmul attn_out [4096→2560] q8_0r
+      36        86.60        87.20        86.54        87.33        87.10        87.99  matmul matmul [2560→4096] q8_0r
+      36        69.95        69.79        69.97        70.14        70.08        70.31  attention attn →f16
+      36        24.15        24.10        24.02        24.30        24.31        24.27  matmul matmul [2560→1024] q8_0r
+      36        24.20        24.15        24.12        24.14        24.31        24.29  matmul matmul [2560→1024] q8_0r →f16 cache
+== Qwen3-8B-4bit 2048 rows, form 1 (SHARPLIGHT_GEMM_TM_FORM=1): start order (default now) vs grid order
+launches         f1.1      f1old.1         f1.2      f1old.2  class
+               2177.5       2563.2       2203.3       2559.7  GPU ms of the pass
+      72       979.51      1171.90       992.99      1169.94  matmul matmul [4096→12288] q4_1_g64
+      36       509.99       651.20       515.61       647.71  matmul ffn_out [12288→4096] q4_1_g64
+      36       165.08       188.47       167.30       187.66  matmul matmul [4096→4096] q4_1_g64
+      36       164.98       181.87       166.97       184.55  matmul attn_out [4096→4096] q4_1_g64
+      72        86.52        97.86        87.54        98.27  matmul matmul [4096→1024] q4_1_g64
+      36        70.02        69.88        70.87        70.14  attention attn →f16
+      36        38.95        39.24        39.04        39.24  matmul ffn_out [12288→4096] q4_1_g64 x→ranged f16
+== gemma-4-E4B-it-Q8_0.gguf 2048 rows, form 1
+launches         f1.1      f1old.1         f1.2      f1old.2  class
+                868.7        917.6        870.3        916.3  GPU ms of the pass
+      48       341.88       359.81       340.68       356.13  matmul matmul [2560→10240] q8_0r T=2048,P=1,R=1
+      42       207.20       234.60       208.61       236.05  matmul ffn_out [10240→2560] q8_0r T=2048,P=1,R=1
+      66        44.12        44.20        44.05        44.03  fused[GeluTanh,Mul] T=2048,P=1,R=1
+      20        28.94        30.16        29.01        30.33  matmul matmul [2560→2048] q8_0r T=2048,P=1,R=1
+      20        29.01        28.94        29.05        29.03  matmul attn_out [2048→2560] q8_0r T=2048,P=1,R=1
+      27        25.23        25.14        25.18        25.07  attention attn T=2048,P=1,R=
+      24        22.90        22.90        22.91        22.85  matmul matmul [2560→256] f32 T=2048,P=1,R=1
+      24        21.73        21.81        21.71        21.70  matmul ffn_out [10240→2560] q8_0r x→ranged f16 T=2048,P=1,R=1
+== Qwen3-8B-4bit 2048 rows, simdgroup form (SHARPLIGHT_GEMM_TM=0): grid order (default) vs SG_ORD=1
+launches         sg.1      sgord.1  class
+               6415.1       6287.9  GPU ms of the pass
+      72      3149.42      3092.32  matmul matmul [4096→12288] q4_1_g64
+      36      1609.56      1554.00  matmul ffn_out [12288→4096] q4_1_g64
+      36       525.93       516.68  matmul matmul [4096→4096] q4_1_g64
+      36       519.55       516.37  matmul attn_out [4096→4096] q4_1_g64
+      72       265.15       262.17  matmul matmul [4096→1024] q4_1_g64
+      36        69.74        69.80  attention attn →f16
+      36        39.15        39.21  matmul ffn_out [12288→4096] q4_1_g64 x→ranged f16
+      22         5.56         8.15  matmul matmul [4096→4096] q4_1_g64 x→ranged f16

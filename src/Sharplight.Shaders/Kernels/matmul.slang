@@ -2094,12 +2094,31 @@ using namespace linalg;
 #ifndef SG_TM2_ORD
 #define SG_TM2_ORD 1
 #endif
+// Token tiles per group of form 2's tile order (see gemm_sg): 2, and 4 for weights of a byte or more per value (#2444: their W tile
+// is the larger share of what a tile reads, so more token tiles share one; Q8_0 / bf16 down projections -3 to -5 %, 4-bit ones are
+// 3-5 % faster with 2).
 #ifndef SG_TM2_G
-#if SG_TM2_ORD
-#define SG_TM2_G 2
-#else
+#if !SG_TM2_ORD
 #define SG_TM2_G 8
+#elif defined(ROW_BYTES)
+#define SG_TM2_G (uint64_t(ROW_BYTES) >= uint64_t(K) ? 4 : 2)
+#else
+#define SG_TM2_G 2
 #endif
+#endif
+// SG_ORD (#2444): the same tile order for the forms that stage x (GEMM_TM 1: 64 x 128 tiles; GEMM_TM 0: simdgroup matrices), in groups
+// of SG_G token tiles (256 tokens). On for the tensor-operation form 1, which only GPUs with the measured start order run (M6: Qwen3-4B
+// ffn_down at 2,048 rows 8.7 -> 7.0 ms). Off for the simdgroup form: what M1-M4 run, whose start order nobody measured (on the M6 its
+// launches gain 0-3 %); SHARPLIGHT_GEMM_SG_MACROS=SG_ORD=1 switches it on there.
+#ifndef SG_ORD
+#if GEMM_TM == 1
+#define SG_ORD 1
+#else
+#define SG_ORD 0
+#endif
+#endif
+#ifndef SG_G
+#define SG_G (SBM >= 256 ? 1 : 256 / SBM)
 #endif
 #if GEMM_TM == 2
 #define SBK SG_TM2_K
@@ -2689,16 +2708,26 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     // gid.x * rows + gid.y as the start index. Until #2435 the index was gid.y * columns + gid.x with groups of 8, which under the
     // real start order ran scattered tiles whose locality depended on the column count (Qwen3-8B's ffn_down [12288→4096] at 2,048
     // rows: 14.0 ms, 11.8 with the start index and groups of 2; [9728→2560] 6.7 → 6.1; groups of 1 / 4 within 2 %, 8 / 16 slower).
-    uint colTiles = (uint(N) + SBN - 1) / SBN, tokTiles = (p.T + SBM - 1) / SBM;
+    // With K splits (grid depth) the GPU starts all slices of a column pair's tiles, y fastest, then z: the slices of a tile map to the
+    // same tile here, and such grids are about as large as what runs at once (~110 threadgroups of 128 threads), so their order does
+    // not matter (#2444, benchmarks/2444.md).
+    const uint sgGroup = uint(SG_TM2_G);
 #if SG_TM2_ORD
-    uint lin = gid.x * tokTiles + gid.y;
+    const bool sgStart = true;
 #else
-    uint lin = gid.y * colTiles + gid.x;
+    const bool sgStart = false;
 #endif
-    uint grp = lin / (SG_TM2_G * colTiles), rem = lin % (SG_TM2_G * colTiles);
-    uint gsize = min(uint(SG_TM2_G), tokTiles - grp * SG_TM2_G);
+#elif SG_ORD
+    const uint sgGroup = uint(SG_G);
+    const bool sgStart = true;
+#endif
+#if GEMM_TM == 2 || SG_ORD
+    uint colTiles = (uint(N) + SBN - 1) / SBN, tokTiles = (p.T + SBM - 1) / SBM;
+    uint lin = sgStart ? gid.x * tokTiles + gid.y : gid.y * colTiles + gid.x;
+    uint grp = lin / (sgGroup * colTiles), rem = lin % (sgGroup * colTiles);
+    uint gsize = min(sgGroup, tokTiles - grp * sgGroup);
     uint n0 = (rem / gsize) * SBN;
-    uint t0 = (grp * SG_TM2_G + rem % gsize) * SBM;
+    uint t0 = (grp * sgGroup + rem % gsize) * SBM;
 #else
     uint n0 = gid.x * SBN;
     uint t0 = gid.y * SBM;
