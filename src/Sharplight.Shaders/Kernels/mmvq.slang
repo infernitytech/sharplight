@@ -292,14 +292,15 @@ float dot_chunk(WChunk w, XChunk x, uint ch)
     return dot(w.s * x.d, i);
 #endif
 }
-#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P \
-    || WFMT == FMT_NVFP4P_GS
+#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 \
+    || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
 // The group-scaled formats of quantized Hugging Face checkpoints (quant_group.slang), 32 values per chunk:
 //  * Q4Z { f16 d; f16 z; u8 qs[16 * runs] } and Q8Z { f16 d; f16 z; u8 q[group] }: unsigned codes (Q8Z biased by -128 into
 //    int8) with the zero point applied through the activation block sum, d * (sum(q x) - z sum(x)), as Q4_0 does with its 8.
 //  * NVFP4 { u8 d[4]; u8 qs[32] } and NVFP4_GS { f32 g; u8 d[4]; u8 qs[32] }: one chunk is two 16-value sub-blocks with
 //    their own UE4M3 scales (times g); codes as the doubled int8 E2M1 values of MXFP4, sub-block i in lo / hi.
 //  * NVFP4P / NVFP4P_GS: the same values in the planar 128-row groups (common.slang): one aligned 16-byte load of the chunk's codes.
+//  * Q4Z_G32C: Q4Z_G32 in the compact 148-byte blocks of 8 groups (quant_group.slang): the same d, z and codes.
 #define CHUNK_VALUES 32
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
 #define MQ_NVFP4 1
@@ -362,7 +363,10 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.hi = fp4_sub_block(codes + 8 * s + 8);
     c.off = 0.0;
 #else
-#if WFMT == FMT_Q4Z_G32
+#if WFMT == FMT_Q4Z_G32C
+    uint64_t at = base + uint64_t(ch >> 3) * 148;
+    uint64_t codes = at + q4zc_codes_offset(ch & 7);
+#elif WFMT == FMT_Q4Z_G32
     uint64_t at = base + uint64_t(ch) * 20;
     uint64_t codes = at + 4;
 #elif WFMT == FMT_Q4Z_G128
@@ -375,11 +379,16 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     uint64_t at = base + uint64_t(ch >> 2) * 132;
     uint64_t codes = at + 4 + (ch & 3) * 32;
 #endif
+#if WFMT == FMT_Q4Z_G32C
+    c.d = f16tof32(uint(*(uint16_t*)(at + 64 + 2 * (ch & 7))));
+    c.off = float(q4zc_zero(at, ch & 7));
+#else
     uint dz = *(uint*)at;
     c.d = f16tof32(dz & 0xFFFFu);
-    c.d2 = c.d;
     c.off = f16tof32(dz >> 16);
-#if WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128
+#endif
+    c.d2 = c.d;
+#if WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G32C || WFMT == FMT_Q4Z_G128
     uint4 qs = load16_any(codes);
     c.lo = qs & 0x0F0F0F0Fu;
     c.hi = (qs >> 4) & 0x0F0F0F0Fu;

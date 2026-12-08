@@ -961,7 +961,8 @@ internal sealed partial class GraphLowerer
     /// The type a matmul reads weight <paramref name="w"/> as: its lowered reference's (repacked formats such as Q8_0R decide the GEMM), or
     /// before the weight is bound (the readers of a producer lowered earlier) the type <see cref="ChooseRepack"/> will give it: Q8_0 rows
     /// of a multiple of <see cref="Q8_0SplitMinK"/> values become Q8_0R (#1702: predicted as Q8_0, every Q8_0 reader looked like an f16
-    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read); else the graph's type.
+    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read), Q4Z_G32 matrices of <see cref="CompactQ4zWeight"/>
+    /// Q4Z_G32C; else the graph's type.
     /// </summary>
     private DataType ReaderWeightType(Value w)
     {
@@ -973,7 +974,13 @@ internal sealed partial class GraphLowerer
         var weight = w.Kind == ValueKind.Weight && w.Weight is { } info ? SymmetricBlockWeight(info) : null;
         bool q8Split = weight is not null && weight.Type == DataType.Q8_0 && !DiagnosticSwitches.NoWeightRepack
                        && !_opt.Compile.StreamWeights && weight.Shape.Rank >= 1 && !weight.Shape[-1].IsSymbolic && weight.Shape[-1].Fixed % Q8_0SplitMinK == 0;
-        return q8Split ? ShaderTypes.Q8_0R : w.Type;
+        if (q8Split)
+        {
+            return ShaderTypes.Q8_0R;
+        }
+
+        // Q4Z_G32 matrices only MatMuls read take the compact blocks (#2344).
+        return weight is not null && !_opt.Compile.StreamWeights && CompactQ4zWeight(w, weight) ? ShaderTypes.Q4Z_G32C : w.Type;
     }
 
     private HashSet<Value> HalfMatMulRoots()

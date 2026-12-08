@@ -98,8 +98,8 @@ internal sealed partial class GraphLowerer
     /// (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
-        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32) && _compiler.CompilesCuda(_opt.Target)
-           && (DiagnosticSwitches.CudaKQuantSkinny ?? (type == DataType.Q4Z_G32 ? NativeKQuantTakesFiveRows(type, k, n)
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || IsQ4zG32(type)) && _compiler.CompilesCuda(_opt.Target)
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? (IsQ4zG32(type) ? NativeKQuantTakesFiveRows(type, k, n)
                : !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
            && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
@@ -199,7 +199,7 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotBlockFormats =
     [
         DataType.Q8_0, DataType.Q4_0, DataType.Q5_0, DataType.IQ4_NL, DataType.MXFP4, ShaderTypes.MXFP4R,
-        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
+        DataType.Q4Z_G32, ShaderTypes.Q4Z_G32C, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
     ];
 
     /// <summary>

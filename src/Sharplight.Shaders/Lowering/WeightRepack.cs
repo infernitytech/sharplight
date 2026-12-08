@@ -1,8 +1,8 @@
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
-/// Device-friendly weight layouts the lowering may choose (same byte size as the source format, except <see cref="Nvfp4GsPlanar"/>:
-/// <see cref="WeightRepacker.RepackedRowBytes"/>).
+/// Device-friendly weight layouts the lowering may choose (same byte size as the source format, except <see cref="Nvfp4GsPlanar"/> and
+/// <see cref="Q4zG32Compact"/>: <see cref="WeightRepacker.RepackedRowBytes"/>).
 /// </summary>
 internal enum WeightRepack
 {
@@ -70,4 +70,14 @@ internal enum WeightRepack
     /// them on load. Kernels see <see cref="Sharplight.Tensors.DataType.F16"/>.
     /// </summary>
     Bf16ToF16,
+    /// <summary>
+    /// Q4Z_G32 rows (20-byte blocks { f16 d; f16 z; u8 qs[16] }) whose zero points are integer codes 0..15
+    /// (<see cref="Models.WeightInfo.IntegerZero"/>: AWQ / GPTQ / compressed-tensors) → 148-byte blocks of 8 groups { u8 qs[4][16]; f16 d[8];
+    /// u8 z[4]; u8 qs[4][16] }: group i's code bytes unchanged at 16 i (+ 20 from group 4), its f16 scale d[i], its zero point in nibble
+    /// i % 2 of z[i / 2]. 148 instead of 160 bytes per 256 values (0.578 bytes per value, the f16 scale plus 4-bit zero of vLLM's Marlin, #2344),
+    /// so the bandwidth-bound decode GEMMs read 7.5 % fewer bytes. Each 128-value half of a block (codes, scales, zeros) is one contiguous
+    /// 84-byte range, the int8 GEMM's K step. Requires K % 256 == 0. Kernels see <see cref="ShaderTypes.Q4Z_G32C"/>; the decode is Q4Z_G32's
+    /// bit for bit.
+    /// </summary>
+    Q4zG32Compact,
 }

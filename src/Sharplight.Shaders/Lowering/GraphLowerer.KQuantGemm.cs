@@ -107,20 +107,22 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeKQuantBlockBytes(DataType type)
         => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210
-            : DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? (type == DataType.Q4Z_G128 ? 136 : type == DataType.Q4Z_G32 ? 160 : 0) : 0;
+            : DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode
+                ? (type == DataType.Q4Z_G128 ? 136 : type == DataType.Q4Z_G32 ? 160 : type == ShaderTypes.Q4Z_G32C ? WeightRepacker.Q4zCompactBlockBytes : 0) : 0;
 
     /// <summary>The <c>KQ_FMT</c> id of a format of <c>gemm_kq_native.cu</c>.</summary>
-    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : type == DataType.Q4Z_G32 ? 61 : 6;
+    private static int NativeKQuantFormat(DataType type)
+        => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : type == DataType.Q4Z_G32 ? 61 : type == ShaderTypes.Q4Z_G32C ? 161 : 6;
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_kq_native.cu</c>: <paramref name="tileRows"/> activation rows of 256 f16 values and
     /// the 16-byte windows of <paramref name="columns"/> weight rows' blocks (the block itself when every block starts 16-byte aligned, else
-    /// 14 bytes more).
+    /// 12 bytes more for 4-byte aligned blocks, 14 for Q6_K's 2-byte aligned ones; <c>KQ_WCH</c>).
     /// </summary>
     private static int NativeKQuantStageBytes(int tileRows, int blockBytes, long k, int columns = NativeKQuantColumns)
     {
         bool aligned = blockBytes % 16 == 0 && k / 256 * blockBytes % 16 == 0;
-        int chunks = aligned ? blockBytes / 16 : (blockBytes + 14 + 15) / 16;
+        int chunks = aligned ? blockBytes / 16 : (blockBytes + (blockBytes % 4 == 0 ? 12 : 14) + 15) / 16;
         return tileRows * 512 + columns * chunks * 16;
     }
 
