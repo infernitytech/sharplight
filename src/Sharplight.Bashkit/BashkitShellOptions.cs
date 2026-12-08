@@ -53,7 +53,7 @@ public sealed class BashkitShellOptions
     /// <summary>
     /// Whether the shell renews its bashkit session before one of the session limits of bashkit's C ABI v1 would stop it (1,000 runs
     /// and 100,000 commands per instance, not configurable): it creates a new instance from these options and carries the files, the
-    /// working directory, variables, functions, aliases, shell options and traps over (see <see cref="BashkitShell"/> for what a
+    /// working directory, variables, functions, aliases and shell options over (see <see cref="BashkitShell"/> for what a
     /// renewal keeps). Default <see langword="true"/>. When off, the run after the limit fails with a <see cref="BashkitException"/>.
     /// </summary>
     public bool RenewSession { get; set; } = true;
