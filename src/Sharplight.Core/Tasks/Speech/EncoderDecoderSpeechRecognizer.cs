@@ -22,6 +22,9 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     /// <summary>The mean log probability below which the text of a probable no-speech window is dropped.</summary>
     private const double LogProbabilityThreshold = -1.0;
 
+    // SHARPLIGHT_SPEECH_CHUNK_LOG=1 (#2251): each chunk's text and each seam's alignment on stderr.
+    private static readonly bool s_chunkLog = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_CHUNK_LOG") == true;
+
     private readonly TaskModel _model;
     private readonly IAudioFeatureExtractor _features;
     private readonly SpeechTokenProtocol _protocol;
@@ -233,6 +236,11 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             var whole = Combine(chunk, offset, TimeSpan.FromSeconds((double)end / SampleRate));
+            if (s_chunkLog)
+            {
+                Console.Error.WriteLine($"[speech-chunks] chunk {(double)start / SampleRate:F2}-{(double)end / SampleRate:F2} s: {whole?.Text ?? "(no text)"}");
+            }
+
             if (pending is null || whole is null)
             {
                 if (pending is not null)
@@ -301,6 +309,13 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         var b = OverlapTextMerge.Words(later.Text, unspaced);
         var (keep, skip, matches) = OverlapTextMerge.Align(a, (earlier.End - earlier.Start).TotalSeconds, b, (later.End - later.Start).TotalSeconds,
             sharedSeconds);
+        if (s_chunkLog)
+        {
+            Console.Error.WriteLine($"[speech-chunks] seam at {cut.TotalSeconds:F2} s ({sharedSeconds:F2} s shared): {matches} aligned, earlier keeps {keep} of {a.Count} "
+                + $"(ends \"{OverlapTextMerge.Join(a.Take(keep).TakeLast(6), unspaced)}\"), later skips {skip} of {b.Count} "
+                + $"(skipped \"{OverlapTextMerge.Join(b.Take(skip), unspaced)}\", continues \"{OverlapTextMerge.Join(b.Skip(skip).Take(6), unspaced)}\")");
+        }
+
         var done = Slice(earlier, a, 0, keep, unspaced, earlier.Start, cut > earlier.Start ? cut : earlier.End);
         var rest = Slice(later, b, skip, b.Count - skip, unspaced, cut < later.End ? cut : later.Start, later.End);
         if (matches == 0 && done is not null && rest is not null && !unspaced)

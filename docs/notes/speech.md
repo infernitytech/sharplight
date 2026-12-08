@@ -221,7 +221,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   aligned with it (`OverlapTextMerge.Align`: Smith-Waterman over word keys gated by the place the shared audio predicts — without that gate a
   misheard chunk edge matched a repeated phrase seconds earlier). Cohere Transcribe keeps its transformers chunking without overlap. Tests:
   Core.Tests `OverlapTextMergeTests`, Speech.Tests `CanaryLongFormTests` (canary-1b-v2 HF, CPU, ~70 s; don't test with a recording repeated
-  back to back: Canary decodes a repetition once) and `MoonshineLongFormTests`.
+  back to back: Canary decodes a repetition once) and `MoonshineLongFormTests` (moonshine-tiny HF).
+  Seam support (#2251): chunks cut in a pause share no word, and the place gate cannot tell (1 s of shared audio, 1 s of tolerance), so one
+  common word of two sentences ("guardians of our democracy." / "All of us owe them") used to become the switch point and the words between
+  were dropped. `Align` now rates every alignment ending in a matched pair (`Support`: 2 per pair, 1 per dropped word the other chunk
+  confirms at the same place (`Resembles`: cut-off or slightly misheard), -2 per unconfirmed dropped word, 2 when the pairs reach one chunk's
+  edge) and switches only at `MinSupport` (2); else both texts are kept whole — when in doubt a doubled word, never a dropped one. Don't
+  loosen this without the seam sweep: real seams of both kinds are the `InlineData` of `OverlapTextMergeTests`. `SHARPLIGHT_SPEECH_CHUNK_LOG=1`
+  prints each chunk's text and each seam's decision (stderr). Test recording: `~/models/audio/gb0.wav` (whisper.cpp's sample gb0, 127 s,
+  public domain; artifact `audio/gb0.wav`, or whisper.cpp's `samples/gb0.ogg` source converted to 16 kHz mono PCM16), its text
+  `Fixtures/gb0.txt`; `Gb0_keeps_the_words_at_a_cut_between_sentences` runs `speech-gguf/canary-{180m-flash,1b-v2}-Q8_0.gguf` on the CPU (~25 s).
+  transcribe.cpp v0.5.2 decodes a long recording in one pass and loses most of it on Canary (gb0: 129-149 of 375 words; nothing over 400 s),
+  so it is no reference for long-form word counts; canary-180m-flash returns an empty text for some chunks of plain speech in both engines.
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
   with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
   (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a
