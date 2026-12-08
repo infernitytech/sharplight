@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-07",
+  "updated": "2026-12-08",
   "docSections": [
     {
       "id": "1.1",
@@ -3977,7 +3977,7 @@
       "variants": [
         {
           "id": "ud-q4-k-xl-gguf",
-          "label": "UD-Q4_K_XL GGUF + mmproj",
+          "label": "UD-Q4_K_XL GGUF \u002B mmproj",
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
           "recommended": true,
@@ -33003,6 +33003,457 @@
       ]
     },
     {
+      "id": "cogvideox-5b-i2v",
+      "name": "CogVideoX 5B I2V",
+      "kind": "video-generation",
+      "family": "CogVideoX",
+      "architecture": "cogvideox",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Zhipu AI / Tsinghua KEG (THUDM)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/THUDM/CogVideo"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "diffusers",
+          "label": "Diffusers folder",
+          "format": "diffusers",
+          "recommended": true,
+          "memoryBytes": 25285581244,
+          "companions": [],
+          "repository": "zai-org/CogVideoX-5b-I2V",
+          "revision": "a6f0f4858a8395e7429d82493864ce92bf73af11",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "configuration.json",
+              "size": 47,
+              "gitOid": "dc867bf9a56dc745fb98b8cdfee9e69a3ec53926"
+            },
+            {
+              "path": "model_index.json",
+              "size": 423,
+              "gitOid": "f0978c9989f1786fcadd770b2c65efdcca107e0c"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 482,
+              "gitOid": "806684e0f0ccd0fa4eeb90a5ba867fbe67b29877"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 782,
+              "gitOid": "5612aaa14b8b818a1d247da075f932b44f417f3c"
+            },
+            {
+              "path": "text_encoder/model-00001-of-00002.safetensors",
+              "size": 4994582224,
+              "sha256": "9162b8ae9152e7a8e3bbebc535c8692783f50aec8cd3bb8ef6a751c432dd6392"
+            },
+            {
+              "path": "text_encoder/model-00002-of-00002.safetensors",
+              "size": 4530066360,
+              "sha256": "d3edef29693d52402b1cc7c362f031e052f2e9482ed0c765c6351950434349b0"
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "size": 2593,
+              "gitOid": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "161715af5ee99558c9fcce7b31d3d547a72c349b"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 802,
+              "gitOid": "0703c6900bb90c2cc70abcd41fe7101244af8fdf"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "size": 4992465072,
+              "sha256": "f2e3060199c34a0d18892a19d687455f938b0ac3d2ea7d48f37cb4090e141965"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "size": 4985800640,
+              "sha256": "1e8d0c62d366b0d9cc3476d2b21ca54afbecea154d54d923da120b2ec174c7e7"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "size": 1272025856,
+              "sha256": "da91a0051da3f39caf10944b7c9aa66b14ddeffb37a25b087c49fc1692c1a361"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "size": 103161,
+              "gitOid": "c7b90be5b1457ac87ec7b7f0c882472e4002c39d"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 872,
+              "gitOid": "8f2badea95227e1c8ce0df5c11920a930ae09829"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 862388596,
+              "sha256": "a410e48d988c8224cef392b68db0654485cfd41f345f4a3a81d3e6b765bb995e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "image-to-video worst frame 61.8 dB (Vulkan) / 45.6 dB (CUDA), transformer 1.1e-4 relative RMS, start-image VAE encode 2.4e-6 (720\u00D7480, 49 frames, 20 DDIM steps)",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-08",
+        "tests": [
+          "CogVideoXTests"
+        ]
+      },
+      "notes": "image-to-video, 720\u00D7480 and 49 frames only (learned positions); 149-189 s with 20 steps (RTX PRO 6000, incl. compilation)",
+      "licenseNotice": "CogVideoX licence: free for academic research; commercial use requires registering for THUDM\u0027s basic commercial licence (free up to 1 million visits per month).",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "THUDM/CogVideoX-5b-I2V (diffusers folder)",
+            "formats": "diffusers folder",
+            "notes": "image-to-video, 720\u00D7480 and 49 frames only (learned positions); 149-189 s with 20 steps (RTX PRO 6000, incl. compilation)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cogvideox-1.5-5b",
+      "name": "CogVideoX 1.5 5B",
+      "kind": "video-generation",
+      "family": "CogVideoX",
+      "architecture": "cogvideox",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Zhipu AI / Tsinghua KEG (THUDM)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/THUDM/CogVideo"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "diffusers",
+          "label": "Diffusers folder",
+          "format": "diffusers",
+          "recommended": true,
+          "memoryBytes": 36113749606,
+          "companions": [],
+          "repository": "zai-org/CogVideoX1.5-5B",
+          "revision": "fdc5267c90b5c06492985b966e43aae984e189e0",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 411,
+              "gitOid": "1de7122870f7ca65d58dde6742dbc2e8c3ac0514"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 482,
+              "gitOid": "99ed07d99a4d0d26ecacb18478444385c1b274e1"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 781,
+              "gitOid": "f1a0797e728fa44fa3a68dea45a7eecbddd45bc2"
+            },
+            {
+              "path": "text_encoder/model-00001-of-00004.safetensors",
+              "size": 4989319680,
+              "sha256": "8e0e98242fed1de128a73ee6fee174aa30186c66f7d70811c8ebf67d72067f38"
+            },
+            {
+              "path": "text_encoder/model-00002-of-00004.safetensors",
+              "size": 4999830656,
+              "sha256": "7309a33cd1780b20e3d84b2e14585d7a64ccea45079aecc86c507e381e00ed14"
+            },
+            {
+              "path": "text_encoder/model-00003-of-00004.safetensors",
+              "size": 4865612720,
+              "sha256": "d278bf7cb4de9957cb67d8a92dc9273f88186f0c90e0f2a3de13882217d9a95c"
+            },
+            {
+              "path": "text_encoder/model-00004-of-00004.safetensors",
+              "size": 4194506688,
+              "sha256": "69afce9a62402b82095baa1dfef572be92dfd9a4062693d49a5948e4d27585a5"
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "size": 19886,
+              "gitOid": "0900b8ebd70052d4cccc2eacf6e07d75bb1f9cb8"
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "size": 2593,
+              "gitOid": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "161715af5ee99558c9fcce7b31d3d547a72c349b"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 848,
+              "gitOid": "8748d92e5b357e61438383ff83dc7f80faae19a7"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "size": 4977695424,
+              "sha256": "c2b2fc9286adfe838c16f7dff83d0952484606731f1c52e2bf4d9f13a8760587"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "size": 4948039832,
+              "sha256": "fcb0e8acfdbcd482cabc8fba4dc2789f517430d7104ff693fd1d54da75973522"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "size": 1215733728,
+              "sha256": "f6c1af103e253d0b4ad500c17e06b48528f85f30230bd6fa52d3e1e03c88b19d"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "size": 103074,
+              "gitOid": "d140f6598af04c5d3d1495bdda2a4746a449a8fc"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 871,
+              "gitOid": "60355c9df3132e792b6195db096f2acbd51e3a17"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 862388596,
+              "sha256": "a410e48d988c8224cef392b68db0654485cfd41f345f4a3a81d3e6b765bb995e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "text-to-video worst frame 28.8 dB (Vulkan) / 28.9 dB (CUDA; 37.5 dB with full matrix precision), transformer 4.1e-3 relative RMS (4.1e-5 with full matrix precision) (720\u00D7480, 49 frames, 20 DDIM steps)",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-08",
+        "tests": [
+          "CogVideoXTests"
+        ]
+      },
+      "notes": "1360\u00D7768, 81 frames at 16 fps by default; checked at 720\u00D7480 \u00D7 49 frames: 76-86 s with 20 steps (RTX PRO 6000, incl. compilation)",
+      "licenseNotice": "CogVideoX licence: free for academic research; commercial use requires registering for THUDM\u0027s basic commercial licence (free up to 1 million visits per month).",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "THUDM/CogVideoX1.5-5B (diffusers folder)",
+            "formats": "diffusers folder",
+            "notes": "1360\u00D7768, 81 frames at 16 fps by default; checked at 720\u00D7480 \u00D7 49 frames: 76-86 s with 20 steps (RTX PRO 6000, incl. compilation)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cogvideox-1.5-5b-i2v",
+      "name": "CogVideoX 1.5 5B I2V",
+      "kind": "video-generation",
+      "family": "CogVideoX",
+      "architecture": "cogvideox",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Zhipu AI / Tsinghua KEG (THUDM)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/THUDM/CogVideo"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "diffusers",
+          "label": "Diffusers folder",
+          "format": "diffusers",
+          "recommended": true,
+          "memoryBytes": 36115862662,
+          "companions": [],
+          "repository": "zai-org/CogVideoX1.5-5B-I2V",
+          "revision": "46c90528707aebbe69066390b4fe7e7d24c9c2a4",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 423,
+              "gitOid": "9d3617bc5a65b4ca147b31fc331d3436943ffcd4"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 482,
+              "gitOid": "99ed07d99a4d0d26ecacb18478444385c1b274e1"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 781,
+              "gitOid": "f1a0797e728fa44fa3a68dea45a7eecbddd45bc2"
+            },
+            {
+              "path": "text_encoder/model-00001-of-00004.safetensors",
+              "size": 4989319680,
+              "sha256": "8e0e98242fed1de128a73ee6fee174aa30186c66f7d70811c8ebf67d72067f38"
+            },
+            {
+              "path": "text_encoder/model-00002-of-00004.safetensors",
+              "size": 4999830656,
+              "sha256": "7309a33cd1780b20e3d84b2e14585d7a64ccea45079aecc86c507e381e00ed14"
+            },
+            {
+              "path": "text_encoder/model-00003-of-00004.safetensors",
+              "size": 4865612720,
+              "sha256": "d278bf7cb4de9957cb67d8a92dc9273f88186f0c90e0f2a3de13882217d9a95c"
+            },
+            {
+              "path": "text_encoder/model-00004-of-00004.safetensors",
+              "size": 4194506688,
+              "sha256": "69afce9a62402b82095baa1dfef572be92dfd9a4062693d49a5948e4d27585a5"
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "size": 19886,
+              "gitOid": "0900b8ebd70052d4cccc2eacf6e07d75bb1f9cb8"
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "size": 2593,
+              "gitOid": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "161715af5ee99558c9fcce7b31d3d547a72c349b"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 872,
+              "gitOid": "526ac346b6940de675025ae75c18f4d45ffbddbf"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "size": 4979532864,
+              "sha256": "e4d392921dd79e0e7adbef45f2c88a21dfe9aeb8688a9dd6e757275b2e4c1bca"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "size": 4948039832,
+              "sha256": "052af05f6d91fcb5bc7cb85805c507fc3c476b2bc01a1b2475a384cff03a7854"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "size": 1215733728,
+              "sha256": "03f3b8812a540aca85a15fb06909cfd36b7b1f3bc638042cf8f6899d38043787"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "size": 103434,
+              "gitOid": "fbcf60cba16ef767cfe6309aaac0da32957aa2d5"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 871,
+              "gitOid": "60355c9df3132e792b6195db096f2acbd51e3a17"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 862388596,
+              "sha256": "a410e48d988c8224cef392b68db0654485cfd41f345f4a3a81d3e6b765bb995e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "image-to-video worst frame 45.2 dB (Vulkan) / 50.4 dB (CUDA), transformer 3.5e-3 relative RMS, start-image VAE encode 2.4e-6 (720\u00D7480, 49 frames, 20 DDIM steps)",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-08",
+        "tests": [
+          "CogVideoXTests"
+        ]
+      },
+      "notes": "image-to-video; 1360\u00D7768, 81 frames at 16 fps by default; checked at 720\u00D7480 \u00D7 49 frames: 78-85 s with 20 steps (RTX PRO 6000, incl. compilation)",
+      "licenseNotice": "CogVideoX licence: free for academic research; commercial use requires registering for THUDM\u0027s basic commercial licence (free up to 1 million visits per month).",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "THUDM/CogVideoX1.5-5B-I2V (diffusers folder)",
+            "formats": "diffusers folder",
+            "notes": "image-to-video; 1360\u00D7768, 81 frames at 16 fps by default; checked at 720\u00D7480 \u00D7 49 frames: 78-85 s with 20 steps (RTX PRO 6000, incl. compilation)"
+          }
+        }
+      ]
+    },
+    {
       "id": "ltx-video-13b-0.9.8-distilled-gguf",
       "name": "LTX-Video 13B 0.9.8 distilled GGUF",
       "kind": "video-generation",
@@ -53711,7 +54162,7 @@
       ],
       "verification": {
         "reference": "openvla-mini\u0027s load_vla \u002B OpenVLA.predict_action on the Prismatic training checkpoint (greedy), float32 on the CPU",
-        "summary": "the 7 VQ action tokens identical to the float32 reference on the CPU (third-person + wrist image), the decoded 8 x 7 action chunk within 2.8e-7; projector rows within 4.8e-6 rel RMS",
+        "summary": "the 7 VQ action tokens identical to the float32 reference on the CPU (third-person \u002B wrist image), the decoded 8 x 7 action chunk within 2.8e-7; projector rows within 4.8e-6 rel RMS",
         "providers": [
           "CPU"
         ],
