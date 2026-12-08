@@ -161,6 +161,63 @@ void store(RowParams p, uint t, uint h, uint i, float v)
 #endif
 }
 
+// RR_WORDS (#2290): the f16 stores (CACHE_F16 cache rows, Q16 rows) as whole 32-bit words, two values per lane, when every word holds
+// values of one lane: D a multiple of 4 and ROT of 4 (NEOX: the partners of word (2q, 2q + 1) are word (2q + ROT/2, 2q + 1 + ROT/2)).
+// On WGSL a narrow store is an atomicAnd + atomicOr on its word, which keeps the whole kernel's loads atomic (no L1;
+// WgslSlotSpecialization.PlainAccess); a word store leaves it plain.
+#if CACHE_OUT
+#define RR_F16 CACHE_F16
+#else
+#define RR_F16 Q16
+#endif
+#define RR_WORDS (RR_F16 && D % 4 == 0 && ROT % 4 == 0)
+
+#if RR_WORDS
+// The f16 word of elements i (low half) and i + 1 (high half, i even) of the (t, h) row.
+void store_word(RowParams p, uint t, uint h, uint i, float lo, float hi)
+{
+#if CACHE_OUT
+#if MULTI_SEQ
+    uint64_t di = (seq_row(SEQ_PAGES(p), uint(p.seq[t * 4]), uint(p.seq[t * 4 + 1])) * H + h) * D + i;
+#else
+    uint64_t di = (uint64_t(p.rt[RT_N_PAST] + t) * H + h) * D + i;
+#endif
+#else
+    uint64_t di = (uint64_t(t) * H + h) * D + i;
+    lo *= float(Q16_SCALE);
+    hi *= float(Q16_SCALE);
+#endif
+    *(uint*)byteAt((uint8_t*)p.y, di * 2) = uint(f2h(lo)) | (uint(f2h(hi)) << 16);
+}
+#endif
+
+// Pair i of the (t, h) row: its elements i0, i1 and their rotated values v0, v1.
+void rope_pair(RowParams p, float* xr, float scale, uint t, uint i, out uint i0, out uint i1, out float v0, out float v1)
+{
+#if NEOX
+    if (i < ROT / 2) { i0 = i; i1 = i + ROT / 2; }
+    else { uint j = ROT + 2 * (i - ROT / 2); i0 = j; i1 = j + 1; }
+#else
+    i0 = 2 * i; i1 = 2 * i + 1;
+#endif
+    float x0 = xr[i0] * scale, x1 = xr[i1] * scale;
+#if NORM
+    x0 *= p.w[i0]; x1 *= p.w[i1];
+#endif
+    if (i < ROT / 2)
+    {
+        float c, s, c2, s2;
+        pair_angles(p.pos, p.ff, t, i, i0, i1, c, s, c2, s2);
+        v0 = x0 * c - x1 * s;
+        v1 = x0 * s2 + x1 * c2;
+    }
+    else
+    {
+        v0 = x0;
+        v1 = x1;
+    }
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform RowParams p)
@@ -182,32 +239,35 @@ void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Row
     scale = rsqrt(red[0] / float(D) + EPS);
 #endif
 
-    for (uint i = lt; i < PAIRS; i += 64)
+#if RR_WORDS
+    // Pairs 2q and 2q + 1 per lane: elements 4q .. 4q + 3 (NEOX rotated: 2q, 2q + 1 and their partners at + ROT/2) as two words.
+    for (uint q = lt; q < PAIRS / 2; q += 64)
     {
-        uint i0, i1;
-#if NEOX
-        if (i < ROT / 2) { i0 = i; i1 = i + ROT / 2; }
-        else { uint j = ROT + 2 * (i - ROT / 2); i0 = j; i1 = j + 1; }
-#else
-        i0 = 2 * i; i1 = 2 * i + 1;
-#endif
-        float x0 = xr[i0] * scale, x1 = xr[i1] * scale;
-#if NORM
-        x0 *= p.w[i0]; x1 *= p.w[i1];
-#endif
-        if (i < ROT / 2)
+        uint a0, a1, b0, b1;
+        float va0, va1, vb0, vb1;
+        rope_pair(p, xr, scale, t, 2 * q, a0, a1, va0, va1);
+        rope_pair(p, xr, scale, t, 2 * q + 1, b0, b1, vb0, vb1);
+        if (NEOX && 2 * q < ROT / 2)
         {
-            float c, s, c2, s2;
-            pair_angles(p.pos, p.ff, t, i, i0, i1, c, s, c2, s2);
-            store(p, t, h, i0, x0 * c - x1 * s);
-            store(p, t, h, i1, x0 * s2 + x1 * c2);
+            store_word(p, t, h, a0, va0, vb0);
+            store_word(p, t, h, a1, va1, vb1);
         }
         else
         {
-            store(p, t, h, i0, x0);
-            store(p, t, h, i1, x1);
+            store_word(p, t, h, a0, va0, va1);
+            store_word(p, t, h, b0, vb0, vb1);
         }
     }
+#else
+    for (uint i = lt; i < PAIRS; i += 64)
+    {
+        uint i0, i1;
+        float v0, v1;
+        rope_pair(p, xr, scale, t, i, i0, i1, v0, v1);
+        store(p, t, h, i0, v0);
+        store(p, t, h, i1, v1);
+    }
+#endif
 }
 #endif
 

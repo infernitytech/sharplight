@@ -101,7 +101,10 @@ compiles one pipeline per launch shape from text passes over Slang's WGSL (`Wgsl
 - **Plain access** (`SHARPLIGHT_WEBGPU_PLAIN_ACCESS`, default on): a kernel whose only accesses through pointers are whole-word loads and
   stores (no narrow stores, which `atomicAnd` / `atomicOr` their word, and no `Interlocked*`) gets `array<u32>` slots with plain `s[i]`
   loads and stores. This is the 3.4x. Kernels storing f16 / u8 / u16 through a pointer keep atomic access (a non-atomic read-modify-write
-  of a shared word would race with the lane writing its other half).
+  of a shared word would race with the lane writing its other half). So shared kernels write f16 caches as whole words where a lane
+  can own the word (#2290): `cache_write` takes two values per thread when its row is even (the lowering halves the grid),
+  `rope_row` two pairs per lane when D and ROT are multiples of 4 (`RR_WORDS`; f16 cache rows and the Q16 rows). New kernels with
+  f16 stores should do the same (`WebGpuCodeTests.F16CacheWritesGetPlainAccess` checks the two).
 - **Read-only weights** (`SHARPLIGHT_WEBGPU_READONLY_WEIGHTS`): slots holding `BufferKind.Weight` buffers are `var<storage, read>` with
   their (dead) stores removed; the bind group layout marks them read-only. No measurable gain on the RTX 4090.
 - **Constant slots** (`SHARPLIGHT_WEBGPU_CONSTANT_SLOTS`): the parameter words holding each pointer argument's slot (word 2j of pointer

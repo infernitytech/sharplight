@@ -503,6 +503,60 @@ public sealed class FusionTests
     }
 
     /// <summary>
+    /// f16 caches stored as whole 32-bit words (#2290): <c>rope_row</c> writes two pairs per lane when D and the rotated dimensions are
+    /// multiples of 4 (NEOX: a word of the first half and its partner word at + rot / 2), <c>cache_write</c> two values per thread when its
+    /// row is even (also across heads of odd size). The other shapes keep the 16-bit stores; all match the CPU reference.
+    /// </summary>
+    [Theory]
+    [InlineData(64, 32, "neox", 2)]
+    [InlineData(64, 32, "gptj", 2)]
+    [InlineData(36, 36, "neox", 2)]
+    [InlineData(68, 20, "neox", 1)]
+    [InlineData(34, 34, "neox", 2)]  // D % 4 != 0: 16-bit stores
+    [InlineData(32, 18, "gptj", 2)]  // rot % 4 != 0: 16-bit stores
+    [InlineData(35, 0, "", 2)]       // no rope; cache_write words span two heads of 35
+    [InlineData(35, 0, "", 1)]       // odd rows: 16-bit stores
+    public void F16CacheWordStores(int D, int rot, string style, int Hkv)
+    {
+        Gpu.Require();
+        int Hq = 2 * Hkv;
+        int ctx = 32;
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var pos = tg.In("pos", DataType.I32, T, 1);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        var q = qi;
+        if (rot > 0)
+        {
+            var rope = Attributes.From(("dims", rot), ("base", 10000f), ("style", style));
+            tg.B.CacheWrite(kc, tg.B.Emit1("Rope", [ki, pos], rope));
+            q = tg.B.Emit1("Rope", [qi, pos], rope);
+        }
+        else
+        {
+            tg.B.CacheWrite(kc, ki);
+        }
+
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));
+        int[] chunks = [5, 1, 3, 1];
+        int past = 0;
+        var steps = new List<Step>();
+        foreach (var (c, i) in chunks.Select((c, i) => (c, i)))
+        {
+            var p = Enumerable.Range(0, c).Select(j => past + j).ToArray();
+            steps.Add(new Step(c, past, (qi, Rnd.F(c * Hq * D, 10 + i)), (ki, Rnd.F(c * Hkv * D, 20 + i)), (vi, Rnd.F(c * Hkv * D, 30 + i)), (pos, p)));
+            past += c;
+        }
+
+        Diff.Check("Fusion.f16-cache-words", tg.B.Build(), steps, atol: 3e-4, rtol: 2e-3, maxTokens: 8, ctx: ctx, what: $"D={D} rot={rot} {style} Hkv={Hkv}");
+    }
+
+    /// <summary>
     /// f8e4m3_b32 caches written by the merged q / k / v launch (#1076, CUDA's <c>rope_qkv</c> warp form with <c>CACHE_F8</c>): the attention
     /// output of the merged graph is bit for bit that of the same graph with the key rope's rows also read elsewhere, which keeps the
     /// rope, <c>cache_write_q</c> for keys and values and the query rope as separate launches (so both caches hold the same bytes), and
