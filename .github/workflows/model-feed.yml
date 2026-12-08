@@ -241,7 +241,8 @@ jobs:
           state() {
             # Status of the large pass's job ("large / publish"): queued, waiting, pending, in_progress, completed or empty (not created yet).
             gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-              --jq '[.jobs[] | select(.name | startswith("large /"))][0] | if . == null then "" else .status end' 2>/dev/null
+              --jq '[.jobs[] | select(.name | startswith("large /"))][0] | if . == null then "" else .status end' 2>/dev/null \
+              || echo unknown
           }
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           while :; do
@@ -257,8 +258,17 @@ jobs:
             fi
             sleep 30
           done
-          # Check once more right before cancelling, so a job that just started is never cancelled halfway.
-          status=$(state)
+          # Check once more right before cancelling, so a job that just started is never cancelled halfway; never cancel while
+          # the API cannot tell the job's status.
+          for _ in 1 2 3 4 5; do
+            status=$(state)
+            [ "$status" != "unknown" ] && break
+            sleep 30
+          done
+          if [ "$status" = "unknown" ]; then
+            echo "::error::Cannot read the status of the large pass; not cancelling the run."
+            exit 1
+          fi
           if [ "$status" = "in_progress" ] || [ "$status" = "completed" ]; then
             echo "The large pass was picked up (status $status)."
             exit 0
