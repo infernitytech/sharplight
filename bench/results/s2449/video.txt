@@ -1,64 +1,64 @@
-model /home/bglueck/models/video/tiny-random-wan/t2v/diffusers (video-generation)
+model ~/models/video/tiny-random-wan/t2v/diffusers (video-generation)
 estimate 1719 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1091 ms): process 500 MiB (+114), UsedByUs +107 MiB (peak +107), tracked 106 MiB (peak 106), resident 107 MiB
 video 81 frames 832x480, 2 steps (2666 ms): process 1348 MiB (+962), UsedByUs +891 MiB (peak +891), tracked 885 MiB (peak 885), resident 107 MiB
 peak: UsedByUs +891 MiB, compilations 885 MiB; estimate 1719 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-wan/i2v/diffusers (video-generation)
+model ~/models/video/tiny-random-wan/i2v/diffusers (video-generation)
 estimate 3295 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1888 ms): process 506 MiB (+120), UsedByUs +112 MiB (peak +112), tracked 111 MiB (peak 111), resident 112 MiB
 video 81 frames 832x480, 2 steps (4173 ms): process 2180 MiB (+1794), UsedByUs +1673 MiB (peak +1673), tracked 1665 MiB (peak 1665), resident 112 MiB
 peak: UsedByUs +1673 MiB, compilations 1665 MiB; estimate 3295 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-wan/a14b/diffusers (video-generation)
+model ~/models/video/tiny-random-wan/a14b/diffusers (video-generation)
 estimate 2010 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1207 ms): process 500 MiB (+114), UsedByUs +107 MiB (peak +107), tracked 106 MiB (peak 106), resident 107 MiB
 video 81 frames 832x480, 2 steps (2688 ms): process 1384 MiB (+998), UsedByUs +925 MiB (peak +925), tracked 919 MiB (peak 919), resident 107 MiB
 peak: UsedByUs +925 MiB, compilations 919 MiB; estimate 2010 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-wan/ti2v/diffusers (video-generation)
+model ~/models/video/tiny-random-wan/ti2v/diffusers (video-generation)
 estimate 2014 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1194 ms): process 546 MiB (+160), UsedByUs +151 MiB (peak +151), tracked 149 MiB (peak 149), resident 151 MiB
 video 121 frames 1280x704, 2 steps (4115 ms): process 1762 MiB (+1376), UsedByUs +1313 MiB (peak +1315), tracked 1307 MiB (peak 1307), resident 151 MiB
 peak: UsedByUs +1315 MiB, compilations 1307 MiB; estimate 2014 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-cogvideox/2b/diffusers (video-generation)
+model ~/models/video/tiny-random-cogvideox/2b/diffusers (video-generation)
 estimate 1044 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1123 ms): process 404 MiB (+18), UsedByUs +12 MiB (peak +12), tracked 11 MiB (peak 11), resident 12 MiB
 video 16 frames 64x48, 2 steps (515 ms): process 430 MiB (+44), UsedByUs +31 MiB (peak +31), tracked 26 MiB (peak 26), resident 12 MiB
 peak: UsedByUs +31 MiB, compilations 26 MiB; estimate 1044 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-cogvideox/2b/tiled (video-generation)
+model ~/models/video/tiny-random-cogvideox/2b/tiled (video-generation)
 estimate 1055 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1358 ms): process 404 MiB (+18), UsedByUs +12 MiB (peak +12), tracked 11 MiB (peak 11), resident 12 MiB
 video 16 frames 64x48, 2 steps (390 ms): process 430 MiB (+44), UsedByUs +31 MiB (peak +31), tracked 26 MiB (peak 26), resident 12 MiB
 peak: UsedByUs +31 MiB, compilations 26 MiB; estimate 1055 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-cogvideox/5b-i2v/diffusers (video-generation)
+model ~/models/video/tiny-random-cogvideox/5b-i2v/diffusers (video-generation)
 estimate 1045 MiB (TaskModelLoader.Prepare)
 loaded + prepared (866 ms): process 404 MiB (+18), UsedByUs +12 MiB (peak +12), tracked 11 MiB (peak 11), resident 12 MiB
 video 17 frames 96x64, 2 steps (637 ms): process 450 MiB (+64), UsedByUs +45 MiB (peak +45), tracked 41 MiB (peak 41), resident 12 MiB
 peak: UsedByUs +45 MiB, compilations 41 MiB; estimate 1045 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-cogvideox/1.5/diffusers (video-generation)
+model ~/models/video/tiny-random-cogvideox/1.5/diffusers (video-generation)
 estimate 1045 MiB (TaskModelLoader.Prepare)
 loaded + prepared (925 ms): process 404 MiB (+18), UsedByUs +12 MiB (peak +12), tracked 11 MiB (peak 11), resident 12 MiB
 video 17 frames 128x80, 2 steps (577 ms): process 466 MiB (+80), UsedByUs +64 MiB (peak +64), tracked 59 MiB (peak 59), resident 12 MiB
 peak: UsedByUs +64 MiB, compilations 59 MiB; estimate 1045 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-ltx/diffusers (video-generation)
+model ~/models/video/tiny-random-ltx/diffusers (video-generation)
 estimate 3290 MiB (TaskModelLoader.Prepare)
 loaded + prepared (810 ms): process 420 MiB (+34), UsedByUs +24 MiB (peak +24), tracked 23 MiB (peak 23), resident 24 MiB
 video 161 frames 704x480, 2 steps (939 ms): process 2740 MiB (+2354), UsedByUs +2340 MiB (peak +2340), tracked 2335 MiB (peak 2335), resident 24 MiB
 peak: UsedByUs +2340 MiB, compilations 2335 MiB; estimate 3290 MiB (at or above the peak)
 
-model /home/bglueck/models/video/tiny-random-hunyuan-video/diffusers (video-generation)
+model ~/models/video/tiny-random-hunyuan-video/diffusers (video-generation)
 estimate 5731 MiB (TaskModelLoader.Prepare)
 loaded + prepared (1631 ms): process 746 MiB (+360), UsedByUs +346 MiB (peak +346), tracked 345 MiB (peak 345), resident 346 MiB
 Unhandled exception. Sharplight.Runtime.DeviceExecutionException: NVIDIA GeForce RTX 4090: an execution failed. CUDA launch of attention attention_134 combine (grid 2x119056x1) failed: invalid argument (1)
  ---> Sharplight.Cuda.CudaException: CUDA launch of attention attention_134 combine (grid 2x119056x1) failed: invalid argument (1)
 
-model /home/bglueck/models/video/tiny-random-mochi/diffusers (video-generation)
+model ~/models/video/tiny-random-mochi/diffusers (video-generation)
 estimate 4516 MiB (TaskModelLoader.Prepare)
 loaded + prepared (876 ms): process 430 MiB (+44), UsedByUs +33 MiB (peak +33), tracked 32 MiB (peak 32), resident 33 MiB
 video 19 frames 848x480, 2 steps (915 ms): process 3822 MiB (+3436), UsedByUs +3403 MiB (peak +3403), tracked 3397 MiB (peak 3397), resident 33 MiB
