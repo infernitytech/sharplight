@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using Sharplight.Tensors;
 
 namespace Sharplight.Cpu;
 
@@ -31,6 +32,15 @@ internal static unsafe partial class IntDot
                 break;
             case WeightFormat.Q4_1_G64:
                 DecodeQ4_1G64(src, nb, u, a, b);
+                break;
+            case WeightFormat.Q8_1_G64:
+                DecodeQ8_1G64(src, nb, u, a, b, half: true);
+                break;
+            case WeightFormat.Q8_1B_G64:
+                DecodeQ8_1G64(src, nb, u, a, b, half: false);
+                break;
+            case WeightFormat.Q6_1_G64:
+                DecodeQ6_1G64(src, nb, u, a, b);
                 break;
             case WeightFormat.Q5_0:
                 DecodeQ5(src, nb, u, a, b, hasMin: false);
@@ -132,6 +142,44 @@ internal static unsafe partial class IntDot
                 Vector128.ShiftRightLogical(q, 4).Store(u + 16);
                 SetBlock(a, b, d, m);
             }
+        }
+    }
+
+    /// <summary>
+    /// Q8_1_G64 { f16 d; f16 m; u8 q[64] } and Q8_1B_G64 (d and m bf16; <paramref name="half"/> false): the codes as they are (0..255, like
+    /// Q8_0's shifted ones), value d * q + m.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DecodeQ8_1G64(byte* p, long nb, byte* u, float* a, float* b, bool half)
+    {
+        for (long blk = 0; blk < nb; blk++, p += 68)
+        {
+            float d = half ? Quant.H(p) : BFloat16.ToFloat(*(ushort*)p);
+            float m = half ? Quant.H(p + 2) : BFloat16.ToFloat(*(ushort*)(p + 2));
+            for (int run = 0; run < 2; run++, u += 32, a += 2, b += 2)
+            {
+                Vector128.Load(p + 4 + 32 * run).Store(u);
+                Vector128.Load(p + 20 + 32 * run).Store(u + 16);
+                SetBlock(a, b, d, m);
+            }
+        }
+    }
+
+    /// <summary>Q6_1_G64 { f16 d; f16 m; u8 ql[32]; u8 qh[16] }: 6-bit codes (<see cref="Quant.Q6_1G64Codes"/>), value d * q + m.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DecodeQ6_1G64(byte* p, long nb, byte* u, float* a, float* b)
+    {
+        for (long blk = 0; blk < nb; blk++, p += 52, u += 64, a += 4, b += 4)
+        {
+            float d = Quant.H(p);
+            float m = Quant.H(p + 2);
+            Quant.Q6_1G64Codes(p, out var c0, out var c1, out var c2, out var c3);
+            c0.Store(u);
+            c1.Store(u + 16);
+            c2.Store(u + 32);
+            c3.Store(u + 48);
+            SetBlock(a, b, d, m);
+            SetBlock(a + 2, b + 2, d, m);
         }
     }
 

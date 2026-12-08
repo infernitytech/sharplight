@@ -114,8 +114,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Tiny checkpoints with such scales: `tiny-llama-mlx-{4,8}bit-g64-small-scales` (mk_tiny_quantized.py `small_rows`: four rows of
   `layers.0.mlp.down_proj` scaled by 1e-4; artifact `models/tiny-llama-mlx-small-scales-issue-2408.tar.gz`, extract into `~/models/hf`),
   checked bit for bit in `QuantizedImportTests.SmallBf16ScalesDequantizeLikeTheLibrary*`.
-  Generic kernels only (`load8_q8_1_g64`, quant_group.slang; no integer-dot decoder on the CPU): on the M6 the single-row matvec is at
-  the DRAM rate with them (~139 GB/s; a step of 16 codes per thread behind one scale load measured the same and was not kept).
+  Generic kernels only (`load8_q8_1_g64`, quant_group.slang): on the M6 the single-row matvec is at the DRAM rate with them (~139 GB/s;
+  a step of 16 codes per thread behind one scale load measured the same and was not kept).
+- MLX 6-bit weights packed (#2409): `q6_1_g64` ({ f16 d; f16 m; u8 ql[32]; u8 qh[16] }, 52 bytes, 6.5 bits per weight as in the file)
+  holds code j's low four bits in nibble j / 32 of ql[j % 32] and its high two in
+  bits 2 * (j / 16) of qh[j % 16], so `load8` reads 8 aligned bytes of each; 6-bit weights with f16-exact scales and groups of a multiple
+  of 64 take it instead of `q8_1_g64` (24 % fewer bytes); `SHARPLIGHT_MLX_Q6=0` reads them as `q8_1_g64` for A/B runs, BF16-only scales
+  still go to `q8_1b_g64`. CPU: 1.25-1.3x decode per step against `q8_1_g64` (benchmarks/2409.md); Metal against mlx-lm: the `mlx-6bit` rows of bench/s2236 (#2412).
+- CPU integer dot of the MLX group-64 forms (#2409): `IntDot.Decode` has `q8_1_g64` / `q8_1b_g64` (codes 0..255 as they are, like Q8_0's
+  shifted ones, `HasSmallCodes` false) and `q6_1_g64` (codes below 64). Pitfall: `IntGemm.LayoutOf` took every format whose codes reach
+  128 as symmetric around 128 (Q8_0, IQ4_NL / IQ4_XS), which on `sdot` (and its x86 emulation) drops the offsets; formats with a free
+  offset per block are excluded through `IntDot.HasFreeOffset` (`IntGemmTests.MlxGroupFormatsMatchRowDots` fails without it under
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`). No fused Arm64 dot for them yet (Decode + Dot).
 - MLX group-64 weights (#2278, benchmarks/2278.md): `q4_1_g64` ({ f16 d; f16 m; u8 qs[32] }, two `q4_1` code runs per block) keeps mlx-lm's
   affine 2 to 4-bit groups of 64 at the file's 4.5 bits per weight; `SHARPLIGHT_MLX_G64=0` reads them as `q4_1` for A/B runs. A block type
   that only needs the generic kernels is four places: `DataType` + `BlockDecoder` (Core), `Quant` (+ `IntDot.Decode` for the integer-dot

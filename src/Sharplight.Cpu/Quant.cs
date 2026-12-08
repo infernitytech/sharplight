@@ -183,7 +183,7 @@ internal static unsafe partial class Quant
         WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q6_K or WeightFormat.IQ4_XS or WeightFormat.Q2_K or WeightFormat.Q3_K or
         WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS or WeightFormat.IQ3_S or
         WeightFormat.IQ1_S or WeightFormat.IQ1_M or WeightFormat.TQ1_0 or WeightFormat.TQ2_0 => 256,
-        WeightFormat.NVFP4 or WeightFormat.NVFP4_GS or WeightFormat.NF4_B64 or WeightFormat.FP4_B64 or WeightFormat.Q4_1_G64 or WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64 => 64,
+        WeightFormat.NVFP4 or WeightFormat.NVFP4_GS or WeightFormat.NF4_B64 or WeightFormat.FP4_B64 or WeightFormat.Q4_1_G64 or WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64 or WeightFormat.Q6_1_G64 => 64,
         WeightFormat.MXFP4 or WeightFormat.Q4Z_G32 or WeightFormat.Q8Z_G32 or WeightFormat.Q8A_G32 => 32,
         WeightFormat.Q4Z_G128 or WeightFormat.Q8Z_G128 => 128,
         WeightFormat.Q1_0 or WeightFormat.Q2_0_G128 or WeightFormat.Tern1_G128 or WeightFormat.Q2S_G128 => 128,
@@ -228,6 +228,7 @@ internal static unsafe partial class Quant
         WeightFormat.Q4Z_G32 => 20,
         WeightFormat.Q4Z_G128 or WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64 => 68,
         WeightFormat.Q8Z_G32 or WeightFormat.NF4_B64 or WeightFormat.FP4_B64 or WeightFormat.Q8A_G32 or WeightFormat.Q2S_G128 or WeightFormat.Q4_1_G64 => 36,
+        WeightFormat.Q6_1_G64 => 52,
         WeightFormat.Q8Z_G128 => 132,
         WeightFormat.F8E4M3 or WeightFormat.F8E5M2 => 1,
         WeightFormat.F8E4M3_B32 => 36,
@@ -358,6 +359,9 @@ internal static unsafe partial class Quant
                 break;
             case WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64:
                 Q8_1_G64(src, nb, f == WeightFormat.Q8_1_G64, dst);
+                break;
+            case WeightFormat.Q6_1_G64:
+                Q6_1_G64(src, nb, dst);
                 break;
             case WeightFormat.TQ1_0:
                 TQ1_0(src, nb, dst);
@@ -496,6 +500,40 @@ internal static unsafe partial class Quant
                 Simd.StoreU8x16(Vector128.Load(p + 4 + i), d, m, dst + i);
             }
         }
+    }
+
+    /// <summary>Q6_1_G64: 64 values = { f16 d; f16 m; u8 ql[32]; u8 qh[16] } (<see cref="Q6_1G64Codes"/>); value = q * d + m.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void Q6_1_G64(byte* p, long nb, float* dst)
+    {
+        for (long b = 0; b < nb; b++, p += 52, dst += 64)
+        {
+            float d = H(p);
+            float m = H(p + 2);
+            Q6_1G64Codes(p, out var c0, out var c1, out var c2, out var c3);
+            Simd.StoreU8x16(c0, d, m, dst);
+            Simd.StoreU8x16(c1, d, m, dst + 16);
+            Simd.StoreU8x16(c2, d, m, dst + 32);
+            Simd.StoreU8x16(c3, d, m, dst + 48);
+        }
+    }
+
+    /// <summary>
+    /// The 64 codes (0..63) of a Q6_1_G64 block at <paramref name="p"/>, 16 per vector in order: code j is the low (j &lt; 32) or high
+    /// nibble of ql[j % 32] (at +4) with bits 2 * (j / 16) of qh[j % 16] (at +36) as its bits 4 and 5.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Q6_1G64Codes(byte* p, out Vector128<byte> c0, out Vector128<byte> c1, out Vector128<byte> c2, out Vector128<byte> c3)
+    {
+        var low = Vector128.Create((byte)0x0F);
+        var two = Vector128.Create((byte)0x30);
+        var ql0 = Vector128.Load(p + 4);
+        var ql1 = Vector128.Load(p + 20);
+        var qh = Vector128.Load(p + 36);
+        c0 = (ql0 & low) | (Vector128.ShiftLeft(qh, 4) & two);
+        c1 = (ql1 & low) | (Vector128.ShiftLeft(qh, 2) & two);
+        c2 = Vector128.ShiftRightLogical(ql0, 4) | (qh & two);
+        c3 = Vector128.ShiftRightLogical(ql1, 4) | (Vector128.ShiftRightLogical(qh, 2) & two);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

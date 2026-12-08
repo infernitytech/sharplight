@@ -98,6 +98,18 @@ internal static partial class BlockDecoder
                 y[j] = block[4 + j] * d + m;
             }
         }
+        else if (type == DataType.Q6_1_G64)
+        {
+            // { f16 d; f16 m; ql[32]; qh[16] }: low nibble of ql[j % 32] (high one for j >= 32), two high bits from qh[j % 16].
+            float d = Half16(block);
+            float m = Half16(block[2..]);
+            for (int j = 0; j < 64; j++)
+            {
+                int low = (block[4 + (j & 31)] >> (4 * (j >> 5))) & 15;
+                int high = (block[36 + (j & 15)] >> (2 * (j >> 4))) & 3;
+                y[j] = (low | high << 4) * d + m;
+            }
+        }
         else if (type == DataType.Q5_0 || type == DataType.Q5_1)
         {
             DecodeQ5(type == DataType.Q5_1, block, y);
