@@ -106,3 +106,25 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`Env.TinyMiniMaxH3TextEncoder`; artifact `models/tiny-random-minimax-h3-te-issue-2338.tar.gz`; the tokenizer comes from
   `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer`). gguf-py cannot quantize K-quants: the tool writes random valid blocks and gives the reference
   their dequantized values.
+  Pictures in the encoder (#2357, docs/model-support/2357.md): the tiny tower must look like Qwen3-VL's where the shapes say nothing (27 blocks,
+  16 heads, DeepStack [8, 16, 24]; other depths are refused), and the cut must lie above the DeepStack layers (transformers' `hidden_states[k]`
+  for k ≤ 3 omit layer k−1's DeepStack block); the tool now writes 5 layers cut after 4 and picture cases built by diffusers'
+  `_build_presentation` (artifact `models/tiny-random-minimax-h3-te-issue-2357.tar.gz`).
+  Reference videos (#2367, docs/model-support/2367.md): the tool adds a video case through diffusers' own `_gather_vision_features` (frame
+  sampling) with Qwen3-VL's video processor built from its release config (`VIDEO_PROCESSOR`: 4,096 … 25,165,824 pixels over all frames;
+  the 32B tokenizer folder has no video_preprocessor_config.json); artifact `models/tiny-random-minimax-h3-te-issue-2367.tar.gz` (earlier
+  files unchanged). Qwen3-VL's video resize is not Qwen2-VL's (`VisionPreprocessor.ProcessQwen3VideoFrames`, not `ProcessVideo`): its bounds
+  cover the whole clip and the frame count enters `smart_resize`.
+- MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
+  `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
+  artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
+  references). With
+  `--real <MiniMaxAI vae folder>` it writes references of the released VAE into `~/models/video/minimax-h3-vae/reference`, which
+  `ReleasedVaeMatchesDiffusers` compares with Comfy-Org's f16 file there (CPU, minutes). The graphs are per spatial tile and temporal chunk;
+  tiling / chunking / blends live in `MiniMaxH3VideoVae` (host), so the generator compiles the three graphs once per tile size. Tiling changes
+  the output (the decoder attends over the whole tile), so it is on by default, as in the release.
+- MiniMax H3 audio VAE (#2337, docs/model-support/2337.md): a companion file (role `audio-vae`, `MiniMaxH3CompanionAdapter`), mono graphs —
+  stereo is two runs. Tiny VAE + references from `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-audio-vae.py` (own tool and test class
+  `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`
+  writes references of the released fp32 file. Loading the released file in diffusers needs its folded weights split back into `weight_g` = ‖w‖ /
+  `weight_v` = w (the tool does it). The decode graph's `edges` and the encode graph's `spans` are inputs the caller fills.

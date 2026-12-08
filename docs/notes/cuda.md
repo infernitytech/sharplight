@@ -103,6 +103,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   per-layer-input slice of the [T, layers · 256] tensor) is read in place at its row stride; the `dense_f32` copy `MatMulEpilogueSource`
   made then runs only for the batches the form leaves (`MatMulEpilogueCode.CopySkips`). Not kept: converting f32 x inside the GEMM
   (each column tile re-reads x as f32, which doubles the L2 traffic).
+- Producer-written ranged f16 copies (#2056, docs/benchmarks/2056.md): the dual K-quant decode GEMM (`gemm_kq_native.cu` `KQ_Y16`) stores
+  the down projection's f16 copy unscaled with range flags (`red.max` of |v| ≥ 2^15) and `f16_range_fixup` completes it. Completing a
+  ranged copy in the producer's last-arriving block costs ~2.5 µs per launch even with no flagged row (fence + counter + flag reads after
+  every other block: a serial tail, the same without the fence), more than the fixup launch (~1.5 µs). A second producer of the same value
+  (the dual gemm_cm2 at prompt steps) joins the first one's copy (`ProducerHalfCopy`, written steps OR-ed).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation

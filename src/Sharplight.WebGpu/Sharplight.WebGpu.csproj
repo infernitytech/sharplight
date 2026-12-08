@@ -2,12 +2,13 @@
   <PropertyGroup>
     <Description>WebGPU execution provider for Sharplight (first part, #2093): the Slang kernel library compiled to WGSL (pointers emulated as storage buffer slots and byte offsets) and run through the standard webgpu.h C API (wgpu-native or Dawn on the desktop; emdawnwebgpu in browser WebAssembly follows).</Description>
     <PackageTags>$(PackageTags);webgpu;wgsl;wasm</PackageTags>
-    <!-- Not published until the provider runs models (docs/notes/webgpu.md). -->
-    <IsPackable>false</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
+    <!-- wgpu-native per runtime (#2185): a package dependency, so a PackageReference to the provider brings the library along (as
+         Sharplight.Cuda does with Sharplight.Cuda.Runtime). Builds in this repository fetch it only on request (see that project). -->
+    <ProjectReference Include="../Sharplight.WebGpu.Runtime/Sharplight.WebGpu.Runtime.csproj" />
     <InternalsVisibleTo Include="Sharplight.WebGpu.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
   </ItemGroup>

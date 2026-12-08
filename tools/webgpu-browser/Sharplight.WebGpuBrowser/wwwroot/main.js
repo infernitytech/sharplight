@@ -3,6 +3,7 @@
 //   index.html?mode=profile                      prints the WebGPU device profile (JSON) the host precompiles for
 //   index.html?mode=generate&model=x.slm&tokens=16[&uniformity=off]  fetches /model/x.slm into the runtime's file system and generates
 //                                                greedily (uniformity=off: WebGpuProviderOptions.DisableUniformityAnalysis)
+//     [&toggle=NAME=VALUE ...]                    environment variables of the .NET runtime (Sharplight feature toggles, run.sh TOGGLES)
 //     [&forced=id+id+...]                          also teacher-forces those ids (the host CPU's) and POSTs their logits to /upload/browser-logits.bin
 // Every console line is also POSTed to /log (serve.py), in order, so a headless run can be followed from the shell.
 import { dotnet } from './_framework/dotnet.js';
@@ -27,6 +28,12 @@ const query = new URLSearchParams(location.search);
 try {
   if (typeof WebAssembly.Suspending !== 'function' || !navigator.gpu) {
     throw new Error('this browser lacks JSPI (WebAssembly.Suspending) or WebGPU (navigator.gpu)');
+  }
+  for (const toggle of query.getAll('toggle')) {
+    const at = toggle.indexOf('=');
+    if (at > 0) {
+      dotnet.withEnvironmentVariable(toggle.slice(0, at), toggle.slice(at + 1));
+    }
   }
   const { getAssemblyExports, getConfig, Module } = await dotnet.create();
   await dotnet.runMain();

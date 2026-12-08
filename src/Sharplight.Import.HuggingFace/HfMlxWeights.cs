@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
@@ -11,12 +12,17 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>{"group_size", "bits"}</c> without a method, optionally with per-module overrides): <c>X.weight</c> U32 [..., K * bits / 32]
 /// holds the codes of each row as a little-endian bit stream, <c>X.scales</c> and <c>X.biases</c> [..., K / group_size] the group
 /// affine parameters; value = scale * code + bias. 2 to 4-bit weights (<see cref="DataType.Q4_1"/>) and 5-bit weights (<see cref="DataType.Q5_1"/>) with groups of a multiple of 32 and
-/// scales and biases that are exact f16 values keep their codes (d = scale, m = bias per 32-value block), bit for bit; other bit
+/// scales and biases that are exact f16 values keep their codes (d = scale, m = bias per 32-value block), bit for bit; 2 to 4-bit weights
+/// in groups of 64 (mlx-lm's default) keep their groups too (<see cref="DataType.Q4_1_G64"/>: one scale and bias per 64 codes, 4.5 bits
+/// per weight as in the file instead of Q4_1's 5.0, #2278; <c>SHARPLIGHT_MLX_G64=0</c> reads them as Q4_1). Other bit
 /// widths and group sizes decode to BF16. The FP modes (<c>mxfp4</c>, <c>nvfp4</c>, <c>mxfp8</c>, no biases) are read by
 /// <see cref="HfMlxFloatWeights"/>.
 /// </summary>
 internal static unsafe class HfMlxWeights
 {
+    /// <summary><c>SHARPLIGHT_MLX_G64=0</c>: group-64 weights of up to 4 bits as Q4_1 (the scale and bias repeated per 32 codes), for A/B runs.</summary>
+    private static readonly bool s_group64 = FeatureToggles.ReadBool("SHARPLIGHT_MLX_G64") ?? true;
+
     /// <summary>The checkpoint tensors with MLX-quantized weights converted and their scale and bias tensors removed.</summary>
     /// <param name="config">The checkpoint config (its <c>quantization</c> or method-less <c>quantization_config</c>).</param>
     /// <param name="tensors">The checkpoint tensors.</param>
@@ -118,34 +124,42 @@ internal static unsafe class HfMlxWeights
         nint packed = (nint)codes.Pointer;
         long rowWordBytes = words * 4;
         bool block32 = bits is >= 2 and <= 5 && group % 32 == 0 && HfPackedBits.FitsHalf(scales) && HfPackedBits.FitsHalf(biases);
-        var type = !block32 ? DataType.BF16 : bits == 5 ? DataType.Q5_1 : DataType.Q4_1;
-        int blockBytes = type.BlockBytes;
+        // Groups of 64 codes of up to 4 bits stay whole: two 32-code runs behind one scale and bias.
+        bool block64 = block32 && bits <= 4 && group == 64 && s_group64;
+        var type = !block32 ? DataType.BF16 : bits == 5 ? DataType.Q5_1 : block64 ? DataType.Q4_1_G64 : DataType.Q4_1;
         Action<long, Span<byte>> convertRow = block32
             ? (row, destination) =>
             {
                 byte* source = (byte*)packed + row * rowWordBytes;
+                int at = 0;
                 for (long b = 0; b < columns / 32; b++)
                 {
                     long g = row * groups + b * 32 / group;
-                    var block = destination.Slice((int)(b * blockBytes), blockBytes);
-                    BinaryPrimitives.WriteHalfLittleEndian(block, (Half)HfPackedBits.Float(scales, g));
-                    BinaryPrimitives.WriteHalfLittleEndian(block[2..], (Half)HfPackedBits.Float(biases, g));
-                    // The 32 codes of the block, as Q4_1 / Q5_1 lay them out: value j in the low nibble and j + 16 in the high one of
+                    if (!block64 || b % 2 == 0)
+                    {
+                        BinaryPrimitives.WriteHalfLittleEndian(destination[at..], (Half)HfPackedBits.Float(scales, g));
+                        BinaryPrimitives.WriteHalfLittleEndian(destination[(at + 2)..], (Half)HfPackedBits.Float(biases, g));
+                        at += 4;
+                    }
+
+                    // The 32 codes of the run, as Q4_1 / Q5_1 lay them out: value j in the low nibble and j + 16 in the high one of
                     // byte j; Q5_1 keeps the fifth bit of value i in bit i of a 32-bit mask in front of the nibbles.
                     uint high = 0;
-                    int qsAt = bits == 5 ? 8 : 4;
+                    int qsAt = at + (bits == 5 ? 4 : 0);
                     for (int j = 0; j < 16; j++)
                     {
                         int lo = HfPackedBits.Code(source, 1, (b * 32 + j) * bits, bits);
                         int hi = HfPackedBits.Code(source, 1, (b * 32 + j + 16) * bits, bits);
-                        block[qsAt + j] = (byte)((lo & 0xF) | ((hi & 0xF) << 4));
+                        destination[qsAt + j] = (byte)((lo & 0xF) | ((hi & 0xF) << 4));
                         high |= (uint)(lo >> 4 & 1) << j | (uint)(hi >> 4 & 1) << (j + 16);
                     }
 
                     if (bits == 5)
                     {
-                        BinaryPrimitives.WriteUInt32LittleEndian(block[4..], high);
+                        BinaryPrimitives.WriteUInt32LittleEndian(destination[at..], high);
                     }
+
+                    at = qsAt + 16;
                 }
             }
             : (row, destination) =>

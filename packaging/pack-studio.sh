@@ -70,6 +70,24 @@ case "$rid" in
 esac
 "$repo/packaging/check-cuda.sh" "$publish" "$rid"
 
+# The experimental WebGPU provider and wgpu-native (Sharplight.WebGpu, Sharplight.WebGpu.Runtime, #2185) ship for linux-x64, linux-arm64,
+# win-x64 and osx-arm64 (Sharplight.Studio.csproj, StudioWebGpu): the library must be in the publish, with its notice and licenses.
+case "$rid" in
+    linux-x64|linux-arm64|win-x64|osx-arm64)
+        case "$rid" in
+            win-*) wgpu=wgpu_native.dll ;;
+            osx-*) wgpu=libwgpu_native.dylib ;;
+            *) wgpu=libwgpu_native.so ;;
+        esac
+        if [ ! -f "$publish/$wgpu" ]; then
+            echo "wgpu-native ($wgpu) is missing from $publish: the publish must build Sharplight.WebGpu.Runtime with WebGpuTargetRid=$rid (StudioWebGpu=true in Studio.csproj, no -p:StudioWebGpu=false)" >&2
+            exit 1
+        fi
+        cp "$repo/src/Sharplight.WebGpu.Runtime/THIRD-PARTY-NOTICES.md" "$publish/THIRD-PARTY-NOTICES-WebGpu.md"
+        cp "$repo/src/Sharplight.WebGpu.Runtime/LICENSE-wgpu-native-MIT.txt" "$repo/src/Sharplight.WebGpu.Runtime/LICENSE-wgpu-native-APACHE.txt" "$publish/"
+        ;;
+esac
+
 cp "$repo/src/Sharplight.Audio/THIRD-PARTY-NOTICES.md" "$publish/THIRD-PARTY-NOTICES-Audio.md"
 cp "$repo/src/Sharplight.Video/THIRD-PARTY-NOTICES.md" "$publish/THIRD-PARTY-NOTICES-Video.md"
 

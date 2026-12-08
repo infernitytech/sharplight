@@ -65,7 +65,7 @@ internal sealed partial class GpuProviderViewModel : ObservableObject
         Name = gpu.Name;
         MemoryText = ByteFormat.Format(gpu.TotalMemory);
         HasChoice = gpu.HasChoice;
-        Choices = [ProviderChoiceItem.Automatic, .. gpu.Entries.Select(entry => ProviderChoiceItem.For(entry.Provider == ProviderTitles.Cuda ? ProviderChoice.Cuda : ProviderChoice.Vulkan))
+        Choices = [ProviderChoiceItem.Automatic, .. gpu.Entries.Select(entry => ProviderChoiceItem.For(ProviderChoiceItem.ChoiceOf(entry.Provider)))
             .Distinct().OrderBy(item => item.Value)];
         Selected = Choices.FirstOrDefault(item => item.Value == gpu.Choice) ?? ProviderChoiceItem.Automatic;
         string effective = ProviderTitles.Of(gpu.Effective.Provider);

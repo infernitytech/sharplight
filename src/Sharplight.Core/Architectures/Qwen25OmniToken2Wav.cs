@@ -519,14 +519,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
     private float[] VocodeWindow(float[] mel, int frames, CancellationToken cancellationToken)
     {
         var vocoder = _vocoder ??= _model.CompileComponent(Qwen25OmniToken2WavAdapter.VocoderRole, Qwen25OmniToken2WavGraphs.VocoderGraph, null, cancellationToken: cancellationToken);
-        var edges = new int[2 * _rates.Length];
-        long length = frames;
-        for (int s = 0; s < _rates.Length; s++)
-        {
-            length *= _rates[s];
-            edges[2 * s] = (int)(length - 1);
-            edges[(2 * s) + 1] = (int)((2 * length) - 1);
-        }
+        var edges = BigVganBlocks.Edges(frames, _rates);
 
         vocoder.SetInput<float>(Input(vocoder, Qwen25OmniToken2WavGraphs.MelInput), mel);
         vocoder.SetInput<int>(Input(vocoder, Qwen25OmniToken2WavGraphs.EdgesInput), edges);

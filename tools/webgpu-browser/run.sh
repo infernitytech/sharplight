@@ -11,6 +11,8 @@
 #   UNIFORMITY=off    turn Tint's uniformity analysis off (WebGpuProviderOptions.DisableUniformityAnalysis, which Chrome accepts only with
 #                     --enable-unsafe-webgpu, passed here); default on, as end users' browsers run it: the kernels are uniform-provable (#2146)
 #   TIMEOUT=<s>       seconds per Chrome run (default 1800)
+#   TOGGLES="NAME=VALUE ..."  feature toggles for the .NET runtime in Chrome (environment variables of the page's runtime, e.g.
+#                     SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0 for an A/B; #2147)
 #   WEBGPU_BROWSER_OUT=<dir>  keep the outputs there (default: a temporary folder)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -80,7 +82,9 @@ host_ids="$(grep '^webgpu-browser: ids:' "$out/host.txt")"
 forced="$(echo "${host_ids#webgpu-browser: ids: }" | tr ' ' '+')"
 uniformity=""
 if [[ "${UNIFORMITY:-on}" == off ]]; then uniformity="&uniformity=off"; fi
-browse generate "mode=generate&model=model.slm&tokens=$tokens$uniformity&forced=$forced" || { echo "webgpu-browser: FAIL, generation in Chrome failed" >&2; exit 1; }
+toggles=""
+for toggle in ${TOGGLES:-}; do toggles+="&toggle=$toggle"; done
+browse generate "mode=generate&model=model.slm&tokens=$tokens$uniformity$toggles&forced=$forced" || { echo "webgpu-browser: FAIL, generation in Chrome failed" >&2; exit 1; }
 browser_ids="$(grep '^webgpu-browser: ids:' "$out/generate.txt")"
 compare=0
 dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" compare "$out/host.txt" "$out/host-logits.bin" "$out/generate.txt" "$out/browser-logits.bin" \
