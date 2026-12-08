@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -41,4 +43,18 @@ internal static class HfMappingHelpers
     /// <summary>A lazily encoded F32 weight over <paramref name="values"/> (e.g. rope frequency factors).</summary>
     public static WeightInfo F32Weight(string name, float[] values)
         => WeightInfo.Derived(name, DataType.F32, new Shape(values.Length), () => WeightValues.ToBytes(values));
+
+    /// <summary>
+    /// The attachments of a Whisper-style log-mel front end: the Slaney mel filter bank (<c>feature-extractor/mel-filters</c>), computed
+    /// when first read.
+    /// </summary>
+    /// <param name="mels">The number of mel bins.</param>
+    /// <param name="fft">The FFT size.</param>
+    /// <param name="sampleRate">The sample rate in Hz.</param>
+    public static IReadOnlyDictionary<string, IWeightSource> MelFilterAttachments(int mels, int fft, int sampleRate)
+        => new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
+        {
+            ["feature-extractor/mel-filters"] = new MemoryWeightSource(
+                () => MemoryMarshal.AsBytes(SlaneyMelFilterBank.Create(mels, fft, sampleRate).AsSpan()).ToArray()),
+        };
 }

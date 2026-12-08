@@ -357,6 +357,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
 
         int keyframes = pictures.Count;
         var presented = pictures.Select(Presented).ToList();
+        var videos = new List<VideoClip>();
         foreach (var reference in request.References)
         {
             switch (reference.Kind)
@@ -367,17 +368,21 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
                     pictures.Add((MiniMaxH3Media.Stretch(image, width, height), width, height));
                     presented.Add(Presented(pictures[^1]));
                     break;
-                case VideoReferenceKind.Video when reference.Video!.Audio is null:
-                    // The frames of a reference video are not presented to the text encoder yet.
+                case VideoReferenceKind.Video:
+                    // The clip as diffusers' before_encoder.py normalizes it (24 fps, cut to the generated length, on the canvas of
+                    // its own aspect ratio): its frames are presented (sound label first when it has a track) and VAE-encoded.
+                    var source = reference.Video!;
+                    videos.Add(NormalizeClip(source, run.Frames));
+                    presented.Add(MiniMaxH3PresentedReference.OfVideo(videos[^1], source.Audio is not null));
                     break;
                 default:
-                    // A sound clip, or a video's sound track, is announced by its label.
+                    // A sound clip is announced by its label.
                     presented.Add(MiniMaxH3PresentedReference.OfAudio());
                     break;
             }
         }
 
-        // 2. The text encoder's states of the presentation: the pictures and sound labels, then the prompt.
+        // 2. The text encoder's states of the presentation: the pictures, videos and sound labels, then the prompt.
         var (hidden, tags) = EncodeText(request.Prompt, presented, cancellationToken);
         int textWidth = hidden.Length / tags.Length;
 
@@ -392,6 +397,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         }
 
         int picture = keyframes;
+        int video = 0;
         double seconds = (double)run.Frames / MiniMaxH3Layout.FramesPerSecond;
         int s = _vae.SpatialDownscale;
         foreach (var reference in request.References)
@@ -405,12 +411,12 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
                     blocks.Add(new MiniMaxH3Reference(MiniMaxH3ReferenceKind.Image, 1, pictureHeight / s, pictureWidth / s, 0));
                     break;
                 case VideoReferenceKind.Video:
-                    var clip = reference.Video!;
-                    var (videoHeight, videoWidth) = MiniMaxH3Media.CanvasSize(clip.Width, clip.Height, SizeMultiple, CanvasShortEdge, CanvasMaxPixels);
-                    var (rows, latentFrames) = EncodeClip(clip, run.Frames, videoWidth, videoHeight, run.Seed, visual++, cancellationToken);
+                    var clip = videos[video++];
+                    var (rows, latentFrames) = EncodeClip(clip, run.Seed, visual++, cancellationToken);
                     conditionRows.AddRange(rows);
-                    int soundtrack = clip.Audio is null ? 0 : EncodeSound(clip.Audio, seconds, audioRows, cancellationToken);
-                    blocks.Add(new MiniMaxH3Reference(MiniMaxH3ReferenceKind.Video, latentFrames, videoHeight / s, videoWidth / s, soundtrack));
+                    var soundtrack = reference.Video!.Audio;
+                    int soundLatents = soundtrack is null ? 0 : EncodeSound(soundtrack, seconds, audioRows, cancellationToken);
+                    blocks.Add(new MiniMaxH3Reference(MiniMaxH3ReferenceKind.Video, latentFrames, clip.Height / s, clip.Width / s, soundLatents));
                     break;
                 default:
                     blocks.Add(new MiniMaxH3Reference(MiniMaxH3ReferenceKind.Audio, 0, 0, 0, EncodeSound(reference.Audio!, seconds, audioRows, cancellationToken)));
@@ -464,7 +470,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         }
 
         MiniMaxH3PresentationRows rows;
-        if (presented.Any(reference => reference.Picture is not null))
+        if (presented.Any(reference => reference.Picture is not null || reference.Video is not null))
         {
             // The tower runs once per request and makes room for the language model afterwards.
             using var tower = MiniMaxH3Presentation.CreateEncoder(_model.Definition,
@@ -515,29 +521,43 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
     }
 
     /// <summary>
-    /// The conditioning rows of a reference video: on the model's frame rate, cut to the generated length and down to 17 · n + 5
-    /// frames (so the VAE encodes without padding unless the clip is shorter than one chunk), on the canvas of its own aspect ratio.
+    /// A reference video as diffusers' <c>_normalize_video_condition</c> gives it: on the model's frame rate (whole frames dropped or
+    /// repeated), cut to the generated length, each frame stretched onto the canvas of the clip's own aspect ratio.
     /// </summary>
-    private (float[] Rows, int LatentFrames) EncodeClip(VideoClip clip, int limit, int width, int height, long seed, int index, CancellationToken cancellationToken)
+    private VideoClip NormalizeClip(VideoClip clip, int limit)
     {
+        var (height, width) = MiniMaxH3Media.CanvasSize(clip.Width, clip.Height, SizeMultiple, CanvasShortEdge, CanvasMaxPixels);
         int[] source = MiniMaxH3Media.ResampleFrames(clip.Frames.Count, clip.FramesPerSecond, MiniMaxH3Layout.FramesPerSecond, limit);
-        int snapped = (Math.Max(1, (source.Length - MiniMaxH3Layout.LatentsPerChunk) / MiniMaxH3Layout.FramesPerChunk) * MiniMaxH3Layout.FramesPerChunk)
+        var frames = new RgbImage[source.Length];
+        for (int frame = 0; frame < frames.Length; frame++)
+        {
+            // A repeated source frame shares its stretched pixels.
+            frames[frame] = frame > 0 && source[frame] == source[frame - 1]
+                ? frames[frame - 1]
+                : new RgbImage(width, height, MiniMaxH3Media.Stretch(clip.Frames[source[frame]], width, height));
+        }
+
+        return new VideoClip(frames, MiniMaxH3Layout.FramesPerSecond);
+    }
+
+    /// <summary>
+    /// The conditioning rows of a normalized reference video (<see cref="NormalizeClip"/>): its first 17 · n + 5 frames (so the VAE
+    /// encodes without padding unless the clip is shorter than one chunk).
+    /// </summary>
+    private (float[] Rows, int LatentFrames) EncodeClip(VideoClip clip, long seed, int index, CancellationToken cancellationToken)
+    {
+        int count = clip.Frames.Count;
+        int snapped = (Math.Max(1, (count - MiniMaxH3Layout.LatentsPerChunk) / MiniMaxH3Layout.FramesPerChunk) * MiniMaxH3Layout.FramesPerChunk)
             + MiniMaxH3Layout.LatentsPerChunk;
-        int frames = Math.Min(source.Length, snapped);
+        int frames = Math.Min(count, snapped);
+        int width = clip.Width;
+        int height = clip.Height;
         int plane = width * height;
         var pixels = new float[3 * frames * plane];
-        int previous = -1;
-        byte[]? rgb = null;
         for (int frame = 0; frame < frames; frame++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (source[frame] != previous)
-            {
-                previous = source[frame];
-                rgb = MiniMaxH3Media.Stretch(clip.Frames[previous], width, height);
-            }
-
-            MiniMaxH3Media.WriteFrame(rgb, pixels, frame, frames, plane);
+            MiniMaxH3Media.WriteFrame(clip.Frames[frame].Rgb.Span, pixels, frame, frames, plane);
         }
 
         return EncodeVisual(pixels, frames, width, height, seed, index, cancellationToken);

@@ -96,28 +96,7 @@ internal sealed class MiniCpmo26ChatSpeech : IChatSpeechOutput, IDisposable
 
     /// <inheritdoc/>
     public void Dispose()
-    {
-        Task<Loaded>? load;
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            load = _loadTask;
-        }
-
-        // A load still running is released when it ends.
-        load?.ContinueWith(t =>
-        {
-            if (t.IsCompletedSuccessfully)
-            {
-                t.Result.Dispose();
-            }
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-    }
+        => LoadedModelLifetime.Dispose(_gate, ref _disposed, in _loadTask);
 
     /// <summary>The speaker row of an answer: the final hidden state of the prompt's last <c>&lt;|spk|&gt;</c>.</summary>
     /// <param name="rows">The answer's rows, prompt included.</param>

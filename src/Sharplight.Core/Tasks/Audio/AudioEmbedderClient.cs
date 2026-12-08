@@ -59,7 +59,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     public TimeSpan ClipDuration => TimeSpan.FromSeconds((double)_clipSamples / SampleRate);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<AudioEmbeddingResult> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {

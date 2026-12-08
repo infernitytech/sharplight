@@ -27,23 +27,7 @@ internal sealed class ActivationFusion : IGraphPass
     public bool RepeatUntilStable => true;
 
     /// <inheritdoc/>
-    public ComputeGraph Run(ComputeGraph graph)
-    {
-        var uses = new ValueUses(graph);
-        var rewriter = new GraphRewriter(graph);
-        foreach (var n in graph.Nodes)
-        {
-            if (n.Op.Name is not ("Mul" or "Div" or "Scale") || n.Outputs.Length != 1 || n.Output.Type != DataType.F32
-                || Match(n, uses) is not ({ } x, string op))
-            {
-                continue;
-            }
-
-            rewriter.TryRewrite(n, OpRegistry.Get(op), Attributes.Empty, [x]);
-        }
-
-        return rewriter.Build();
-    }
+    public ComputeGraph Run(ComputeGraph graph) => DecomposedActivationRewrite.Run(graph, Match);
 
     /// <summary>The x and the fused op when <paramref name="n"/> ends a decomposed activation.</summary>
     private static (Value, string)? Match(Node n, ValueUses uses)

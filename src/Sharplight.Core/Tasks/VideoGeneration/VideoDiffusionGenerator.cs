@@ -184,12 +184,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model
-            : serviceKey is null && serviceType.IsInstanceOfType(this) ? this
-            : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1162,13 +1157,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         return compiled;
     }
 
-    private void Release(string key)
-    {
-        if (_compiled.Remove(key, out var compiled))
-        {
-            compiled.Dispose();
-        }
-    }
+    private void Release(string key) => CompiledModels.Release(_compiled, key);
 
     private static Graph.Value Input(CompiledModel model, string name) => model.Graph.Inputs.Single(i => i.Name == name);
 }

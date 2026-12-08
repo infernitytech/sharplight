@@ -36,16 +36,7 @@ internal sealed unsafe class RowOp : CpuOp
 
     public override void Run(RunParameters p)
     {
-        _rows = _x.Rows(p);
-        _cols = _x.Cols(p);
-        if (_rows == 0 || _cols == 0)
-        {
-            return;
-        }
-
-        int chunks = (int)Math.Min(_rows, CpuParallel.Chunks(_rows * _cols, 16384));
-        _per = (_rows + chunks - 1) / chunks;
-        CpuParallel.For(chunks, _body);
+        CpuParallel.For(RowChunks.Plan(_x, p, out _rows, out _cols, out _per), _body);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

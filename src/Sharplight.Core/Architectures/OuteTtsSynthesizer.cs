@@ -66,15 +66,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(_llm) ? _llm : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model, _llm);
 
     /// <inheritdoc/>
     /// <remarks>Returns at once: synthesis runs on a background task (<see cref="BackgroundCompute"/>), one request at a time per client.</remarks>

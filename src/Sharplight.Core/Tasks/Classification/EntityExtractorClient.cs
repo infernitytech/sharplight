@@ -230,7 +230,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model, _tokenizer);
 
     /// <inheritdoc/>
     /// <remarks>Extracts one entity type from one short text (#1468): the first runs of the graphs (and of the entity-type encoder of bi-encoder models) happen at load.</remarks>
