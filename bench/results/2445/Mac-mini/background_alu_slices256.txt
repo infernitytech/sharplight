@@ -1,0 +1,3 @@
+prefill 4096 tok: best 2040 ms = 2007.6 tok/s | decode: best 47.46, median 46.93, mean 46.82 tok/s | GPU ms/step: best 20.70, median 20.94, wall best 21.07 | prefill median of 1: 2040.2 ms = 2007.6 tok/s | per run: prefill 2007.6 ± 0.0 tok/s of 1, decode 46.82 ± 0.02 tok/s of 2 (46.84, 46.81)
+decode run 3: 64 steps, GPU ms median 20.95 (first 21.16, min 20.77, max 21.72), wall 21.37 ms/step = 46.80 tok/s, host gap 0.231 ms, GPU idle 0.377 ms, 10.7 W, state P8.1
+decode run 4: 64 steps, GPU ms median 20.92 (first 20.92, min 20.70, max 21.39), wall 21.37 ms/step = 46.80 tok/s, host gap 0.239 ms, GPU idle 0.414 ms, 10.7 W, state P8.2
