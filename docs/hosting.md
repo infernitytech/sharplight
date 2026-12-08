@@ -153,6 +153,14 @@ client per connection (429 `model_busy` after `AudioApiOptions.LiveTranscription
 one (no live transcription and the fewest uploads in flight; sequential uploads stay on the first client, so idle slots compile nothing). For both
 kinds the file-size estimate of the footprint (weights plus a quarter for activations and state plus 256 MiB) counts the activation part once per slot.
 
+Task model memory (#2446, [benchmarks/2446.md](benchmarks/2446.md)): image generators (`task` `image-generation`) are sized from the graphs their client compiles at
+load — text encoders, denoiser and VAE decoder at the native image size, each estimated like a compilation (`PlacementPlanner.Estimate`: weights, the
+liveness-packed activation arena, 256 MiB) and added up (`ITaskClientFactory.EstimateFootprint`, `TaskModel.EstimateComponent`); the definition loads without
+devices for that (0.1-0.4 s). The file rule missed the activations of a 1024² denoiser (SDXL base Q8_0: 6.3 GB estimated, 10.3 GB used) and counted a T5 encoder's
+weights for activations it does not have. Other task kinds keep the file estimate. After the load every task model reports what it holds as its resident
+bytes (as chat models do): the larger of its compilations' device memory (`TaskModel.DeviceMemoryBytes`) and what its devices' pools allocated during the
+load (`DeviceMemoryInfo.UsedByUs`), the estimate only when neither is known. Linked model files (symbolic links) count the file they point to.
+
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
 the format, and the prompt equals the one without a format, so a session's reusable context (and a batching engine's prefix cache) does not depend on the schema. Requests override it

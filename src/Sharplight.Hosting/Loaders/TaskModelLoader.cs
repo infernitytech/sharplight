@@ -8,8 +8,9 @@ namespace Sharplight.Hosting.Loaders;
 
 /// <summary>
 /// Loads a task-layer model (speech recognition, speech synthesis, image generation, text embedding, ...) onto devices shared with the other models of
-/// the host. The footprint is estimated from the files before anything is read (the weights plus room for activations and state), so the
-/// host can evict other models first; <see cref="IPreparedModel.Load(long?, CancellationToken)"/> reads the model and creates the client of its kind
+/// the host. The footprint is estimated before the weights are read — from the graphs the client prepares for kinds whose factory sizes them (image
+/// generation, <see cref="TaskFootprint"/>), else from the files (the weights plus room for activations and state) —, so the host can evict other
+/// models first; after the load the model reports what it holds (<see cref="Resident"/>); <see cref="IPreparedModel.Load(long?, CancellationToken)"/> reads the model and creates the client of its kind
 /// (<see cref="TaskKindClients"/>).
 /// </summary>
 /// <param name="taskKind">The task kind (<see cref="ModelKinds"/>), which selects the client; null for the kind the loaded model's graphs prove
@@ -36,7 +37,8 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
-        long bytes = FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values, clients);
+        long bytes = TaskFootprint.FromGraphs(taskKind, options, null, services, clients, cancellationToken)?.Total
+            ?? FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values, clients);
         cancellationToken.ThrowIfCancellationRequested();
         return new FileSizedPreparedModel(FileSizedPreparedModel.Spread(bytes, devices), ct => Load(bytes, cancellationToken, ct),
             options.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(options.Devices));
@@ -47,6 +49,7 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
         // The three tokens cancel the read and the compilations of the clients created here; the source is released once loaded, so later
         // compilations of the model are not tied to them (the model's lifetime token is never cancelled afterwards; unloading disposes it).
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, prepare, load);
+        long allocatedBefore = Allocated();
         var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, linked.Token);
         var created = new List<ITaskClient>();
         try
@@ -69,7 +72,7 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
                 TaskClientProvider.PrepareAsync(client, model, linked.Token).GetAwaiter().GetResult();
             }
 
-            return new TaskModelInstance(model, created, bytes, Kind);
+            return new TaskModelInstance(model, created, Resident(model.DeviceMemoryBytes, Allocated() - allocatedBefore, bytes), Kind);
         }
         catch
         {
@@ -81,5 +84,37 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
             model.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The device bytes a loaded task model reports as resident (#2446), as a chat model reports its engine's: what its compilations hold
+    /// (<paramref name="compiled"/>, <see cref="TaskModel.DeviceMemoryBytes"/>) or what its devices' pools allocated during the load
+    /// (<paramref name="allocated"/>, <see cref="DeviceMemoryInfo.UsedByUs"/>: also graphs a client compiles outside the model's tally and
+    /// driver objects of the segments), whichever is larger. The host serializes loads, so the growth is this model's. Neither known (a model
+    /// whose clients compile nothing at load, no warm-up): the <paramref name="estimate"/>, which is then all the host can account.
+    /// </summary>
+    internal static long Resident(long compiled, long allocated, long estimate)
+    {
+        long measured = Math.Max(compiled, allocated);
+        return measured > 0 ? measured : estimate;
+    }
+
+    /// <summary>Bytes the model's devices have allocated in this process (<see cref="DeviceMemoryInfo.UsedByUs"/>), each pool counted once.</summary>
+    private long Allocated()
+    {
+        long bytes = 0;
+        foreach (var domain in devices.DistinctBy(domain => domain.Id))
+        {
+            try
+            {
+                bytes += domain.GetMemoryInfo().UsedByUs;
+            }
+            catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+            {
+                // A pool that cannot report its figures adds nothing; the compilations' tally still counts.
+            }
+        }
+
+        return bytes;
     }
 }

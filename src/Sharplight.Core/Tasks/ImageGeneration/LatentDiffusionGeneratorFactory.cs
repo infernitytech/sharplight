@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.ImageGeneration;
@@ -26,6 +27,22 @@ internal sealed class LatentDiffusionGeneratorFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new LatentDiffusionGenerator(model);
+
+    /// <summary>
+    /// The graphs <see cref="LatentDiffusionGenerator.PrepareAsync"/> compiles (text encoders, denoiser, VAE decoder at the native size), each
+    /// estimated by <see cref="TaskModel.EstimateComponent"/> and added up: each compilation keeps its own arena (#2446).
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+    {
+        var total = default(ModelFootprint);
+        foreach (var (role, graph) in LatentDiffusionGenerator.PreparedGraphs(model.Description))
+        {
+            var part = model.EstimateComponent(role, graph);
+            total = new ModelFootprint(total.WeightBytes + part.WeightBytes, total.StateBytes + part.StateBytes, total.ActivationBytes + part.ActivationBytes);
+        }
+
+        return total;
+    }
 
     private static bool Has(ModelDescription description, string role, string graph)
         => description.TryGetComponent(role, out var component) && component.Graphs.Contains(graph);

@@ -77,16 +77,22 @@ internal static class FileFootprint
         }
     }
 
-    /// <summary>Size of a file, or of every file under a directory; 0 when it does not exist.</summary>
+    /// <summary>
+    /// Size of a file, or of every file under a directory; 0 when it does not exist. Symbolic links count as the file they point to
+    /// (#2446: <see cref="FileInfo.Length"/> of a link is the link's own length, so a folder of linked model files measured a few bytes).
+    /// </summary>
     public static long Bytes(string path)
     {
         if (File.Exists(path))
         {
-            return new FileInfo(path).Length;
+            return Length(new FileInfo(path));
         }
 
         return Directory.Exists(path)
-            ? new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length)
+            ? new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(Length)
             : 0;
     }
+
+    private static long Length(FileInfo file)
+        => file.LinkTarget is null ? file.Length : file.ResolveLinkTarget(returnFinalTarget: true) is FileInfo { Exists: true } target ? target.Length : 0;
 }
