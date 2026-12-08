@@ -931,15 +931,6 @@ public sealed class LlmModel : IDisposable
     /// <summary>The largest default reserve with a fallback device: 512 MiB (see <see cref="DefaultReserve"/>).</summary>
     private const long FallbackReserve = 512L << 20;
 
-    /// <summary>
-    /// The context of a view (<see cref="LlmModel(TaskModel, bool)"/>) over a task model loaded without <see cref="LlmLoadOptions"/>: its
-    /// <see cref="TaskLoadOptions.ContextLength"/>, or the model's own limit up to 8192. Sessions of the view hold a KV cache of this length.
-    /// </summary>
-    /// <param name="model">The task model.</param>
-    internal static int ViewContextLength(TaskModel model) => model.Options.ContextLength > 0
-        ? model.Options.ContextLength
-        : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192));
-
     /// <summary>Largest rows per forward pass chosen automatically (<see cref="TaskLoadOptions.MaxBatchTokens"/> 0).</summary>
     internal const int AutomaticMaxBatchTokens = 2048;
 
@@ -971,6 +962,15 @@ public sealed class LlmModel : IDisposable
     /// small models (fewer launches, larger GEMM grids, one attention pass over the prompt).
     /// </remarks>
     public int BatchTokens => _batchTokens ??= ResolveBatchTokens();
+
+    /// <summary>
+    /// The context of a view's sessions over <paramref name="model"/> when it was loaded with <see cref="TaskLoadOptions"/> rather than
+    /// <see cref="LlmLoadOptions"/>: its <see cref="TaskLoadOptions.ContextLength"/>, or the model's own context up to 8,192 positions.
+    /// </summary>
+    /// <param name="model">The model the view is over.</param>
+    internal static int ViewContextLength(TaskModel model)
+        => model.Options is LlmLoadOptions llm ? llm.ContextLength
+            : model.Options.ContextLength > 0 ? model.Options.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192));
 
     private int ResolveBatchTokens()
     {
