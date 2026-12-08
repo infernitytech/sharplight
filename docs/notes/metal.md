@@ -445,8 +445,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   with one mask and one `unpack_unorm4x8_to_float` (codes as q / 255, the high nibbles in place as 16 q / 255, the factors in the group
   scales) instead of a shift, a mask and a conversion per weight: every weight class −1 W at the same launch time, Qwen3-4B 4-bit at
   depth 0 7.6 → 6.8 W. **Before hand-decoding packed integers per element in an MSL kernel, look for a vector unpack**
-  (`unpack_unorm4x8_to_float`; a `uchar4` conversion saved less, 7.2 W; for f16 pairs the compiler already converts as a vector). Not yet
-  applied to the Q4_K / Q6_K / Q4_0 steps (#2478). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
+  (`unpack_unorm4x8_to_float`; a `uchar4` conversion saved less, 7.2 W; for f16 pairs the compiler already converts as a vector). #2478
+  (benchmarks/2478.md) applied it to the Q4_K / Q6_K run steps (`MV_KQ_SUB` 3) and the Q4_0 half-block steps (`MV_Q4_HALF` 2,
+  `MatvecTuning.Q4HalfSteps` is a step number now), both Apple10 defaults: Qwen3-4B Q4_K_M 9.5 → 8.0 W, a Q4_0 file 8.4 → 7.0 W, 0.3-0.6 %
+  faster, one-row perplexity unchanged. 6-bit codes are first assembled as bytes `4 q` with word operations (shifts whose carry-in
+  from the neighbouring byte falls outside the masks); a code offset (Q6_K's 32) is one vector subtraction after the unpack (`MV_KQ_SUB` 4
+  puts it on the sum of the activations instead: a tie). `unpack_snorm4x8_to_float` is no two's-complement decode (clamps at −1, divides
+  by 127). `klass` loops give stable watts only for launches above ~80 µs; smaller classes change governor state between series, so
+  decide by the model's rotated A/B. Still byte by byte: `q8_1_g64` / `q6_1_g64` (#2486), Q5_K (#2476). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
   bytes at 16K keys) and has its own loop now, `bench/s2473/attention.sh` (klass takes 3-D grids, `f16:` caches and `u32s:` tables): its
   watts are the QK / PV products plus the online-softmax rescale of the lane group's sums once per batch. Two key rows per lane group and
   batch (`DEC_R=2`) draw 7.7 → 6.9 W in the loop at 16K at the same launch time (3 / 4 rows less still but 1-2 % slower), but a short
@@ -459,6 +465,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   and mins to the sums. There the 8-weight groups (`load8_q4_k`: byte loads, a scale / min decode per group) were **clock-bound**: the
   governor held P12-P13 at 18 W where the run steps stay near P8 at 9-10 W and are 4 % faster — a decode state above P7 means that a
   kernel's arithmetic costs time. Per class: `bench/s2474/classes.sh` (klass fills `q4k:` / `q6k:` weights).
+  Q5_K takes the same step since #2476 (benchmarks/2476.md; `load8_q5_k`'s groups were clock-bound too, P12 at 17.5 W): Q4_K's step on
+  176-byte super-blocks with the fifth bit from two words of `qh`, both groups unpacked as bytes `8 q`; Qwen3-4B Q5_K_M 44.7 → 48.2 tok/s
+  at 8.1 W. `SHARPLIGHT_MTL_MV_MACROS=MV_Q5K_SUB=0..4` sets Q5_K's step alone (a Q5_K_M file's other tensors are Q6_K);
+  `bench/s2476/classes.sh` is the class list of that file (klass `q5k:`).
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
   (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler

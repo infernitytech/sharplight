@@ -1,0 +1,6 @@
+| model                          |       size |     params | backend    | threads |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | ------: | --: | --------------: | -------------------: |
+| qwen3 4B Q4_0                  |   2.20 GiB |     4.02 B | MTL,BLAS   |       2 |   1 |           tg512 |         53.73 ± 0.08 |
+
+build: 1715275 (1)
+llama.cpp power samples with the GPU >= 99 % active: 169, mean 5.9 W, state P7.0

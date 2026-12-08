@@ -308,9 +308,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void AddMatvecTuningMacros(Dictionary<string, string> macros)
     {
-        if (_opt.Matvec.Q4HalfSteps)
+        if (_opt.Matvec.Q4HalfSteps != 0)
         {
-            macros["MV_Q4_HALF"] = "1";
+            macros["MV_Q4_HALF"] = $"{_opt.Matvec.Q4HalfSteps}";
         }
 
         if (_opt.Matvec.Fp4SubBlockSteps)

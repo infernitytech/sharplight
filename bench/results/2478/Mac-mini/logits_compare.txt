@@ -1,0 +1,6 @@
+MV_KQ_SUB 2 against 3 (Q4_K_M, first sequence):
+512 rows: KL mean 1.384E-006 median 1.599E-008 99% 2.762E-005 max 4.690E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0312
+MV_KQ_SUB 2 against 4 (Q4_K_M, first sequence):
+512 rows: KL mean 1.151E-006 median 1.412E-008 99% 2.752E-005 max 3.019E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0312
+MV_Q4_HALF 1 against 2 (Q4_0 file, first sequence):
+512 rows: KL mean 1.268E-006 median 2.170E-008 99% 2.632E-005 max 3.179E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0156

@@ -27,7 +27,7 @@ What to know:
   for single matrices, 1 for the dual gate / up): with `SHARPLIGHT_MTL_MV_SK_SG` or `SHARPLIGHT_MV_ROWS` set the threadgroup counts in it
   are wrong (the q / k / v launch then reads past its rows and reports nonsense).
 - `klass` fills weights with a fixed scale and offset and random codes (`g64:`; `q4k:` / `q6k:` ggml Q4_K / Q6_K super-blocks with random
-  scales and codes, #2474 — `bench/s2474/classes.sh` is the class list of the Q4_K_M file), activations with random floats. Its GPU ms per launch match the
+  scales and codes, #2474 — `bench/s2474/classes.sh` is the class list of the Q4_K_M file; `q5k:` Q5_K, #2476, `bench/s2476/classes.sh`), activations with random floats. Its GPU ms per launch match the
   per-launch profile of the model (gate / up 188 µs, logits 1.45 ms), so the loop is the model's launch, not a stand-in.
 - Decode attention is not in `classes.sh`; `bench/s2473/attention.sh` runs it alone (#2473: klass builds the run-time table and the f16
   K / V caches, fields `u32s:` and `f16:`, and takes a 3-D grid `<x>x<y>x<z>`).
