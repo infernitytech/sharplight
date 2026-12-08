@@ -325,6 +325,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   steps +1.3 % and 2,048-row prompts +0.2-2.4 % (compute-bound launches pay the int8 ring's 6 chunks per step and the decode GEMM's window
   over-read). Since #2361 (int8 GEMM from 49 rows on Ada) and #2386 (block slots on its ring) compact wins or is level at every size
   (docs/benchmarks/2386.md). `SHARPLIGHT_Q4Z_COMPACT=0` keeps the stored blocks.
+  RTX PRO 6000 at the 300 W cap (#2382, docs/benchmarks/2344-2.md, Qwen3.8-27B-AWQ): the decode step 3-5 % faster at 1-32 rows, up to 2 %
+  at 64; back-to-back bench_kq launches gain only ~1 % (dual) and down is +1-3 % (the clock sits at ~1.2 GHz there, so the kernel is not
+  byte-bound); the dual inside the step gains ~8 % (74.5 vs 81 µs minima, Marlin 72.2 + 1.6). Compare 61 / 161 interleaved with
+  `bench/results/s2191/cmp.sh` (a `-DKQ_FMT=` per configuration).
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
