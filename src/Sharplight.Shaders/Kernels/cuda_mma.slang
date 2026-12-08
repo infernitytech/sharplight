@@ -12,13 +12,23 @@
 // Register order: A (16x16 f16 / bf16, 16x32 int8 / e4m3): r = (a0, a1, a2, a3) of mma.sync (rows 0-7 / 8-15 of K block 0, then
 // of K block 1). B (16x16, 32x16): r = (b0, b1) of the columns 0-7, then (b0, b1) of the columns 8-15. Accumulators: t0 = the
 // c0..c3 of the columns 0-7, t1 = those of the columns 8-15.
+//
+// HIP (SL_TARGET_HIP, set beside SL_TARGET_CUDA for the HIP provider's CUDA C++, #2076): the same fragments and registers, loaded
+// without ldmatrix / movmatrix (SL_HIP in the C++ prelude), multiplied on RDNA's WMMA instructions (hip_wmma.slang).
 #pragma once
 using namespace linalg;
+#ifdef SL_TARGET_HIP
+#include "hip_wmma.slang"
+#endif
 
 #define CU_MMA_PRELUDE R"(
 #ifndef SL_MMA_PRELUDE
 #define SL_MMA_PRELUDE
+#ifdef SL_HIP
+__device__ __forceinline__ unsigned sl_lane() { return __lane_id() & 31u; }
+#else
 __device__ __forceinline__ unsigned sl_lane() { unsigned l; asm("mov.u32 %0, %%laneid;" : "=r"(l)); return l; }
+#endif
 template<class T, size_t N> __device__ __forceinline__ const char* sl_bytes(const FixedArray<T, N>* a) { return (const char*)a->m_data; }
 template<class T> __device__ __forceinline__ const char* sl_bytes(const T* p) { return (const char*)p; }
 template<class T, size_t N> __device__ __forceinline__ char* sl_wbytes(FixedArray<T, N>* a) { return (char*)a->m_data; }
@@ -40,6 +50,7 @@ __device__ __forceinline__ uint4 sl_ld16(P* arr, unsigned element, unsigned stri
     const unsigned pitch = stride * es;
     const unsigned l = sl_lane();
     uint4 r;
+#ifndef SL_HIP
     if (sl_is_shared(arr))
     {
         unsigned sa = (unsigned)__cvta_generic_to_shared(base);
@@ -57,20 +68,30 @@ __device__ __forceinline__ uint4 sl_ld16(P* arr, unsigned element, unsigned stri
             return r;
         }
     }
+#endif
     unsigned v[4];
     // Elements of 4 bytes (the caller passes 16-bit values as words) are aligned by type: one 32-bit load per word, transposed in
     // registers. Decided at compile time: a run-time check would put every fragment's loads into a basic block of their own.
+    // HIP has no movmatrix: transposed loads take the 16-bit path below.
+#ifdef SL_HIP
+    if (es == 4 && !Trans)
+#else
     if (es == 4)
+#endif
     {
 #pragma unroll
         for (unsigned q = 0; q < 4; q++)
         {
             unsigned rb = RowsLow ? (q & 1) : (q >> 1), cb = RowsLow ? (q >> 1) : (q & 1);
             unsigned w = *(const unsigned*)(base + (rb * 8 + (l >> 2)) * pitch + cb * 16 + (l & 3) * 4);
+#ifdef SL_HIP
+            v[q] = w;
+#else
             if (Trans)
                 asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(v[q]) : "r"(w));
             else
                 v[q] = w;
+#endif
         }
         return make_uint4(v[0], v[1], v[2], v[3]);
     }
@@ -190,6 +211,7 @@ __device__ __forceinline__ void sl_acch_st(P* arr, unsigned element, unsigned st
     }
 }
 
+#ifndef SL_HIP
 __device__ __forceinline__ float4 sl_mma_f16(uint4 a, uint2 b, float4 c)
 {
     float4 d;
@@ -229,6 +251,7 @@ __device__ __forceinline__ float4 sl_mma_e4m3(uint4 a, uint2 b, float4 c)
 #endif
     return d;
 }
+#endif
 #endif
 )"
 
@@ -441,33 +464,58 @@ struct CuAccH
     }
 }
 
-// coopMatMulAdd with the generic parameters of linalg's (result type, saturation); two MMAs per 16x16 product.
+// coopMatMulAdd with the generic parameters of linalg's (result type, saturation); two MMAs per 16x16 product (HIP: one WMMA, two
+// for the 8-bit types).
 CuAccF coopMatMulAdd<CuR, let CuSat : bool>(CuA16 a, CuB16 b, CuAccF c)
 {
     CuAccF d;
+#ifdef SL_TARGET_HIP
+    float2x4 m = hip_wmma_f16(a.r, b.r, c.t0, c.t1);
+    d.t0 = m[0];
+    d.t1 = m[1];
+#else
     d.t0 = cu_mma_f16(a.r, b.r.xy, c.t0);
     d.t1 = cu_mma_f16(a.r, b.r.zw, c.t1);
+#endif
     return d;
 }
 CuAccF coopMatMulAdd<CuR, let CuSat : bool>(CuA16bf a, CuB16bf b, CuAccF c)
 {
     CuAccF d;
+#ifdef SL_TARGET_HIP
+    float2x4 m = hip_wmma_bf16(a.r, b.r, c.t0, c.t1);
+    d.t0 = m[0];
+    d.t1 = m[1];
+#else
     d.t0 = cu_mma_bf16(a.r, b.r.xy, c.t0);
     d.t1 = cu_mma_bf16(a.r, b.r.zw, c.t1);
+#endif
     return d;
 }
 CuAccI coopMatMulAdd<CuR, let CuSat : bool>(CuA8i a, CuB8i b, CuAccI c)
 {
     CuAccI d;
+#ifdef SL_TARGET_HIP
+    int2x4 m = hip_wmma_s8(a.r, b.r, c.t0, c.t1);
+    d.t0 = m[0];
+    d.t1 = m[1];
+#else
     d.t0 = cu_mma_s8(a.r, b.r.xy, c.t0);
     d.t1 = cu_mma_s8(a.r, b.r.zw, c.t1);
+#endif
     return d;
 }
 CuAccF coopMatMulAdd<CuR, let CuSat : bool>(CuA8f a, CuB8f b, CuAccF c)
 {
     CuAccF d;
+#ifdef SL_TARGET_HIP
+    float2x4 m = hip_wmma_e4m3(a.r, b.r, c.t0, c.t1);
+    d.t0 = m[0];
+    d.t1 = m[1];
+#else
     d.t0 = cu_mma_e4m3(a.r, b.r.xy, c.t0);
     d.t1 = cu_mma_e4m3(a.r, b.r.zw, c.t1);
+#endif
     return d;
 }
 

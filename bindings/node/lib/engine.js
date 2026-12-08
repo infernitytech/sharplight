@@ -52,7 +52,18 @@ function readDevice(pointer) {
     freeMemory: native.num(raw.free_memory),
     freeMemoryIsExact: raw.free_memory_is_exact === 1,
     features: native.strings(raw.features, raw.feature_count),
+    capabilities: readCapabilities(raw),
   };
+}
+
+/** The device's capabilities (#2395) as an object of name → value; {} from a library older than the fields. */
+function readCapabilities(raw) {
+  if (raw.reserved === undefined) {
+    return {};
+  }
+  const names = native.strings(raw.capability_names, raw.capability_count);
+  const values = native.strings(raw.capability_values, raw.capability_count);
+  return Object.fromEntries(names.map((name, i) => [name, values[i]]));
 }
 
 /**

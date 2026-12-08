@@ -130,16 +130,24 @@ internal sealed partial class GraphLowerer
         var x = EnsureDense(Ref(n.Inputs[0]), "nonzero");
         var y = Produce(n.Output);
         var count = ProduceSymbol(n.Attributes.Get<string>("count_symbol"));
-        bool isFloat = x.Type == DataType.F32 || x.Type == DataType.F16 || x.Type == DataType.BF16;
+        bool isFloat = x.Type == DataType.F32 || x.Type == DataType.F16 || x.Type == DataType.BF16 || x.Type == DataType.F64;
         string mask = x.Type.ElementSize switch
         {
             1 => "0xFFu",
             2 => isFloat ? "0x7FFFu" : "0xFFFFu",
             4 => isFloat ? "0x7FFFFFFFu" : "0xFFFFFFFFu",
-            _ => "0xFFFFFFFFFFFFFFFFull",
+            _ => isFloat ? "0x7FFFFFFFFFFFFFFFull" : "0xFFFFFFFFFFFFFFFFull",
         };
         string inner = x.Rank == 1 ? "1" : string.Join(",", x.Shape.Skip(1));
-        var kernel = Lib("nonzero.slang", "nonzero", Macros(("RAW", RawType(x.Type)), ("MASK", mask), ("RANK", x.Rank), ("DIMS", inner), ("WG", 256)));
+        var macros = Macros(("RAW", RawType(x.Type)), ("MASK", mask), ("RANK", x.Rank), ("DIMS", inner), ("WG", 256));
+        if (x.Type.ElementSize == 8)
+        {
+            // The mask's two words: WGSL has no 64-bit integers, so nonzero.slang tests an 8-byte element per word there (#2184).
+            macros["MASK_LO"] = "0xFFFFFFFFu";
+            macros["MASK_HI"] = isFloat ? "0x7FFFFFFFu" : "0xFFFFFFFFu";
+        }
+
+        var kernel = Lib("nonzero.slang", "nonzero", macros);
         Emit($"nonzero {n.Output.Name}", [n], [Always(kernel, _ => new Grid(1))], [Pointer(x), Pointer(y), Pointer(count), CountArg(x, x.MaxElements / x.Shape[0])],
             [x], [y, count]);
     }

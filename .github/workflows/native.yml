@@ -11,8 +11,9 @@ name: Native libraries
 #   native tests                                 C tests with ASan + UBSan (round-trips, null-backend devices, decoder fuzzing) on linux-x64
 #   smoke                                        the managed audio tests on the other native runners (decode fixtures, null-backend devices)
 #
-# CPU: Sharplight's native CPU kernels (native/sharplight_cpu: the SME int8 GEMM of Apple M4+, #1803), osx-arm64 only, built with the
+# CPU: Sharplight's native CPU kernels (native/sharplight_cpu: the SME int8 GEMM of Apple M4+, #1803), osx-arm64, built with the
 # system clang in the macos job and uploaded as `native-cpu-osx` (unpacked into native/sharplight_cpu/out/; src/Sharplight.Cpu packs it).
+# The linux-x64 AMX kernels (#2036) are built by src/Sharplight.Cpu itself on Linux runners; native tests only compiles and checks them.
 #
 # Video: Sharplight's own LGPL FFmpeg (native/ffmpeg/build.sh: FFmpeg + libvpx, dav1d, SVT-AV1, OpenH264, libopus, zlib; sources pinned
 # in third_party/sources.json) as shared libraries, artifacts `native-ffmpeg-<rid>` unpacked into native/ffmpeg/out/ by the consumers.
@@ -146,6 +147,13 @@ jobs:
         env:
           SLA_OUT: ${{ runner.temp }}/sla-asan
         run: native/sharplight_audio/tests/run.sh "$SLA_OUT/linux-x64-asan" tests/Sharplight.Audio.Tests/Fixtures 500
+
+      # The AMX kernels (#2036) with the runner's gcc and -Werror; the C test skips on runners without AMX (its results come from Intel SDE
+      # or a Xeon by hand, docs/notes/cpu-kernels.md). The packages build their own copy through src/Sharplight.Cpu on Linux runners.
+      - name: Build the CPU library (AMX)
+        env:
+          SLCPU_OUT: ${{ runner.temp }}/native-cpu-out
+        run: native/sharplight_cpu/build.sh linux-x64 --test
 
   macos:
     name: osx-arm64 (clang)

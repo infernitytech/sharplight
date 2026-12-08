@@ -1,6 +1,6 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Samples;
 using Sharplight.Vision;
-using StbImageSharp;
 
 namespace Sharplight.Cli;
 
@@ -27,10 +27,9 @@ internal static class ImageLoader
 
         try
         {
-            var image = ImageResult.FromMemory(File.ReadAllBytes(path), ColorComponents.RedGreenBlue);
-            return new RgbImage(image.Width, image.Height, image.Data);
+            return ImageCodec.Read(path);
         }
-        catch (InvalidOperationException error)
+        catch (Exception error) when (error is InvalidDataException or NotSupportedException)
         {
             throw new SampleException($"Cannot decode image '{path}': {error.Message}", error);
         }

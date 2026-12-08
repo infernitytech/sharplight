@@ -19,4 +19,7 @@ On Instinct GPUs the kernels run by default as two 32-lane halves per wavefront.
 `PortableCompilationRequest.DeviceOptions`, or a profile with `subgroupSize` 64) lowers them for the whole 64-lane wavefront instead
 (#2077); compiled, not yet measured on an Instinct GPU, so 32 stays the default.
 
-Planned: running models (#2075), matrix cores through WMMA / MFMA (#2076).
+Matrix cores: on RDNA 3 / 4 (gfx11 / gfx12) the GEMM, attention and convolution kernels compile to the WMMA instructions (f16, bf16, int8;
+#2076); Instinct GPUs keep the SIMT kernels until the MFMA forms (#2392).
+
+Planned: running models (#2075).

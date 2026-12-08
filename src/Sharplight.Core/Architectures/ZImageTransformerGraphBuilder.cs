@@ -84,7 +84,7 @@ internal sealed class ZImageTransformerGraphBuilder
         {
             // Z-Image's timestep is 1 − σ = (1000 − t) / 1000, scaled by the model's time scale.
             var time = _b.Scale(timestep, -_hp.TimeScale / 1000f, _hp.TimeScale);
-            adaln = Mlp(Sinusoids(time), P + "t_embedder");
+            adaln = Mlp(_b.Sinusoids(time, "time_frequencies", FrequencyChannels), P + "t_embedder");
             // The padded caption length c = 32 · ⌈n / 32⌉ of the n visible tokens; caption keys at or after c are masked.
             var visible = _b.Emit1("ReduceSum", [mask]);
             var padded = _b.Scale(_b.Unary("Ceil", _b.Scale(visible, 1f / SequenceMultiple)), SequenceMultiple);
@@ -146,7 +146,7 @@ internal sealed class ZImageTransformerGraphBuilder
             var scale = _b.Scale(Linear(_b.Silu(adaln), P + "final.mod"), 1f, 1f);
             var normed = _b.Mul(_b.Emit1("LayerNorm", [_b.Slice(x, 0, 0, _imageTokens)], Attributes.From(("eps", 1e-6f))), scale);
             // Z-Image predicts the negated velocity.
-            _b.Output(DiffusionGraphs.Prediction, _b.Scale(Unpatchify(Linear(normed, P + "final.linear")), -1f));
+            _b.Output(DiffusionGraphs.Prediction, _b.Scale(_b.UnpatchifyChannelsLast(Linear(normed, P + "final.linear"), _hp.LatentChannels, _hp.PatchSize, _latentHeight, _latentWidth), -1f));
         }
 
         return _b.Build();
@@ -277,21 +277,6 @@ internal sealed class ZImageTransformerGraphBuilder
         return _b.Mul(column, _b.Emit1("Cast", [_b.Reshape(row, 1, _hp.HiddenSize)], Attributes.From(("type", "f32"))));
     }
 
-    /// <summary>The sinusoidal embedding of values [1] into 256 channels, cosines first, frequencies 10000^(−i / 128).</summary>
-    private Value Sinusoids(Value values)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
-
     /// <summary>Latents [1, C, h, w] → patch rows [h/p · w/p, p·p·C], features ordered (row in patch, column in patch, channel).</summary>
     private Value Patchify(Value latent)
     {
@@ -302,17 +287,5 @@ internal sealed class ZImageTransformerGraphBuilder
         var split = _b.Reshape(latent, c, rows, p, columns, p);
         var ordered = _b.Contiguous(_b.Permute(split, 1, 3, 2, 4, 0));
         return _b.Reshape(ordered, rows * columns, (long)p * p * c);
-    }
-
-    /// <summary>Patch rows [h/p · w/p, p·p·C] (features ordered (row in patch, column in patch, channel)) → latents [1, C, h, w].</summary>
-    private Value Unpatchify(Value patches)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(patches, rows, columns, p, p, c);
-        var ordered = _b.Contiguous(_b.Permute(split, 4, 0, 2, 1, 3));
-        return _b.Reshape(ordered, 1, c, _latentHeight, _latentWidth);
     }
 }

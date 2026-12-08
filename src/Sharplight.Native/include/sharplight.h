@@ -144,6 +144,13 @@ typedef struct sharplight_device {
     int32_t free_memory_is_exact; /* 1 = measured, 0 = an estimate (e.g. the total, of a device that was not opened) */
     uint32_t feature_count;
     const char *const *features; /* detected optional features, sorted */
+    /* Provider-specific details (#2395; read them only when struct_size covers them): capability_count names, sorted, and their values at
+       the same index, e.g. the CPU device's "native_cpu_library" ("loaded", or why libsharplight_cpu was not loaded). Informational: names
+       and values may change between versions. */
+    const char *const *capability_names;
+    const char *const *capability_values;
+    uint32_t capability_count;
+    uint32_t reserved;
 } sharplight_device;
 
 /* The result of sharplight_engine_get_devices(); one sharplight_free() releases it with its devices. */

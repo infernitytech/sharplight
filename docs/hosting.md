@@ -199,6 +199,12 @@ Delegates that are not part of the JSON form: `Log` (load, unload and eviction m
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
 model's options: request callbacks, service defaults).
 
+Image token budgets of vision chat models (#2115): `LlmLoadOptions.ImageTokens` (set in `ConfigureLoad`) is the vision encoder's compiled
+bound, the most tokens one image becomes (default 1,024); `ModelServiceOptions.DefaultImageTokens` (set in `ConfigureChat` on
+`chat.Service`) is the budget of images that ask for no detail (unset = the bound). A host that compiles a large bound for document pages
+keeps ordinary chat images smaller this way, and requests ask for the bound with `ImageDetail.High` (`"detail": "high"` on
+`/v1/chat/completions`, docs/api-overview.md). Sharplight Server compiles 2,560 and answers chat images with 1,024.
+
 ### Sampling of requests that give none
 
 Many clients send no sampling fields: Claude Code (`/v1/messages`) and Codex CLI (`/v1/responses`) send neither `temperature` nor

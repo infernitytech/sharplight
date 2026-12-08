@@ -157,7 +157,7 @@ internal static class PromptBuilder
                             throw new NotSupportedException("The model has no vision tower; images are not supported.");
                         }
 
-                        images.Add(clientOptions.ImageDecoder(dc));
+                        images.Add(ImageDecoding.Decode(dc, clientOptions.ImageDecoder));
                         parts.Add(ChatContentPart.Image());
                         hasImage = true;
                         break;

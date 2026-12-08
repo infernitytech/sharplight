@@ -108,10 +108,14 @@ pub struct sharplight_device {
     pub free_memory_is_exact: i32,
     pub feature_count: u32,
     pub features: *const *const ::std::os::raw::c_char,
+    pub capability_names: *const *const ::std::os::raw::c_char,
+    pub capability_values: *const *const ::std::os::raw::c_char,
+    pub capability_count: u32,
+    pub reserved: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of sharplight_device"][::std::mem::size_of::<sharplight_device>() - 88usize];
+    ["Size of sharplight_device"][::std::mem::size_of::<sharplight_device>() - 112usize];
     ["Alignment of sharplight_device"][::std::mem::align_of::<sharplight_device>() - 8usize];
     ["Offset of field: sharplight_device::struct_size"][::std::mem::offset_of!(sharplight_device, struct_size) - 0usize];
     ["Offset of field: sharplight_device::kind"][::std::mem::offset_of!(sharplight_device, kind) - 4usize];
@@ -126,6 +130,10 @@ const _: () = {
     ["Offset of field: sharplight_device::free_memory_is_exact"][::std::mem::offset_of!(sharplight_device, free_memory_is_exact) - 72usize];
     ["Offset of field: sharplight_device::feature_count"][::std::mem::offset_of!(sharplight_device, feature_count) - 76usize];
     ["Offset of field: sharplight_device::features"][::std::mem::offset_of!(sharplight_device, features) - 80usize];
+    ["Offset of field: sharplight_device::capability_names"][::std::mem::offset_of!(sharplight_device, capability_names) - 88usize];
+    ["Offset of field: sharplight_device::capability_values"][::std::mem::offset_of!(sharplight_device, capability_values) - 96usize];
+    ["Offset of field: sharplight_device::capability_count"][::std::mem::offset_of!(sharplight_device, capability_count) - 104usize];
+    ["Offset of field: sharplight_device::reserved"][::std::mem::offset_of!(sharplight_device, reserved) - 108usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

@@ -160,7 +160,7 @@ internal sealed class FluxTransformerGraphBuilder
                 if (_hp.ZeroConditionTimestep && _references > 0)
                 {
                     // Qwen-Image-Edit-2511: the reference images' tokens are modulated as at timestep 0 (diffusers' zero_cond_t).
-                    _zeroModulationInput = _b.Silu(Mlp(Sinusoids(_b.Scale(timestep, 0f), "time_frequencies_zero", FrequencyChannels), P + "time_in"));
+                    _zeroModulationInput = _b.Silu(Mlp(_b.Sinusoids(_b.Scale(timestep, 0f), "time_frequencies_zero", FrequencyChannels), P + "time_in"));
                 }
             }
         }
@@ -169,7 +169,7 @@ internal sealed class FluxTransformerGraphBuilder
         Value text;
         using (_b.Group("input"))
         {
-            image = Linear(Patchify(latent), P + "img_in");
+            image = Linear(PatchifyLatent(latent), P + "img_in");
             if (_references > 0)
             {
                 var referenceLatents = _b.Input(DiffusionGraphs.ReferenceLatent, InputRole.Other, DataType.F32,
@@ -177,7 +177,7 @@ internal sealed class FluxTransformerGraphBuilder
                 var parts = new List<Value> { image };
                 for (int r = 0; r < _references; r++)
                 {
-                    parts.Add(Linear(Patchify(_b.Contiguous(_b.Slice(referenceLatents, 0, r, 1))), P + "img_in"));
+                    parts.Add(Linear(PatchifyLatent(_b.Contiguous(_b.Slice(referenceLatents, 0, r, 1))), P + "img_in"));
                 }
 
                 image = _b.Concat(0, [.. parts]);
@@ -229,7 +229,7 @@ internal sealed class FluxTransformerGraphBuilder
             image = _b.Slice(x, 0, _textRows, _outputRows);
             var final = Modulation(P + "final.mod", 2, ModulationRows - 2);
             var normed = Modulate(image, Chunk(final, 0, d), Chunk(final, 1, d));
-            _b.Output(DiffusionGraphs.Prediction, Unpatchify(Linear(normed, P + "final.linear")));
+            _b.Output(DiffusionGraphs.Prediction, _b.UnpatchifyChannelsFirst(Linear(normed, P + "final.linear"), _hp.LatentChannels, _hp.PatchSize, _latentHeight, _latentWidth));
         }
 
         return _b.Build();
@@ -241,10 +241,10 @@ internal sealed class FluxTransformerGraphBuilder
     /// </summary>
     private Value ConditioningVector(string p, Value timestep, Value? guidance, Value? pooled, string tag = "")
     {
-        var vector = Mlp(Sinusoids(timestep, tag + "time_frequencies", FrequencyChannels), p + "time_in");
+        var vector = Mlp(_b.Sinusoids(timestep, tag + "time_frequencies", FrequencyChannels), p + "time_in");
         if (guidance is not null && _b.HasWeight(p + "guidance_in.in_layer.weight"))
         {
-            vector = _b.Add(vector, Mlp(Sinusoids(_b.Scale(guidance, 1000f), tag + "guidance_frequencies", FrequencyChannels), p + "guidance_in"));
+            vector = _b.Add(vector, Mlp(_b.Sinusoids(_b.Scale(guidance, 1000f), tag + "guidance_frequencies", FrequencyChannels), p + "guidance_in"));
         }
 
         if (pooled is not null)
@@ -354,14 +354,14 @@ internal sealed class FluxTransformerGraphBuilder
                     throw new NotSupportedException($"The FLUX ControlNet's hint block gives {embedding.Shape[1].Fixed} channels; the transformer's tokens pack {_hp.LatentChannels}.");
                 }
 
-                controlTokens = Patchify(embedding);
+                controlTokens = PatchifyLatent(embedding);
             }
             else
             {
-                controlTokens = Patchify(control);
+                controlTokens = PatchifyLatent(control);
             }
 
-            var image = _b.Add(Linear(Patchify(latent), c + "img_in"), Linear(controlTokens, c + "control_in"));
+            var image = _b.Add(Linear(PatchifyLatent(latent), c + "img_in"), Linear(controlTokens, c + "control_in"));
             var text = Linear(_b.Reshape(context, _textRows, _hp.ContextDim), c + "txt_in");
             if (mode is not null)
             {
@@ -606,7 +606,7 @@ internal sealed class FluxTransformerGraphBuilder
     {
         int rows = ModulationRows;
         int quarter = _hp.ApproximatorChannels / 4;
-        var time = Sinusoids(timestep, "time_frequencies", quarter);
+        var time = _b.Sinusoids(timestep, "time_frequencies", quarter);
         var ones = new float[rows];
         Array.Fill(ones, 1f);
         var broadcast = _b.Constant("approximator_rows", DataType.F32, new Shape(rows, 1), MemoryMarshal.AsBytes(ones.AsSpan()).ToArray());
@@ -681,45 +681,6 @@ internal sealed class FluxTransformerGraphBuilder
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
 
-    /// <summary>
-    /// The sinusoidal embedding of values [1] into <paramref name="channels"/> channels, cosines first, frequencies 10000^(−i / half)
-    /// (diffusers' <c>Timesteps(channels, flip_sin_to_cos=True, downscale_freq_shift=0)</c>).
-    /// </summary>
-    private Value Sinusoids(Value values, string name, int channels)
-    {
-        int half = channels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant(name, DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
-
     /// <summary>Latents [1, C, h, w] → patch rows [h/p · w/p, C·p·p], features ordered (channel, row in patch, column in patch).</summary>
-    private Value Patchify(Value latent)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(latent, c, rows, p, columns, p);
-        var ordered = _b.Contiguous(_b.Permute(split, 1, 3, 0, 2, 4));
-        return _b.Reshape(ordered, rows * columns, (long)c * p * p);
-    }
-
-    /// <summary>Patch rows [h/p · w/p, C·p·p] → latents [1, C, h, w] (the inverse of <see cref="Patchify"/>).</summary>
-    private Value Unpatchify(Value patches)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(patches, rows, columns, c, p, p);
-        var ordered = _b.Contiguous(_b.Permute(split, 2, 0, 3, 1, 4));
-        return _b.Reshape(ordered, 1, c, _latentHeight, _latentWidth);
-    }
+    private Value PatchifyLatent(Value latent) => _b.PatchifyChannelsFirst(latent, _hp.LatentChannels, _hp.PatchSize, _latentHeight / _hp.PatchSize, _latentWidth / _hp.PatchSize);
 }

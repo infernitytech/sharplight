@@ -1,0 +1,26 @@
+== prompt default
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 2.06065, PPL 7.8511
+argmax hash 878f919600b70560
+== prompt f16
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 2.05812, PPL 7.8312
+argmax hash 117bcfbc01be10c8
+== prompt f8e4m3_b32
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 2.06029, PPL 7.8482
+argmax hash c979e8c369b093a0
+== prompt f8e4m3
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 2.06065, PPL 7.8511
+argmax hash 878f919600b70560
+== KL f16 || f32
+2040 rows: KL mean 2.132E-006 median 3.262E-007 99% 2.957E-005 max 3.631E-005, top-1 agreement 2038/2040 (99.90 %), max |logit diff| 0.0547
+== KL f16 || fmax
+2040 rows: KL mean 2.361E-003 median 1.246E-003 99% 2.219E-002 max 6.702E-002, top-1 agreement 1994/2040 (97.75 %), max |logit diff| 3.8477
+== KL f16 || fperhead
+2040 rows: KL mean 2.423E-003 median 1.384E-003 99% 1.843E-002 max 8.461E-002, top-1 agreement 1995/2040 (97.79 %), max |logit diff| 5.6270
+== KL f16 || f8e4m3
+2040 rows: KL mean 2.458E-003 median 1.284E-003 99% 2.350E-002 max 1.126E-001, top-1 agreement 1989/2040 (97.50 %), max |logit diff| 3.8096
+== KL f16 || f8e4m3_b32
+2040 rows: KL mean 1.220E-003 median 6.078E-004 99% 9.320E-003 max 1.433E-001, top-1 agreement 2008/2040 (98.43 %), max |logit diff| 6.0830
+== emulation runs (per-head-emulation.patch, --kv-type f32)
+f32: 2040 predictions, mean NLL 2.05813, PPL 7.8313
+f32 E4M3 emulation max: Hack2033: 64 caches, mode max; mean NLL 2.06179, PPL 7.8600, argmax hash 40f71dac5e44d57c
+f32 E4M3 emulation perhead: Hack2033: 64 caches, mode perhead; mean NLL 2.06230, PPL 7.8640, argmax hash 861cdeaec0a2f6e1

@@ -113,6 +113,54 @@ internal static class HfKvCacheScheme
     }
 
     /// <summary>
+    /// Whether <paramref name="name"/> is a zero point of a quantized attention input or KV cache (<c>….q_zero_point</c>,
+    /// <c>….k_zero_point</c>, <c>….v_zero_point</c>; llm-compressor writes them beside <c>q_scale</c> / <c>k_scale</c> / <c>v_scale</c>, e.g.
+    /// for <c>strategy: attn_head</c>, #2385). The runtime does not use them: a symmetric scheme's are all zero
+    /// (<see cref="RequireZeroAttentionZeroPoints"/>).
+    /// </summary>
+    public static bool IsAttentionZeroPoint(string name)
+        => name.EndsWith(".q_zero_point", StringComparison.Ordinal) || name.EndsWith(".k_zero_point", StringComparison.Ordinal)
+            || name.EndsWith(".v_zero_point", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Checks that every attention / KV cache zero point of the checkpoint (<see cref="IsAttentionZeroPoint"/>) is zero, as a symmetric scheme
+    /// writes them, so dropping them loses nothing (#2385).
+    /// </summary>
+    /// <param name="tensors">The checkpoint's tensors by name.</param>
+    /// <exception cref="NotSupportedException">A zero point is not zero (an asymmetric KV cache or attention quantization, which Sharplight
+    /// does not support), or its dtype cannot be read.</exception>
+    public static void RequireZeroAttentionZeroPoints(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    {
+        foreach (var (name, tensor) in tensors)
+        {
+            if (IsAttentionZeroPoint(name) && !ZeroPointValues(tensor).All(static z => z == 0))
+            {
+                throw new NotSupportedException(
+                    $"{name}: nonzero zero point — asymmetric KV cache / attention quantization is not supported (only symmetric schemes).");
+            }
+        }
+    }
+
+    /// <summary>The values of a zero-point tensor: a float dtype, or 8 / 32-bit integers (integer schemes' zero points).</summary>
+    private static unsafe double[] ZeroPointValues(SafetensorsTensor tensor)
+    {
+        int width = tensor.DType switch { "I8" or "U8" => 1, "I32" => 4, _ => 0 };
+        if (width == 0)
+        {
+            return [.. tensor.DecodeScales().Select(static z => (double)z)];
+        }
+
+        byte* data = tensor.Pointer;
+        var values = new double[tensor.ByteLength / width];
+        for (long i = 0; i < values.LongLength; i++)
+        {
+            values[i] = tensor.DType switch { "I8" => ((sbyte*)data)[i], "U8" => data[i], _ => ((int*)data)[i] };
+        }
+
+        return values;
+    }
+
+    /// <summary>
     /// Layer i of a tensor named <c>[model.][language_model.]layers.{i}.…</c> (the decoder's layers, as the mappings name them
     /// <c>layers.{i}</c>), else null.
     /// </summary>

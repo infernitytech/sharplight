@@ -35,6 +35,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   recognised by name in Studio (ControlNet path, or the model's / ControlNet's library manifest: `Repository` or a `SourceFiles` path), never
   in the engine — its diffusers config equals the depth / blur ones. The parameter `controlEncoding` is reset to the default whenever the
   model + ControlNet pair changes, so a persisted or earlier choice does not leak onto another ControlNet.
+- Chat document attachments (#2342, `Services/Documents`): one `IDocumentFormat` per format (extensions for the picker, `Matches(path)`,
+  `Read(path)` → `ExtractedDocument`), ordered in `DocumentFormats` (first match reads; `SupportedExtensions` is the union) and registered
+  by `AddStudioDocuments()` — a format registered before it wins over the built-ins. Add a format as a new provider, never a case in
+  `DocumentExtractor`. The Search page's `StructuredDocumentParser` (Services/Search) is separate.
 - Search page images of documents (#2171): `OfficePageConverter` (LibreOffice → PDF, cached in `studio/pages` under `StorageLayout.CacheDirectory`,
   with the per-process LibreOffice profile `libreoffice-profile-<pid>` beside the PDFs, #2343) + `DocumentPages` (render a PDF or converted document's page). `SearchRetrievalModelTests` case `...ThroughLibreOffice` skips without
   PDFium or `soffice`; it uses `Fixtures/slides.pptx` (python-pptx), because LibreOffice cannot convert `DocumentFixtures.Pptx` (no slide master

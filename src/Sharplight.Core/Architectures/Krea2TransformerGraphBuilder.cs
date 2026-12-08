@@ -27,7 +27,6 @@ namespace Sharplight.Architectures;
 internal sealed class Krea2TransformerGraphBuilder
 {
     private const string P = "transformer.";
-    private const float F16ProductBound = 50f;
 
     private readonly GraphBuilder _b;
     private readonly Func<string, WeightInfo?> _weights;
@@ -73,7 +72,7 @@ internal sealed class Krea2TransformerGraphBuilder
         using (_b.Group("conditioning"))
         {
             int frequencies = (int)(_weights(P + "time_in.in_layer.weight")?.Shape[1].Fixed ?? 256);
-            embedding = Linear(_b.Unary("GeluTanh", Linear(Sinusoids(timestep, frequencies), P + "time_in.in_layer")), P + "time_in.out_layer");
+            embedding = Linear(_b.Unary("GeluTanh", Linear(_b.Sinusoids(timestep, "time_frequencies", frequencies), P + "time_in.in_layer")), P + "time_in.out_layer");
             modulation = _b.Reshape(Linear(_b.Unary("GeluTanh", embedding), P + "time_mod"), 6, d);
             DeclarePositions(mask);
         }
@@ -89,7 +88,7 @@ internal sealed class Krea2TransformerGraphBuilder
         {
             var features = _b.RmsNorm(text, _b.Weight(P + "txt_in.norm.weight"), _hp.NormEps);
             text = Linear(_b.Unary("GeluTanh", Linear(features, P + "txt_in.in_layer")), P + "txt_in.out_layer");
-            x = _b.Concat(0, text, Linear(Patchify(latent), P + "img_in"));
+            x = _b.Concat(0, text, Linear(_b.PatchifyChannelsFirst(latent, _hp.LatentChannels, _hp.PatchSize, _latentHeight / _hp.PatchSize, _latentWidth / _hp.PatchSize), P + "img_in"));
         }
 
         for (int i = 0; i < _hp.Layers; i++)
@@ -104,7 +103,7 @@ internal sealed class Krea2TransformerGraphBuilder
             var table = _b.Add(_b.Weight(P + "final.mod"), embedding);
             var normed = _b.RmsNorm(image, _b.Weight(P + "final.norm.weight"), _hp.NormEps);
             var modulated = _b.Add(_b.Mul(normed, _b.Scale(_b.Slice(table, 0, 0, 1), 1f, 1f)), _b.Slice(table, 0, 1, 1));
-            _b.Output(DiffusionGraphs.Prediction, Unpatchify(Linear(modulated, P + "final.linear")));
+            _b.Output(DiffusionGraphs.Prediction, _b.UnpatchifyChannelsFirst(Linear(modulated, P + "final.linear"), _hp.LatentChannels, _hp.PatchSize, _latentHeight, _latentWidth));
         }
 
         return _b.Build();
@@ -148,12 +147,12 @@ internal sealed class Krea2TransformerGraphBuilder
         {
             int layers = _hp.TextLayers;
             attended = _b.Emit1("Attention", [q, k, v],
-                Attributes.From(("scale", scale), ("causal", false), ("sequence_rows", layers), ("sequence_keys", layers), (StandardOps.F16ProductsAttribute, F16Safe(p + "attn."))));
+                Attributes.From(("scale", scale), ("causal", false), ("sequence_rows", layers), ("sequence_keys", layers), (StandardOps.F16ProductsAttribute, AttentionPrecision.F16Safe(_weights, p + "attn."))));
         }
         else
         {
             attended = _b.Emit1("Attention", [q, k, v, _textKeyBias],
-                Attributes.From(("scale", scale), ("causal", false), (StandardOps.F16ProductsAttribute, F16Safe(p + "attn."))));
+                Attributes.From(("scale", scale), ("causal", false), (StandardOps.F16ProductsAttribute, AttentionPrecision.F16Safe(_weights, p + "attn."))));
         }
 
         x = _b.Add(x, Linear(_b.Mul(_b.Reshape(attended, rows, _hp.TextDim), _b.Sigmoid(gate)), p + "attn.o"));
@@ -171,7 +170,7 @@ internal sealed class Krea2TransformerGraphBuilder
         q = _b.Emit1("Rope", [q, _positions, _frequencyFactors], rope);
         k = _b.Emit1("Rope", [k, _positions, _frequencyFactors], rope);
         var attended = _b.Emit1("Attention", [q, k, v, _keyBias],
-            Attributes.From(("scale", 1f / MathF.Sqrt(_hp.HeadDim)), ("causal", false), (StandardOps.F16ProductsAttribute, F16Safe(p + "attn."))));
+            Attributes.From(("scale", 1f / MathF.Sqrt(_hp.HeadDim)), ("causal", false), (StandardOps.F16ProductsAttribute, AttentionPrecision.F16Safe(_weights, p + "attn."))));
         var output = Linear(_b.Mul(_b.Reshape(attended, rows, _hp.HiddenSize), _b.Sigmoid(gate)), p + "attn.o");
         x = _b.Add(x, _b.Mul(Chunk(table, 2), output));
         var y = Modulate(_b.RmsNorm(x, _b.Weight(p + "norm2.weight"), _hp.NormEps), Chunk(table, 3), Chunk(table, 4));
@@ -209,19 +208,6 @@ internal sealed class Krea2TransformerGraphBuilder
         _keyBias = _b.Concat(0, _textKeyBias, zeros);
     }
 
-    /// <summary>Whether the block's RMS norm scales bound the scores well enough for f16 products (see FLUX's builder).</summary>
-    private bool F16Safe(string p)
-    {
-        var q = _weights(p + "norm_q.weight");
-        var k = _weights(p + "norm_k.weight");
-        if (q is null || k is null || !WeightValues.IsFloat(q.Type) || !WeightValues.IsFloat(k.Type))
-        {
-            return true;
-        }
-
-        return WeightValues.ReadFloats(q).Max(MathF.Abs) * WeightValues.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
-    }
-
     /// <summary>x · (1 + scale) + shift.</summary>
     private Value Modulate(Value x, Value scale, Value shift) => _b.Add(_b.Mul(x, _b.Scale(scale, 1f, 1f)), shift);
 
@@ -236,43 +222,4 @@ internal sealed class Krea2TransformerGraphBuilder
     }
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
-
-    /// <summary>Latents [1, C, h, w] → patch rows [h/2 · w/2, C·4], features ordered (channel, row in patch, column in patch).</summary>
-    private Value Patchify(Value latent)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(latent, c, rows, p, columns, p);
-        var ordered = _b.Contiguous(_b.Permute(split, 1, 3, 0, 2, 4));
-        return _b.Reshape(ordered, rows * columns, (long)c * p * p);
-    }
-
-    /// <summary>Patch rows [h/2 · w/2, C·4] → latents [1, C, h, w] (the inverse of <see cref="Patchify"/>).</summary>
-    private Value Unpatchify(Value patches)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(patches, rows, columns, c, p, p);
-        var ordered = _b.Contiguous(_b.Permute(split, 2, 0, 3, 1, 4));
-        return _b.Reshape(ordered, 1, c, _latentHeight, _latentWidth);
-    }
-
-    /// <summary>The sinusoidal embedding of the timestep σ · 1000 into <paramref name="channels"/> channels, cosines first, 10000^(−i / half).</summary>
-    private Value Sinusoids(Value values, int channels)
-    {
-        int half = channels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
 }
