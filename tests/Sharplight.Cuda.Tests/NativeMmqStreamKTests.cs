@@ -9,7 +9,7 @@ namespace Sharplight.Cuda.Tests;
 
 /// <summary>
 /// The stream-K form of the int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_SK</c>, #1959): a gate / up pair of Q4Z_G128 weights with
-/// integer zero points whose column tiles number between the SM count and 1.4 times it, at batches of one token tile (48 rows: 64-row
+/// integer zero points whose column tiles number between the SM count and 1.6 times it, at batches of one token tile (48 rows: 64-row
 /// tiles, 96 rows: 128-row tiles), where the blocks share all tiles' K steps and a tile's head partial is continued by the next block. Its
 /// rows must equal bit for bit those of a 300-row batch (three token tiles: whole tiles, no stream-K; every output's MMA chain over K is the
 /// same), and be close to the CPU's products.
@@ -17,9 +17,10 @@ namespace Sharplight.Cuda.Tests;
 public sealed class NativeMmqStreamKTests
 {
     [Theory]
-    [InlineData(48)]
-    [InlineData(96)]
-    public void StreamKTilesMatchWholeTiles(int rows)
+    [InlineData(48, 1.15)]
+    [InlineData(96, 1.15)]
+    [InlineData(48, 1.5)]
+    public void StreamKTilesMatchWholeTiles(int rows, double rounds)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -34,8 +35,9 @@ public sealed class NativeMmqStreamKTests
             sms = probe.Properties.Multiprocessors;
         }
 
-        // 2 ffn / 128 column tiles of the dual form, a multiple of 4 (ffn a multiple of 256, the down projection's K) in (sms, 1.4 sms].
-        int ffn = 256 * (int)Math.Ceiling(sms * 1.15 / 4);
+        // 2 ffn / 128 column tiles of the dual form, a multiple of 4 (ffn a multiple of 256, the down projection's K) in (sms, 1.6 sms]:
+        // ~rounds x the SMs (1.5: past #1959's bound of 1.4, inside #2404's).
+        int ffn = 256 * (int)Math.Ceiling(sms * rounds / 4);
         var launches = new List<string>();
         var streamK = Run(provider.OpenDevice(info), rows, ffn, launches);
         Assert.Contains(launches, l => l.Contains("native mmq", StringComparison.Ordinal));

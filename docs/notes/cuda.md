@@ -345,10 +345,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
-  SMs < column tiles <= 1.4 SMs) shares all tiles' K steps between one block per SM, head partial continued by the next block
+  SMs < column tiles <= 1.6 SMs; 1.4 before #2404, whose pair ring gains to 1.6 rounds on the RTX PRO 6000) shares all tiles' K steps between one block per SM, head partial continued by the next block
   (bit-identical, F4_SK's handshake; partials in the split scratch, flags in the arrival counters); `MQN_SK=0` in
-  `SHARPLIGHT_NATIVE_MMQ_MACROS` keeps whole tiles. Q4Z 64-row tiles take `MQN_RXN` 3 / `MQN_RWN` 4 (`NativeMmqRawStages`: every step
-  commits a group, the top of a step waits `MQN_RPEND` groups). q / k / v groups whose own splits overflow one round take one common
+  `SHARPLIGHT_NATIVE_MMQ_MACROS` keeps whole tiles. Q4Z 64-row tiles took `MQN_RXN` 3 / `MQN_RWN` 4 until the pair ring (#2361; every step
+  commits a group, the top of a step waits `MQN_RPEND` groups); the pair ring's 2 / 4 also wins on Blackwell (#2404: 3 / 4 level in the
+  harness, 3 / 5 does not fit 99 KiB for `q4z_g32c`). q / k / v groups whose own splits overflow one round take one common
   split (`NativeMmqGroupSplit`). Time these shapes with `bench/s216_mmq/bench_mmq.cu -DLAYERS=n` (sustained, the model's pace), not
   the L2-flushed launch alone. The 16-row K-quant decode GEMM (`gemm_kq_native`, Q4Z_G128) is insensitive to stages, splits, L2 prefetch,
   weight-ring depth and 2 blocks per SM (all ~41 µs for Qwen3-8B gate / up, 1.31 TB/s), while a copy-only model of its weight stream

@@ -141,6 +141,9 @@ internal sealed partial class GraphLowerer
     /// lowering takes it), sustained µs: Q4_K at 80 rows 107 → 100 / 69 → 60, 128 rows 136 → 132 / 76 → 74; Q5_K at 80 rows 138 → 124 / 78 → 71,
     /// 128 rows 162 → 157 / 85 → 81; Q4Z_G128 at 64 rows (against its 3 / 4 ring) 110 → 88 / 62 → 50 (split 3), 128 rows 127 → 120 /
     /// 74 → 75. Prompt sizes: see the benchmark. Bit-identical.
+    /// Blackwell (#2404, docs/benchmarks/2404.md; RTX PRO 6000, Qwen3.8-27B-AWQ-INT4 shapes as q4z_g32c, sustained µs at 64 rows): pairs on
+    /// 2 / 4 also lead there, dual gate / up 133.8 vs 144.2 for #1959's 3 / 4 ring (in_proj 65.5 vs 71.4, down 79.0 vs 83.4); pairs on
+    /// 3 / 4 are level (135.1), and 3 / 5 (windows, 108 KiB) does not fit sm_120's 99 KiB for q4z_g32c (stored blocks: 140.6 vs 139.9).
     /// <paramref name="allowPairs"/> false: the ring without the pair form (the expert-grouped form's single, down form: its short reductions,
     /// 6 K steps, lost 2-5 %; its dual form takes pairs, Q4Z_G128 experts at 128 / 512 / 2,048 tokens −5 / −5 / −2 %).
     /// </summary>
@@ -779,8 +782,11 @@ internal sealed partial class GraphLowerer
     /// evenly between one block per SM (<c>MQN_SK</c>, #1959, docs/benchmarks/1959.md): Q4Z_G32 / Q4Z_G128 on the raw ring, one token tile,
     /// no K split, and more tiles than SMs but at most <see cref="NativeMmqStreamKMaxTiles"/> times as many. One block per SM streams
     /// its tile at a latency-bound pace, so a second round costs about a block's time however few tiles it holds: Qwen3-8B-AWQ gate / up
-    /// at 64 rows (192 tiles on the RTX 5090's 170 SMs) 74.8 → 56.4 µs per launch back to back. From ~1.5 rounds of tiles the even split
-    /// no longer gains (260 tiles: 78.6 both ways; 300: 81.2 vs 88.2). The same results bit for bit.
+    /// at 64 rows (192 tiles on the RTX 5090's 170 SMs) 74.8 → 56.4 µs per launch back to back. On #1959's ring from ~1.5 rounds of tiles
+    /// the even split no longer gained (260 tiles: 78.6 both ways; 300: 81.2 vs 88.2). With the step-pair ring (#2361) it gains up to 1.6
+    /// rounds (#2404, docs/benchmarks/2404.md; RTX PRO 6000, 188 SMs, Q4Z_G32C, K = 5120, sustained µs, 64 / 33 rows): Qwen3.8-27B's dual
+    /// gate / up (272 tiles, 1.45 rounds) 132.6 → 119.3 / 118.0 → 103.4, 282 tiles 136.4 → 122.4, 300 tiles (1.6 rounds) 140.1 → 132.1 /
+    /// 123.3 → 114.0. Below one round whole tiles stay faster (in_proj, 128 tiles: 64.8 vs 70.4). The same results bit for bit.
     /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_SK=0</c> keeps whole tiles.
     /// </summary>
     private bool NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split)
@@ -792,7 +798,7 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>Most column tiles per SM of a stream-K launch (<see cref="NativeMmqStreamK"/>).</summary>
-    private const double NativeMmqStreamKMaxTiles = 1.4;
+    private const double NativeMmqStreamKMaxTiles = 1.6;
 
     /// <summary>
     /// Bytes of a block's stream-K partial (<c>MQN_SK</c>) on <paramref name="tileRows"/>-row tiles: 256 threads x the raw accumulators
