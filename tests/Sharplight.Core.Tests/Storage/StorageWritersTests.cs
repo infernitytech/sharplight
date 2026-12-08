@@ -23,6 +23,7 @@ public sealed partial class StorageWritersTests
         ["src/Sharplight.Vulkan/VulkanLibrary.cs"] = "loads the Vulkan loader shipped next to the app (read only)",
         ["src/Sharplight.WebGpu/Interop/WebGpuLibrary.cs"] = "loads a WebGPU library (wgpu-native / Dawn) shipped next to the app (read only, #2093)",
         ["src/Sharplight.Cuda/Interop/CudaLibraries.cs"] = "loads the redistributable CUDA libraries shipped next to the app (read only)",
+        ["src/Sharplight.Hip/HiprtcWorkerPool.cs"] = "looks up the hiprtc worker program (#2399) shipped next to the app, also under runtimes/<rid>/native (read only)",
         ["src/Sharplight.Cpu/NativeCpuLibrary.cs"] = "loads the native CPU kernel library (SME #1803, AMX #2036) shipped next to the app (read only)",
         ["apps/Sharplight.Studio/Services/Documents/PdfCheckCommand.cs"] = "--pdf-check (#720): looks up PDFium next to the executable (read only) and renders a generated PDF in a temp folder it deletes again",
         ["apps/Sharplight.Studio/Services/CodingTools/OpenCodeTool.cs"] = "Settings > Coding tools (#1003, #1066): OpenCode's own config file (~/.config/opencode/opencode.json under XDG_CONFIG_HOME), not Sharplight data",
