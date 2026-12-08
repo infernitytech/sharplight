@@ -39,7 +39,8 @@ struct ModelState {
 } // namespace detail
 
 /// A model of an engine: its file and load settings, loaded or not (sharplight_model). Copies share one model; it is unloaded and destroyed
-/// when the last copy is gone. Every member may be called from any thread, concurrently: chat requests are batched over the model's slots.
+/// when the last copy is gone. Every member may be called from any thread, concurrently: chat requests run on the model's slots (one
+/// session each, one slot by default), the rest wait in order.
 class Model {
 public:
     /// Loads the model (weights, kernels, upload). Blocks until it is loaded; nothing to do when it is. Cancelling ends the load with
@@ -153,7 +154,7 @@ public:
     /// stream.hpp). The request's cancellation is replaced by the stream's own.
     ChatStream stream(ChatRequest request) const;
 
-    /// Prefills the prompt prefix that requests starting with these messages share into the prefix cache, without an answer.
+    /// Prefills the prompt prefix that requests starting with these messages share into an idle session's context, without an answer.
     ChatResult warm_up(const ChatRequest &prefix) const { return run_chat(prefix, nullptr, nullptr, true); }
 
     /// Transcribes a whole recording: `frames` frames of `channels` interleaved float samples at `sample_rate` Hz.

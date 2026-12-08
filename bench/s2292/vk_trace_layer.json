@@ -1,0 +1,12 @@
+{
+  "file_format_version": "1.0.0",
+  "layer": {
+    "name": "VK_LAYER_SL_trace",
+    "type": "GLOBAL",
+    "library_path": "./libvk_trace_layer.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "Sharplight #2292: barrier rewrites and command buffer timeline",
+    "functions": { "vkGetInstanceProcAddr": "bl_GetInstanceProcAddr", "vkGetDeviceProcAddr": "bl_GetDeviceProcAddr" }
+  }
+}

@@ -410,7 +410,7 @@ pub struct ChatResult {
     /// The tool calls of the answer.
     pub tool_calls: Vec<ToolCall>,
     pub prompt_tokens: u32,
-    /// Of the prompt, served from the prefix cache.
+    /// Of the prompt, reused from the session's context.
     pub cached_tokens: u32,
     pub generated_tokens: u32,
     /// Waiting for a free slot.

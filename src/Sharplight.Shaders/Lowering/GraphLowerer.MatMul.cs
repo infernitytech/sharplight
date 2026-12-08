@@ -28,11 +28,14 @@ internal sealed partial class GraphLowerer
     private static readonly int NvTileColumns = DiagnosticSwitches.WorkgroupMatrixTile[1];
     private static readonly int NvTileK = DiagnosticSwitches.WorkgroupMatrixTile[2];
 
-    /// <summary>Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch(long)"/>).</summary>
-    private readonly BufferDecl?[] _splitScratch = new BufferDecl?[3];
+    /// <summary>
+    /// Split-K partial-sum buffers, used in rotation (see <see cref="SplitScratch(long)"/>): three, or one on a device that orders every
+    /// launch (<see cref="LoweringOptions.OrdersEveryDispatch"/>).
+    /// </summary>
+    private BufferDecl?[] _splitScratch = new BufferDecl?[3];
 
     /// <summary>Arrival counters of the fused split-K reduction, one per split-K scratch slot (see <see cref="SplitArrivals"/>).</summary>
-    private readonly BufferDecl?[] _splitArrivals = new BufferDecl?[3];
+    private BufferDecl?[] _splitArrivals = new BufferDecl?[3];
 
     private int _splitScratchNext;
 
@@ -2552,7 +2555,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The split-K partial-sum buffer for the next matmul, grown to <paramref name="bytes"/>. Consecutive matmuls get different
     /// buffers (three in rotation), so sibling matmuls of one dependency level (Q/K/V, gate/up) do not order each other through
-    /// the scratch and can share barriers.
+    /// the scratch and can share barriers; one buffer on a device that orders every launch anyway (<see cref="LoweringOptions.OrdersEveryDispatch"/>).
     /// </summary>
     private BufferDecl SplitScratch(long bytes)
     {

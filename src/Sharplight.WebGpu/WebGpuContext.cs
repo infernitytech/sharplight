@@ -14,7 +14,14 @@ namespace Sharplight.WebGpu;
 internal sealed unsafe class WebGpuContext : IDisposable
 {
     private const ulong CopyAlignment = 4;
+
+    // Immediate data used for launch parameters (#2292): a parameter block is 256 bytes (WgslGridFold.ParameterBlock), Vulkan guarantees 128.
+    private const uint MaxImmediateBytes = 256;
+    private const uint MinImmediateBytes = 128;
     private static readonly TimeSpan s_pollTimeout = TimeSpan.FromMinutes(2);
+
+    // Launch parameters as immediate data where the implementation has it (#2292); off = always the parameter buffer.
+    private static readonly bool s_immediates = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_IMMEDIATES") ?? true;
 
     private readonly WebGpuErrorSink _errors = new();
     private GCHandle _errorsHandle;
@@ -47,6 +54,12 @@ internal sealed unsafe class WebGpuContext : IDisposable
 
     /// <summary>Whether the device writes timestamps (<c>timestamp-query</c>: per-launch GPU times when profiling).</summary>
     public bool HasTimestamps { get; private set; }
+
+    /// <summary>
+    /// The bytes of immediate data a pipeline may declare (#2292: wgpu-native's <c>Immediates</c> feature, push constants on Vulkan;
+    /// at most 256), or 0 when the device has none and kernels read their parameters from a storage buffer.
+    /// </summary>
+    public uint ImmediateBytes { get; private set; }
 
     /// <summary>Whether the device was created with <c>subgroups</c>.</summary>
     public bool HasSubgroups { get; private set; }
@@ -232,7 +245,9 @@ internal sealed unsafe class WebGpuContext : IDisposable
     /// <param name="readOnlyMask">The buffer slots (bit k = binding 1 + k) the shader declares <c>var&lt;storage, read&gt;</c>.</param>
     /// <returns>The pipeline and its bind group layout; release them with <see cref="ReleasePipeline"/> and <see cref="ReleaseBindGroupLayout"/>.</returns>
     /// <exception cref="WebGpuException">The shader does not compile or the pipeline is invalid; the message carries the compiler's text.</exception>
-    public (nint Pipeline, nint BindGroupLayout) CreateComputePipeline(string wgsl, string entryPoint, int storageBindings, uint readOnlyMask = 0)
+    /// <param name="immediateBytes">The bytes of immediate data the shader declares (at most <see cref="ImmediateBytes"/>); nonzero leaves
+    /// binding 0 (the parameters) out of the layout.</param>
+    public (nint Pipeline, nint BindGroupLayout) CreateComputePipeline(string wgsl, string entryPoint, int storageBindings, uint readOnlyMask = 0, uint immediateBytes = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(storageBindings);
         ThrowIfFaulted();
@@ -255,14 +270,16 @@ internal sealed unsafe class WebGpuContext : IDisposable
             WgpuShaderModuleDescriptor moduleDescriptor = new() { NextInChain = (WgpuChainedStruct*)&wgslSource };
             module = WgpuApi.wgpuDeviceCreateShaderModule(_device, &moduleDescriptor);
 
-            int entryCount = storageBindings + 1;
+            int first = immediateBytes > 0 ? 1 : 0;
+            int entryCount = storageBindings + 1 - first;
             WgpuBindGroupLayoutEntry[] entries = new WgpuBindGroupLayoutEntry[entryCount];
-            for (int i = 0; i < entryCount; i++)
+            for (int e = 0; e < entryCount; e++)
             {
-                entries[i].Binding = (uint)i;
-                entries[i].Visibility = WgpuShaderStage.Compute;
+                int i = e + first;
+                entries[e].Binding = (uint)i;
+                entries[e].Visibility = WgpuShaderStage.Compute;
                 bool readOnly = i == 0 || (i <= 32 && (readOnlyMask & (1u << (i - 1))) != 0);
-                entries[i].Buffer.Type = readOnly ? WgpuBufferBindingType.ReadOnlyStorage : WgpuBufferBindingType.Storage;
+                entries[e].Buffer.Type = readOnly ? WgpuBufferBindingType.ReadOnlyStorage : WgpuBufferBindingType.Storage;
             }
 
             fixed (WgpuBindGroupLayoutEntry* entryArray = entries)
@@ -271,7 +288,14 @@ internal sealed unsafe class WebGpuContext : IDisposable
                 layout = WgpuApi.wgpuDeviceCreateBindGroupLayout(_device, &layoutDescriptor);
             }
 
-            WgpuPipelineLayoutDescriptor pipelineLayoutDescriptor = new() { BindGroupLayoutCount = 1, BindGroupLayouts = &layout };
+            WgpuPipelineLayoutExtras extras = new() { Chain = new WgpuChainedStruct { SType = WgpuSType.PipelineLayoutExtras }, ImmediateDataSize = immediateBytes };
+            WgpuPipelineLayoutDescriptor pipelineLayoutDescriptor = new()
+            {
+                NextInChain = immediateBytes > 0 ? &extras.Chain : null,
+                BindGroupLayoutCount = 1,
+                BindGroupLayouts = &layout,
+                ImmediateSize = immediateBytes,
+            };
             pipelineLayout = WgpuApi.wgpuDeviceCreatePipelineLayout(_device, &pipelineLayoutDescriptor);
 
             WgpuComputePipelineDescriptor pipelineDescriptor = new()
@@ -363,7 +387,8 @@ internal sealed unsafe class WebGpuContext : IDisposable
     /// <param name="x">Workgroups in X.</param>
     /// <param name="y">Workgroups in Y.</param>
     /// <param name="z">Workgroups in Z.</param>
-    public void Dispatch(nint pipeline, nint bindGroup, uint x, uint y, uint z)
+    /// <param name="immediates">The pipeline's immediate data (empty when it has none).</param>
+    public void Dispatch(nint pipeline, nint bindGroup, uint x, uint y, uint z, ReadOnlySpan<byte> immediates = default)
     {
         ThrowIfFaulted();
         if (_pass == 0)
@@ -387,6 +412,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
             _passBindGroup = bindGroup;
         }
 
+        SetImmediates(_pass, immediates);
         WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(_pass, x, y, z);
     }
 
@@ -401,7 +427,8 @@ internal sealed unsafe class WebGpuContext : IDisposable
     /// <param name="z">Workgroups in Z.</param>
     /// <param name="querySet">A timestamp query set (<see cref="CreateTimestampQuerySet"/>).</param>
     /// <param name="query">The index of the start query.</param>
-    public void DispatchTimed(nint pipeline, nint bindGroup, uint x, uint y, uint z, nint querySet, uint query)
+    /// <param name="immediates">The pipeline's immediate data (empty when it has none).</param>
+    public void DispatchTimed(nint pipeline, nint bindGroup, uint x, uint y, uint z, nint querySet, uint query, ReadOnlySpan<byte> immediates = default)
     {
         ThrowIfFaulted();
         EndPass();
@@ -411,9 +438,23 @@ internal sealed unsafe class WebGpuContext : IDisposable
         nint pass = WgpuApi.wgpuCommandEncoderBeginComputePass(_encoder, &passDescriptor);
         WgpuApi.wgpuComputePassEncoderSetPipeline(pass, pipeline);
         WgpuApi.wgpuComputePassEncoderSetBindGroup(pass, 0, bindGroup, 0, null);
+        SetImmediates(pass, immediates);
         WgpuApi.wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
         WgpuApi.wgpuComputePassEncoderEnd(pass);
         WgpuApi.wgpuComputePassEncoderRelease(pass);
+    }
+
+    private static void SetImmediates(nint pass, ReadOnlySpan<byte> immediates)
+    {
+        if (immediates.IsEmpty)
+        {
+            return;
+        }
+
+        fixed (byte* data = immediates)
+        {
+            WgpuApi.wgpuComputePassEncoderSetImmediates(pass, 0, (uint)immediates.Length, data);
+        }
     }
 
     /// <summary>Creates a set of <paramref name="count"/> timestamp queries (needs <see cref="HasTimestamps"/>).</summary>
@@ -684,7 +725,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         required.MaxBindGroups = adapterLimits.MaxBindGroups;
         required.MaxBindingsPerBindGroup = adapterLimits.MaxBindingsPerBindGroup;
 
-        WgpuFeatureName* features = stackalloc WgpuFeatureName[4];
+        WgpuFeatureName* features = stackalloc WgpuFeatureName[5];
         int featureCount = 0;
         if (WgpuApi.wgpuAdapterHasFeature(_adapter, WgpuFeatureName.TimestampQuery) != 0)
         {
@@ -703,6 +744,23 @@ internal sealed unsafe class WebGpuContext : IDisposable
         else if (WgpuApi.wgpuAdapterHasFeature(_adapter, WgpuFeatureName.NativeSubgroup) != 0)
         {
             features[featureCount++] = WgpuFeatureName.NativeSubgroup;
+        }
+
+        // wgpu-native's immediate data (#2292): its size is a native limit (WgpuNativeLimits), only asked for with the feature.
+        WgpuNativeLimits nativeLimits = default;
+        if (s_immediates && WebGpuLibrary.HasExport("wgpuComputePassEncoderSetImmediates")
+            && WgpuApi.wgpuAdapterHasFeature(_adapter, WgpuFeatureName.NativeImmediates) != 0)
+        {
+            WgpuLimits probe = default;
+            nativeLimits.Chain.SType = WgpuSType.NativeLimits;
+            probe.NextInChain = &nativeLimits.Chain;
+            if (WgpuApi.wgpuAdapterGetLimits(_adapter, &probe) == WgpuStatus.Success && nativeLimits.MaxImmediateSize >= MinImmediateBytes)
+            {
+                features[featureCount++] = WgpuFeatureName.NativeImmediates;
+                nativeLimits.Chain.Next = null;
+                nativeLimits.MaxImmediateSize = Math.Min(nativeLimits.MaxImmediateSize, MaxImmediateBytes);
+                required.NextInChain = &nativeLimits.Chain;
+            }
         }
 
         WgpuDeviceDescriptor descriptor = new()
@@ -740,6 +798,7 @@ internal sealed unsafe class WebGpuContext : IDisposable
         }
 
         HasTimestamps = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.TimestampQuery) != 0;
+        ImmediateBytes = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.NativeImmediates) != 0 ? nativeLimits.MaxImmediateSize : 0;
         HasF16 = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.ShaderF16) != 0;
         StandardSubgroups = WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.Subgroups) != 0;
         HasSubgroups = StandardSubgroups || WgpuApi.wgpuDeviceHasFeature(_device, WgpuFeatureName.NativeSubgroup) != 0;

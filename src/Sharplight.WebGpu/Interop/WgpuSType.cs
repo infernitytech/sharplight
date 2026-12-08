@@ -19,4 +19,10 @@ internal enum WgpuSType
     ExternalTextureBindingEntry = 0x0000000e,
     CompatibilityModeLimits = 0x0000000f,
     TextureBindingViewDimension = 0x00000010,
+
+    /// <summary>wgpu-native's <c>WGPUSType_NativeLimits</c> (<c>wgpu.h</c>, <see cref="WgpuNativeLimits"/>).</summary>
+    NativeLimits = 0x00030002,
+
+    /// <summary>wgpu-native's <c>WGPUSType_PipelineLayoutExtras</c> (<c>wgpu.h</c>, <see cref="WgpuPipelineLayoutExtras"/>).</summary>
+    PipelineLayoutExtras = 0x00030003,
 }

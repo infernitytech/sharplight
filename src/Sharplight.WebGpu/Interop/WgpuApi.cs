@@ -145,6 +145,9 @@ internal static unsafe partial class WgpuApi
     public static partial void wgpuComputePassEncoderSetBindGroup(nint computePassEncoder, uint groupIndex, nint group, nuint dynamicOffsetCount, uint* dynamicOffsets);
 
     [LibraryImport(WebGpuLibrary.Name)]
+    public static partial void wgpuComputePassEncoderSetImmediates(nint computePassEncoder, uint offset, uint sizeBytes, void* data);
+
+    [LibraryImport(WebGpuLibrary.Name)]
     public static partial void wgpuComputePassEncoderDispatchWorkgroups(nint computePassEncoder, uint workgroupCountX, uint workgroupCountY, uint workgroupCountZ);
 
     [LibraryImport(WebGpuLibrary.Name)]

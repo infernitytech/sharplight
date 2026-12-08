@@ -763,7 +763,7 @@ class ChatStream:
 
 class Model(_TextTasks, _VisionTasks, _GenerationTasks, _AudioTasks):
     """A model of an :class:`Engine` (``Engine.create_model`` / ``Engine.load_model``). Thread-safe: any number of threads may send
-    requests at once (a chat model serves ``slots`` of them together)."""
+    requests at once (a chat model runs ``slots`` of them at a time, one independent session each, and queues the rest)."""
 
     def __init__(self, engine: Engine, handle: c_void_p) -> None:
         self._engine = engine  # keeps the engine alive while the model is used

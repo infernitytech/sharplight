@@ -146,6 +146,8 @@ internal sealed class WebGpuCodeGenerator
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             // WGSL has no device-scope memory fences: workgroups of one dispatch do not hand results to each other.
             CrossWorkgroupFences = false,
+            // Every dispatch of a pass sees the writes of the one before: the split-K launches share one scratch buffer (#2291).
+            OrdersEveryDispatch = true,
             Cache = cache,
             MatMulInputStatistics = (device as WebGpuDevice)?.Options.MatMulInputStatistics,
         });

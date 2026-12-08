@@ -26,6 +26,12 @@ internal enum WgpuFeatureName
     PrimitiveIndex = 0x00000015,
     TextureComponentSwizzle = 0x00000016,
 
+    /// <summary>
+    /// wgpu-native's immediate data (<c>WGPUNativeFeature_Immediates</c> of <c>wgpu.h</c>): <c>var&lt;immediate&gt;</c> in WGSL, set per dispatch
+    /// with <c>wgpuComputePassEncoderSetImmediates</c> (push constants on Vulkan).
+    /// </summary>
+    NativeImmediates = 0x00030001,
+
     /// <summary>wgpu-native's subgroup operations in compute shaders (<c>WGPUNativeFeature_Subgroup</c> of <c>wgpu.h</c>); wgpu-native v29 does not report <see cref="Subgroups"/>.</summary>
     NativeSubgroup = 0x00030021,
 }

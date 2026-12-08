@@ -79,7 +79,7 @@ model.chat("Think first: 17 * 23?", thinking=True).reasoning
 
 `model.stream(...)` takes the same arguments and yields the text pieces as they are generated; `stream.result` is the whole
 `ChatResult` afterwards. Leaving the loop early cancels the request. Any number of threads may call `chat` at once (the GIL is released
-while the engine works); `slots` of them run together.
+while the engine works); `slots` of them run at a time (one independent session each, one slot by default), the rest wait in order.
 
 ## Speech, embeddings, reranking, classification
 

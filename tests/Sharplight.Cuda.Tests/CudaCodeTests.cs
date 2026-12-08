@@ -1718,6 +1718,32 @@ public sealed class CudaCodeTests
     }
 
     [Theory]
+    [InlineData(64, 0, true)]
+    [InlineData(128, 0, false)]
+    [InlineData(256, 100, true)]
+    public void NativeAttentionHalfPvSumsOfLargeValuesStayFinite(int headSize, int window, bool sinks)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation), "The GPU runs f32-accumulating MMAs at full rate (no FN_PV16).");
+
+        // Values up to 40,000 (an f16 cache holds up to 65,504): an f16 chunk of 32 keys overflows from ~2,000 on, which gave NaN outputs
+        // until #2456. The blocks whose accumulators turned non-finite run their key loop again with the chunks' probabilities times 2^-5.
+        const float amplitude = 40000f;
+        var actual = RunCachedAttention(provider.OpenDevice(info), headSize, window, sinks, valueAmplitude: amplitude);
+        var f32 = new DeviceOptions();
+        f32.DisabledFeatures.Add(DeviceFeatures.HalfRateF32Accumulation);
+        var reference = RunCachedAttention(provider.OpenDevice(info, f32), headSize, window, sinks, valueAmplitude: amplitude);
+        for (int i = 0; i < reference.Length; i++)
+        {
+            Assert.True(float.IsFinite(actual[i]) && Math.Abs(reference[i] - actual[i]) <= 2e-3 * amplitude,
+                $"o[{i}]: {actual[i]} vs the f32 sums' {reference[i]}");
+        }
+    }
+
+    [Theory]
     [InlineData(false, 32, 2048)]
     [InlineData(true, 32, 2048)]
     [InlineData(false, 40, 2048)]
@@ -1753,10 +1779,11 @@ public sealed class CudaCodeTests
 
     /// <summary>
     /// Causal attention of <see cref="NativeAttentionMatchesTheCpu"/>: prompt chunks (default 150, 70 and 5 rows of 8 query heads on 2 KV
-    /// heads) written to <paramref name="kv"/> caches (default f16) and attended, the outputs of all chunks concatenated.
+    /// heads) written to <paramref name="kv"/> caches (default f16) and attended, the outputs of all chunks concatenated. The values are a
+    /// sine of amplitude <paramref name="valueAmplitude"/>.
     /// </summary>
     private static float[] RunCachedAttention(IComputeDevice device, int headSize, int window, bool sinks, int hq = 8, int hkv = 2, int[]? passes = null,
-        DataType? kv = null)
+        DataType? kv = null, float valueAmplitude = 1f)
     {
         kv ??= DataType.F16;
         int[] chunks = passes ?? [150, 70, 5];
@@ -1797,7 +1824,7 @@ public sealed class CudaCodeTests
             float[] Values(int count, float step, float amplitude) => [.. Enumerable.Range(0, count).Select(i => amplitude * MathF.Sin(i * step))];
             var q = Values(total * hq * headSize, 0.37f, 2f);
             var k = Values(total * hkv * headSize, 0.53f, 2f);
-            var v = Values(total * hkv * headSize, 0.71f, 1f);
+            var v = Values(total * hkv * headSize, 0.71f, valueAmplitude);
             var output = new float[total * hq * headSize];
             int past = 0;
             foreach (int c in chunks)

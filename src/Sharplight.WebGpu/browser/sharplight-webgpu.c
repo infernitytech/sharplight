@@ -13,3 +13,13 @@ uint32_t wgpuDevicePoll(void *device, uint32_t wait, void *submissionIndex)
     (void)submissionIndex;
     return 0;
 }
+
+// wgpu-native's immediate data (#2292), imported by WgpuApi but only called on devices with WGPUNativeFeature_Immediates, which
+// Dawn never reports; defined so the import links.
+void wgpuComputePassEncoderSetImmediates(void *encoder, uint32_t offset, uint32_t sizeBytes, void const *data)
+{
+    (void)encoder;
+    (void)offset;
+    (void)sizeBytes;
+    (void)data;
+}
