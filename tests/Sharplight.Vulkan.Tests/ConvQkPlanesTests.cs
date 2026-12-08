@@ -140,7 +140,8 @@ public sealed class ConvQkPlanesTests
             var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
             var names = program.Launches.Where(l => l.Select(b) is not null).Select(l => $"{l.Name}:{l.Select(b)!.Kernel.EntryPoint}").ToList();
             Assert.DoesNotContain(names, n => n.EndsWith("delta_chunk_qk", StringComparison.Ordinal));
-            Assert.Contains(names, n => n.EndsWith("conv1d_tokens", StringComparison.Ordinal));
+            // The planes form: recurrent.slang's conv1d_tokens or, for CUDA, conv_tokens_native.cu (#2312).
+            Assert.Contains(names, n => n.EndsWith("conv1d_tokens", StringComparison.Ordinal) || n.EndsWith("conv_tokens_native", StringComparison.Ordinal));
             // Either chunked state form: #1543's key-split row form (delta_chunk_rows) takes this small graph (2 heads x 128 x 128) on 128 units.
             Assert.Contains(names, n => n.EndsWith("delta_chunk_state", StringComparison.Ordinal) || n.EndsWith("delta_chunk_rows", StringComparison.Ordinal));
         }
