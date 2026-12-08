@@ -1,0 +1,7 @@
+ready=1 after 97 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 25.833103958982974, "agg_tok_s": 475.66873959515345, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 37.98077503413324, "ttft_p50_ms": 1864.6876499988139, "ttft_p95_ms": 
+== poisson c16 rate 1.3007/s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 46.245892592996825, "agg_tok_s": 354.2801118402694, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.015625, "shared_prefix_words": 0, "per_stream_tok_s": 36.75162191848251, "ttft_p50_ms": 295.4904732614523, "ttft_p95_
+done qwen27b-w4a16.sharplight-cuda
+rc=0
