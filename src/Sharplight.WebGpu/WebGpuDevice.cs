@@ -25,6 +25,7 @@ internal sealed class WebGpuDevice : IComputeDevice
     private static readonly bool s_switchChains = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_SWITCH_CHAINS") ?? true;
 
     private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string Shape), WebGpuPipeline> _pipelines = [];
+    private readonly Dictionary<int, WebGpuPipeline> _transitionPipelines = [];
     private readonly CompilationArtifacts _ownArtifacts = new();
     private readonly Dictionary<nint, ulong> _bankAddresses = [];
     private readonly Lock _copyLock = new();
@@ -257,6 +258,28 @@ internal sealed class WebGpuDevice : IComputeDevice
         }
     }
 
+    /// <summary>
+    /// A pipeline that binds <paramref name="buffers"/> read-only storage buffers (bindings 0 to <paramref name="buffers"/> - 1) and runs
+    /// nothing (#2460): dispatched with no workgroups before a barrier batch, it moves the buffers that the batch's later launches only
+    /// read into wgpu's read-only state, so the barrier of that move comes before the batch and not between its launches.
+    /// </summary>
+    /// <param name="buffers">The number of buffers, 1 to the device's storage buffers per stage.</param>
+    public WebGpuPipeline TransitionPipeline(int buffers)
+    {
+        lock (Gate)
+        {
+            if (!_transitionPipelines.TryGetValue(buffers, out var known))
+            {
+                // Binding 0 is the parameter binding of a layout without immediates (read-only); bindings 1 .. n - 1 follow.
+                var (pipeline, layout) = Context.CreateComputePipeline("@compute @workgroup_size(1) fn main() {}\n", "main", buffers - 1,
+                    buffers > 1 ? (1u << (buffers - 1)) - 1 : 0);
+                _transitionPipelines[buffers] = known = new WebGpuPipeline(pipeline, layout, buffers - 1);
+            }
+
+            return known;
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -268,7 +291,7 @@ internal sealed class WebGpuDevice : IComputeDevice
             }
 
             _disposed = true;
-            foreach (var p in _pipelines.Values.Distinct())
+            foreach (var p in _pipelines.Values.Distinct().Concat(_transitionPipelines.Values))
             {
                 Context.ReleasePipeline(p.Pipeline);
                 Context.ReleaseBindGroupLayout(p.Layout);
