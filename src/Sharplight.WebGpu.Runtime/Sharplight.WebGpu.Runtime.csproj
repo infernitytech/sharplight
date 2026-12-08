@@ -1,0 +1,118 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Native-only package (#2185): the webgpu.h library the WebGPU provider (Sharplight.WebGpu) runs on, wgpu-native
+    (github.com/gfx-rs/wgpu-native, MIT OR Apache-2.0), as native assets of linux-x64, linux-arm64, win-x64 and osx-arm64. Modeled on
+    Sharplight.Cuda.Runtime: nothing binary is committed; the pinned release zips are downloaded from GitHub and checked against their
+    SHA-256 the first time they are needed. A build fetches only when it targets one of the four runtimes (WebGpuTargetRid, which
+    Studio passes from -r <rid>; a publish of this project with -r <rid> too) or with SharplightBundleWebGpuRuntime=true (the build
+    machine's runtime); pack fetches all of them. Plain builds of the repository (CI, tests) download nothing: tests point
+    SHARPLIGHT_WEBGPU_LIBRARY at a library of their own (docs/notes/webgpu.md, "Testing").
+    Projects in this repository reference this one with ReferenceOutputAssembly="false": the library is copied next to the application,
+    where WebGpuLibrary looks for it. Browser WebAssembly builds ignore it (emdawnwebgpu is linked into dotnet.native.wasm).
+  -->
+  <PropertyGroup>
+    <Description>wgpu-native (the webgpu.h implementation of the gfx-rs project, MIT OR Apache-2.0) for the Sharplight WebGPU provider, as native assets for linux-x64, linux-arm64, win-x64 and osx-arm64.</Description>
+    <PackageTags>$(PackageTags);webgpu;wgpu</PackageTags>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- NU5128: no lib/ folder by design (native assets only). -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Pinned wgpu-native release (the version #2131 / #2132 tested). Update the version and the SHA-256 values (GitHub's release
+         asset digests) together. -->
+    <WgpuNativeVersion>v29.0.0.0</WgpuNativeVersion>
+    <WgpuNativeUrl>https://github.com/gfx-rs/wgpu-native/releases/download/$(WgpuNativeVersion)</WgpuNativeUrl>
+    <WgpuNativeDirectory>$(MSBuildThisFileDirectory)obj/wgpu-native/$(WgpuNativeVersion)/</WgpuNativeDirectory>
+    <WebGpuTargetRid Condition="'$(WebGpuTargetRid)' == '' And ('$(RuntimeIdentifier)' == 'linux-x64' Or '$(RuntimeIdentifier)' == 'linux-arm64' Or '$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'osx-arm64')">$(RuntimeIdentifier)</WebGpuTargetRid>
+    <!-- Another runtime (win-arm64, osx-x64, browser-wasm, ...): nothing to copy. -->
+    <WebGpuTargetRid Condition="'$(WebGpuTargetRid)' != 'linux-x64' And '$(WebGpuTargetRid)' != 'linux-arm64' And '$(WebGpuTargetRid)' != 'win-x64' And '$(WebGpuTargetRid)' != 'osx-arm64'"></WebGpuTargetRid>
+    <WebGpuHostRid Condition="'$(WebGpuTargetRid)' != ''">$(WebGpuTargetRid)</WebGpuHostRid>
+    <WebGpuHostRid Condition="'$(WebGpuHostRid)' == '' And '$(SharplightBundleWebGpuRuntime)' == 'true' And $([MSBuild]::IsOSPlatform('Windows')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">win-x64</WebGpuHostRid>
+    <WebGpuHostRid Condition="'$(WebGpuHostRid)' == '' And '$(SharplightBundleWebGpuRuntime)' == 'true' And $([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">osx-arm64</WebGpuHostRid>
+    <WebGpuHostRid Condition="'$(WebGpuHostRid)' == '' And '$(SharplightBundleWebGpuRuntime)' == 'true' And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">linux-arm64</WebGpuHostRid>
+    <WebGpuHostRid Condition="'$(WebGpuHostRid)' == '' And '$(SharplightBundleWebGpuRuntime)' == 'true' And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">linux-x64</WebGpuHostRid>
+    <WgpuNativeFetch Condition="'$(WgpuNativeFetch)' == '' And '$(WebGpuHostRid)' != ''">true</WgpuNativeFetch>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- One release zip per runtime: its SHA-256 and the library taken from it (archive path => file name). -->
+    <WgpuNativeArchive Include="linux-x64">
+      <Asset>wgpu-linux-x86_64-release.zip</Asset>
+      <Sha256>cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4</Sha256>
+      <From>lib/libwgpu_native.so</From>
+      <To>libwgpu_native.so</To>
+    </WgpuNativeArchive>
+    <WgpuNativeArchive Include="linux-arm64">
+      <Asset>wgpu-linux-aarch64-release.zip</Asset>
+      <Sha256>d763c855a15ab77d43638769514e4cb24b2ab025928160ffbd8b791b1d5a083f</Sha256>
+      <From>lib/libwgpu_native.so</From>
+      <To>libwgpu_native.so</To>
+    </WgpuNativeArchive>
+    <WgpuNativeArchive Include="win-x64">
+      <Asset>wgpu-windows-x86_64-msvc-release.zip</Asset>
+      <Sha256>6ec736b6e7c7259ee5d13cdd06eac4407d1f38539b2e555cbe7040e6098f9dd9</Sha256>
+      <From>lib/wgpu_native.dll</From>
+      <To>wgpu_native.dll</To>
+    </WgpuNativeArchive>
+    <WgpuNativeArchive Include="osx-arm64">
+      <Asset>wgpu-macos-aarch64-release.zip</Asset>
+      <Sha256>e3e3f6144f9b197b8199681e956391631cfc6d1cef057a1e8c5a1c6aedef5054</Sha256>
+      <From>lib/libwgpu_native.dylib</From>
+      <To>libwgpu_native.dylib</To>
+    </WgpuNativeArchive>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <None Include="LICENSE-wgpu-native-MIT.txt;LICENSE-wgpu-native-APACHE.txt" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <!-- Downloads, verifies and extracts the zips this build or pack needs into $(WgpuNativeDirectory)<rid>/. -->
+  <Target Name="FetchWgpuNative" BeforeTargets="PrepareForBuild" Condition="'$(WgpuNativeFetch)' == 'true' Or '$(_IsPacking)' == 'true'">
+    <ItemGroup>
+      <_WgpuFetch Include="@(WgpuNativeArchive)" Condition="'$(_IsPacking)' == 'true' Or '%(Identity)' == '$(WebGpuHostRid)'" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_FetchWgpuNativeArchive" Properties="WgpuRid=%(_WgpuFetch.Identity);WgpuAsset=%(_WgpuFetch.Asset);WgpuSha256=%(_WgpuFetch.Sha256);WgpuFrom=%(_WgpuFetch.From);WgpuTo=%(_WgpuFetch.To)" />
+  </Target>
+
+  <Target Name="_FetchWgpuNativeArchive">
+    <PropertyGroup>
+      <_Marker>$(WgpuNativeDirectory)markers/$(WgpuRid).done</_Marker>
+      <_Download>$(WgpuNativeDirectory)download/</_Download>
+      <_Extract>$(_Download)x-$(WgpuRid)/</_Extract>
+    </PropertyGroup>
+    <DownloadFile Condition="!Exists('$(_Marker)')" SourceUrl="$(WgpuNativeUrl)/$(WgpuAsset)" DestinationFolder="$(_Download)" DestinationFileName="$(WgpuAsset)" Retries="3" />
+    <GetFileHash Condition="!Exists('$(_Marker)')" Files="$(_Download)$(WgpuAsset)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_Actual" />
+    </GetFileHash>
+    <Delete Condition="!Exists('$(_Marker)') And '$(_Actual.ToLowerInvariant())' != '$(WgpuSha256)'" Files="$(_Download)$(WgpuAsset)" />
+    <Error Condition="!Exists('$(_Marker)') And '$(_Actual.ToLowerInvariant())' != '$(WgpuSha256)'"
+           Text="wgpu-native $(WgpuNativeVersion) $(WgpuAsset): the SHA-256 $(_Actual) does not match the pinned $(WgpuSha256)." />
+    <MakeDir Condition="!Exists('$(_Marker)')" Directories="$(_Extract);$(WgpuNativeDirectory)$(WgpuRid);$(WgpuNativeDirectory)markers" />
+    <Unzip Condition="!Exists('$(_Marker)')" SourceFiles="$(_Download)$(WgpuAsset)" DestinationFolder="$(_Extract)" OverwriteReadOnlyFiles="true" Include="$(WgpuFrom)" />
+    <Copy Condition="!Exists('$(_Marker)')" SourceFiles="$(_Extract)$(WgpuFrom)" DestinationFiles="$(WgpuNativeDirectory)$(WgpuRid)/$(WgpuTo)" />
+    <RemoveDir Condition="!Exists('$(_Marker)')" Directories="$(_Extract)" />
+    <Delete Condition="!Exists('$(_Marker)')" Files="$(_Download)$(WgpuAsset)" />
+    <Touch Condition="!Exists('$(_Marker)')" Files="$(_Marker)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- The library of the target runtime, copied next to every referencing application. -->
+  <Target Name="AddWgpuNativeContent" AfterTargets="FetchWgpuNative" BeforeTargets="AssignTargetPaths" Condition="'$(WgpuNativeFetch)' == 'true'">
+    <ItemGroup>
+      <None Include="$(WgpuNativeDirectory)$(WebGpuHostRid)/*" Visible="false" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Pack: every runtime's library under runtimes/<rid>/native/. -->
+  <Target Name="AddWgpuNativePackFiles" BeforeTargets="_GetPackageFiles" DependsOnTargets="FetchWgpuNative">
+    <ItemGroup>
+      <_WgpuPackRid Include="@(WgpuNativeArchive)" />
+      <None Include="$(WgpuNativeDirectory)%(_WgpuPackRid.Identity)/%(_WgpuPackRid.To)" Visible="false" Pack="true" PackagePath="runtimes/%(_WgpuPackRid.Identity)/native/" />
+    </ItemGroup>
+  </Target>
+</Project>

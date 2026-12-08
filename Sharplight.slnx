@@ -14,6 +14,7 @@
     <Project Path="src/Sharplight.Cuda.Runtime/Sharplight.Cuda.Runtime.csproj" />
     <Project Path="src/Sharplight.Hip/Sharplight.Hip.csproj" />
     <Project Path="src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
+    <Project Path="src/Sharplight.WebGpu.Runtime/Sharplight.WebGpu.Runtime.csproj" />
     <Project Path="src/Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <Project Path="src/Sharplight.Vulkan.MoltenVK/Sharplight.Vulkan.MoltenVK.csproj" />
     <Project Path="src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
