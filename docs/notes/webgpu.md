@@ -67,7 +67,7 @@ feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(
 
 `WebGpuSegment` allocates one buffer per `BufferDecl`, except memory shared with the graph's other segments on the device (#2291, as on
 Vulkan / CUDA; `WebGpuDevice.SharedArenas` by `StateScope`): activation buffers by name (the lowering's liveness-packed `activations`
-arena and its scratch buffers: a later segment that needs more allocates a larger one, which the segments after it share), and the
+arena, its scratch buffers and the sibling cells of #2460: a later segment that needs more allocates a larger one, which the segments after it share), and the
 inputs / outputs that cross segments, which are `WebGpuBuffer.View`s (an offset) into the memory of `CompileOptions.SegmentIo`
 (`SharedSegmentIoCopies` = 1). A sparse segment keeps its own activations (it runs on a worker thread). Per launch the distinct buffers
 become slots, each bound as a window from its lowest used offset (the view's offset included; aligned down to
@@ -145,12 +145,27 @@ compiles one pipeline per launch shape from text passes over Slang's WGSL (`Wgsl
   profiles (one pass per launch) read ~20 % higher with immediates: compare profiles only at the same setting.
 
 A pass that meets WGSL of another shape leaves the kernel as it was (only the folded grid throws). The toggles are A/B switches.
+**Barriers between independent launches** (#2460, [benchmarks/2460.md](../benchmarks/2460.md), probe `bench/s2460`): wgpu tracks each
+buffer's state per compute pass, per whole buffer. It skips the barrier before a dispatch only when every buffer the dispatch binds is
+new to the pass or read-only both before and now. Read-write → read-write always gets one, and so does any change of state. Passes cost
+~3 µs each (a command buffer of their own), so they are no way out. So the segment records the launches in `HazardTracker`'s barrier
+batches (`SHARPLIGHT_WEBGPU_REORDER`). It binds every buffer a launch reads and does not write read-only (`SHARPLIGHT_WEBGPU_READONLY_VALUES`;
+the runtime scalars too; a launch never binds one WebGPU buffer both ways). The lowering puts the outputs of the units of a dependency
+level that holds several into "sibling cells", activation buffers of their own named `cell:<n>` (`LoweringOptions.SiblingCellBytes`,
+`GraphLowerer.SiblingCells`, `SHARPLIGHT_WEBGPU_SIBLING_CELLS_MIB`, default 64 per segment). Values placed after their level emitted a
+launch take a cell whose last value died 64 levels back (new to the 64-dispatch pass); the level's first launch and multi-output matvec
+members take any free one. Before a batch whose later launches read buffers the pass holds read-write, an empty transition dispatch
+(`WebGpuDevice.TransitionPipeline`, no workgroups) binds them read-only (`SHARPLIGHT_WEBGPU_TRANSITIONS`). `Stats` simulates wgpu's
+states, and `SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1` prints each launch with its batch, barrier and bindings. SmolLM2-135M decode on an RTX
+4090: 395 → 306 barriers, GPU span 1.16-1.20 → 0.97-1.01 ms, +9 MiB at 512 rows. A new launch pattern that keeps its barriers usually
+writes the arena from a non-first launch of a batch, or reads a buffer the batch writes (`SHARPLIGHT_WEBGPU_LIST_LAUNCHES` shows which).
+
 Where the per-dispatch time goes (#2292, [benchmarks/2292.md](../benchmarks/2292.md); tools in `bench/s2292`: a Vulkan layer that rewrites
 wgpu's barriers and timestamps every command buffer, and a wgpu-native microbenchmark). wgpu records a pipeline barrier (1-2 buffer
 barriers, graphics stages included) and a descriptor set bind before every dispatch. The barrier makes each kernel's latency count, not its
 throughput: without barriers a SmolLM2 step is 0.26 ms of GPU work (Vulkan 0.18 ms), with them ~1.0-1.1 ms (Vulkan 0.85 ms with a barrier
 before each of its dispatches, 0.70 ms with its 274). The parts of the ~0.7 ms gap: 121 more barriers (~0.19 ms; wgpu tracks whole
-buffers and every launch touches the shared activation arena, #2460), latency per barrier-separated dispatch (~0.16 ms, of which the
+buffers and every launch touches the shared activation arena; down to 306 since #2460, above), latency per barrier-separated dispatch (~0.16 ms, of which the
 immediates took ~0.1), gaps at the 64-launch submissions (~0.13 ms, #2461), host time before and after the GPU (~0.15-0.2 ms) and kernel
 throughput (~0.08 ms, #2462). Not the cause: naga's bounds checks (it emits none: wgpu turns on robustBufferAccess2, and turning that
 off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproducible), bind group changes (free).

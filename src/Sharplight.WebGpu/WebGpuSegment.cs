@@ -61,6 +61,25 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     // SHARPLIGHT_WEBGPU_CONSTANT_SLOTS=0 leaves the pointer arguments' slots to the parameters instead of compiling them in (#2132; A/B).
     private static readonly bool s_constantSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_CONSTANT_SLOTS") ?? true;
 
+    // SHARPLIGHT_WEBGPU_READONLY_VALUES=0 binds only weights read-only, every other buffer read-write (#2460; an A/B switch). wgpu orders
+    // two dispatches of a pass unless every buffer both bind is read-only in both.
+    private static readonly bool s_readOnlyValues = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_READONLY_VALUES") ?? true;
+
+    // SHARPLIGHT_WEBGPU_REORDER=0 records the launches in program order instead of the Vulkan provider's barrier batches (#2460; A/B).
+    private static readonly bool s_reorder = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_REORDER") ?? true;
+
+    // SHARPLIGHT_WEBGPU_TRANSITIONS=0 records no transition dispatches before barrier batches (#2460; an A/B switch).
+    private static readonly bool s_transitions = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_TRANSITIONS") ?? true;
+
+    // SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1 prints the recording order Stats counts (#2460): per launch its batch start, wgpu's barrier and
+    // the buffers it binds (r: read-only, w: read-write), and the transition dispatches.
+    private static readonly bool s_listLaunches = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_LIST_LAUNCHES") ?? false;
+
+    // wgpu's state of a buffer within a compute pass (#2460): not used yet, read-only storage, read-write storage.
+    private const byte Unused = 0;
+    private const byte ReadOnly = 1;
+    private const byte ReadWrite = 2;
+
     private readonly WebGpuDevice _dev;
     private readonly KernelProgram _program;
     private readonly CompileOptions _options;
@@ -84,6 +103,24 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     /// <summary>With <see cref="CompileOptions.SparseExpertSlots"/>: the expert banks and tables, with the bytes of one expert.</summary>
     private readonly List<(BufferDecl Buffer, long ExpertBytes)> _sparseWeights = [];
     private readonly Dictionary<KernelLaunch, LaunchPlan> _plans = [];
+    /// <summary>The WebGPU buffers behind the program's buffers, numbered (<see cref="LaunchPlan.Handles"/>), with their sizes.</summary>
+    private readonly Dictionary<nint, int> _handleIds = [];
+    private readonly List<WebGpuBuffer> _handles = [];
+    /// <summary>
+    /// wgpu's state of each handle in the open compute pass, as the launches recorded so far left it (#2460): valid where
+    /// <see cref="_handleEpochs"/> holds <see cref="_passEpoch"/>, <see cref="Unused"/> elsewhere.
+    /// </summary>
+    private byte[] _handleStates = [];
+    private int[] _handleEpochs = [];
+    private int _passEpoch = 1;
+    /// <summary>Scratch of <see cref="TransitionsOf"/>: the states within a barrier batch, the handles the batch writes and the transitions.</summary>
+    private readonly Dictionary<int, byte> _batchStates = [];
+    private readonly HashSet<int> _batchWrites = [];
+    private readonly List<int> _transitions = [];
+    /// <summary>Recording order of each launch set (<see cref="HazardTracker.Order(IReadOnlyList{KernelLaunch}, Bindings, bool, Dictionary{string, ValueTuple{int, bool}[]}, int)"/>).</summary>
+    private readonly Dictionary<string, (int Index, bool BarrierBefore)[]> _orders = [];
+    /// <summary>Bind groups of the transition dispatches, by the handles they bind.</summary>
+    private readonly Dictionary<string, nint> _transitionGroups = [];
     private readonly Dictionary<(KernelLaunch Launch, CompiledKernel Kernel, bool Folded), WebGpuPipeline> _pipelines = [];
     private readonly Dictionary<(KernelLaunch Launch, nint Layout, int Base), nint> _bindGroups = [];
     private readonly nint[] _dummies;
@@ -205,6 +242,11 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                     timingLog(string.Create(CultureInfo.InvariantCulture,
                         $"[load] webgpu segment {segment.Index}: {bytes / 1048576.0:F2} MiB allocated; buffers {string.Join(", ", kinds)} (activations: {string.Join(", ", activations)})"));
                 }
+                foreach (var buffer in _buffers.Values)
+                {
+                    HandleId(buffer);
+                }
+
                 foreach (var launch in program.Launches.Concat(program.ResetLaunches))
                 {
                     _plans[launch] = Plan(launch);
@@ -274,12 +316,215 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     }
 
     /// <inheritdoc />
-    /// <remarks>WebGPU orders every dispatch after the previous one, so each launch counts as a barrier.</remarks>
+    /// <remarks>
+    /// The barriers wgpu records between the launches (#2460): before a launch that binds a buffer read-write which an earlier launch of the
+    /// compute pass bound, or binds read-only a buffer an earlier one bound read-write (the transition dispatches' own included). Counted
+    /// from the pipelines created so far (else from the slots the launch asks to bind read-only), in the passes of Run's submissions.
+    /// </remarks>
     public (int Dispatches, int Barriers) Stats(long tokens)
     {
-        var bindings = new Bindings(_program.Symbols.ToDictionary(s => s, _ => tokens));
-        int dispatches = _program.Launches.Count(l => l.Select(bindings) is not null);
-        return (dispatches, dispatches);
+        // The pass state is the recording's: under the device's gate.
+        lock (_dev.Gate)
+        {
+            return CountBarriers(new Bindings(_program.Symbols.ToDictionary(s => s, _ => tokens)));
+        }
+    }
+
+    private (int Dispatches, int Barriers) CountBarriers(Bindings bindings)
+    {
+        var ordered = Order(_program.Launches, bindings, s_reorder);
+        int barriers = 0;
+        _passEpoch++;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var (launch, _, variant, before) = ordered[i];
+            if (s_submitDispatches > 0 && i > 0 && i % s_submitDispatches == 0)
+            {
+                // A submission ends the compute pass (Run).
+                _passEpoch++;
+            }
+
+            if (s_transitions && (i == 0 || before))
+            {
+                int end = i + 1;
+                while (end < ordered.Count && !ordered[end].BarrierBefore)
+                {
+                    end++;
+                }
+
+                if (end - i > 1 && TransitionsOf(ordered, i, end, m => KnownReadOnlySlots(ordered[m].Launch, ordered[m].Variant)) > 0)
+                {
+                    bool moved = Track(_transitions, ReadOnly);
+                    barriers += moved ? 1 : 0;
+                    if (s_listLaunches)
+                    {
+                        Console.Error.WriteLine($"[webgpu {i}] {(moved ? "(barrier) " : "")}transition {string.Join(' ', _transitions.Select(h => HandleName(h) + ":r"))}");
+                    }
+                }
+            }
+
+            uint readOnly = KnownReadOnlySlots(launch, variant);
+            bool barrier = Track(_plans[launch], readOnly);
+            barriers += barrier ? 1 : 0;
+            if (s_listLaunches)
+            {
+                var plan = _plans[launch];
+                Console.Error.WriteLine($"[webgpu {i}]{(before ? " |" : "")}{(barrier ? " (barrier)" : "")} {launch.Name} "
+                    + string.Join(' ', plan.Order.Select((b, k) => $"{b.Name}:{((readOnly & (1u << k)) != 0 ? 'r' : 'w')}")));
+            }
+        }
+
+        _passEpoch++;
+        return (ordered.Count, barriers);
+    }
+
+    // The recording order of the launches that run for the bindings (HazardTracker's barrier batches; program order without reorder).
+    private List<(KernelLaunch Launch, int Index, KernelVariant Variant, bool BarrierBefore)> Order(IReadOnlyList<KernelLaunch> launches, Bindings bindings, bool reorder)
+        => HazardTracker.Order(launches, bindings, reorder, _orders, ReferenceEquals(launches, _program.Launches) ? 0 : 1);
+
+    // The slots a launch binds read-only: its pipeline's, else the plan's request.
+    private uint KnownReadOnlySlots(KernelLaunch launch, KernelVariant variant)
+    {
+        foreach (bool folded in (ReadOnlySpan<bool>)[false, true])
+        {
+            if (_pipelines.TryGetValue((launch, variant.Kernel, folded), out var pipeline))
+            {
+                return pipeline.ReadOnlySlots;
+            }
+        }
+
+        return _plans[launch].ReadOnlySlots;
+    }
+
+    // The program buffers behind a handle, for diagnostics.
+    private string HandleName(int handle) => string.Join('/', _buffers.Where(kv => kv.Value.Handle == _handles[handle].Handle).Select(kv => kv.Key.Name).Distinct().Take(3));
+
+    // The number of the WebGPU buffer behind a program buffer.
+    private int HandleId(WebGpuBuffer buffer)
+    {
+        if (!_handleIds.TryGetValue(buffer.Handle, out int id))
+        {
+            _handleIds[buffer.Handle] = id = _handles.Count;
+            _handles.Add(buffer);
+            Array.Resize(ref _handleStates, _handles.Count);
+            Array.Resize(ref _handleEpochs, _handles.Count);
+        }
+
+        return id;
+    }
+
+    // Records a dispatch binding the plan's slots (read-only where readOnly says) in the pass state; true when wgpu puts a barrier before it.
+    private bool Track(LaunchPlan plan, uint readOnly)
+    {
+        bool barrier = false;
+        for (int slot = 0; slot < plan.Handles.Length; slot++)
+        {
+            barrier |= Track(plan.Handles[slot], (readOnly & (1u << slot)) != 0 ? ReadOnly : ReadWrite);
+        }
+
+        return barrier;
+    }
+
+    // Records a dispatch binding the handles with one usage; true when wgpu puts a barrier before it.
+    private bool Track(List<int> handles, byte usage)
+    {
+        bool barrier = false;
+        foreach (int handle in handles)
+        {
+            barrier |= Track(handle, usage);
+        }
+
+        return barrier;
+    }
+
+    // wgpu skips the barrier for a buffer only on its first use in the pass and from read-only to read-only (whole buffers, not ranges).
+    private bool Track(int handle, byte usage)
+    {
+        byte state = _handleEpochs[handle] == _passEpoch ? _handleStates[handle] : Unused;
+        _handleEpochs[handle] = _passEpoch;
+        _handleStates[handle] = usage;
+        return state != Unused && (state != ReadOnly || usage != ReadOnly);
+    }
+
+    /// <summary>
+    /// Fills <see cref="_transitions"/> with the handles that launches after the first of the barrier batch [<paramref name="start"/>,
+    /// <paramref name="end"/>) bind read-only while the pass holds them read-write from before the batch (#2460): each would cost a barrier
+    /// of its own between the batch's launches, so a transition dispatch moves them to read-only before the batch. Handles the batch writes
+    /// stay out (their barriers come anyway).
+    /// </summary>
+    /// <returns>The number of handles.</returns>
+    private int TransitionsOf(List<(KernelLaunch Launch, int Index, KernelVariant Variant, bool BarrierBefore)> ordered, int start, int end,
+        Func<int, uint> readOnlySlots)
+    {
+        _transitions.Clear();
+        _batchStates.Clear();
+        _batchWrites.Clear();
+        var masks = new uint[end - start];
+        for (int m = start; m < end; m++)
+        {
+            var plan = _plans[ordered[m].Launch];
+            uint readOnly = masks[m - start] = readOnlySlots(m);
+            for (int slot = 0; slot < plan.Handles.Length; slot++)
+            {
+                if ((readOnly & (1u << slot)) == 0)
+                {
+                    _batchWrites.Add(plan.Handles[slot]);
+                }
+            }
+        }
+
+        for (int m = start; m < end; m++)
+        {
+            var plan = _plans[ordered[m].Launch];
+            for (int slot = 0; slot < plan.Handles.Length; slot++)
+            {
+                int handle = plan.Handles[slot];
+                byte usage = (masks[m - start] & (1u << slot)) != 0 ? ReadOnly : ReadWrite;
+                if (!_batchStates.TryGetValue(handle, out byte state))
+                {
+                    state = _handleEpochs[handle] == _passEpoch ? _handleStates[handle] : Unused;
+                }
+
+                if (m > start && usage == ReadOnly && state == ReadWrite && !_batchWrites.Contains(handle))
+                {
+                    _transitions.Add(handle);
+                }
+
+                _batchStates[handle] = usage;
+            }
+        }
+
+        return _transitions.Count;
+    }
+
+    // Records the transition dispatches of _transitions: no workgroups, the handles bound read-only (as many per dispatch as the device's
+    // storage buffer slots allow).
+    private void DispatchTransitions()
+    {
+        int perDispatch = _dev.Code.BufferSlots + 1;
+        for (int first = 0; first < _transitions.Count; first += perDispatch)
+        {
+            int n = Math.Min(perDispatch, _transitions.Count - first);
+            var pipeline = _dev.TransitionPipeline(n);
+            string key = string.Join(',', _transitions.Skip(first).Take(n));
+            if (!_transitionGroups.TryGetValue(key, out nint group))
+            {
+                var entries = new WebGpuBinding[n];
+                ulong maxBinding = _dev.Summary.Limits.MaxStorageBufferBindingSize;
+                for (int k = 0; k < n; k++)
+                {
+                    var buffer = _handles[_transitions[first + k]];
+                    entries[k] = new WebGpuBinding((uint)k, buffer.Handle, 0, Math.Min(buffer.BufferSize, maxBinding) / 4 * 4);
+                }
+
+                group = _dev.Context.CreateBindGroup(pipeline.Layout, entries);
+                _transitionGroups[key] = group;
+            }
+
+            _dev.Context.Dispatch(pipeline.Pipeline, group, 0, 1, 1);
+        }
+
+        Track(_transitions, ReadOnly);
     }
 
     /// <inheritdoc />
@@ -509,21 +754,24 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 $"{launch.Name}: {bytes} bytes of arguments exceed the {WgslGridFold.FirstWord} bytes of a launch's parameters (the last {ParameterStride - WgslGridFold.FirstWord} of {ParameterStride} hold a folded grid).");
         }
 
+        // Read-only: weights, and (#2460) every buffer the launch reads and does not write (the runtime scalars, which the host writes, also
+        // without a read range; a pointer to a buffer with neither range stays read-write), unless another of its slots writes the same
+        // WebGPU buffer (views of one memory): a dispatch may not bind one buffer both read-only and read-write.
+        int[] handles = [.. order.Select(b => HandleId(_buffers[b]))];
+        var written = launch.Writes.Select(w => HandleId(_buffers[w.Buffer])).ToHashSet();
         uint readOnly = 0;
-        if (s_readOnlyWeights)
+        for (int i = 0; i < order.Count; i++)
         {
-            for (int i = 0; i < order.Count; i++)
+            if (order[i].Kind == BufferKind.Weight ? s_readOnlyWeights && !written.Contains(handles[i])
+                : s_readOnlyValues && !written.Contains(handles[i]) && (order[i].Kind == BufferKind.Runtime || launch.Reads.Any(r => r.Buffer == order[i])))
             {
-                if (order[i].Kind == BufferKind.Weight)
-                {
-                    readOnly |= 1u << i;
-                }
+                readOnly |= 1u << i;
             }
         }
 
         int[] pointerSlots = s_constantSlots ? [.. launch.Args.OfType<PointerArg>().Select(p => order.IndexOf(p.Buffer))] : [];
         var (arguments, symbolWords) = StaticArguments(launch, order, [.. order.Select(b => _buffers[b].Offset)], windows);
-        return new LaunchPlan(order, windows, readOnly, pointerSlots, arguments, symbolWords);
+        return new LaunchPlan(order, windows, readOnly, pointerSlots, arguments, symbolWords, handles);
     }
 
     private void Run(IReadOnlyList<KernelLaunch> launches, Bindings bindings)
@@ -534,19 +782,21 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         }
 
         var ctx = _dev.Context;
-        var selected = new (KernelLaunch Launch, KernelVariant Variant)[launches.Count];
-        int count = 0;
-        foreach (var launch in launches)
-        {
-            if (launch.Select(bindings) is { } variant)
-            {
-                selected[count++] = (launch, variant);
-            }
-        }
-
+        bool timed = Profile && ctx.HasTimestamps;
+        // The Vulkan provider's barrier batches (#2460): wgpu skips the barrier between two launches of a pass when they bind no buffer in
+        // common other than read-only in both, so launches that are independent run together. Profiling times every launch in a pass of
+        // its own and keeps the program order.
+        var ordered = Order(launches, bindings, s_reorder && !timed);
+        int count = ordered.Count;
         if (count == 0)
         {
             return;
+        }
+
+        var selected = new (KernelLaunch Launch, KernelVariant Variant)[count];
+        for (int i = 0; i < count; i++)
+        {
+            selected[i] = (ordered[i].Launch, ordered[i].Variant);
         }
 
         EnsureParameters(count);
@@ -577,7 +827,6 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 _parameterShadow.AsSpan(firstChanged * ParameterStride, (lastChanged + 1 - firstChanged) * ParameterStride));
         }
 
-        bool timed = Profile && ctx.HasTimestamps;
         if (timed && _querySet == 0)
         {
             _querySet = ctx.CreateTimestampQuerySet(2 * ProfileChunk);
@@ -586,23 +835,28 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
         _profileMs = 0;
         long started = Stopwatch.GetTimestamp();
+        // Each execution starts a compute pass (the last one flushed), and so does every submission below.
+        _passEpoch++;
         for (int i = 0; i < count; i++)
         {
             var (launch, variant) = selected[i];
             var (g, folded) = grids[i];
-            if (!_pipelines.TryGetValue((launch, variant.Kernel, folded), out var pipeline))
+            var pipeline = PipelineFor(launch, variant, folded);
+            if (!timed && s_transitions && (i == 0 || ordered[i].BarrierBefore))
             {
-                var plan = _plans[launch];
-                pipeline = _pipelines[(launch, variant.Kernel, folded)] = _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded, plan.Order.Count);
-                if (pipeline.ImmediateBytes == 0 && !_parameterBufferRead)
+                int end = i + 1;
+                while (end < count && !ordered[end].BarrierBefore)
                 {
-                    // The first pipeline that reads the buffer: it takes everything the shadow holds (nothing is submitted before the
-                    // next flush, so this execution's launches see it).
-                    _parameterBufferRead = true;
-                    ctx.WriteBuffer(_parameters, 0, _parameterShadow);
+                    end++;
+                }
+
+                if (end - i > 1 && TransitionsOf(ordered, i, end, m => PipelineFor(selected[m].Launch, selected[m].Variant, grids[m].Folded).ReadOnlySlots) > 0)
+                {
+                    DispatchTransitions();
                 }
             }
 
+            Track(_plans[launch], pipeline.ReadOnlySlots);
             nint group = BindGroup(launch, pipeline, i);
             if (timed)
             {
@@ -620,6 +874,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 {
                     // The GPU starts on the first launches while the rest are recorded.
                     ctx.Flush();
+                    _passEpoch++;
                 }
             }
         }
@@ -628,6 +883,25 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         ctx.Flush();
         _lastRunTimings = new SegmentRunTimings(_profileMs, Stopwatch.GetElapsedTime(started, recorded).TotalMilliseconds,
             Stopwatch.GetElapsedTime(recorded).TotalMilliseconds, 0, false, false);
+    }
+
+    // The launch's pipeline for a variant, created on first use.
+    private WebGpuPipeline PipelineFor(KernelLaunch launch, KernelVariant variant, bool folded)
+    {
+        if (!_pipelines.TryGetValue((launch, variant.Kernel, folded), out var pipeline))
+        {
+            var plan = _plans[launch];
+            pipeline = _pipelines[(launch, variant.Kernel, folded)] = _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded, plan.Order.Count);
+            if (pipeline.ImmediateBytes == 0 && !_parameterBufferRead)
+            {
+                // The first pipeline that reads the buffer: it takes everything the shadow holds (nothing is submitted before the
+                // next flush, so this execution's launches see it).
+                _parameterBufferRead = true;
+                _dev.Context.WriteBuffer(_parameters, 0, _parameterShadow);
+            }
+        }
+
+        return pipeline;
     }
 
     // The leading bytes of launch i's parameter block that its pipeline reads as immediate data (#2292), or none.
@@ -1237,12 +1511,13 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
     private void ReleaseBindGroups()
     {
-        foreach (nint group in _bindGroups.Values)
+        foreach (nint group in _bindGroups.Values.Concat(_transitionGroups.Values))
         {
             _dev.Context.ReleaseBindGroup(group);
         }
 
         _bindGroups.Clear();
+        _transitionGroups.Clear();
     }
 
     /// <inheritdoc />
