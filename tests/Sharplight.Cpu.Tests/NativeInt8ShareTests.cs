@@ -2,8 +2,8 @@ namespace Sharplight.Cpu.Tests;
 
 /// <summary>
 /// The column share of <see cref="DynamicInt8MatMulOp"/> on the host's native int8 kernel (<see cref="NativeInt8"/>: SME on Apple M4+, #1803;
-/// AMX on Intel Xeon 4th gen+, #2036). Skipped where neither is available (the library missing, or a CPU without the unit; AMX can run under
-/// Intel SDE, docs/notes/cpu-kernels.md). In the non-parallel collection because it sets process-wide statics.
+/// AMX on Intel Xeon 4th gen+, #2036). Without either, linux-x64 runs them on the scalar form of the AMX kernel
+/// (<see cref="AmxReferenceScope"/>: same layouts, packing and slicing); skipped where the library is missing too. In the non-parallel collection because it sets process-wide statics.
 /// </summary>
 [Collection(CpuThreadsCollection.Name)]
 public class NativeInt8ShareTests
@@ -20,6 +20,7 @@ public class NativeInt8ShareTests
     [InlineData(20, 50)]   // too few rows on SME (32), a share on AMX (16)
     public void Static_int8_native_share_equals_the_integer_tiles(int tokens, int share)
     {
+        using var amxReference = AmxReferenceScope.Begin();
         Assert.SkipUnless(NativeInt8.Available, $"no native int8 kernel: SME {SmeInt8.UnavailableReason}; AMX {AmxGemm.UnavailableReason}");
         Assert.SkipUnless(IntGemm.Enabled && IntGemm.ExactProducts, "exact integer GEMM off on this host");
         const int n = 203;   // partial last SME block and integer panel
@@ -84,14 +85,15 @@ public class NativeInt8ShareTests
     /// rows that leave a single partial 32-row block: same bits as the integer tiles.
     /// </summary>
     [Theory]
-    [InlineData(200, 4)]
+    [InlineData(200, 8)]   // 3 column slices x 2 row slices
     [InlineData(17, 3)]
     public void Static_int8_full_native_share_with_row_slices_equals_the_integer_tiles(int tokens, int calls)
     {
+        using var amxReference = AmxReferenceScope.Begin();
         Assert.SkipUnless(NativeInt8.Available, $"no native int8 kernel: SME {SmeInt8.UnavailableReason}; AMX {AmxGemm.UnavailableReason}");
         Assert.SkipUnless(IntGemm.Enabled && IntGemm.ExactProducts, "exact integer GEMM off on this host");
         const int n = 96;
-        const int k = 640;
+        const int k = 608;   // not a multiple of 64: the AMX layout pads K
         var w = new float[n * k];
         var rng = new Random(2036);
         for (int i = 0; i < w.Length; i++)

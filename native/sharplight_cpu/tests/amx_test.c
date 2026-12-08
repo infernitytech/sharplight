@@ -1,5 +1,5 @@
 // #2036: checks slcpu_amx_gemm_s8 / slcpu_amx_gemm_bf16 against scalar references (edge rows / columns, K tails, column ranges, extreme
-// codes) and times 1576 x 768 x 3072 (best of 10). Skips (exit 0) on CPUs without AMX. Without AMX hardware it runs under Intel SDE:
+// codes; also the scalar reference kernel, which runs everywhere) and times 1576 x 768 x 3072 (best of 10). Skips (exit 0) on CPUs without AMX. Without AMX hardware it runs under Intel SDE:
 // SLCPU_TEST_RUNNER="sde64 -spr --" build.sh linux-x64 --test.
 #include "sharplight_cpu.h"
 
@@ -28,7 +28,7 @@ static float bf16_value(float value)
     return r;
 }
 
-static int check_s8(int m, int n, int k, int n0, int n1, int extreme)
+static int check_s8(int m, int n, int k, int n0, int n1, int extreme, int reference)
 {
     int lda = k + 5;
     int8_t *a = malloc((size_t)m * lda), *w = malloc((size_t)n * k);
@@ -52,7 +52,7 @@ static int check_s8(int m, int n, int k, int n0, int n1, int extreme)
         c[i] = -1.5f;
     }
 
-    slcpu_amx_gemm_s8(pa, m, k, pb, n0, n1, c, ldc);
+    (reference ? slcpu_amx_reference_gemm_s8 : slcpu_amx_gemm_s8)(pa, m, k, pb, n0, n1, c, ldc);
     int bad = 0;
     for (int i = 0; i < m + 1 && bad < 5; i++)
     {
@@ -203,6 +203,15 @@ static void bench(void)
 
 int main(int argc, char **argv)
 {
+    // The scalar reference on the same layouts runs everywhere (it is what the managed tests use without AMX).
+    srand(2035);
+    int reference_bad = check_s8(33, 100, 160, 32, 70, 0, 1) + check_s8(70, 65, 1024, 0, 65, 1, 1);
+    printf(reference_bad == 0 ? "reference int8 kernel matches\n" : "reference int8 kernel: %d mismatches\n", reference_bad);
+    if (reference_bad != 0)
+    {
+        return 1;
+    }
+
     int features = slcpu_amx_features();
     if ((features & (SLCPU_AMX_INT8 | SLCPU_AMX_BF16)) != (SLCPU_AMX_INT8 | SLCPU_AMX_BF16))
     {
@@ -227,12 +236,12 @@ int main(int argc, char **argv)
     for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); s++)
     {
         int *v = shapes[s];
-        bad += check_s8(v[0], v[1], v[2], v[3], v[4], 0);
+        bad += check_s8(v[0], v[1], v[2], v[3], v[4], 0, 0);
         bad += check_bf16(v[0], v[1], v[2], v[3], v[4]);
     }
 
-    bad += check_s8(40, 48, 4096, 0, 48, 1);
-    bad += check_s8(33, 40, SLCPU_MAX_K, 0, 40, 1);
+    bad += check_s8(40, 48, 4096, 0, 48, 1, 0);
+    bad += check_s8(33, 40, SLCPU_MAX_K, 0, 40, 1, 0);
     printf(bad == 0 ? "AMX int8 / bf16 GEMMs match the references\n" : "AMX GEMMs: %d mismatches\n", bad);
     if (bad == 0 && (argc < 2 || strcmp(argv[1], "--no-bench") != 0))
     {

@@ -3,8 +3,10 @@ namespace Sharplight.Cpu.Tests;
 /// <summary>
 /// The native AMX kernels (#2036, <see cref="AmxGemm"/>, <c>native/sharplight_cpu/src/amx.c</c>): exact int32 sums over all of K for int8, f32
 /// sums of the bf16 products for bf16, edge rows / columns, K tails and column ranges. Skipped where the library or AMX is missing (everything
-/// but Xeon 4th gen and later on Linux; Intel SDE emulates AMX: docs/notes/cpu-kernels.md "Native AMX kernels").
+/// but Xeon 4th gen and later on Linux; the int8 case runs the scalar form of the kernel there, <see cref="AmxReferenceScope"/>). In the
+/// non-parallel collection because that scope sets process-wide statics.
 /// </summary>
+[Collection(CpuThreadsCollection.Name)]
 public class AmxGemmTests
 {
     /// <summary>The int8 kernel against a scalar int32 reference, nothing written outside the column range or past the rows.</summary>
@@ -15,6 +17,7 @@ public class AmxGemmTests
     [InlineData(70, 45, 1024, 32, 45)]
     public unsafe void Int8_sums_are_exact_int32_over_all_of_k(int m, int n, int k, int n0, int n1)
     {
+        using var amxReference = AmxReferenceScope.Begin();
         Assert.SkipUnless(AmxGemm.Int8Available, $"AMX int8 kernel unavailable: {AmxGemm.UnavailableReason}");
         var rng = new Random(2036);
         var a = new sbyte[m * k];

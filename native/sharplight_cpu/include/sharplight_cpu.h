@@ -86,6 +86,9 @@ SLCPU_API void slcpu_amx_pack_b_bf16_f32(const float *w, int64_t ldw, int32_t n,
 SLCPU_API void slcpu_amx_gemm_s8(const int8_t *a, int32_t m, int32_t k, const int8_t *b, int32_t n0, int32_t n1, float *c, int64_t ldc);
 SLCPU_API void slcpu_amx_gemm_bf16(const uint16_t *a, int32_t m, int32_t k, const uint16_t *b, int32_t n0, int32_t n1, float *c, int64_t ldc);
 
+// Scalar form of slcpu_amx_gemm_s8 on the same layouts, for tests of the callers on CPUs without AMX (no slcpu_amx_init needed).
+SLCPU_API void slcpu_amx_reference_gemm_s8(const int8_t *a, int32_t m, int32_t k, const int8_t *b, int32_t n0, int32_t n1, float *c, int64_t ldc);
+
 #ifdef __cplusplus
 }
 #endif

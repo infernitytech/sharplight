@@ -189,12 +189,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   publishes; the C API package lists it (package.sh). Use: `NativeInt8` picks SME or AMX for `DynamicInt8MatMulOp.Native.cs` (formerly
   `.Sme.cs`); on AMX the share defaults to 100 % of the columns from 16 rows on every participant (column and row slices: each core has
   its own tile unit), `SHARPLIGHT_CPU_AMX=0` / `SHARPLIGHT_CPU_INT8_AMX_SHARE` / `_MIN_ROWS` / `_CALLS`. Bit-equal to the integer tiles like
-  SME (`NativeInt8ShareTests`, `AmxGemmTests`). The bf16 GEMM has no caller yet (f32 / bf16 `MatMulOp` GEMMs, follow-up).
+  SME (`NativeInt8ShareTests`, `AmxGemmTests`). The bf16 GEMM has no caller yet (f32 / bf16 `MatMulOp` GEMMs and Q8_0 on AMX: #2389).
   **No swarm machine has AMX**: correctness is checked under Intel SDE (free download, intel.com "Software Development Emulator"),
-  which emulates AMX and the `arch_prctl` permission: `SLCPU_TEST_RUNNER="sde64 -spr --" native/sharplight_cpu/build.sh linux-x64 --test`,
-  and the managed tests as `SHARPLIGHT_CPU_THREADS=4 sde64 -spr -- ./Sharplight.Cpu.Tests -class Sharplight.Cpu.Tests.AmxGemmTests
-  -class Sharplight.Cpu.Tests.NativeInt8ShareTests` (slow: the JIT runs emulated too, minutes). SDE timings mean nothing; speed and the
-  default share / calls / min rows are unmeasured until a real Xeon runs `amx_test` and the int8 products.
+  which emulates AMX and the `arch_prctl` permission: `SLCPU_TEST_RUNNER="sde64 -spr --" native/sharplight_cpu/build.sh linux-x64 --test`
+  (also `-gnr`). .NET does not run under SDE 10.13 (even a hello-world app hangs in a futex wait at start-up; `DOTNET_EnableWriteXorExecute=0`
+  / `DOTNET_TieredCompilation=0` don't help), so the managed side is tested without AMX instead: `slcpu_amx_reference_gemm_s8` is a scalar
+  form of the int8 kernel on the same layouts, and `AmxReferenceScope` (tests, via `AmxGemm.UseReferenceKernel`) routes `GemmS8` to it, so
+  `AmxGemmTests` (int8) and `NativeInt8ShareTests` run the AMX packing, row / column slices and offsets on every linux-x64 host with the
+  library built (`amx_test` checks the reference against the scalar one too). SDE timings mean nothing; speed and the default share /
+  calls / min rows are unmeasured until a real Xeon runs `amx_test` and the int8 products (#2388).
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering

@@ -28,15 +28,15 @@ internal static unsafe class AmxGemm
     private const int FeatureInt8 = 2;
     private const int FeatureBf16 = 4;
 
-    private static readonly delegate* unmanaged<sbyte*, long, int, int, sbyte*, void> s_packBS8;
-    private static readonly delegate* unmanaged<sbyte*, int, int, sbyte*, int, int, float*, long, void> s_gemmS8;
+    private static delegate* unmanaged<sbyte*, long, int, int, sbyte*, void> s_packBS8;
+    private static delegate* unmanaged<sbyte*, int, int, sbyte*, int, int, float*, long, void> s_gemmS8;
     private static readonly delegate* unmanaged<float*, long, int, int, ushort*, void> s_packABf16;
     private static readonly delegate* unmanaged<ushort*, long, int, int, ushort*, void> s_packBBf16;
     private static readonly delegate* unmanaged<float*, long, int, int, ushort*, void> s_packBBf16F32;
     private static readonly delegate* unmanaged<ushort*, int, int, ushort*, int, int, float*, long, void> s_gemmBf16;
 
     /// <summary>Whether the int8 kernel can be called (see the class summary).</summary>
-    public static bool Int8Available { get; }
+    public static bool Int8Available { get; private set; }
 
     /// <summary>Whether the bf16 kernel can be called (see the class summary).</summary>
     public static bool Bf16Available { get; }
@@ -125,6 +125,34 @@ internal static unsafe class AmxGemm
     public static void GemmBf16(ushort* a, int m, int k, ushort* b, int n0, int n1, float* c, long ldc)
     {
         s_gemmBf16(a, m, k, b, n0, n1, c, ldc);
+    }
+
+    /// <summary>
+    /// Tests on CPUs without AMX: routes <see cref="GemmS8"/> to the library's scalar form of the same kernel
+    /// (<c>slcpu_amx_reference_gemm_s8</c>, same packed layouts) and makes <see cref="Int8Available"/> true, so the callers' packing, slicing
+    /// and offsets run as on AMX. Returns the action that restores the previous state, or null when the library cannot be opened (not linux-x64,
+    /// not built) or real AMX is present (then nothing changes). Not thread-safe: for tests in the non-parallel collection only.
+    /// </summary>
+    internal static Action? UseReferenceKernel()
+    {
+        if (Int8Available || NativeCpuLibrary.TryOpen(out nint library) is not null
+            || !NativeLibrary.TryGetExport(library, "slcpu_amx_reference_gemm_s8", out nint reference)
+            || !NativeLibrary.TryGetExport(library, "slcpu_amx_pack_b_s8", out nint pack))
+        {
+            return null;
+        }
+
+        var savedPack = s_packBS8;
+        var savedGemm = s_gemmS8;
+        s_packBS8 = (delegate* unmanaged<sbyte*, long, int, int, sbyte*, void>)pack;
+        s_gemmS8 = (delegate* unmanaged<sbyte*, int, int, sbyte*, int, int, float*, long, void>)reference;
+        Int8Available = true;
+        return () =>
+        {
+            s_packBS8 = savedPack;
+            s_gemmS8 = savedGemm;
+            Int8Available = false;
+        };
     }
 
     private static string? Load(out nint library, out int features)
