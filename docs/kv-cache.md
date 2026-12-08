@@ -21,7 +21,11 @@ session keeps its own context and reuses it for a next turn that continues it (`
   chat traffic touches a few percent. Slots, not memory, limit concurrency.
 - Prefix reuse in the open engine is per session: a finished session keeps its tokens, and a next request whose prompt starts with them
   skips the shared part (`GenerationUsage.CachedTokens`), when both requests have the same cache namespace (partition and salt) and the
-  same non-text content up to that point. Sessions do not share their caches with each other.
+  same non-text content up to that point. Sessions do not share their caches with each other; with several sessions a request runs on
+  the idle one whose context holds most of its prompt (#2320; among equals the one with the shortest context). A session only appends, so
+  the prompt must continue the whole context, and a request that generates computes at least its last prompt token: the same prompt
+  again starts over. A warm-up (`GenerationRequest.PromptOnly`, `ModelService.WarmUpAsync`) needs no logits, so a repeated one finds its
+  whole prefix cached.
 - Storage is `LlmLoadOptions.KvCacheType` / `AdapterOptions.KvCacheType`: F16 (default), F32, Q8_0 or Q4_0 (section 2.4),
   on the CPU and on Vulkan.
 - Recurrent state (Mamba, RWKV, gated delta nets, conv) has a leading `[S]` slot dimension and is small and fixed; it is not

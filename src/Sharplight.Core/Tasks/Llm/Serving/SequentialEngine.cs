@@ -391,7 +391,7 @@ internal sealed class SequentialEngine : IGenerationEngine
             {
                 while (!_stop)
                 {
-                    next = TakeNext(ref expired);
+                    next = TakeNext(session, ref expired);
                     if (next is not null)
                     {
                         _running++;
@@ -474,7 +474,7 @@ internal sealed class SequentialEngine : IGenerationEngine
             {
                 if (!_stop)
                 {
-                    next = TakeNext(ref expired);
+                    next = TakeNext(session, ref expired);
                     if (next is not null)
                     {
                         _running++;
@@ -551,24 +551,62 @@ internal sealed class SequentialEngine : IGenerationEngine
         }
     }
 
-    /// <summary>The oldest waiting request that is still wanted (under <see cref="_gate"/>); cancelled or expired ones go to <paramref name="expired"/>.</summary>
-    private EngineSequence? TakeNext(ref List<EngineSequence>? expired)
+    /// <summary>
+    /// The oldest waiting request that is still wanted, when <paramref name="session"/> is the idle session to run it (<see cref="Preferred"/>;
+    /// under <see cref="_gate"/>): else null, and the request waits for that session's worker, which wakes with this one. Cancelled or expired
+    /// requests go to <paramref name="expired"/>.
+    /// </summary>
+    private EngineSequence? TakeNext(SequentialSession session, ref List<EngineSequence>? expired)
     {
         long now = Stopwatch.GetTimestamp();
         while (_queue.First is { } first)
         {
             var s = first.Value;
-            _queue.RemoveFirst();
             if (s.CancelRequested || _cancelAll || now > s.DeadlineTicks || now > s.QueueDeadlineTicks)
             {
+                _queue.RemoveFirst();
                 (expired ??= []).Add(s);
                 continue;
             }
 
+            if (!ReferenceEquals(Preferred(s), session))
+            {
+                return null;
+            }
+
+            _queue.RemoveFirst();
             return s;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The idle session that runs <paramref name="s"/> (under <see cref="_gate"/>, which every worker holds when it changes
+    /// <see cref="SequentialSession.Active"/>; an idle session's context does not change): the one whose context holds most of the prompt
+    /// (<see cref="Reusable"/>), so a request continues the conversation or warmed-up prefix another request left on a session (#2320). Among
+    /// equals the session with the shortest context, which loses the least, then the first.
+    /// </summary>
+    private SequentialSession? Preferred(EngineSequence s)
+    {
+        SequentialSession? best = null;
+        int bestKeep = -1;
+        foreach (var session in _sessions)
+        {
+            if (session.Active is not null)
+            {
+                continue;
+            }
+
+            int keep = session.Context.NeedsReset ? 0 : Reusable(session, s);
+            if (keep > bestKeep || (keep == bestKeep && session.Context.Tokens.Count < best!.Context.Tokens.Count))
+            {
+                best = session;
+                bestKeep = keep;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>Ends requests taken from the queue because they were cancelled or waited too long.</summary>
@@ -697,7 +735,19 @@ internal sealed class SequentialEngine : IGenerationEngine
             return false;
         }
 
-        return EncodeMedia(session, s, keep);
+        if (!EncodeMedia(session, s, keep))
+        {
+            return false;
+        }
+
+        if (s.Request.PromptOnly && keep == s.Prompt.Length)
+        {
+            // The context holds the whole prompt already, and nothing is generated.
+            Complete(session, s, FinishReason.Length, null, null);
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -710,7 +760,7 @@ internal sealed class SequentialEngine : IGenerationEngine
     /// <summary>
     /// Prompt tokens of <paramref name="s"/> the session's context already holds (same cache namespace, steering and media content): on a
     /// decoder that truncates the shared start, else the whole context when the prompt extends it. One prompt token is always computed (for
-    /// the logits of the prompt's last position).
+    /// the logits of the prompt's last position), except for a request that generates nothing (<see cref="GenerationRequest.PromptOnly"/>).
     /// </summary>
     private static int Reusable(SequentialSession session, EngineSequence s)
     {
@@ -725,7 +775,7 @@ internal sealed class SequentialEngine : IGenerationEngine
 
         var prompt = s.Prompt;
         int common = 0;
-        int max = Math.Min(Math.Min(context.Tokens.Count, prompt.Length - 1), PromptContentKey.SameUntil(context.Content, s.Content));
+        int max = Math.Min(Math.Min(context.Tokens.Count, r.PromptOnly ? prompt.Length : prompt.Length - 1), PromptContentKey.SameUntil(context.Content, s.Content));
         while (common < max && context.Tokens[common] == prompt[common])
         {
             common++;
@@ -848,10 +898,18 @@ internal sealed class SequentialEngine : IGenerationEngine
         int pos = s.PromptPos;
         int chunk = ClipToWholeMedia(decoder, s, pos, Math.Min(Math.Max(1, decoder.MaxBatchTokens), n - pos));
         bool last = pos + chunk == n;
-        var input = Input(s, new SequenceInput(0, s.Prompt.AsMemory(pos, chunk), last));
+        // A request that generates nothing needs no logits of its prompt.
+        bool first = last && !s.Request.PromptOnly;
+        var input = Input(s, new SequenceInput(0, s.Prompt.AsMemory(pos, chunk), first));
         // The first token follows the whole prompt: its context is everything fed so far.
-        var (logits, sampled) = Step(session, s, input, last);
+        var (logits, sampled) = Step(session, s, input, first);
         s.PromptPos = pos + chunk;
+        if (last && !first)
+        {
+            Complete(session, s, FinishReason.Length, null, null);
+            return false;
+        }
+
         Ending? ending = last ? Sample(session, s, input, logits, sampled, s.Slot!.Tokens.Count - 1, out _) : null;
         if (ending is { } e)
         {

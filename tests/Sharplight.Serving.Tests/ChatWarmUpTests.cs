@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
 
@@ -61,6 +62,42 @@ public sealed class ChatWarmUpTests
         Assert.True(choice.Usage.CachedTokens >= warm.PromptTokens - 4, $"cached {choice.Usage.CachedTokens}, prefix {warm.PromptTokens}");
         Assert.NotNull(choice.Timings);
         Assert.True(choice.Timings.Value.Total >= choice.Timings.Value.Prefill);
+    }
+
+    /// <summary>
+    /// The open engine as the C API loads it (#2320): two sessions whose decoders only append (<c>SessionBatchDecoder</c>). A repeated warm-up
+    /// finds its whole prefix on the session that holds it, and the requests that follow continue that session.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WarmUp_Twice_FindsThePrefixCached_OnSessionsThatOnlyAppend(bool schema)
+    {
+        var decoders = new[] { new FakeBatchDecoder(1, batches: false, canTruncate: false), new FakeBatchDecoder(1, batches: false, canTruncate: false) };
+        foreach (var d in decoders)
+        {
+            d.Script("""{"answer":"at 8"}""");
+        }
+
+        using var engine = new SequentialEngine(decoders, new FakeTokenizer(), new ChatModelOptions());
+        var service = new ModelService(engine, ApiHost.Template, new ModelServiceOptions { ModelName = "fake", DefaultMaxTokens = 32 });
+        var format = schema ? OutputFormat.JsonSchema(Schema) : null;
+        for (int round = 0; round < 4; round++)
+        {
+            var warm = await service.WarmUpAsync(Prefix(format), Ct);
+            Assert.True(warm.PromptTokens > 20);
+            // Computed: no session holds the bare prefix (after the first round they hold a prompt with its answer, which it does not continue).
+            Assert.Equal(0, warm.CachedTokens);
+            var again = await service.WarmUpAsync(Prefix(format), Ct);
+            Assert.Equal(warm.PromptTokens, again.PromptTokens);
+            Assert.Equal(warm.PromptTokens, again.CachedTokens);
+
+            var result = await service.Submit(Question(format), Ct).CompleteAsync(Ct);
+            var choice = Assert.Single(result.Choices);
+            Assert.Equal(FinishReason.Stop, choice.Finish);
+            Assert.Equal(warm.PromptTokens, choice.Usage.CachedTokens);
+            Assert.True(choice.Usage.CompletionTokens > 0);
+        }
     }
 
     [Theory]
