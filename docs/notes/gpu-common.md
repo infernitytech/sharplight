@@ -228,6 +228,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   norm · silu(z)) are row-ranged and prefill-only: the norm stores them unscaled, raises the reader row's flag (`RangeFlags`) from 2^15
   on and stores those values' f32 too; `f16_range_fixup` with `FIXUP_FROM_HALF` follows the norm. Read through a reshape (per-head norms
   → output projection) they are laid out in the readers' rows (`_copyRowGroups`, `SHARPLIGHT_NORM_GROUPED_COPY`; `GroupedNormHalfCopyTests`).
+  Complete ranged copies (#2349, `AddCompleteHalfCopyOutputs`, `SHARPLIGHT_NORM_COMPLETE_RANGE`): a norm in the register form (one
+  256-thread workgroup per row, at most 32 values per thread, no subgroup rows / wide workgroups) writes an unbounded output's row-ranged
+  copy whole: row maximum, scaled values, scale word, the same bytes as `to_f16_ranged`, with no flags and no fix-up. This is used at
+  every row count from 2 on when all matmul readers have f16 / bf16 weights and read x in rows of the norm's length (Gemma 4's post-FFN sum
+  → per-layer-input gate; `PostNormResidualHalfCopyTests`). Joined rows (per-head norms) keep the flagged form above.
   Elementwise groups without a norm get the same copies (#1148, `ElementwiseRowCopies`): a fused group lowered as a launch of its own
   (never a matmul's separate epilogue under `_launchCondition`, which skips the steps its GEMM serves) whose output fp8 / f16 tensor-core
   GEMMs read at prefill sizes takes the row form, `EmitRowNormKernel` with `RowNormKernelSource.NoNorm` (no first pass, no `nrm`), and writes
