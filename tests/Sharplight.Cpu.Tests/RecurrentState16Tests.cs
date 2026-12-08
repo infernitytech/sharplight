@@ -22,6 +22,8 @@ public class RecurrentState16Tests
     [InlineData("Wkv7", "f16", 5e-3)]
     [InlineData("Wkv6", "bf16", 3e-2)]
     [InlineData("Wkv6", "f16", 5e-3)]
+    [InlineData("CausalConv1d", "bf16", 2e-2)]
+    [InlineData("CausalConv1d", "f16", 3e-3)]
     public void SixteenBitStateRoundsEveryToken(string op, string stateType, double vsF32)
     {
         var whole = Run(op, DataType.Get(stateType), [Tokens]);
@@ -33,11 +35,25 @@ public class RecurrentState16Tests
         Kit.AssertClose(f32, whole, vsF32, vsF32 * 10, $"{op} {stateType} vs f32 state");
     }
 
+    /// <summary>
+    /// A 16-bit conv window (#2313) holds its inputs rounded to the state type, and every tap reads them so: the outputs are exactly those
+    /// of the f32 window over inputs rounded beforehand, however the tokens are split into calls.
+    /// </summary>
+    [Theory]
+    [InlineData("bf16")]
+    [InlineData("f16")]
+    public void SixteenBitConvWindowEqualsRoundedInputs(string stateType)
+    {
+        bool bf16 = stateType == "bf16";
+        Func<float, float> round = bf16 ? BFloat16.Round : v => (float)(Half)v;
+        Assert.Equal(Run("CausalConv1d", DataType.F32, [Tokens], round), Run("CausalConv1d", DataType.Get(stateType), [2, 1, 5, 1]));
+    }
+
     /// <summary>Runs the op over <see cref="Tokens"/> tokens split into calls of <paramref name="chunks"/> rows; all outputs concatenated.</summary>
-    private static float[] Run(string op, DataType stateType, int[] chunks)
+    private static float[] Run(string op, DataType stateType, int[] chunks, Func<float, float>? roundInputs = null)
     {
         var (graph, inputs, widths) = Build(op, stateType);
-        var data = inputs.Select((v, i) => Data(op, i, widths[i])).ToArray();
+        var data = inputs.Select((v, i) => Data(op, i, widths[i]).Select(roundInputs ?? (x => x)).ToArray()).ToArray();
         using var m = Kit.Compile(graph, maxTokens: Tokens);
         var got = new List<float>();
         int t0 = 0;
@@ -95,6 +111,15 @@ public class RecurrentState16Tests
                 var st = tg.State("wkv", stateType, StateKind.Recurrent, 2, 16, 16);
                 tg.B.Output("y", tg.B.Emit("Wkv6", [.. ins, tg.WF("u", Kit.Rand(32, 9, 0.5f), 2, 16), st], null, writes: [st])[0]);
                 return (tg.B.Build(), ins, [.. ins.Select(_ => 32)]);
+            }
+            case "CausalConv1d":
+            {
+                // 24 channels, 4 taps, SiLU and a bias.
+                var x = tg.InF("x", t, 24);
+                var st = tg.State("cs", stateType, StateKind.Recurrent, 3, 24);
+                tg.B.Output("y", tg.B.Emit("CausalConv1d", [x, tg.WF("cw", Kit.Rand(96, 7), 24, 4), st, tg.WF("cb", Kit.Rand(24, 8), 24)],
+                    Attributes.From(("activation", "silu"), ("bias", true)), writes: [st])[0]);
+                return (tg.B.Build(), [x], [24]);
             }
             default:
                 throw new ArgumentException(op);

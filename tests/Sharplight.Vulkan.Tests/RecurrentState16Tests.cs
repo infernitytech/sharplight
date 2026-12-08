@@ -27,6 +27,9 @@ public sealed class RecurrentState16Tests
     [InlineData("Wkv6", "f32")]
     [InlineData("Wkv6", "bf16")]
     [InlineData("Wkv6", "f16")]
+    [InlineData("CausalConv1d", "f32")]
+    [InlineData("CausalConv1d", "bf16")]
+    [InlineData("CausalConv1d", "f16")]
     public void MatchesCpuAcrossSteps(string op, string stateType)
     {
         Gpu.Require();
@@ -42,6 +45,7 @@ public sealed class RecurrentState16Tests
     [InlineData("SelectiveScan1", "f16")]
     [InlineData("Wkv7", "bf16")]
     [InlineData("Wkv6", "f16")]
+    [InlineData("CausalConv1d", "bf16")]
     public void MultiSequenceMatchesCpu(string op, string stateType)
     {
         Gpu.Require();
@@ -113,6 +117,9 @@ public sealed class RecurrentState16Tests
     private const int Mamba1State = 16;
     private const int WkvHeads = 2;
     private const int WkvSize = 64;
+    // Causal conv (#2313): 160 channels (a partial 128-channel workgroup), 4 taps, SiLU.
+    private const int ConvChannels = 160;
+    private const int ConvTaps = 4;
 
     internal static (ComputeGraph Graph, Value[] Inputs) Build(string op, DataType stateType)
     {
@@ -154,6 +161,14 @@ public sealed class RecurrentState16Tests
                 var st = tg.State("wkv", stateType, StateKind.Recurrent, WkvHeads, WkvSize, WkvSize);
                 tg.B.Output("y", tg.B.Emit("Wkv6", [.. ins, u, st], null, writes: [st])[0]);
                 return (tg.B.Build(), ins);
+            }
+            case "CausalConv1d":
+            {
+                var x = tg.InF("x", t, ConvChannels);
+                var st = tg.State("cs", stateType, StateKind.Recurrent, ConvTaps - 1, ConvChannels);
+                var w = tg.RandW("cw", DataType.F32, 1f, ConvChannels, ConvTaps);
+                tg.B.Output("y", tg.B.Emit("CausalConv1d", [x, w, st], Attributes.From(("activation", "silu")), writes: [st])[0]);
+                return (tg.B.Build(), [x]);
             }
             default:
                 throw new ArgumentException(op);
@@ -205,6 +220,8 @@ public sealed class RecurrentState16Tests
                 return [(inputs[0], Rnd.F((long)rows * width, seed + 1)), (inputs[1], Rnd.F((long)rows * width, seed + 2, 0.5f)),
                         (inputs[2], Rnd.F((long)rows * width, seed + 3)), (inputs[3], Decay(seed + 4))];
             }
+            case "CausalConv1d":
+                return [(inputs[0], Rnd.F((long)rows * ConvChannels, seed + 1))];
             default:
                 throw new ArgumentException(op);
         }

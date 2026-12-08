@@ -131,6 +131,8 @@ internal sealed partial class GraphLowerer
             "CachedAttention" => SupportsCachedAttention(node),
             "IndexerTopK" => SupportsIndexerTopK(node),
             "GatedDeltaRule" => SupportsDeltaRule(node),
+            "CausalConv1d" => IsRecurrentStateType(node.Inputs[2].Type)
+                ? OpSupport.Yes : OpSupport.No($"CausalConv1d state must be f32, f16 or bf16, got {node.Inputs[2].Type}"),
             "CacheWrite" => node.Attributes.Get("compression", 1L) > 1 && node.Inputs[0].Type != DataType.F32 && node.Inputs[0].Type != DataType.F16
                 ? OpSupport.No("CacheWrite: a compressed cache must be f32 or f16") : SupportsKvRows(node.Inputs[0]),
             "WindowPool" => node.Inputs[4].Type == DataType.F32 && node.Inputs[0].Shape[1] is { IsSymbolic: false }
