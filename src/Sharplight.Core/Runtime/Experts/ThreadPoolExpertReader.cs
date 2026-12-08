@@ -18,6 +18,7 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     private readonly List<Thread> _threads = [];
     private readonly double _ticksPerByte;
     private readonly long _latencyTicks;
+    private readonly bool _direct;
     private readonly object _limitLock = new();
     /// <summary>When the emulated channel has delivered every read so far (Stopwatch ticks).</summary>
     private long _channelFree;
@@ -25,8 +26,14 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     /// <param name="threads">Reads in flight at most (the queue depth).</param>
     /// <param name="bytesPerSecond">The emulated drive's bandwidth, or 0 for none.</param>
     /// <param name="latencySeconds">The emulated drive's latency per read, or 0 for none.</param>
-    public ThreadPoolExpertReader(int threads, double bytesPerSecond = 0, double latencySeconds = 0)
+    /// <param name="direct">
+    /// Whether to open the files with <c>O_DIRECT</c> on Linux. Tests of an emulated drive turn it off: the real drive's reads then come from the
+    /// page cache and add nothing to the emulated times (a container disk that serializes direct reads at ~10 ms each made 4 reads with 20 ms
+    /// of emulated latency take 40 ms, issue #2177).
+    /// </param>
+    public ThreadPoolExpertReader(int threads, double bytesPerSecond = 0, double latencySeconds = 0, bool direct = true)
     {
+        _direct = direct;
         _latencyTicks = (long)(Math.Max(0, latencySeconds) * Stopwatch.Frequency);
         _ticksPerByte = bytesPerSecond > 0 ? Stopwatch.Frequency / bytesPerSecond : 0;
         TryWiden(Math.Max(1, threads));
@@ -75,7 +82,7 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     public bool SupportsDeviceDestinations => false;
 
     /// <inheritdoc/>
-    public IExpertFile Open(string path) => ExpertFileHandle.Open(path, direct: true);
+    public IExpertFile Open(string path) => ExpertFileHandle.Open(path, _direct);
 
     /// <inheritdoc/>
     public ExpertReadBatch Submit(ReadOnlySpan<ExpertRead> reads)

@@ -10,7 +10,7 @@ namespace Sharplight.Cpu.Tests;
 /// <summary>
 /// <see cref="InferenceSession.Truncate"/> (#2345): a session whose state is position-addressed KV caches drops the end of its context and
 /// continues with the logits, bit for bit, of a context that never held the dropped rows: a tiny two-layer decoder (rotary attention, the
-/// second layer with an 8-key sliding window) with f16 and q8_0 caches, on the plain graph and on the one-slot paged form whose window layer
+/// second layer with an 8-key sliding window) with f32, f16 and q8_0 caches, on the plain graph and on the one-slot paged form whose window layer
 /// keeps a ring of 48 rows (<see cref="SessionKvLayout"/>) while the ring still holds the keys before the cut. Beyond the ring's reach, and
 /// with recurrent state, the context is reset.
 /// </summary>
@@ -134,8 +134,20 @@ public class SessionTruncateTests
         }
     }
 
+    /// <summary>
+    /// Feeds <paramref name="a"/> as its first row alone and then the rest in one chunk (#2363): the cut down to a single row below compares
+    /// with a context that processed that row alone, and the CPU projections of a row are not bit-identical between a 1-row and a 20-row
+    /// call (different GEMM paths). In an f16 cache that difference (~1e-7) can round to another f16 value, and the logits then differ by
+    /// ~2e-5 although truncation left nothing behind. Writing row 0 the same way in every context keeps the comparison exact.
+    /// </summary>
+    private static void A(InferenceSession session, int[] a)
+    {
+        session.Process(a.AsSpan(0, 1));
+        session.Process(a.AsSpan(1));
+    }
+
     [Theory]
-    [InlineData("f16", false), InlineData("q8_0", false), InlineData("f16", true), InlineData("q8_0", true)]
+    [InlineData("f32", false), InlineData("f16", false), InlineData("q8_0", false), InlineData("f16", true), InlineData("q8_0", true)]
     public void Truncate_ContinuesLikeAContextThatNeverHeldTheDroppedRows(string kvType, bool ring)
     {
         var graph = Decoder(kvType);
@@ -144,16 +156,16 @@ public class SessionTruncateTests
         Assert.True(session.CanTruncate);
         int[] a = Tokens(20, 1), b = Tokens(13, 2), c = Tokens(9, 3);
 
-        session.Process(a);
+        A(session, a);
         var expected = Continue(session, c);
         // Other logits than after A + B (the test would pass on a session that ignores its context otherwise).
         session.Reset();
-        session.Process(a);
+        A(session, a);
         session.Process(b);
         Assert.NotEqual(expected[0], Continue(session, c)[0]);
 
         session.Reset();
-        session.Process(a);
+        A(session, a);
         session.Process(b);
         session.Process([7]);
         Assert.Equal(34, session.Position);

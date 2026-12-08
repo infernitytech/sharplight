@@ -16,7 +16,7 @@ namespace Sharplight.Shaders;
 internal static partial class WgslSourceRewriter
 {
     /// <summary>Version of the rewrite, part of every WGSL cache key and of the rewritten library's folder.</summary>
-    public const string Version = "wgsl-rewrite-9";
+    public const string Version = "wgsl-rewrite-10";
 
     /// <summary>The library file every rewritten source includes first.</summary>
     public const string PreludeFile = "wgsl_ptr.slang";
