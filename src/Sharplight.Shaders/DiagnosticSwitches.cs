@@ -202,6 +202,10 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
 /// <item><c>SHARPLIGHT_SG_EPILOGUE=0</c>: Metal's <c>gemm_sg</c> (tensor operations) and its split-K reduction leave a folded group of f16 / bf16
 /// weights to its own launch instead of applying it in their store (#1757).</item>
+/// <item><c>SHARPLIGHT_SG_RESIDUAL=0</c>: Metal's <c>gemm_sg</c> (tensor operations) leaves the residual add of a fused <c>[Add]+RmsNorm</c> to
+/// the norm's launch instead of adding it in its store (#2318).</item>
+/// <item><c>SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY=0</c>: Metal's dual <c>gemm_sg</c> writes its f32 output rows also where every reader takes the
+/// f16 copy (#2318).</item>
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
 /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
 /// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
@@ -2613,6 +2617,18 @@ internal static class DiagnosticSwitches
     /// folded elementwise group (bias, GELU, residual of f16 / bf16 weights) in their store; the group runs as its own launch (before #1757).
     /// </summary>
     public static bool SmallMatrixEpilogue { get; } = IsNotZero("SHARPLIGHT_SG_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY=0</c>): Metal's dual <c>gemm_sg</c> (gate / up with the epilogue in its store) writes the f32
+    /// rows of its output at every step, also where every reader takes the f16 copy it writes (<c>DUAL_Y16</c> 2, #2318).
+    /// </summary>
+    public static bool DualSmallMatrixHalfOnly { get; } = IsNotZero("SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SG_RESIDUAL=0</c>): Metal's <c>gemm_sg</c> on tensor operations does not add the residual of a fused
+    /// <c>[Add]+RmsNorm</c> in its store (#2318, <c>GraphLowerer.UseResidualSmallGemm</c>); the norm's launch adds it (as before).
+    /// </summary>
+    public static bool SmallMatrixResidual { get; } = IsNotZero("SHARPLIGHT_SG_RESIDUAL");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K

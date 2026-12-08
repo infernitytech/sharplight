@@ -523,28 +523,42 @@ internal sealed partial class GraphLowerer
 
         var y16 = ProducerHalfCopy(output, y, Serves);
         var flags = y16 is not null && _rangeScales.ContainsKey(y16) ? RangeFlags(rowsMax) : null;
-        if (y16 is not null)
-        {
-            macros["DUAL_Y16"] = "1";
-        }
-
         if (flags is not null)
         {
             macros["DUAL_Y16_RANGE"] = "1";
         }
 
-        var kernel = _compiler.Compile("matmul_dual.slang", epilogueSource, "gemm_sg", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+        CompiledKernel Kernel(int copyMode)
+        {
+            var modeMacros = copyMode == 0 ? macros : new Dictionary<string, string>(macros) { ["DUAL_Y16"] = copyMode.ToString(CultureInfo.InvariantCulture) };
+            return _compiler.Compile("matmul_dual.slang", epilogueSource, "gemm_sg", _opt.Target, modeMacros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+        }
+
         var tile = DualSmallMatrixTile;
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        Emit($"{label} gemm_sg", nodes,
-            [new KernelVariant(b => Serves(rows(b)), kernel, b => new Grid(Grid.Div(n, tile.Columns), Grid.Div(rows(b), tile.Rows)))],
+        Func<Bindings, Grid> grid = b => new Grid(Grid.Div(n, tile.Columns), Grid.Div(rows(b), tile.Rows));
+        // #2318: DUAL_Y16 2 (no f32 rows below 2^15) from the row count on which every reader of the pair's output takes the f16 copy
+        // (the down projection's gemm_sg), known once the segment is lowered: [2048→6144] x2 at 2,048 rows wrote 50 MB of f32 rows per
+        // layer that nothing read (docs/benchmarks/2318.md).
+        long skipFrom = long.MaxValue;
+        if (y16 is not null && DiagnosticSwitches.DualSmallMatrixHalfOnly)
+        {
+            _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(output, MatvecMaxRows + 1));
+        }
+
+        List<KernelVariant> variants = y16 is null
+            ? [new KernelVariant(b => Serves(rows(b)), Kernel(0), grid)]
+            : [new KernelVariant(b => Serves(rows(b)) && rows(b) < skipFrom, Kernel(1), grid), new KernelVariant(b => Serves(rows(b)) && rows(b) >= skipFrom, Kernel(2), grid)];
+        Emit($"{label} gemm_sg", nodes, variants,
             y16 is null ? [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)]
             : flags is null ? [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), Pointer(y16), TokenArg(x, rowsPerLead)]
             : [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), Pointer(y16), Pointer(flags), TokenArg(x, rowsPerLead)],
             [half, weightA, weightB], y16 is null ? [y] : flags is null ? [y, y16] : [y, y16, flags]);
         if (y16 is not null && flags is not null)
         {
-            EmitRangeFixup(label, nodes, y, y16, flags, n, x, rowsPerLead, b => Serves(rows(b)));
+            // Flagged rows from the f32 rows where the store wrote them all, else from the copy and the f32 values reaching 2^15.
+            EmitRangeFixup(label, nodes, y, y16, flags, n, x, rowsPerLead, b => Serves(rows(b)) && rows(b) < skipFrom);
+            EmitRangeFixup(label, nodes, y, y16, flags, n, rows, TokenArg(x, rowsPerLead), b => Serves(rows(b)) && rows(b) >= skipFrom, fromHalf: true);
         }
 
         return Serves;
