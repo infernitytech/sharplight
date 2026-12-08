@@ -1,0 +1,40 @@
+== Qwen3-4B-4bit, 2048 tokens in passes of 2,048: fm as shipped (base) vs query-tile-major order (bench/results/2444/fm-order.patch)
+launches       base.1     qmajor.1       base.2     qmajor.2  class
+                947.1        945.7        946.7        945.5  GPU ms of the pass
+      36       403.85       404.14       403.78       403.72  matmul2 mul [2560→9728]x2 q4_1_g64 fused[Silu,Mul] gemm_sg
+      36       216.07       215.96       216.37       215.84  matmul ffn_out [9728→2560] q4_1_g64 fused[Add]
+      36        88.12        87.96        87.72        87.97  matmul attn_out [4096→2560] q4_1_g64 fused[Add]
+      36        85.69        85.45        85.56        85.50  matmul matmul [2560→4096] q4_1_g64
+      36        70.07        69.02        69.86        69.11  attention attn →f16
+      36        23.62        23.69        23.75        23.59  matmul matmul [2560→1024] q4_1_g64 →f16 cache
+      36        23.61        23.54        23.53        23.51  matmul matmul [2560→1024] q4_1_g64
+== Qwen3-4B-4bit, 8192 tokens in passes of 2,048: fm as shipped (base) vs query-tile-major order (bench/results/2444/fm-order.patch)
+launches       base.1     qmajor.1       base.2     qmajor.2  class
+               4944.6       5045.1       5050.0       5030.7  GPU ms of the pass
+     144      1755.07      1795.32      1793.29      1787.75  matmul2 mul [2560→9728]x2 q4_1_g64 fused[Silu,Mul] gemm_sg
+     144      1150.87      1174.24      1172.73      1169.40  attention attn →f16
+     144       930.70       947.92       951.92       947.04  matmul ffn_out [9728→2560] q4_1_g64 fused[Add]
+     144       381.05       389.00       390.17       388.08  matmul attn_out [4096→2560] q4_1_g64 fused[Add]
+     144       372.77       379.25       380.92       379.81  matmul matmul [2560→4096] q4_1_g64
+     144       102.89       104.89       105.61       104.34  matmul matmul [2560→1024] q4_1_g64 →f16 cache
+     144       102.12       103.93       104.32       103.57  matmul matmul [2560→1024] q4_1_g64
+== Qwen3-1.7B-4bit, 2048 tokens in passes of 2,048: fm as shipped (base) vs query-tile-major order (bench/results/2444/fm-order.patch)
+launches       base.1     qmajor.1       base.2     qmajor.2  class
+                372.8        373.3        373.8        373.8  GPU ms of the pass
+      28       158.30       158.43       158.51       158.43  matmul2 mul [2048→6144]x2 q4_1_g64 fused[Silu,Mul] gemm_sg
+      28        82.32        82.21        82.47        82.51  matmul ffn_out [6144→2048] q4_1_g64 fused[Add]
+      28        28.01        28.30        28.10        28.21  attention attn →f16
+      28        27.96        27.98        28.09        28.16  matmul attn_out [2048→2048] q4_1_g64 fused[Add]
+      28        27.07        27.11        27.10        27.13  matmul matmul [2048→2048] q4_1_g64
+      28        14.79        14.80        14.81        14.86  matmul matmul [2048→1024] q4_1_g64 →f16 cache
+      28        14.70        14.66        14.74        14.80  matmul matmul [2048→1024] q4_1_g64
+== Qwen3-1.7B-4bit, 8192 tokens in passes of 2,048: fm as shipped (base) vs query-tile-major order (bench/results/2444/fm-order.patch)
+launches       base.1     qmajor.1       base.2     qmajor.2  class
+               1815.5       1851.9       1861.9       1876.8  GPU ms of the pass
+     112       639.10       649.29       655.12       659.73  matmul2 mul [2048→6144]x2 q4_1_g64 fused[Silu,Mul] gemm_sg
+     112       424.23       439.33       438.46       444.31  attention attn →f16
+     112       332.06       336.91       340.30       342.14  matmul ffn_out [6144→2048] q4_1_g64 fused[Add]
+     112       112.52       114.32       114.95       116.01  matmul attn_out [2048→2048] q4_1_g64 fused[Add]
+     112       109.34       111.30       111.84       112.17  matmul matmul [2048→2048] q4_1_g64
+     112        59.65        60.70        60.98        61.31  matmul matmul [2048→1024] q4_1_g64 →f16 cache
+     112        59.13        60.28        60.29        60.82  matmul matmul [2048→1024] q4_1_g64

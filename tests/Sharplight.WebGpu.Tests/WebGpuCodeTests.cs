@@ -118,6 +118,48 @@ public sealed class WebGpuCodeTests
         }
     }
 
+    /// <summary>
+    /// f16 caches (#2290): <c>rope_row</c> (rope into the key cache) and <c>cache_write</c> (value cache) store whole 32-bit words, so
+    /// their WGSL has no narrow store (<c>atomicAnd</c> + <c>atomicOr</c> on the word) and gets plain, L1-cached access
+    /// (<see cref="WgslSlotSpecialization.PlainAccess"/>).
+    /// </summary>
+    [Theory]
+    [InlineData("neox")]
+    [InlineData("gptj")]
+    public void F16CacheWritesGetPlainAccess(string style)
+    {
+        const int Heads = 2;
+        const int HeadSize = 64;
+        var tg = new TG("wgsl-f16-cache");
+        var q = tg.InF("q", TG.T, 2 * Heads, HeadSize);
+        var k = tg.InF("k", TG.T, Heads, HeadSize);
+        var v = tg.InF("v", TG.T, Heads, HeadSize);
+        var pos = tg.In("pos", DataType.I32, TG.T, 1);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Heads, HeadSize);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Heads, HeadSize);
+        var rope = Attributes.From(("dims", HeadSize), ("base", 10000f), ("style", style));
+        tg.B.CacheWrite(kc, tg.B.Emit1("Rope", [k, pos], rope));
+        tg.B.CacheWrite(vc, v);
+        tg.B.Output("o", tg.B.CachedAttention(tg.B.Emit1("Rope", [q, pos], rope), kc, vc, 0.125f));
+
+        using var device = new WebGpuProfileDevice(Profile(), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+        var sources = artifacts.PortableCodeFor(device).Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        foreach (string entry in new[] { "fn rope_row(", "fn cache_write(" })
+        {
+            string wgsl = Assert.Single(sources, s => s.Contains(entry, StringComparison.Ordinal));
+            Assert.DoesNotContain("atomicAnd", wgsl, StringComparison.Ordinal);
+            WgslSlotSpecialization.PlainAccess(WebGpuKernelSource.Parse(wgsl, standardSubgroups: true).Wgsl, out bool plain);
+            Assert.True(plain, entry);
+        }
+    }
+
     private static ComputeGraph BuildPow()
     {
         var tg = new TG("wgsl-pow");

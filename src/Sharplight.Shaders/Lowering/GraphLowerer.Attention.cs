@@ -214,7 +214,8 @@ internal sealed partial class GraphLowerer
             ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compression == 1 ? 0 : SlotContext(n, state))]);
         macros["DST_FMT"] = KvFormat(state.Type).ToString(CultureInfo.InvariantCulture);
         var k = Lib("data.slang", quantized ? "cache_write_q" : "cache_write", macros);
-        long perThread = quantized ? 32 : 1;   // the quantizing kernel writes one 32-value block per thread
+        // The quantizing kernel writes one 32-value block per thread, an f16 cache with even rows one 32-bit word (two values, CW_WORDS, #2290).
+        long perThread = quantized ? 32 : f16 && r1 * inner % 2 == 0 ? 2 : 1;
         var tx = x;
         var variant = Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1 * inner / perThread, 128)));
         if (_cacheStores.TryGetValue(n, out var store))

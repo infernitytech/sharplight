@@ -65,16 +65,29 @@ struct CacheParams
 #endif
 };
 
+// CW_WORDS (#2290): an f16 cache with an even row length takes two values per thread and stores them as one 32-bit word (the lowering
+// launches half the threads). On WGSL a 16-bit store is an atomicAnd + atomicOr on its word, which keeps every load of the kernel atomic
+// (no L1; WgslSlotSpecialization.PlainAccess); a whole-word store leaves it plain.
+#define CW_WORDS (DST_F16 && (R1 * INNER) % 2 == 0)
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void cache_write(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
 {
     const uint ROW = R1 * INNER;
+#if CW_WORDS
+    // #2290: two f16 values per lane, stored as one 32-bit word (r even, so di too).
+    uint id = dtid.x * 2;
+#else
     uint id = dtid.x;
+#endif
     if (id >= p.T * ROW) return;
     uint t = id / ROW, r = id % ROW;
     uint r1 = r / INNER, i = r % INNER;
     float v = p.x[uint64_t(t) * S0 + uint64_t(r1) * S1 + i];
+#if CW_WORDS
+    uint r1b = (r + 1) / INNER, ib = (r + 1) % INNER;
+    float v2 = p.x[uint64_t(t) * S0 + uint64_t(r1b) * S1 + ib];
+#endif
 #if KV_COMP > 1
     // Compressed cache: only the rows that close a window are written, to their window's entry.
 #if MULTI_SEQ
@@ -93,7 +106,9 @@ void cache_write(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
 #else
     uint64_t di = uint64_t(p.rt[RT_N_PAST] + t) * ROW + r;
 #endif
-#if DST_F16
+#if CW_WORDS
+    *(uint*)byteAt((uint8_t*)p.dst, di * 2) = uint(f2h(v)) | (uint(f2h(v2)) << 16);
+#elif DST_F16
     *(uint16_t*)byteAt((uint8_t*)p.dst, di * 2) = f2h(v);
 #else
     *(float*)byteAt((uint8_t*)p.dst, di * 4) = v;

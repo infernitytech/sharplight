@@ -1108,7 +1108,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Extra macros for the 8x8 subgroup-matrix GEMM <c>gemm_sg</c> (<c>SHARPLIGHT_GEMM_SG_MACROS=NAME=value,...</c>, e.g. <c>SG_DB=0</c>; <c>SG_TBM</c> /
-    /// <c>SG_TBN</c> fix the tile), for kernel experiments.
+    /// <c>SG_TBN</c> fix the tile), for kernel experiments. Tile order (#2435, #2444): <c>SG_TM2_ORD=0</c> / <c>SG_TM2_G=n</c> (form 2: the
+    /// pre-#2435 index, token tiles per group), <c>SG_ORD=0|1</c> / <c>SG_G=n</c> (form 1, default 1; the simdgroup form of M1-M4, default 0:
+    /// their threadgroup start order is unmeasured).
     /// </summary>
     public static IReadOnlyDictionary<string, string> SmallMatrixGemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_SG_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
