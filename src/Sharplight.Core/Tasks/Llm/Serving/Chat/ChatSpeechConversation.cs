@@ -220,10 +220,7 @@ public sealed class ChatSpeechConversation : ISpeechConversation
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this);
 
     /// <summary>Nothing to release: the conversation owns neither the service nor its voice.</summary>
     public void Dispose()

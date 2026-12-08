@@ -64,7 +64,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     public MeshGenerationDefaults Defaults { get; } = new();
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public async Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)

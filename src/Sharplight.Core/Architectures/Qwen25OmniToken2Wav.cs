@@ -116,10 +116,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is not null ? null : serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
     /// <exception cref="NotSupportedException">Always: the codes come from Qwen2.5-Omni's talker; there is no codec encoder.</exception>

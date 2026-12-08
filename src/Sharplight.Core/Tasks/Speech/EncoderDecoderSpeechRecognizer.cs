@@ -83,15 +83,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(this) ? this : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     /// <inheritdoc/>
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)

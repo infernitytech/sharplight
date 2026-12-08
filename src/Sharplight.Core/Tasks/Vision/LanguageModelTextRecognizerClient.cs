@@ -43,7 +43,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
     public IReadOnlyList<string> Modes => [.. _tasks.Keys];
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {

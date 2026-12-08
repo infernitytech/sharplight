@@ -206,21 +206,8 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        if (serviceType == typeof(IVoiceCloner) && !_prefixVoices)
-        {
-            // Voice embeddings come from kyutai's voice encoder, which is not released.
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
-    }
+        // Voice embeddings come from kyutai's voice encoder, which is not released.
+        => serviceType == typeof(IVoiceCloner) && !_prefixVoices ? null : TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)

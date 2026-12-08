@@ -184,12 +184,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model
-            : serviceKey is null && serviceType.IsInstanceOfType(this) ? this
-            : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
 
     /// <inheritdoc/>
     /// <remarks>
