@@ -191,10 +191,11 @@ internal sealed partial class GraphLowerer
     /// The CUDA form of an elementwise group over matmul <paramref name="matmul"/>'s product for the hand-written f16 GEMM's store
     /// (<c>H_EPI1</c>, gemm_f16_native.cu): <c>sl_epi1(m0, t, n, e0, ...)</c> reading <paramref name="args"/> (access kinds
     /// <paramref name="kinds"/>: scalar, row over the <paramref name="n"/> outputs, rows of the output's shape) as <c>e0</c> .. and the
-    /// one-element constants of <paramref name="literals"/> as exact literals, and the <c>H_EPI1</c> macro calling it.
+    /// one-element constants of <paramref name="literals"/> as exact literals, and the <c>H_EPI1</c> macro calling it. <paramref name="rowStrides"/>
+    /// (per argument, 0: dense) reads rows of the output's shape at that row stride (#2101: a column slice of a wider tensor).
     /// </summary>
     private static string NativeEpilogueSource(Node matmul, IReadOnlyList<Node> group, Value output, long n, IReadOnlyList<Value> args,
-        IReadOnlyList<int> kinds, IReadOnlyDictionary<Value, string> literals)
+        IReadOnlyList<int> kinds, IReadOnlyDictionary<Value, string> literals, IReadOnlyList<long>? rowStrides = null)
     {
         var name = new Dictionary<Value, string>(literals) { [matmul.Output] = "m0" };
         var inv = CultureInfo.InvariantCulture;
@@ -216,7 +217,7 @@ internal sealed partial class GraphLowerer
             {
                 0 => "0",
                 1 => "c",
-                _ => $"(unsigned long long)t * {n}ull + c",
+                _ => $"(unsigned long long)t * {(rowStrides is { } strides && strides[i] > 0 ? strides[i] : n)}ull + c",
             };
             src.AppendLine(inv, $"    const float a{i} = e{i}[{at}];");
             name[args[i]] = "a" + i;
@@ -237,11 +238,12 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The CUDA form (<see cref="NativeEpilogueSource(Node, IReadOnlyList{Node}, Value, long, IReadOnlyList{Value}, IReadOnlyList{int}, IReadOnlyDictionary{Value, string})"/>) of the generated store epilogue <paramref name="code"/> of matmul
+    /// The CUDA form (<see cref="NativeEpilogueSource(Node, IReadOnlyList{Node}, Value, long, IReadOnlyList{Value}, IReadOnlyList{int}, IReadOnlyDictionary{Value, string}, IReadOnlyList{long})"/>) of the generated store epilogue <paramref name="code"/> of matmul
     /// <paramref name="matmul"/> with <paramref name="n"/> outputs, its tensor arguments those of <paramref name="code"/> in order (one-element
-    /// constants as literals, as <see cref="MatMulEpilogueSource"/> has them), or null when an op of its group has no CUDA form.
+    /// constants as literals, as <see cref="MatMulEpilogueSource"/> has them; <paramref name="rowStrides"/> as in the other overload), or null when an op
+    /// of its group has no CUDA form.
     /// </summary>
-    private static string? NativeEpilogueSource(Node matmul, MatMulEpilogueCode code, long n)
+    private static string? NativeEpilogueSource(Node matmul, MatMulEpilogueCode code, long n, IReadOnlyList<long>? rowStrides = null)
     {
         if (code.Group.Any(g => !s_nativeEpilogueOps.Contains(g.Op.Name)) || code.Kinds.Any(k => k < 0 || k > 2))
         {
@@ -263,7 +265,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        return args.Count == code.Args.Length ? NativeEpilogueSource(matmul, code.Group, code.OutputValue, n, args, code.Kinds, literals) : null;
+        return args.Count == code.Args.Length ? NativeEpilogueSource(matmul, code.Group, code.OutputValue, n, args, code.Kinds, literals, rowStrides) : null;
     }
 
     /// <summary>

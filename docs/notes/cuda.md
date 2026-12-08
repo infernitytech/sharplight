@@ -97,6 +97,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   split reduction's f16 copy; the copy's range fix-up stays a launch: done in the grid's last block it lost ~0.05 ms per step). Unsplit
   batches (K too short for gemm_cm2 to split) take it too when the product has no epilogue, which also drops their `f16_range_unscale`.
   Fewer K steps per slice lost (more partials for the last block to add); `SHARPLIGHT_NATIVE_F16_DECODE_SLICES=n|0`.
+  #2101 (docs/benchmarks/2101.md): products whose tiles do fill half the SMs take the form unsplit (one slice, the decode form's tile width)
+  where the decode form leaves them, i.e. unsplit batches and store epilogues other than a bias row. On the RTX 4090 (128 SMs) Gemma 4's
+  projection (80 tiles) had run on gemm_cm2 + `f16_range_unscale`. An f32 `H_EPI1` argument that is a row-strided view (one layer's
+  per-layer-input slice of the [T, layers · 256] tensor) is read in place at its row stride; the `dense_f32` copy `MatMulEpilogueSource`
+  made then runs only for the batches the form leaves (`MatMulEpilogueCode.CopySkips`). Not kept: converting f32 x inside the GEMM
+  (each column tile re-reads x as f32, which doubles the L2 traffic).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
@@ -241,6 +247,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
   half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
   at 5-64 rows, not measured).
+- K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
+  fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
+  narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
+  multiples of the tile, the dual form keeps its matrices' split. On the RTX PRO 6000 Max-Q the GEMM is held by the 300 W cap, not by
+  DRAM: with the math in, the SM clock falls to ~1.1-1.5 GHz (copies alone run at ~1.97 GHz and reach ~1.48 TB/s of a ~1.55 TB/s read
+  ceiling, `bench/results/s2191/rd.cu`), and fewer, longer-streaming blocks spend less per byte (Qwen3.8-27B-AWQ 16-row step 19.15 → 18.2 ms;
+  in_proj 50 → 40 µs, q / k / v 47 → 36). Removing the MMAs, halving the dequant instructions or 16 warps per block hardly moved the
+  math-only time; a stream-K form (`bench/results/s2191/gemm_kq_native_sk.cu`) lost to the wide tiles. Marlin reads 7.5 % fewer bytes
+  for group-32 int4 with zero points (4-bit zeros vs Q4Z_G32's f16 z): per byte the wide tiles are level with it, so gate / up and the
+  down projection [17408 → 5120] (44 vs 37.6 µs) still lose. `SHARPLIGHT_NATIVE_KQ_COLUMNS=64|128|256` forces the tile. Compare kernel
+  variants interleaved (`bench/results/s2191/cmp.sh`): the same binary drifts by several % between runs while the desktop uses the GPU.
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
