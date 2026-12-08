@@ -257,7 +257,7 @@ Read the note of every area your change touches before you start:
 | [tasks.md](docs/notes/tasks.md) | vision task models, time series, 3D, retrieval, classification, GLiNER |
 | [image-generation.md](docs/notes/image-generation.md) | diffusion, CogVideoX, Mochi, bundled FFmpeg |
 | [quantization.md](docs/notes/quantization.md) | AQLM and HF quantized formats, re-quantizing packages |
-| [cpu-kernels.md](docs/notes/cpu-kernels.md) | CPU ISA tiers, CPU quantized matmuls |
+| [cpu-kernels.md](docs/notes/cpu-kernels.md) | CPU ISA tiers, CPU quantized matmuls, native SME / AMX kernels (native/sharplight_cpu; AMX tested under Intel SDE) |
 | [onnx.md](docs/notes/onnx.md) | ONNX translator, ONNX attention, ORT benchmarks |
 | [serving.md](docs/notes/serving.md) | the open engine seam, segment workers, multi-node RDMA, threading, cancellation (the batching engine's notes are in sharplight-server) |
 | [memory.md](docs/notes/memory.md) | MoE experts on disk, mapped weights, segment I/O memory, weight splitting |
