@@ -132,3 +132,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   path) on the CPU, `FMT_*` + `load8` in common.slang, and the id in `GraphLowerer.s_weightFormats`; tests: `GroupedDequantTests`,
   `QuantFormatTests` (+ `Rnd.WeightBytes`). The CPU has no fused dot for it yet (#2353); the other importers' group-64 offset forms still
   write `q4_1` (#2354).
+
+## Block facts through importer transforms (#2442)
+
+`WeightInfo.IntegerZero` / `SymmetricZero` / `UnitBlockScales` are not stored in packages: the importer's weight carries them to the
+lowering (compact Q4Z_G32C blocks, the int8 GEMM's `MQN_ZINT`, Metal's Q4_0 form). A mapping that builds `new WeightInfo { ... }` from
+a quantized weight silently drops them, and the matrix runs in the slower generic form with no error (Qwen3.5 / 3.8's GDN out
+projection did). Derive through `WeightInfo`'s own helpers instead: `As`, `RowSlice`, `GatherRows`, `ConcatRows`, `Stack`,
+`WithSource(name, source)` (same type and shape, whole blocks moved, e.g. a column-group permutation) and `WithInputOrder(name, order)`.
