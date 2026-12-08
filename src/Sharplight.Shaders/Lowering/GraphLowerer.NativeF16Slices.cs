@@ -71,6 +71,15 @@ internal sealed partial class GraphLowerer
     private int NativeF16SliceColumnsFor(MatMulPlan p, int slices) => slices == 1 && NativeF16DecodeFills(p.N) ? NativeF16DecodeColumns(p.N) : NativeF16SliceColumns;
 
     /// <summary>
+    /// K steps per accumulator chunk (<c>H_KCHUNK</c>) of the K-split decode form of <paramref name="p"/> at <paramref name="slices"/> K slices:
+    /// <see cref="NativeF16NarrowKChunk"/> where K is split, none for the unsplit tiles of products whose decode tiles fill half the SMs (#2101).
+    /// Those take the decode form's place, so they chain the whole K in the tensor cores' accumulator as the decode and prompt forms of
+    /// gemm_f16_native and gemm_cm2's 128-value K blocks do (#2423): a plain compile's 17-64-row batches then match its 65-row and larger
+    /// batches bit for bit (BatchInvariantHeadTests; with 4-step chunks 1.1 M of 1.1 M outputs of a [4096 → 65536] bf16 head differed).
+    /// </summary>
+    private long NativeF16SliceKChunk(MatMulPlan p, int slices) => slices == 1 && NativeF16DecodeFills(p.N) ? 0 : NativeF16NarrowKChunk;
+
+    /// <summary>
     /// True for the row counts of <paramref name="p"/> the K-split decode form may serve (<see cref="NativeF16DecodeSlicesFor"/>): from the GEMMs'
     /// first row to the decode tile's 64.
     /// </summary>
@@ -133,7 +142,7 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> when = b => serves(b) && NativeF16SliceRows(p, p.RowCount(b));
         KernelVariant Variant(Func<Bindings, bool> served, IReadOnlyDictionary<string, string> macros)
             => NativeF16DecodeVariant(p.N, p.K, served, p.RowCount, bias is not null, rangeScales, macros, columns: NativeF16SliceColumnsFor(p, slices),
-                kChunk: NativeF16NarrowKChunk, source: source ?? "", slices: slices);
+                kChunk: NativeF16SliceKChunk(p, slices), source: source ?? "", slices: slices);
         var variants = new List<KernelVariant>();
         if (reduceHalf is null)
         {
