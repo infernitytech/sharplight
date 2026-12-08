@@ -1,0 +1,11 @@
+# 64-row FP8 block-128 decode GEMMs, µs per launch over rotating cold weights in a CUDA graph (RTX PRO 6000 Max-Q, 188 SMs), 2026-12-08.
+# vLLM: vllm_fp8b.py (cutlass_scaled_mm with 1x128 / 128x128 block scales). Sharplight: bench/results/s2027/harness/build.sh on gemm_fp8_native.cu
+# with -DF8N_BM=64 -DF8N_BN=64 (single-matrix form standing in for the MULTI form: same tiles and copies).
+shape                                  vLLM    SL 4 stages (1 block/SM)   SL 2 stages (2 blocks/SM)   SL in the step (profile mean)
+in_proj [5120 -> 10240 + 6144]         60.9    72.9                       64.9                        70.3
+q/k/v [5120 -> 12288 + 1024 + 1024]    58.0    69.7                       58.6                        70.1
+out_proj [6144 -> 5120]                24.5    29.5 (KS=2: 27.5; KS=3/4/6 two blocks: 27.8/28.1/32.1)         29.0 (split-k 2)
+mlp gate/up [5120 -> 2 x 17408] dual   121.8   143.5                      147.1                       131.6
+mlp down [17408 -> 5120]               68.8    70.4 (KS=2; KS=4 two blocks 70.2)                           70.3
+lm_head [5120 -> 248320]               955.9   -                          -                           944
+# vLLM at 16 rows: in_proj 56.9, out 24.1, qkv 49.9, gate/up 117.0, down 63.8, lm_head 805.2

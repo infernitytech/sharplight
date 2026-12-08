@@ -60,9 +60,9 @@ float pow_onnx(float a, float b)
             float m = pow(-a, b);
             return (fmod(abs(b), 2.0) == 1.0) ? -m : m;
         }
-        return asfloat(0x7FC00000u);
+        return SL_NAN;
     }
-    if (a == 0.0) return b > 0.0 ? 0.0 : asfloat(0x7F800000u);
+    if (a == 0.0) return b > 0.0 ? 0.0 : SL_INF;
     return pow(a, b);
 }
 

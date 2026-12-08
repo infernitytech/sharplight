@@ -1228,6 +1228,7 @@ TEST(generate_image) {
     sl::Model model = image_model();
     sl::ImageGenerationInfo info = model.image_generation_info();
     CHECK(info.width > 0 && info.steps > 0 && info.sampler.has_value());
+    CHECK(info.size_multiple > 0 && 64 % info.size_multiple == 0); // the 64-pixel runs below are multiples of it
     std::vector<sl::GenerationProgress> progress;
     sl::ImageGenerationOptions options = small_image(7);
     options.count = 2;

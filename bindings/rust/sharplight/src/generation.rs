@@ -158,6 +158,8 @@ pub struct ImageGenerationInfo {
     pub control_nets: i32,
     /// The modes of a union ControlNet ([`ImageControl::mode`]).
     pub control_modes: Vec<i32>,
+    /// What a requested width / height must be a multiple of (64 SD 1.5 / 2.x, 32 SDXL, 16 FLUX / SD3 / ...); 0 = not known.
+    pub size_multiple: i32,
     /// Classifier-free guidance (negative prompt and guidance scale have an effect).
     pub guidance: bool,
     /// [`ImageGenerationOptions::image_guidance_scale`] (instruction editing).
@@ -521,6 +523,7 @@ impl Model {
                 max_reference_images: field!(p, T, max_reference_images),
                 control_nets: field!(p, T, control_nets),
                 control_modes: util::slice(field!(p, T, control_modes, ptr::null()), field!(p, T, control_mode_count)),
+                size_multiple: field!(p, T, size_multiple),
                 guidance: has(sys::SHARPLIGHT_IMAGE_GENERATION_GUIDANCE),
                 image_guidance: has(sys::SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE),
                 aesthetic: has(sys::SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE),

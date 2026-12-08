@@ -22,6 +22,15 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     /// <summary>The mean log probability below which the text of a probable no-speech window is dropped.</summary>
     private const double LogProbabilityThreshold = -1.0;
 
+    /// <summary>A chunk without text with at least this much loud audio (seconds) is decoded again in parts (#2266).</summary>
+    internal const double RedecodeLoudSeconds = 1.5;
+
+    /// <summary>The shortest chunk or piece (seconds) that is split in two to decode it again.</summary>
+    internal const double RedecodeMinSeconds = 4;
+
+    /// <summary>How many times an empty chunk's pieces are split again.</summary>
+    internal const int RedecodeDepth = 3;
+
     // SHARPLIGHT_SPEECH_CHUNK_LOG=1 (#2251): each chunk's text and each seam's alignment on stderr.
     private static readonly bool s_chunkLog = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_CHUNK_LOG") == true;
 
@@ -154,13 +163,28 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
-            var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
+            var history = PromptHistory(options);
+            var state = new RecognitionState(options, samples.Length / _features.HopLength, history);
+            bool any = false;
             while (state.Seek < state.ContentFrames)
             {
                 var segments = await Task.Run(() => RecognizeWindow(network, features, state, cancellationToken), cancellationToken).ConfigureAwait(false);
                 foreach (var segment in segments)
                 {
+                    any = true;
                     yield return segment;
+                }
+            }
+
+            // A recording without text that does not sound silent is decoded again in parts (#2266), as an empty chunk of a long one.
+            if (!any && !_protocol.HasTimestamps)
+            {
+                var redecoded = await RedecodeSilentChunkAsync(network, samples, 0, samples.Length, options, history, state.Language, 0, cancellationToken).ConfigureAwait(false);
+                var combined = Combine(redecoded, TimeSpan.Zero, TimeSpan.FromSeconds((double)samples.Length / SampleRate),
+                    WaveformChunking.ForWindow(_model.Metadata(ModelComponentRoles.Decoder), windowSeconds, SampleRate));
+                if (combined is not null)
+                {
+                    yield return combined;
                 }
             }
 
@@ -202,40 +226,26 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         TranscriptionSegment? pending = null;
         foreach (var (start, end) in chunking.Split(samples.Span))
         {
-            using var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
-            var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
-            var offset = TimeSpan.FromSeconds((double)start / SampleRate);
-            var chunk = new List<TranscriptionSegment>();
-            while (state.Seek < state.ContentFrames)
+            var (chunk, detected) = await DecodeChunkAsync(network, samples, start, end, options, history, language, cancellationToken).ConfigureAwait(false);
+            if (chunk.Count == 0)
             {
-                var segments = await Task.Run(() => RecognizeWindow(network, features, state, cancellationToken), cancellationToken).ConfigureAwait(false);
-                foreach (var segment in segments)
-                {
-                    var placed = segment with
-                    {
-                        Start = segment.Start + offset,
-                        End = segment.End + offset,
-                        Words = [.. segment.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset })],
-                    };
-                    if (overlapping)
-                    {
-                        chunk.Add(placed);
-                        continue;
-                    }
-
-                    string text = segment.Text.Trim();
-                    yield return placed with { Text = first ? text : chunking.Separator(segment.Language) + text };
-                    first = false;
-                }
+                chunk = await RedecodeSilentChunkAsync(network, samples, start, end, options, history, detected, 0, cancellationToken).ConfigureAwait(false);
             }
 
-            language = state.Language;
+            language = detected;
             if (!overlapping)
             {
+                foreach (var placed in chunk)
+                {
+                    string text = placed.Text.Trim();
+                    yield return placed with { Text = first ? text : chunking.Separator(placed.Language) + text };
+                    first = false;
+                }
+
                 continue;
             }
 
-            var whole = Combine(chunk, offset, TimeSpan.FromSeconds((double)end / SampleRate));
+            var whole = Combine(chunk, TimeSpan.FromSeconds((double)start / SampleRate), TimeSpan.FromSeconds((double)end / SampleRate), chunking);
             if (s_chunkLog)
             {
                 Console.Error.WriteLine($"[speech-chunks] chunk {(double)start / SampleRate:F2}-{(double)end / SampleRate:F2} s: {whole?.Text ?? "(no text)"}");
@@ -278,22 +288,122 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         return emitted;
     }
 
-    /// <summary>The segments of one chunk as one segment over the chunk's audio (null: the chunk has no text).</summary>
-    private static TranscriptionSegment? Combine(List<TranscriptionSegment> segments, TimeSpan start, TimeSpan end)
+    /// <summary>
+    /// The segments of one chunk as one segment over the chunk's audio (null: the chunk has no text), their texts joined with the language's
+    /// separator (a capitalized sentence start of a re-decoded piece continues the sentence before it in lower case, <see cref="OverlapTextMerge.Continue"/>).
+    /// </summary>
+    private static TranscriptionSegment? Combine(List<TranscriptionSegment> segments, TimeSpan start, TimeSpan end, WaveformChunking chunking)
     {
         if (segments.Count == 0)
         {
             return null;
         }
 
+        bool unspaced = chunking.IsUnspaced(segments[0].Language);
+        string text = "";
+        foreach (var segment in segments)
+        {
+            string next = segment.Text.Trim();
+            if (next.Length == 0)
+            {
+                continue;
+            }
+
+            text = text.Length == 0 ? next : text + chunking.Separator(segment.Language) + (unspaced ? next : OverlapTextMerge.Continue(text, next));
+        }
+
         return segments[0] with
         {
             Start = start,
             End = end,
-            Text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0)),
+            Text = text,
             Tokens = [.. segments.SelectMany(s => s.Tokens)],
             Words = [.. segments.SelectMany(s => s.Words)],
         };
+    }
+
+    /// <summary>
+    /// Decodes the audio [<paramref name="start"/>, <paramref name="end"/>) of the recording on its own (its own features and windows) and returns
+    /// its segments moved to their place in the recording, and the language token (given, or detected from its first window).
+    /// </summary>
+    private async Task<(List<TranscriptionSegment> Segments, int? Language)> DecodeChunkAsync(SpeechEncoderDecoder network, ReadOnlyMemory<float> samples,
+        int start, int end, SpeechRecognitionOptions options, List<int> history, int? language, CancellationToken cancellationToken)
+    {
+        using var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
+        var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
+        var offset = TimeSpan.FromSeconds((double)start / SampleRate);
+        var placed = new List<TranscriptionSegment>();
+        while (state.Seek < state.ContentFrames)
+        {
+            var segments = await Task.Run(() => RecognizeWindow(network, features, state, cancellationToken), cancellationToken).ConfigureAwait(false);
+            foreach (var segment in segments)
+            {
+                placed.Add(segment with
+                {
+                    Start = segment.Start + offset,
+                    End = segment.End + offset,
+                    Words = [.. segment.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset })],
+                });
+            }
+        }
+
+        return (placed, state.Language);
+    }
+
+    /// <summary>
+    /// A chunk that came back without text although it does not sound silent (#2266: canary-180m-flash ends some 10-20 s stretches of plain
+    /// speech at its first token, transcribe.cpp as well, and the same audio cut 0.2-0.5 s earlier or later, or in two, mostly decodes fine):
+    /// split in two at the quietest 0.1 s of its middle third and each half decoded on its own, an empty half that does not sound silent split
+    /// again (<see cref="RedecodeDepth"/> times, pieces of at least <see cref="RedecodeMinSeconds"/>). What stays empty is reported on stderr
+    /// instead of vanishing silently. Silent chunks (<see cref="WaveformChunking.LoudSeconds"/> under <see cref="RedecodeLoudSeconds"/>) are left
+    /// empty without a second decode.
+    /// </summary>
+    private async Task<List<TranscriptionSegment>> RedecodeSilentChunkAsync(SpeechEncoderDecoder network, ReadOnlyMemory<float> samples, int start, int end,
+        SpeechRecognitionOptions options, List<int> history, int? language, int depth, CancellationToken cancellationToken)
+    {
+        int window = SampleRate / 10;
+        double loud = WaveformChunking.LoudSeconds(samples.Span, start, end, window, SampleRate);
+        if (loud < RedecodeLoudSeconds)
+        {
+            return [];
+        }
+
+        var segments = new List<TranscriptionSegment>();
+        if (depth < RedecodeDepth && end - start >= RedecodeMinSeconds * SampleRate)
+        {
+            int third = (end - start) / 3;
+            int split = WaveformChunking.QuietestPoint(samples.Span, start + third, end - third, window) + (window / 2);
+            foreach (var (from, to) in new[] { (start, split), (split, end) })
+            {
+                var (half, _) = await DecodeChunkAsync(network, samples, from, to, options, history, language, cancellationToken).ConfigureAwait(false);
+                if (half.Count == 0)
+                {
+                    half = await RedecodeSilentChunkAsync(network, samples, from, to, options, history, language, depth + 1, cancellationToken).ConfigureAwait(false);
+                }
+
+                segments.AddRange(half);
+            }
+
+            if (s_chunkLog)
+            {
+                Console.Error.WriteLine($"[speech-chunks] {(double)start / SampleRate:F2}-{(double)end / SampleRate:F2} s had no text ({loud:F1} s loud), "
+                    + $"decoded again in two at {(double)split / SampleRate:F2} s: {(segments.Count == 0 ? "(no text)" : string.Join(" ", segments.Select(s => s.Text.Trim())))}");
+            }
+
+            if (depth > 0 || segments.Count > 0)
+            {
+                return segments;
+            }
+        }
+        else if (depth > 0)
+        {
+            // A piece too short to split: the caller reports the chunk.
+            return [];
+        }
+
+        Console.Error.WriteLine($"[speech] {(double)start / SampleRate:F2}-{(double)end / SampleRate:F2} s of the recording have no text although {loud:F1} s "
+            + "of it are not quiet (music or noise, or speech the model skipped; decoding it again in parts gave no text either).");
+        return segments;
     }
 
     /// <summary>
