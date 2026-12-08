@@ -40,6 +40,12 @@ namespace Sharplight.VideoGeneration;
 /// <see cref="Prediction"/> and <see cref="AudioPrediction"/> f32 [audio rows, A]. Its row counts are the dimensions
 /// <see cref="ContextLengthDimension"/>, <see cref="VisionRowsDimension"/>, <see cref="ConditionRowsDimension"/>,
 /// <see cref="AudioRowsDimension"/> and <see cref="AudioConditionRowsDimension"/>.</item>
+/// <item>The MiniMax H3 video VAE (<c>MiniMaxH3VideoVaeGraphBuilder</c>; the host side is <c>MiniMaxH3VideoVae</c>) works per spatial tile
+/// and temporal chunk: <see cref="VaeEncodeFrame"/> (input <see cref="Image"/> f32 [3, H, W] in [0, 1]) and <see cref="VaeEncodeClip"/>
+/// (input <see cref="Frames"/> f32 [3, F, H, W] in [0, 1], F the clip length) return <see cref="Moments"/> f32 [2C, T, h, w] (posterior
+/// mean, then log-variance, before the latent normalization); <see cref="VaeDecodeClip"/> takes <see cref="Latent"/> f32 [C, T, h, w] in
+/// model space and returns <see cref="Frames"/> f32 [F, 3, H, W] with 0..1 the visible range, not clamped (overlaps are blended first).
+/// The graphs are built for one tile: the model's <see cref="Height"/> / <see cref="Width"/> up to the VAE's tile size.</item>
 /// </list>
 /// Sizes are fixed per graph; a model is rebuilt for other sizes with the <see cref="Frames"/> (latent frames), <see cref="Height"/> and
 /// <see cref="Width"/> (pixels) dimensions (<c>TaskModel.DefinitionFor</c>).
@@ -109,6 +115,18 @@ internal static class VideoDiffusionGraphs
 
     /// <summary>Output of the decoders: frames [n, 3, H, W] in [0, 1].</summary>
     public const string Frames = "frames";
+
+    /// <summary>The encoder graph of one frame (MiniMax H3's keyframes and reference pictures): <see cref="Image"/> → <see cref="Moments"/>.</summary>
+    public const string VaeEncodeFrame = "vae_encode_frame";
+
+    /// <summary>The encoder graph of one clip of frames (MiniMax H3's reference videos): <see cref="Frames"/> → <see cref="Moments"/>.</summary>
+    public const string VaeEncodeClip = "vae_encode_clip";
+
+    /// <summary>The decoder graph of one chunk of latent frames (MiniMax H3): <see cref="Latent"/> → <see cref="Frames"/>.</summary>
+    public const string VaeDecodeClip = "vae_decode_clip";
+
+    /// <summary>Output of <see cref="VaeEncodeFrame"/> / <see cref="VaeEncodeClip"/>: the posterior's mean and log-variance [2C, T, h, w].</summary>
+    public const string Moments = "moments";
 
     /// <summary>Input of <see cref="VaeEncode"/>: one image [3, H, W] in [0, 1].</summary>
     public const string Image = "image";
