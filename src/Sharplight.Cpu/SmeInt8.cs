@@ -7,8 +7,7 @@ namespace Sharplight.Cpu;
 /// The SME int8 GEMM of Apple M4 and later (#1803): <c>svmopa_za32_s8</c> on the SME unit sums int8 · int8 products in int32 over all of K at
 /// ~4.4 TOP/s from one thread on the M6, against ~3.5 TOP/s for the NEON <c>sdot</c> tiles on every core. .NET 11 has no SME intrinsics, so
 /// the kernel is C in Sharplight's native CPU library (<c>native/sharplight_cpu</c>, <c>libsharplight_cpu.dylib</c>, osx-arm64 only), found
-/// like the other native libraries (NuGet <c>runtimes/osx-arm64/native</c>, the application folder) and called through function pointers
-/// (no import resolver, NativeAOT-safe). Missing library, a CPU without SME or <c>SHARPLIGHT_CPU_SME_INT8=0</c>: <see cref="Available"/> is
+/// by <see cref="NativeCpuLibrary"/> and called through function pointers. Missing library, a CPU without SME or <c>SHARPLIGHT_CPU_SME_INT8=0</c>: <see cref="Available"/> is
 /// false and the managed kernels run. Used by <see cref="DynamicInt8MatMulOp"/> as its column share beside the <c>sdot</c> tiles.
 /// </summary>
 /// <remarks>
@@ -17,16 +16,11 @@ namespace Sharplight.Cpu;
 /// </remarks>
 internal static unsafe class SmeInt8
 {
-    /// <summary>The ABI version the kernels below are written for (<c>SLCPU_ABI_VERSION</c>).</summary>
-    public const int AbiVersion = 1;
-
     /// <summary>Rows and columns per packed block (two 64-byte streaming vectors of int32 lanes).</summary>
     public const int Block = 32;
 
     /// <summary>Largest K: |Σ| ≤ 128 · 128 · K stays below 2^31 (<c>SLCPU_MAX_K</c>).</summary>
     public const long MaxK = 131072;
-
-    private const string FileName = "libsharplight_cpu.dylib";
 
     private static readonly delegate* unmanaged<sbyte*, long, int, int, sbyte*, void> s_packB;
     private static readonly delegate* unmanaged<sbyte*, int, int, sbyte*, int, int, float*, long, void> s_gemm;
@@ -99,48 +93,19 @@ internal static unsafe class SmeInt8
             return "the CPU has no SME (hw.optional.arm.FEAT_SME)";
         }
 
-        if (!TryLoad(out library))
+        if (NativeCpuLibrary.TryOpen(out library) is { } error)
         {
-            return $"{FileName} was not found (native/sharplight_cpu/build.sh builds it)";
+            return error;
         }
 
-        if (!NativeLibrary.TryGetExport(library, "slcpu_abi_version", out nint abi)
-            || !NativeLibrary.TryGetExport(library, "slcpu_sme_vector_bytes", out nint vectorBytes)
+        if (!NativeLibrary.TryGetExport(library, "slcpu_sme_vector_bytes", out nint vectorBytes)
             || !NativeLibrary.TryGetExport(library, "slcpu_sme_pack_b", out _)
             || !NativeLibrary.TryGetExport(library, "slcpu_sme_gemm_s8", out _))
         {
-            return $"{FileName} lacks the SME entry points";
-        }
-
-        int version = ((delegate* unmanaged<int>)abi)();
-        if (version != AbiVersion)
-        {
-            return $"{FileName} has ABI version {version}, expected {AbiVersion}";
+            return $"{NativeCpuLibrary.FileName} lacks the SME entry points";
         }
 
         int bytes = ((delegate* unmanaged<int>)vectorBytes)();
         return bytes == 2 * Block ? null : $"the kernel needs 64-byte streaming vectors, the CPU has {bytes}";
-    }
-
-    private static bool TryLoad(out nint library)
-    {
-        // NuGet's runtime asset probing (deps.json), then the application folder (osx-arm64 builds put it there flat, RID-less builds in
-        // runtimes/osx-arm64/native), then the folder of the image calling dlopen: under NativeAOT that is the application or the C API
-        // library itself (libSharplight.Native.dylib, whose package ships it beside, packaging/c-api/package.sh).
-        if (NativeLibrary.TryLoad(FileName, typeof(SmeInt8).Assembly, null, out library))
-        {
-            return true;
-        }
-
-        string folder = AppContext.BaseDirectory;
-        foreach (string candidate in new[] { Path.Combine(folder, FileName), Path.Combine(folder, "runtimes", "osx-arm64", "native", FileName) })
-        {
-            if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out library))
-            {
-                return true;
-            }
-        }
-
-        return NativeLibrary.TryLoad("@loader_path/" + FileName, out library);
     }
 }
