@@ -1,0 +1,1 @@
+prefill 16384 tok: best 19517 ms = 839.5 tok/s | decode: best 21.45, median 21.35, mean 21.34 tok/s | GPU ms/step: best 46.39, median 46.61, wall best 46.61 | prefill median of 3: 19653.7 ms = 833.6 tok/s | per run: prefill 834.7 ± 4.4 tok/s of 3, decode 21.34 ± 0.00 tok/s of 1 (21.34)
