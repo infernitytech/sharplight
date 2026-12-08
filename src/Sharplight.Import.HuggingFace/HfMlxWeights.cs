@@ -16,7 +16,9 @@ namespace Sharplight.Import.HuggingFace;
 /// in groups of 64 (mlx-lm's default) keep their groups too (<see cref="DataType.Q4_1_G64"/>: one scale and bias per 64 codes, 4.5 bits
 /// per weight as in the file instead of Q4_1's 5.0, #2278; <c>SHARPLIGHT_MLX_G64=0</c> reads them as Q4_1). 6 to 8-bit weights
 /// in groups of a multiple of 64 keep their codes as bytes (<see cref="DataType.Q8_1_G64"/>: 8.5 bits per weight, the file's size at
-/// 8 bits, #2279; <see cref="DataType.Q8_1B_G64"/> where the scales and biases are bf16 values that are no f16 values; <c>SHARPLIGHT_MLX_Q8=0</c> decodes them to BF16). Other bit
+/// 8 bits, #2279; <see cref="DataType.Q8_1B_G64"/> where the scales and biases are bf16 values that are no f16 values; <c>SHARPLIGHT_MLX_Q8=0</c> decodes them to BF16); 6-bit ones
+/// with f16 scales and biases keep the file's 6.5 bits per weight (<see cref="DataType.Q6_1_G64"/>, #2409; <c>SHARPLIGHT_MLX_Q6=0</c> reads them as
+/// <see cref="DataType.Q8_1_G64"/>). Other bit
 /// widths and group sizes decode to BF16. The FP modes (<c>mxfp4</c>, <c>nvfp4</c>, <c>mxfp8</c>, no biases) are read by
 /// <see cref="HfMlxFloatWeights"/>.
 /// </summary>
@@ -27,6 +29,9 @@ internal static unsafe class HfMlxWeights
 
     /// <summary><c>SHARPLIGHT_MLX_Q8=0</c>: 6 to 8-bit weights decoded to BF16 (as before #2279), for A/B runs.</summary>
     private static readonly bool s_bytes64 = FeatureToggles.ReadBool("SHARPLIGHT_MLX_Q8") ?? true;
+
+    /// <summary><c>SHARPLIGHT_MLX_Q6=0</c>: 6-bit weights as Q8_1_G64 (one byte per code, as #2279 read them) instead of Q6_1_G64, for A/B runs.</summary>
+    private static readonly bool s_packed6 = FeatureToggles.ReadBool("SHARPLIGHT_MLX_Q6") ?? true;
 
     /// <summary>The checkpoint tensors with MLX-quantized weights converted and their scale and bias tensors removed.</summary>
     /// <param name="config">The checkpoint config (its <c>quantization</c> or method-less <c>quantization_config</c>).</param>
@@ -131,6 +136,30 @@ internal static unsafe class HfMlxWeights
         // Scales and biases as f16 where every one is an f16 value, else as bf16 where the file has them so (a bf16 scale below f16's
         // normal range is no f16 value: Qwen3-8B-8bit has 7 such weights).
         bool half = HfPackedBits.FitsHalf(scales) && HfPackedBits.FitsHalf(biases);
+        if (s_bytes64 && s_packed6 && bits == 6 && group % 64 == 0 && half)
+        {
+            return Converted(codes, DataType.Q6_1_G64, shape, rows, (row, destination) =>
+            {
+                // { f16 scale; f16 bias; ql[32]; qh[16] } per 64 values: code j's low four bits in nibble j / 32 of ql[j % 32], its
+                // high two in bits 2 * (j / 16) of qh[j % 16]; a group of 128 or more repeats its scale and bias.
+                byte* source = (byte*)packed + row * rowWordBytes;
+                for (long b = 0; b < columns / 64; b++)
+                {
+                    long g = row * groups + b * 64 / group;
+                    var block = destination.Slice((int)(b * 52), 52);
+                    BinaryPrimitives.WriteHalfLittleEndian(block, (Half)HfPackedBits.Float(scales, g));
+                    BinaryPrimitives.WriteHalfLittleEndian(block[2..], (Half)HfPackedBits.Float(biases, g));
+                    block[4..].Clear();
+                    for (int j = 0; j < 64; j++)
+                    {
+                        int code = HfPackedBits.Code(source, 1, (b * 64 + j) * 6, 6);
+                        block[4 + (j & 31)] |= (byte)((code & 15) << (4 * (j >> 5)));
+                        block[36 + (j & 15)] |= (byte)((code >> 4) << (2 * (j >> 4)));
+                    }
+                }
+            });
+        }
+
         if (s_bytes64 && bits is >= 6 and <= 8 && group % 64 == 0 && (half || (scales.DType == "BF16" && biases.DType == "BF16")))
         {
             return Converted(codes, half ? DataType.Q8_1_G64 : DataType.Q8_1B_G64, shape, rows, (row, destination) =>

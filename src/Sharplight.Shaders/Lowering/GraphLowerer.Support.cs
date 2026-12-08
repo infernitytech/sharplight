@@ -75,6 +75,7 @@ internal sealed partial class GraphLowerer
         [DataType.Q4_1_G64] = 69,
         [DataType.Q8_1_G64] = 70,
         [DataType.Q8_1B_G64] = 71,
+        [DataType.Q6_1_G64] = 72,
     };
 
     /// <summary>Tells whether the lowering has a kernel for <paramref name="node"/> (and, if not, why), so callers can partition unsupported nodes to another provider.</summary>
