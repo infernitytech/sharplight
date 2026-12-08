@@ -112,18 +112,29 @@ public sealed class SharplightChatClient : IChatClient
         var result = new TextGenerationBackendResult();
         var genRequest = new TextGenerationBackendRequest { Prompt = req.Prompt, Images = req.Images, Options = req.Options };
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        await foreach (var piece in _backend.GenerateAsync(genRequest, result, cts.Token).ConfigureAwait(false))
+        try
         {
-            var pieces = parser.Push(piece);
-            if (pieces.Count > 0)
+            await foreach (var piece in _backend.GenerateAsync(genRequest, result, cts.Token).ConfigureAwait(false))
             {
-                yield return Update([.. pieces.Select(ChatOutputContents.From)]);
-            }
+                var pieces = parser.Push(piece);
+                if (pieces.Count > 0)
+                {
+                    yield return Update([.. pieces.Select(ChatOutputContents.From)]);
+                }
 
-            if (parser.Stopped)
+                if (parser.Stopped)
+                {
+                    cts.Cancel();
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            // Decoded images own pooled pixels (#2335); the backend's generation has ended here.
+            foreach (var image in req.Images)
             {
-                cts.Cancel();
-                break;
+                image.Dispose();
             }
         }
 
