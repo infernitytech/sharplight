@@ -52,6 +52,13 @@ internal sealed record LoweringOptions
     /// element alignment. Kernels whose row strides would misalign their vector accesses are then not chosen for such shapes.
     /// </summary>
     public bool AlignedVectorAccess { get; init; }
+    /// <summary>
+    /// True when the device runs every launch after the previous one has finished (WebGPU: each dispatch of a pass sees the storage
+    /// writes of the one before). Sibling matmuls then gain nothing from separate split-K scratch buffers, so the split-K launches share
+    /// one (<c>GraphLowerer.SplitScratch</c>, #2291: 24-30 MiB less per segment for SmolLM2-135M / Qwen3-0.6B at 512 rows). False
+    /// (default): three buffers in rotation, so a backend that runs launches by their conflicts can overlap sibling matmuls.
+    /// </summary>
+    public bool OrdersEveryDispatch { get; init; }
     /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>
     internal MatvecTuning Matvec { get; init; } = MatvecTuning.Default;
     /// <summary>

@@ -74,7 +74,8 @@ internal sealed class WebGpuDevice : IComputeDevice
 
     /// <summary>
     /// Buffers shared by the segments of one graph on this device (keyed by <see cref="CompileOptions.StateScope"/>, then by purpose): the
-    /// streamed-weight memories (#2186; one buffer per weight rank and <see cref="CompileOptions.StreamBuffer"/>) and the sparse expert banks.
+    /// streamed-weight memories (#2186; one buffer per weight rank and <see cref="CompileOptions.StreamBuffer"/>), the sparse expert banks,
+    /// the activation buffers by name and the memory of the values crossing segments (#2291).
     /// </summary>
     public ConditionalWeakTable<object, Dictionary<string, SharedArena<WebGpuBuffer>>> SharedArenas { get; } = new();
 
@@ -107,6 +108,10 @@ internal sealed class WebGpuDevice : IComputeDevice
 
     /// <inheritdoc />
     public long AvailableMemory => Info.TotalMemory;
+
+    /// <inheritdoc />
+    /// <remarks>One (#2291): the host writes the inputs another device's segment produced with queue writes into the same memory.</remarks>
+    public int SharedSegmentIoCopies => 1;
 
     /// <inheritdoc />
     /// <remarks>

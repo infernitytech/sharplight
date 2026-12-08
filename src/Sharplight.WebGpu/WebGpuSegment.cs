@@ -12,7 +12,8 @@ using Sharplight.WebGpu.Interop;
 namespace Sharplight.WebGpu;
 
 /// <summary>
-/// A compiled segment on a <see cref="WebGpuDevice"/>: one WebGPU buffer per buffer of the program, the weights uploaded once, and per
+/// A compiled segment on a <see cref="WebGpuDevice"/>: a WebGPU buffer per buffer of the program (activations and the values crossing
+/// segments in memory shared with the graph's other segments, #2291), the weights uploaded once, and per
 /// execution the runtime scalars and launch parameters written, the selected kernel variants dispatched in one compute pass (WebGPU
 /// orders the storage accesses of consecutive dispatches) and submitted. Each launch binds its parameters (8-byte pointers as
 /// storage buffer slot and byte offset, then the 4-byte scalars; the layout of the Vulkan provider's push constants) at binding 0
@@ -29,8 +30,12 @@ namespace Sharplight.WebGpu;
 /// overlap the CPU's share of the pass); experts on disk are written from the expert cache's slots.
 /// </para>
 /// <para>
-/// Not yet (#2093, #2132): shared weights between models, arenas for activations, no transfer-queue overlap and no recording reuse beyond
-/// cached bind groups.
+/// Memory shared by the segments of one graph on the device (#2291, as Vulkan's): each activation buffer (the lowering's liveness-packed
+/// arena and its scratch buffers) by name, and the inputs and outputs that cross segments at their places in the memory of
+/// <see cref="CompileOptions.SegmentIo"/> (<see cref="WebGpuBuffer.View"/>; a launch's window then starts at the view's offset).
+/// </para>
+/// <para>
+/// Not yet (#2093, #2132): shared weights between models, no transfer-queue overlap and no recording reuse beyond cached bind groups.
 /// </para>
 /// </remarks>
 internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
@@ -61,7 +66,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     private readonly CompileOptions _options;
     private readonly Dictionary<BufferDecl, WebGpuBuffer> _buffers = [];
     private readonly HashSet<BufferDecl> _borrowed = [];
-    /// <summary>Buffers shared with the graph's other segments on the device (<see cref="WebGpuDevice.SharedArenas"/>): streamed weights, sparse banks.</summary>
+    /// <summary>
+    /// Buffers shared with the graph's other segments on the device (<see cref="WebGpuDevice.SharedArenas"/>): streamed weights, sparse banks,
+    /// activations and the memory of the segments' inputs and outputs.
+    /// </summary>
     private readonly Dictionary<BufferDecl, SharedArenaBuffer<WebGpuBuffer>> _sharedArenas = [];
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, written in before every execution (see <see cref="StreamWeights"/>).</summary>
     private readonly List<BufferDecl> _streamedWeights = [];
@@ -116,6 +124,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 long bytes = 0;
                 IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? streamRanks = null;
                 IReadOnlyDictionary<WeightInfo, int>? banks = null;
+                var segmentIo = SegmentIoBuffers.Of(program, segment, options);
                 foreach (var b in program.Buffers)
                 {
                     ulong size = AlignUp((ulong)Math.Max(16, b.Bytes), 4);
@@ -149,6 +158,23 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                         continue;
                     }
 
+                    // The segments of one graph on this device run one after another (queue order) and share their transient buffers
+                    // (#2291, as Vulkan's arenas). Not a sparse segment's: it runs on a worker thread (ExecutesAsynchronously).
+                    if (b.Kind == BufferKind.Activations && _sparse is null && options.StateScope is { } arenaScope)
+                    {
+                        bytes += ShareArena(arenaScope, b.Name, size, b);
+                        continue;
+                    }
+
+                    // The values that cross the graph's segments on this device share one memory by their live ranges (a value one
+                    // segment leaves to a later one has one place for both; SharedSegmentIoCopies).
+                    if (segmentIo.TryGetValue(b, out var io))
+                    {
+                        bytes += ShareArena(options.StateScope!, $"segment-io{options.SegmentIo!.DeviceSlot}", AlignUp((ulong)options.SegmentIo.Bytes, 4), b);
+                        _buffers[b] = _buffers[b].View((ulong)io.Offset, size);
+                        continue;
+                    }
+
                     var sharedStates = b.Kind == BufferKind.State && b.State is not null && options.StateScope is { } scope
                         ? dev.SharedStates.GetOrCreateValue(scope) : null;
                     if (sharedStates is not null && sharedStates.TryGetValue(b.State!, out var existing))
@@ -165,6 +191,16 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 }
 
                 DeviceMemoryBytes = bytes;
+                if (options.EffectiveTimingLog is { } timingLog)
+                {
+                    // Where the memory goes (#2291): the program's buffers by kind (shared ones at their own size, allocated once per graph).
+                    var kinds = program.Buffers.GroupBy(x => x.Kind)
+                        .Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key} {g.Count()} x {g.Sum(x => Math.Max(16, x.Bytes)) / 1048576.0:F2} MiB"));
+                    var activations = program.Buffers.Where(x => x.Kind == BufferKind.Activations).OrderByDescending(x => x.Bytes)
+                        .Select(x => string.Create(CultureInfo.InvariantCulture, $"{x.Name} {x.Bytes / 1048576.0:F2}"));
+                    timingLog(string.Create(CultureInfo.InvariantCulture,
+                        $"[load] webgpu segment {segment.Index}: {bytes / 1048576.0:F2} MiB allocated; buffers {string.Join(", ", kinds)} (activations: {string.Join(", ", activations)})"));
+                }
                 foreach (var launch in program.Launches.Concat(program.ResetLaunches))
                 {
                     _plans[launch] = Plan(launch);
@@ -399,7 +435,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         foreach (var b in buffers)
         {
             var buffer = _buffers[b];
-            _dev.Context.ClearBuffer(buffer.Handle, 0, buffer.Size);
+            _dev.Context.ClearBuffer(buffer.Handle, buffer.Offset, buffer.Size);
         }
 
         _dev.Context.Flush();
@@ -436,9 +472,30 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         for (int i = 0; i < order.Count; i++)
         {
             var buffer = _buffers[order[i]];
-            ulong start = (ulong)lowest[order[i]] / align * align;
-            ulong size = Math.Min(buffer.Size - start, Math.Min(limits.MaxStorageBufferBindingSize, 1UL << offsetBits));
+            ulong start = (buffer.Offset + (ulong)lowest[order[i]]) / align * align;
+            ulong size = Math.Min(buffer.BufferSize - start, Math.Min(limits.MaxStorageBufferBindingSize, 1UL << offsetBits));
             windows[i] = (start, size / 4 * 4);
+        }
+
+        // A launch addresses its buffers within the windows (pointers are a slot and an offset of SL_WG_OFFSET_BITS bits): where the
+        // limits cut a window short of its buffer's end (a buffer past 2^28 / 2^29 bytes or maxStorageBufferBindingSize: a shared arena,
+        // a large segment's activations), a range past the window would wrap or read out of bounds, so it fails here, naming the launch.
+        // (Ranges may be larger than the memory: a sparse bank holds only the selected experts of its declared bytes.)
+        foreach (var range in launch.Reads.Concat(launch.Writes))
+        {
+            int slot = order.IndexOf(range.Buffer);
+            if (slot < 0)
+            {
+                continue;
+            }
+
+            var buffer = _buffers[range.Buffer];
+            ulong windowEnd = windows[slot].Offset + windows[slot].Size;
+            if (windowEnd < buffer.Offset + buffer.Size && buffer.Offset + (ulong)range.End > windowEnd)
+            {
+                throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture,
+                    $"{launch.Name}: bytes {range.Start}-{range.End} of {range.Buffer.Name} are beyond the {windows[slot].Size} bytes a WebGPU binding can address from its lowest pointer (byte {lowest[range.Buffer]}; at most maxStorageBufferBindingSize and 2^{offsetBits})."));
+            }
         }
 
         int bytes = launch.Args.Count(a => a is PointerArg) * 8 + launch.Args.Count(a => a is not PointerArg) * 4;
@@ -461,7 +518,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         }
 
         int[] pointerSlots = s_constantSlots ? [.. launch.Args.OfType<PointerArg>().Select(p => order.IndexOf(p.Buffer))] : [];
-        var (arguments, symbolWords) = StaticArguments(launch, order, windows);
+        var (arguments, symbolWords) = StaticArguments(launch, order, [.. order.Select(b => _buffers[b].Offset)], windows);
         return new LaunchPlan(order, windows, readOnly, pointerSlots, arguments, symbolWords);
     }
 
@@ -616,7 +673,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     // The argument bytes that do not depend on the bindings (pointers as slot and window offset, then the scalars) and where the
     // symbols go.
     private static (byte[] Arguments, (int Offset, SymbolArg Symbol)[] SymbolWords) StaticArguments(KernelLaunch launch, List<BufferDecl> order,
-        (ulong Offset, ulong Size)[] windows)
+        ulong[] bases, (ulong Offset, ulong Size)[] windows)
     {
         var block = new byte[ParameterStride];
         var symbols = new List<(int, SymbolArg)>();
@@ -625,7 +682,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         {
             int slot = order.IndexOf(p.Buffer);
             BitConverter.TryWriteBytes(block.AsSpan(off), (uint)slot);
-            BitConverter.TryWriteBytes(block.AsSpan(off + 4), (uint)((ulong)p.ByteOffset - windows[slot].Offset));
+            BitConverter.TryWriteBytes(block.AsSpan(off + 4), (uint)(bases[slot] + (ulong)p.ByteOffset - windows[slot].Offset));
             off += 8;
         }
 
@@ -843,7 +900,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         _sparseWeights.Add((b, expertBytes));
         if (table && added > 0)
         {
-            _dev.Context.ClearBuffer(_buffers[b].Handle, 0, size);
+            _dev.Context.ClearBuffer(_buffers[b].Handle, _buffers[b].Offset, size);
         }
 
         return added;
@@ -1120,14 +1177,14 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         ulong end = Math.Min(buffer.Size, AlignUp(offset + (ulong)data.Length, 4));
         if (start == offset && end == offset + (ulong)data.Length)
         {
-            _dev.Context.WriteBuffer(buffer.Handle, offset, data);
+            _dev.Context.WriteBuffer(buffer.Handle, buffer.Offset + offset, data);
             return;
         }
 
         var words = new byte[end - start];
-        _dev.Context.ReadBuffer(buffer.Handle, start, words);
+        _dev.Context.ReadBuffer(buffer.Handle, buffer.Offset + start, words);
         data.CopyTo(words.AsSpan((int)(offset - start)));
-        _dev.Context.WriteBuffer(buffer.Handle, start, words);
+        _dev.Context.WriteBuffer(buffer.Handle, buffer.Offset + start, words);
     }
 
     private void Read(WebGpuBuffer buffer, ulong offset, Span<byte> destination)
@@ -1141,12 +1198,12 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         ulong end = Math.Min(buffer.Size, AlignUp(offset + (ulong)destination.Length, 4));
         if (start == offset && end == offset + (ulong)destination.Length)
         {
-            _dev.Context.ReadBuffer(buffer.Handle, offset, destination);
+            _dev.Context.ReadBuffer(buffer.Handle, buffer.Offset + offset, destination);
             return;
         }
 
         var words = new byte[end - start];
-        _dev.Context.ReadBuffer(buffer.Handle, start, words);
+        _dev.Context.ReadBuffer(buffer.Handle, buffer.Offset + start, words);
         words.AsSpan((int)(offset - start), destination.Length).CopyTo(destination);
     }
 

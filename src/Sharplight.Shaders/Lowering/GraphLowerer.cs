@@ -88,6 +88,12 @@ internal sealed partial class GraphLowerer
         _opt = opt;
         _rule = rule;
         _probeRules = probeRules;
+        if (opt.OrdersEveryDispatch)
+        {
+            _splitScratch = new BufferDecl?[1];
+            _splitArrivals = new BufferDecl?[1];
+        }
+
         _segmentOutputs = [.. seg.Outputs];
         _runtime = NewBuffer(BufferKind.Runtime, "runtime", 256);
         _arena = NewBuffer(BufferKind.Activations, "activations", 0);
