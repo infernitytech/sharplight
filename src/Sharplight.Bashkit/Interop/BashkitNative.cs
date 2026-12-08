@@ -11,41 +11,13 @@ internal static unsafe partial class BashkitNative
 {
     public const string Library = "bashkit";
     public const uint AbiVersion1 = 1;
-    public const uint StreamStdout = 1;
-    public const uint StreamStderr = 2;
     public const uint ResultStdoutTruncated = 1u << 0;
     public const uint ResultStderrTruncated = 1u << 1;
 
     static BashkitNative() => NativeLibrary.SetDllImportResolver(typeof(BashkitNative).Assembly, Resolve);
 
-    /// <summary>
-    /// Finds libbashkit: <c>BASHKIT_LIBRARY</c> (a file path), then <c>native/&lt;rid&gt;/</c> next to the application (what
-    /// fetch-native.sh fills), then the platform's default search.
-    /// </summary>
-    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
-    {
-        if (name != Library)
-        {
-            return IntPtr.Zero;
-        }
-
-        if (Environment.GetEnvironmentVariable("BASHKIT_LIBRARY") is { Length: > 0 } explicitPath)
-        {
-            return NativeLibrary.Load(explicitPath);
-        }
-
-        string file = OperatingSystem.IsWindows() ? "bashkit.dll" : OperatingSystem.IsMacOS() ? "libbashkit.dylib" : "libbashkit.so";
-        string local = Path.Combine(AppContext.BaseDirectory, "native", RuntimeInformation.RuntimeIdentifier, file);
-        if (!File.Exists(local))
-        {
-            string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
-            string arch = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
-            local = Path.Combine(AppContext.BaseDirectory, "native", $"{os}-{arch}", file);
-        }
-
-        return File.Exists(local) ? NativeLibrary.Load(local)
-            : NativeLibrary.TryLoad(name, assembly, searchPath, out var handle) ? handle : IntPtr.Zero;
-    }
+    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath) =>
+        name == Library ? BashkitLibrary.Load(assembly, searchPath) : IntPtr.Zero;
 
     [LibraryImport(Library, EntryPoint = "bashkit_abi_version")]
     public static partial uint AbiVersion();
@@ -107,6 +79,12 @@ internal static unsafe partial class BashkitNative
 
     [LibraryImport(Library, EntryPoint = "bashkit_remove")]
     public static partial BashkitStatus Remove(IntPtr bash, BashkitBytes path, uint recursive, out IntPtr error);
+
+    [LibraryImport(Library, EntryPoint = "bashkit_mount")]
+    public static partial BashkitStatus Mount(IntPtr bash, BashkitBytes vfsPath, BashkitBytes hostRoot, uint writable, out IntPtr error);
+
+    [LibraryImport(Library, EntryPoint = "bashkit_unmount")]
+    public static partial BashkitStatus Unmount(IntPtr bash, BashkitBytes vfsPath, out IntPtr error);
 
     [LibraryImport(Library, EntryPoint = "bashkit_buffer_bytes")]
     public static partial BashkitBytes BufferBytes(IntPtr buffer);

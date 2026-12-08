@@ -34,6 +34,7 @@
     <Project Path="src/Sharplight.Import.Ultralytics/Sharplight.Import.Ultralytics.csproj" />
     <Project Path="src/Sharplight.Import.SeedVr/Sharplight.Import.SeedVr.csproj" />
     <Project Path="src/Sharplight.Audio/Sharplight.Audio.csproj" />
+    <Project Path="src/Sharplight.Bashkit/Sharplight.Bashkit.csproj" />
     <Project Path="src/Sharplight.Video/Sharplight.Video.csproj" />
     <Project Path="src/Sharplight.Hub/Sharplight.Hub.csproj" />
     <Project Path="src/Sharplight.ModelFeed/Sharplight.ModelFeed.csproj" />
@@ -56,7 +57,7 @@
     <Project Path="samples/Sharplight.GgufDump/Sharplight.GgufDump.csproj" />
     <Project Path="samples/Sharplight.OnnxRun/Sharplight.OnnxRun.csproj" />
     <Project Path="samples/Sharplight.AgentHost/Sharplight.AgentHost.csproj" />
-    <Project Path="samples/Sharplight.Bashkit/Sharplight.Bashkit.csproj" />
+    <Project Path="samples/Sharplight.BashAgent/Sharplight.BashAgent.csproj" />
     <Project Path="samples/Sharplight.Convert/Sharplight.Convert.csproj" />
     <Project Path="samples/Sharplight.GenerateImage/Sharplight.GenerateImage.csproj" />
     <Project Path="samples/Sharplight.GenerateVideo/Sharplight.GenerateVideo.csproj" />
@@ -81,6 +82,7 @@
     <Project Path="tests/Sharplight.Import.Gguf.Tests/Sharplight.Import.Gguf.Tests.csproj" />
     <Project Path="tests/Sharplight.Import.HuggingFace.Tests/Sharplight.Import.HuggingFace.Tests.csproj" />
     <Project Path="tests/Sharplight.Audio.Tests/Sharplight.Audio.Tests.csproj" />
+    <Project Path="tests/Sharplight.Bashkit.Tests/Sharplight.Bashkit.Tests.csproj" />
     <Project Path="tests/Sharplight.Video.Tests/Sharplight.Video.Tests.csproj" />
     <Project Path="tests/Sharplight.Hub.Tests/Sharplight.Hub.Tests.csproj" />
     <Project Path="tests/Sharplight.ModelFeed.Tests/Sharplight.ModelFeed.Tests.csproj" />

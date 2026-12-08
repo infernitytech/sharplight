@@ -1,11 +1,12 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Bashkit;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Tasks;
 
-namespace Sharplight.Bashkit;
+namespace Sharplight.BashAgent;
 
 /// <summary>A local Sharplight model with the sandboxed bash tool behind Microsoft.Extensions.AI function invocation.</summary>
 internal static class AgentDemo
@@ -17,9 +18,10 @@ internal static class AgentDemo
 
     public static async Task<int> RunAsync(AgentDemoSettings settings)
     {
-        using var shell = BashkitShell.Create();
-        shell.CreateDirectory("/home/user");
-        shell.WriteFile("/home/user/sales.csv", System.Text.Encoding.UTF8.GetBytes(Csv));
+        // One shell per conversation: its files and variables persist between the model's tool calls.
+        var options = new BashkitShellOptions { Limits = new BashkitLimits { Timeout = TimeSpan.FromSeconds(30) } };
+        options.Files["/home/user/sales.csv"] = Csv;
+        using var shell = BashkitShell.Create(options);
         var tool = new BashTool(shell)
         {
             Executed = (command, result) =>
