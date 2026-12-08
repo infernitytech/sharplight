@@ -2341,6 +2341,315 @@ uint fmt_conv_slot(int* runs, uint u)
     return slot;
 }
 #endif
+#ifndef FMT_REG
+#define FMT_REG 0
+#endif
+#if FMT_REG
+// FMT_REG (#2425, GraphLowerer.Frag8RegisterVariant; docs/benchmarks/2425.md): the form of MLX's attention kernel. Each SIMD-group works
+// alone on 16 query rows (FM_TQ / 16 SIMD-groups per workgroup) and keeps everything in registers: the queries (f16, times SCALE), the
+// scores of a tile of FM_BK keys, the row references and sums, and the output accumulators. Both products run as matmul2d of one SIMD-group
+// (execution_simdgroup) on cooperative input tensors of 16 x 16 fragments that the lanes fill from device memory: no threadgroup memory
+// and no barrier that waits for memory. K / V are f16 rows a fixed stride apart: a contiguous f16 cache or the f16 copy (FMT_KVCONV) of
+// any other. Steps of one run of at least FM_BK rows without window or lookahead (so every workgroup has a whole tile of keys); the
+// softmax is fmt_softmax's (the same references, P · 2^FMT_PBITS as f16, per-lane sums), other sum orders.
+// Apple M6, 2,048 rows over a deep cache: 28 ps per query-key pair at head size 128 against 33.4 in the threadgroup form.
+#ifndef FMT_KVCONV
+#define FMT_KVCONV 0
+#endif
+#if WINDOW || LOOKAHEAD || MIX_RUN > 0 || (PAGED && !FMT_KVCONV) || D % 16 != 0 || DV % 32 != 0 || D > 128 || DV > 128 || FM_TQ % 16 != 0 || FM_BK % 32 != 0
+#error fm FMT_REG: one run without window or lookahead over f16 rows a fixed stride apart, head sizes of 16 .. 128 (values: multiples of 32)
+#endif
+#define FMR_NSG (FM_TQ / 16)
+#define FMR_HEAD 4.0                           // fmt_softmax's FMT_HEAD and FMT_PBITS
+#define FMR_PLN (10 * 0.6931471805599453)
+#define FMR_PRELUDE R"(
+#include <metal_simdgroup>
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+namespace sl_fmr
+{
+typedef metal::vec<half, 8> h8;
+typedef metal::vec<float, 8> f8;
+// The 8 elements a lane holds of a 16 x 16 fragment of a matmul2d run by one SIMD-group (execution_simdgroup; operands and destination
+// alike): rows y and y + 8, columns x .. x + 3. Probed on the M6; MLX's kernels rely on the same layout on every chip with tensor
+// operations, and the attention tests fail on any other.
+static inline short2 coord()
+{
+    const ushort l = __metal_get_thread_index_in_simdgroup(ushort());
+    const short q = l >> 2;
+    return short2(((q & 2) | (l & 1)) * 4, ((q & 4) | ((l >> 1) & 3)));
+}
+// The lane's elements of the fragment at p (rows `stride` apart). Scalar loads: packed_half4 loads made the kernel 1.6x slower.
+static inline h8 load(const device half* p, int stride, short2 c)
+{
+    p += c.y * stride + c.x;
+    h8 r;
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++)
+    {
+#pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) r[i * 4 + j] = p[i * 8 * stride + j];
+    }
+    return r;
+}
+// The same of f32 query rows times `scale`, rounded to f16; zero from row `rows` on.
+static inline h8 load_q(const device float* p, int stride, short2 c, int rows, float scale)
+{
+    h8 r = h8(0.0h);
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++)
+    {
+        if (c.y + i * 8 < rows)
+        {
+#pragma clang loop unroll(full)
+            for (short j = 0; j < 4; j++) r[i * 4 + j] = half(p[(c.y + i * 8) * stride + c.x + j] * scale);
+        }
+    }
+    return r;
+}
+// c (16 x 32: fragments c0 | c1) += a (16 x 16) · b, with b = (b0 | b1) of 16 x 32, or with TB the transpose of (b0 ; b1) of 32 x 16.
+// Operands copied in this order, each in a loop of its own (as MLX's NAX fragments).
+template <bool TB>
+static inline void mma(thread f8& c0, thread f8& c1, const thread h8& a, const thread h8& b0, const thread h8& b1)
+{
+    constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, 16, false, TB, false, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+    mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
+    auto ta = op.template get_left_input_cooperative_tensor<half, half, float>();
+    auto tb = op.template get_right_input_cooperative_tensor<half, half, float>();
+    auto tc = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(ta)>, metal::remove_addrspace_t<decltype(tb)>, float>();
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 8; i++) ta[i] = a[i];
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 8; i++)
+    {
+        tb[i] = b0[i];
+        tb[8 + i] = b1[i];
+    }
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 8; i++)
+    {
+        tc[i] = c0[i];
+        tc[8 + i] = c1[i];
+    }
+    op.run(ta, tb, tc);
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 8; i++)
+    {
+        c0[i] = tc[i];
+        c1[i] = tc[8 + i];
+    }
+}
+}
+// fm FMT_REG: the 16 query rows of SIMD-group sg (rows sg·16 .. of the workgroup's `rows`, f32 rows qstride apart) against keys [0, L)
+// (f16 rows kstride / vstride apart, L at least a tile); row r of the workgroup sees the keys below vis0 + r. The arrays only carry the
+// sizes: qn = D / 2, sn = keys per tile / 2, an = DV / 2 elements (8 per lane and 16 x 16 fragment).
+// The shape of this function is measured, not incidental (Apple M6, 2,048 rows x 10,240 keys x 16 heads of 128, ps per query-key pair):
+// as written 28.0; K / V pointers recomputed per tile instead of advanced 32; a second copy of the tile body for the last tile (bounded
+// loads; never run) 48; packed_half4 loads 47; P kept as f16 across the P·V loop instead of converted at each product 33.
+template <size_t QN, size_t SN, size_t AN>
+static inline void sl_fmr_run(const device float* q, int qstride, int rows, const device half* k, int kstride, const device half* v, int vstride,
+    int L, int vis0, int sg, float scale, float head, float pln, int hasSink, float sink, device float* o, int ostride,
+    thread metal::array<half, QN>& qn, thread metal::array<float, SN>& sn, thread metal::array<float, AN>& an)
+{
+    constexpr short TD = QN / 8, TK = SN / 8, TV = AN / 8, KT = TK * 16;
+    using sl_fmr::h8;
+    using sl_fmr::f8;
+    const short2 c = sl_fmr::coord();
+    const int g0 = sg * 16;
+    rows -= g0;
+    q += g0 * qstride;
+    vis0 += g0;
+    f8 acc[TV];
+#pragma clang loop unroll(full)
+    for (short i = 0; i < TV; i++) acc[i] = 0;
+    float2 m = -1e30f, l = 0;
+    h8 qreg[TD];
+#pragma clang loop unroll(full)
+    for (short i = 0; i < TD; i++) qreg[i] = sl_fmr::load_q(q + i * 16, qstride, c, rows, scale);
+    // Two rounds over one copy of the tile body: the full tiles, then (when keys are left) one tile over the last KT keys, in which the
+    // mask hides the keys the tiles before it have summed.
+    const int full = L / KT;
+    int done = 0, j0 = 0;
+    for (short round = 0; round < 2; round++)
+    {
+        const int nk = round == 0 ? full : (full * KT < L ? 1 : 0);
+        if (round == 1)
+        {
+            j0 = L - KT;
+            k -= (done - j0) * kstride;
+            v -= (done - j0) * vstride;
+        }
+        for (int kb = 0; kb < nk; kb++)
+        {
+            f8 s[TK];
+#pragma clang loop unroll(full)
+            for (short i = 0; i < TK; i++) s[i] = 0;
+#pragma clang loop unroll(full)
+            for (short ik = 0; ik < TK; ik += 2)
+            {
+                // Unrolled by 4, not fully: the loads then interleave with the running products (as MLX's attention kernel).
+#pragma clang loop unroll_count(4)
+                for (short id = 0; id < TD; id++)
+                {
+                    h8 k0 = sl_fmr::load(k + ik * 16 * kstride + id * 16, kstride, c);
+                    h8 k1 = sl_fmr::load(k + (ik * 16 + 16) * kstride + id * 16, kstride, c);
+                    sl_fmr::mma<true>(s[ik], s[ik + 1], qreg[id], k0, k1);
+                }
+            }
+            if (j0 + KT > vis0 || j0 < done)
+            {
+#pragma clang loop unroll(full)
+                for (short ik = 0; ik < TK; ik++)
+                {
+#pragma clang loop unroll(full)
+                    for (short i = 0; i < 8; i++)
+                    {
+                        const int j = j0 + ik * 16 + c.x + (i & 3);
+                        if (j >= vis0 + c.y + (i >> 2) * 8 || j < done) s[ik][i] = -1e30f;
+                    }
+                }
+            }
+            // The online softmax of fmt_softmax (#2277): the references m move only when a score passes one by more than `head`.
+            float2 mx = -1e30f;
+#pragma clang loop unroll(full)
+            for (short ik = 0; ik < TK; ik++)
+            {
+                mx = max(mx, float2(max(max(s[ik][0], s[ik][1]), max(s[ik][2], s[ik][3])), max(max(s[ik][4], s[ik][5]), max(s[ik][6], s[ik][7]))));
+            }
+            if (simd_any(mx.x > m.x + head || mx.y > m.y + head))
+            {
+                mx = max(mx, simd_shuffle_xor(mx, ushort(1)));
+                mx = max(mx, simd_shuffle_xor(mx, ushort(8)));
+                float2 mn = max(m, mx), corr = exp(m - mn);
+                l *= corr;
+                m = mn;
+#pragma clang loop unroll(full)
+                for (short i = 0; i < TV; i++)
+                {
+#pragma clang loop unroll(full)
+                    for (short e = 0; e < 8; e++) acc[i][e] *= corr[e >> 2];
+                }
+            }
+            float2 mb = m - pln;
+#pragma clang loop unroll(full)
+            for (short ik = 0; ik < TK; ik++)
+            {
+#pragma clang loop unroll(full)
+                for (short i = 0; i < 8; i++) s[ik][i] = exp(s[ik][i] - mb[i >> 2]);
+                l += float2(s[ik][0] + s[ik][1] + s[ik][2] + s[ik][3], s[ik][4] + s[ik][5] + s[ik][6] + s[ik][7]);
+            }
+            simdgroup_barrier(metal::mem_flags::mem_none);
+#pragma clang loop unroll(full)
+            for (short id = 0; id < TV; id += 2)
+            {
+                if (TV == 8 && id == 4)
+                {
+                    threadgroup_barrier(metal::mem_flags::mem_none);
+                }
+#pragma clang loop unroll(full)
+                for (short ik = 0; ik < TK; ik++)
+                {
+                    h8 v0 = sl_fmr::load(v + ik * 16 * vstride + id * 16, vstride, c);
+                    h8 v1 = sl_fmr::load(v + ik * 16 * vstride + id * 16 + 16, vstride, c);
+                    h8 ph = h8(s[ik]);
+                    sl_fmr::mma<false>(acc[id], acc[id + 1], ph, v0, v1);
+                }
+            }
+            k += KT * kstride;
+            v += KT * vstride;
+            done += KT;
+            j0 += KT;
+        }
+    }
+    threadgroup_barrier(metal::mem_flags::mem_none);
+    l += simd_shuffle_xor(l, ushort(1));
+    l += simd_shuffle_xor(l, ushort(8));
+    float2 f = 1.0f;
+    if (hasSink)
+    {
+        float2 mf = max(m, float2(sink));
+        f = exp(m - mf);
+        l = l * f + exp(sink - mf + pln);
+    }
+    f = select(float2(0.0f), f / l, l > 0.0f);
+#pragma clang loop unroll(full)
+    for (short id = 0; id < TV; id++)
+    {
+#pragma clang loop unroll(full)
+        for (short i = 0; i < 8; i++)
+        {
+            const short r = c.y + (i >> 2) * 8;
+            if (r < rows) o[(g0 + r) * ostride + id * 16 + c.x + (i & 3)] = acc[id][i] * f[i >> 2];
+        }
+    }
+}
+)"
+
+void fmr_run(float* q, int qstride, int rows, half* k, int kstride, half* v, int vstride, int L, int vis0, int sg, float scale, float head, float pln,
+             int hasSink, float sink, float* o, int ostride, inout half qn[D / 2], inout float sn[FM_BK / 2], inout float an[DV / 2])
+{
+    __target_switch
+    {
+    case metal:
+        __requirePrelude(FMR_PRELUDE);
+        __intrinsic_asm "sl_fmr_run($0, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, *($17), *($18), *($19))";
+    }
+}
+
+[shader("compute")]
+[numthreads(32, FMR_NSG, 1)]
+void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    KV_PT_BIND(p)
+#if PAGED
+    g_pages = p.pages;
+#endif
+    uint h = gid.x, t0 = gid.y * FM_TQ;
+    uint hk = h / (HQ / HKV);
+    uint qT = p.T, qRow0 = 0;
+#if MULTI_SEQ
+    uint u = gid.z;
+    int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+    if (t0 >= uint(run.z)) return;
+    qT = uint(run.z); qRow0 = uint(run.y);
+    uint nPast = uint(run.w);
+#if FMT_KVCONV
+    uint64_t row = uint64_t(fmt_conv_slot(p.runs, u)) * FM_SLOT_ROWS * HKV + hk;   // the run's region of the f16 copy (#1218)
+#else
+    uint64_t row = kv_row(kv_base(uint(run.x)), 0) + hk;
+#endif
+#else
+    uint nPast = p.rt[RT_N_PAST];
+    uint64_t row = hk;
+#endif
+    uint rows = min(uint(FM_TQ), qT - t0);
+    uint L = nPast + t0 + rows;   // keys the workgroup's last query sees
+    float* o = p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV;
+    if (L < FM_BK)
+    {
+        // The lowering sends only steps of at least FM_BK rows here. Should one arrive, fail loudly (NaN output) instead of reading past the cache.
+        for (uint i = ltid.y * 32 + ltid.x; i < rows * DV; i += FMR_NSG * 32) o[uint64_t(i / DV) * HQ * DV + i % DV] = asfloat(0x7fc00000u);
+        return;
+    }
+#if HAS_SINKS
+    float sink = p.sinks[h];
+#else
+    float sink = 0.0;
+#endif
+    half qn[D / 2];
+    float sn[FM_BK / 2];
+    float an[DV / 2];
+#if FMT_KVCONV
+    half* kp = (half*)p.part + FM_KOFF + row * D;
+    half* vp = (half*)p.part + FM_VOFF + row * VRS;
+#else
+    half* kp = (half*)byteAt(p.kc, row * D * 2);
+    half* vp = (half*)byteAt(p.vc, row * VRS * 2);
+#endif
+    fmr_run(p.q + uint64_t(qRow0 + t0) * QS0 + uint64_t(h) * QS1, int(QS0), int(rows), kp, int(HKV * D), vp, int(HKV * VRS), int(L), int(nPast + t0 + 1),
+            int(ltid.y), SCALE, FMR_HEAD, FMR_PLN, HAS_SINKS, sink, o, int(HQ * DV), qn, sn, an);
+}
+#else
 #if !FM_TQD
 groupshared half fmQ[FM_BQ][FM_QS];
 #endif
@@ -3007,6 +3316,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     GroupMemoryBarrierWithGroupSync();
     fmt_store(fmP, fmKV, fmR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FM_BQ), qT - t0)), int(DV), int(HQ * DV));
 }
+#endif // FMT_REG
 #else
 #define FM_NSG 4
 #define FM_T (FM_NSG * 32)

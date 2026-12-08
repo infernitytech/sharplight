@@ -138,6 +138,8 @@ namespace Sharplight.Shaders;
 /// well instead of read from the cache by the products, <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>: quantized caches staged per tile instead of
 /// converted into an f16 scratch by a pass of their own (#910). <c>SHARPLIGHT_ATTN_FM_TM_QKS=n</c> (#1217): slices of the score product's
 /// reduction over the SIMD-groups at head sizes above 256 (1, 2, 4 or 8; 1 = one product of all 8 SIMD-groups).</item>
+/// <item><c>SHARPLIGHT_ATTN_FM_REG=0</c>: <c>fm</c>'s tensor form without the register form (#2425: per-SIMD-group products on cooperative
+/// input tensors, everything in registers) that prompt steps of one run of at least 64 rows take at head sizes up to 128.</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -1450,6 +1452,11 @@ internal static class DiagnosticSwitches
     /// the lowering's choice (see <c>GraphLowerer.Frag8FlashTensorTile</c>).
     /// </summary>
     public static int[]? AttentionFrag8FlashTensorConfig { get; } = Read("SHARPLIGHT_ATTN_FM_TM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_REG=0</c>) when <c>fm</c>'s tensor form never takes its register form (attention.slang <c>FMT_REG</c>, #2425).
+    /// </summary>
+    public static bool AttentionFrag8FlashRegisters { get; } = ReadBool("SHARPLIGHT_ATTN_FM_REG") is not false;
 
     /// <summary>
     /// False (<c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>) when <c>fm</c>'s tensor form loads each K / V tile after the preceding tensor operation instead of

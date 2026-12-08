@@ -992,6 +992,14 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   sums its own columns, and the row's lanes add up once after the last tile. Tiles whose keys every row of the block sees (the cached
   keys of a prompt pass) skip the causal mask. With that, 32 staged queries take 64-key tiles up to head size 128. Attention of that
   prefill 3,160 → 2,060 ms, 52 → 31 ms per 1,000 cached tokens per pass (mlx-lm on the same file: 32); benchmarks/2277.md.
+- **`fm` in registers (#2425).** Prompt steps of one sequence with at least 64 rows at head sizes up to 128 take a second form of the
+  tensor kernel (`FMT_REG`), the shape of MLX's attention kernel: every SIMD-group works alone on 16 query rows and keeps the queries
+  (f16), a 64-key tile's scores, the softmax state of #2277 and the output accumulators in registers; both products are `matmul2d` of one
+  SIMD-group (`execution_simdgroup`, 16 x 32 x 16, full precision) on cooperative input tensors that the lanes fill from device memory.
+  No threadgroup memory and no barrier that waits for it. K / V are an f16 cache (contiguous) or the `fm_kv16` copy; windows, lookahead,
+  steps of several sequences, shorter steps and wider heads keep the threadgroup form, and so do batch-invariant compiles. The arithmetic
+  is the threadgroup form's (f16 queries and probabilities, f32 accumulators), the sum orders differ. Apple M6 (benchmarks/2425.md):
+  a 2,048-row pass costs 28 ps per query-key pair at head size 128 against 33.4 before. `SHARPLIGHT_ATTN_FM_REG=0` turns it off.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over

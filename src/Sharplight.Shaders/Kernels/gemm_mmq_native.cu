@@ -247,8 +247,18 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #ifndef MQN_WPAIR
 #define MQN_WPAIR 0
 #endif
-#if MQN_WPAIR && ((MQN_FMT != 61 && MQN_FMT != 161) || !MQN_RAW || (MQN_WPAIR != 2 && MQN_WPAIR != 4) || MQN_RWN < MQN_WPAIR + 2 || MQN_RWN > MQN_WPAIR + 4)
-#error "gemm_mmq_native: MQN_WPAIR (2 or 4) is Q4Z_G32's / Q4Z_G32C's raw-ring form with MQN_RWN of MQN_WPAIR + 2 .. MQN_WPAIR + 4"
+// #2405: the same issue order for the other raw-ring formats but Q6_K (its own ring). Q4Z_G128: a pair is two 68-byte blocks (136
+// contiguous bytes, the 10 chunks around both windows overlap in one); Q4_K / Q5_K: a pair is one superblock (step 2p's and 2p + 1's
+// 64 code bytes, 128 contiguous, with the head: 144 / 176 contiguous bytes; the second step's head copy hits the same chunk). Q5_K's
+// two high-bit slots (superblock sb in slot sb & 1, copied with its even step) are overwritten by superblock sb + 2's copy, issued
+// MQN_RWL steps before step 2 sb + 4, which must come after step 2 sb + 1: MQN_RWL <= 2, so Q5_K takes MQN_WPAIR 2 with MQN_RWN 4 only
+// (groups of four issue a superblock's step two steps before its own lead as well). The expert-grouped
+// form (MQN_MOE) takes it as the dense forms do (its weight rows come from the tile's expert). docs/benchmarks/2405.md.
+#if MQN_WPAIR && (!(MQN_Q4Z || MQN_FMT == 4 || MQN_FMT == 5) || !MQN_RAW || (MQN_WPAIR != 2 && MQN_WPAIR != 4) || MQN_RWN < MQN_WPAIR + 2 || MQN_RWN > MQN_WPAIR + 4)
+#error "gemm_mmq_native: MQN_WPAIR (2 or 4) is the Q4_K / Q5_K / Q4Z raw-ring form with MQN_RWN of MQN_WPAIR + 2 .. MQN_WPAIR + 4"
+#endif
+#if MQN_WPAIR && MQN_FMT == 5 && (MQN_WPAIR != 2 || MQN_RWN != 4)
+#error "gemm_mmq_native: Q5_K's high-bit slots take MQN_WPAIR 2 with MQN_RWN 4 only (the weights lead by 2 steps at most)"
 #endif
 #if !MQN_WPAIR && MQN_RWN != 3 && !(MQN_RWN == 4 && MQN_Q4Z)
 #error "gemm_mmq_native: MQN_RWN 3, or 4 for the Q4Z formats"

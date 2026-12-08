@@ -855,6 +855,63 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Causal prompt rows at head sizes up to 128 with tensor operations (#2425): beside the threadgroup form (shorter steps, steps of several
+    /// runs) <c>fm</c> has its register form (attention.slang <c>FMT_REG</c>: every SIMD-group alone on 16 rows, <c>matmul2d</c> per SIMD-group
+    /// on cooperative input tensors, no threadgroup memory), over an f16 cache itself or the f16 copy of a quantized one. Wider heads and
+    /// sliding windows have none.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", 0, true)]
+    [InlineData(64, "f16", 0, true)]
+    [InlineData(128, "q8_0", 0, true)]
+    [InlineData(256, "f16", 0, false)]
+    [InlineData(128, "f16", 1024, false)]
+    public async Task CausalPromptAttentionHasARegisterFormUpToHeadSize128(int headSize, string cacheType, int window, bool expected)
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.AttentionFrag8FlashRegisters && Sharplight.Shaders.DiagnosticSwitches.AttentionFrag8FlashTensorOps
+            && Sharplight.Shaders.DiagnosticSwitches.AttentionFrag8FlashTensorDeviceKv && Sharplight.Shaders.DiagnosticSwitches.AttentionFrag8FlashTensorConvertKv
+            && Sharplight.Shaders.DiagnosticSwitches.AttentionFrag8FlashTensorConfig is null, "attention toggles change the kernel choice");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps: true), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-register-attention");
+            var q = tg.InF("q", TG.T, 8, headSize);
+            var k = tg.InF("k", TG.T, 4, headSize);
+            var v = tg.InF("v", TG.T, 4, headSize);
+            var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 4, headSize);
+            var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), 4, headSize);
+            tg.B.CacheWrite(kc, k);
+            tg.B.CacheWrite(vc, v);
+            tg.B.RuntimeScalar("n_past");
+            var attributes = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(headSize)), ("offset", "n_past") };
+            if (window > 0)
+            {
+                attributes.Add(("window", window));
+            }
+
+            tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc], Attributes.From([.. attributes])));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
+                DeviceReserveBytes = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        // The prelude defines the helper once: the kernel that calls it names it twice.
+        var register = sources.Where(source => source.Split("sl_fmr_run(").Length > 2).ToList();
+        Assert.Equal(expected ? 1 : 0, register.Count);
+        // The threadgroup form stays for the other steps.
+        Assert.Contains(sources, source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal));
+        Assert.All(register, source =>
+        {
+            Assert.Contains("execution_simdgroup>", source);
+            Assert.DoesNotContain("threadgroup array", source);
+        });
+    }
+
+    /// <summary>
     /// Cached attention with a lookahead input (#1258, the multimodal decode graph of Gemma 3 / 4, which a loaded projector serves every request
     /// with): passes without rows that look ahead (text prompts) take the same kernels as the attention without the input, <c>fm</c> included.
     /// Before, the plain passes kept the lookahead in their plan, which ruled out <c>fm</c>: every text prompt ran the per-(head, query) kernel

@@ -1,0 +1,22 @@
+# #2422 measurement hack (never merge): CudaSegment.Launch skips launches whose name starts with one of the '|'-separated prefixes in
+# SL2422_SKIP (a trailing '$' matches the name exactly or followed by a space). The skipped outputs keep stale values, so only timings mean
+# anything; skipping one of the o / down norm groups alone makes the logits NaN (BatchBench then stops at token -1).
+--- a/src/Sharplight.Cuda/CudaSegment.cs
++++ b/src/Sharplight.Cuda/CudaSegment.cs
+@@ private void Launch(CudaRecordedLaunch launch, nint stream)
++    private static readonly string[] s_skip2422 = (Environment.GetEnvironmentVariable("SL2422_SKIP") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
++
+     private void Launch(CudaRecordedLaunch launch, nint stream)
+     {
+         if (launch.Source is { Detached: true } && !_launchingDetached)
+         {
+             return;
+         }
+ 
++        if (s_skip2422.Length > 0 && s_skip2422.Any(x => x.EndsWith('$') ? launch.Name == x[..^1] || launch.Name.StartsWith(x[..^1] + " ", StringComparison.Ordinal) : launch.Name.StartsWith(x, StringComparison.Ordinal)))
++        {
++            return;
++        }
++
+# The fix-up measurement (ub/r64_nofix_*): gemm_fp8_native.cu returns before the single-matrix F8N_KS fix-up loop
+# ("#else / const f8n_u64 sliceElems = (f8n_u64)p.T * N;": insert "if (p.T > 0) return;" in front of it).

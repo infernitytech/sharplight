@@ -277,6 +277,22 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`bench/results/2318/fm-experiments.patch`): P·V split over two halves of the SIMD groups, K / V from a 512-key window (not memory-bound),
   multiply mode with a manual accumulate, half-precision `exp` / `exp2`. MLX's kernels (`sdpa_blocked.h`, `steel_gemm_fused_nax.h`) run
   `matmul2d` per SIMD group with cooperative input tensors (`execution_simdgroup`) and 16x16 fragments.
+  **Register form of `fm`** (#2425, benchmarks/2425.md; attention.slang `FMT_REG`, `GraphLowerer.Frag8RegisterVariant`, `SHARPLIGHT_ATTN_FM_REG=0`):
+  that form, in our arithmetic. Each SIMD-group works alone on 16 query rows with queries (f16, from the f32 rows), a 64-key tile's scores,
+  the softmax state and the accumulators in registers; both products are `matmul2d` of one SIMD-group (16 x 32 x 16, `execution_simdgroup`,
+  full precision) on cooperative input tensors the lanes fill from device memory. No threadgroup memory, no barrier that waits for memory.
+  Taken by prompt steps of one run of at least 64 rows at head sizes up to 128 (multiples of 16; values of 32) over f16 rows a fixed stride
+  apart (a contiguous f16 cache, or the `fm_kv16` copy), without window / lookahead; everything else keeps the threadgroup form. The whole
+  key loop is one prelude function (`sl_fmr_run`), because **its shape decides its speed** — on the M6, ps per query-key pair at head size
+  128 (2,048 rows over 8K cached keys; the threadgroup form: 33.4, MLX's own kernel: 29.6): as written 28.0; the workgroup as 128 x 1
+  threads instead of 32 x 4 up to 2x slower (`[numthreads(32, FMR_NSG, 1)]`); K / V pointers recomputed per tile instead of advanced 32;
+  a second copy of the tile body for the last, partial tile 48 although it never ran (so the last tile re-reads the last 64 keys and masks
+  the ones already summed, in a second round of the same loop: every workgroup needs at least 64 keys, hence the 64-row rule);
+  `packed_half4` loads instead of scalar ones 47; the lane loops not `unroll(full)` 60-100; row offsets clamped per tile 32; 32-key tiles
+  29.3; 8 SIMD-groups per workgroup 28.6. MLX multiplies with `reduced_precision = true` and an f32 probability operand (without the flag an
+  f32 cooperative operand gives wrong results at half the speed); f16 probabilities at full precision are as fast, which is what `fm` does.
+  Measure a variant on its own first: `bench/s2425/fm_reg.swift` runs the helper straight from attention.slang's prelude against an f64
+  reference, `mlx_kernel.swift` MLX's kernel (take the best of ~16 launches: a cold GPU runs short launches up to 3x slower).
   #2277 (benchmarks/2277.md): over a deep cache (2,048 rows x 4K-16K keys) both products are near the `matmul2d` rate (score product ~22,
   P·V ~15 TFLOPS); the cost was the softmax's per-tile cross-lane reductions (8 `WaveReadLaneAt` per row and tile: 1,140 of 3,160 ms on
   Qwen3-1.7B at 16K). `fmt_softmax` keeps a reference per row that moves only when a tile's score passes it by more than `FMT_HEAD`

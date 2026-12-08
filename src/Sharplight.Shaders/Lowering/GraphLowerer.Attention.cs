@@ -509,11 +509,21 @@ internal sealed partial class GraphLowerer
 
                 if (fmConverted)
                 {
+                    if (Frag8RegisterVariant(plan, Frag8ConvertWhen(plan), plan.Macros, convert: true) is { } registerConverted)
+                    {
+                        variants.Add(registerConverted);
+                    }
+
                     variants.Add(Frag8FlashVariant(plan, Frag8ConvertWhen(plan), plan.Macros, convert: true));
                 }
 
                 if (!wide || !native)
                 {
+                    if (Frag8Flash(plan) && Frag8RegisterVariant(plan, FlashWhen(plan), plan.Macros) is { } registerVariant)
+                    {
+                        variants.Add(registerVariant);
+                    }
+
                     flashVariant = FlashVariant(plan, keySplits);
                     variants.Add(flashVariant);
                 }
@@ -1498,6 +1508,56 @@ internal sealed partial class GraphLowerer
         long regions = Frag8KvRuns(plan);
         var when = Frag8WindowCopyWhen(plan, mixedWhen);
         return b => when(b) && Rows(b, q) / MixedFlashMinRunRows <= regions;
+    }
+
+    /// <summary>Query rows per workgroup and keys per tile of <c>fm</c>'s register form (<see cref="Frag8RegisterVariant"/>).</summary>
+    private const int Frag8RegisterRows = 64;
+
+    /// <summary>
+    /// <c>fm</c>'s register form (attention.slang <c>FMT_REG</c>, #2425; the form of MLX's attention kernel) for the steps of
+    /// <paramref name="when"/> that are one run of at least <see cref="Frag8RegisterRows"/> rows, or null where it does not apply: every
+    /// SIMD-group works alone on 16 query rows, with queries, scores, softmax state and accumulators in registers and both products as
+    /// <c>matmul2d</c> of one SIMD-group on cooperative input tensors (4 SIMD-groups per workgroup, 64-key tiles, no threadgroup memory).
+    /// It takes the plans whose tensor form reads K / V from device memory (<see cref="Frag8WithDeviceKv"/>) at a fixed stride (a contiguous
+    /// f16 cache, or with <paramref name="convert"/> the f16 copy of any other), without window or lookahead, head sizes that are multiples
+    /// of 16 up to 128 (values: of 32), unless <c>SHARPLIGHT_ATTN_FM_REG=0</c>. Steps of several runs, shorter steps and the mixed form keep
+    /// the threadgroup form (a run of fewer rows than a tile may have fewer keys than the tile reads), and so do batch-invariant compiles
+    /// (<see cref="Runtime.CompileOptions.BatchInvariant"/>: the two forms sum in different orders, and this one follows the step's runs).
+    /// Added in front of the threadgroup variant of the same <paramref name="when"/>.
+    /// Apple M6 (docs/benchmarks/2425.md): 28 ps per query-key pair at head size 128 against 33.4.
+    /// </summary>
+    private KernelVariant? Frag8RegisterVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros, bool convert = false)
+    {
+        if (!DiagnosticSwitches.AttentionFrag8FlashRegisters || _opt.Compile.BatchInvariant || Frag8FlashTensorTile(plan, convert) is not { DeviceKv: true } tile
+            || tile.ConvertKv != convert || (plan.Pages is not null && !tile.ConvertKv)
+            || plan.D % 16 != 0 || plan.DV % 32 != 0 || plan.D > 128 || plan.DV > 128
+            || baseMacros.GetValueOrDefault("WINDOW", "0") != "0" || baseMacros.ContainsKey("ROW_WINDOW")
+            || baseMacros.GetValueOrDefault("LOOKAHEAD", "0") != "0" || baseMacros.GetValueOrDefault("MIX_RUN", "0") != "0")
+        {
+            return null;
+        }
+
+        var macros = new Dictionary<string, string>(baseMacros)
+        {
+            ["FM_TM"] = "1",
+            ["FMT_REG"] = "1",
+            ["FM_TQ"] = Frag8RegisterRows.ToString(CultureInfo.InvariantCulture),
+            ["FM_BK"] = Frag8RegisterRows.ToString(CultureInfo.InvariantCulture),
+            ["FMT_KVDEV"] = "1",
+        };
+        if (tile.ConvertKv)
+        {
+            macros["FMT_KVCONV"] = "1";
+            macros["FM_KOFF"] = (plan.Frag8KvOffset / 2).ToString(CultureInfo.InvariantCulture);
+            macros["FM_VOFF"] = (plan.Frag8ValueOffset / 2).ToString(CultureInfo.InvariantCulture);
+            macros["FM_SLOT_ROWS"] = Frag8KvRows(plan).ToString(CultureInfo.InvariantCulture);
+        }
+
+        var q = plan.Q;
+        var runs = plan.Runs;
+        return new KernelVariant(b => when(b) && Rows(b, q) >= Frag8RegisterRows && (runs is null || Rows(b, runs) == 1),
+            Lib("attention.slang", "fm", macros),
+            b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), Frag8RegisterRows), runs is null ? 1u : (uint)Rows(b, runs)));
     }
 
     /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>

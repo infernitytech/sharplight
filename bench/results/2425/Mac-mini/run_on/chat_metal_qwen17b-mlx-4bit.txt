@@ -1,0 +1,8 @@
+--- rendered prompt ---
+<|im_start|>user
+Explain in two sentences why the sky is blue.<|im_end|>
+<|im_start|>assistant
+
+-----------------------
+<think>
+Okay, the user is asking why the sky is blue. I need to explain this in two sentences. Let me think. I remember that Rayleigh scattering is involved here. The Earth's atmosphere has molecules like nitrogen and oxygen.

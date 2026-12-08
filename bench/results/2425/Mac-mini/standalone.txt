@@ -1,0 +1,20 @@
+# bench/s2425 on the Mac mini M6, 2026-12-08 (2,048 query rows, 16 heads of 128; keys = cached keys + 2,048)
+# fm_reg (attention.slang's sl_fmr_run, causal pass)
+2048 keys, 32-key tiles, 4 SIMD-groups: 1.48 ms, 44.0 ps per pair, max error 7.6e-05
+2048 keys, 64-key tiles, 8 SIMD-groups: 1.23 ms, 36.6 ps per pair, max error 7.6e-05
+10240 keys, 64-key tiles, 4 SIMD-groups: 8.57 ms, 28.4 ps per pair, max error 5.6e-05
+10240 keys, 32-key tiles, 4 SIMD-groups: 8.81 ms, 29.2 ps per pair, max error 5.5e-05
+10240 keys, 64-key tiles, 8 SIMD-groups: 8.98 ms, 29.7 ps per pair, max error 5.6e-05
+10230 keys, 64-key tiles, 4 SIMD-groups: 8.62 ms, 28.6 ps per pair, max error 8.2e-05
+10230 keys, 32-key tiles, 4 SIMD-groups: 8.84 ms, 29.3 ps per pair, max error 6.7e-05
+10230 keys, 64-key tiles, 8 SIMD-groups: 9.00 ms, 29.8 ps per pair, max error 8.2e-05
+# (the first configuration of a process ran on a cold GPU: 2048 keys, 64-key tiles, 4 SIMD-groups 3.42 ms; 1.08-1.09 ms warm)
+# mlx_kernel (MLX 0.32.4 steel_attention_nax.h, 10,240 keys, no mask)
+MLX 0.32.4, 64 queries x 32 keys, 4 SIMD-groups: 9.96 ms, 29.7 ps per pair, 17.25 TFLOPS over both products
+MLX 0.32.4, 64 queries x 64 keys, 4 SIMD-groups: 9.72 ms, 29.0 ps per pair, 17.68 TFLOPS over both products
+MLX 0.32.4, 128 queries x 32 keys, 8 SIMD-groups: 10.29 ms, 30.7 ps per pair, 16.69 TFLOPS over both products
+MLX 0.32.4, 128 queries x 64 keys, 8 SIMD-groups: 10.04 ms, 29.9 ps per pair, 17.11 TFLOPS over both products
+f16 P, full precision, 64 queries x 32 keys, 4 SIMD-groups: 9.60 ms, 28.6 ps per pair, 17.89 TFLOPS over both products
+f16 P, full precision, 64 queries x 64 keys, 4 SIMD-groups: 9.53 ms, 28.4 ps per pair, 18.03 TFLOPS over both products
+f16 P, full precision, 128 queries x 32 keys, 8 SIMD-groups: 9.94 ms, 29.6 ps per pair, 17.28 TFLOPS over both products
+f16 P, full precision, 128 queries x 64 keys, 8 SIMD-groups: 9.53 ms, 28.4 ps per pair, 18.02 TFLOPS over both products
