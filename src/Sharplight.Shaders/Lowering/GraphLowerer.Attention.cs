@@ -216,8 +216,26 @@ internal sealed partial class GraphLowerer
         var k = Lib("data.slang", quantized ? "cache_write_q" : "cache_write", macros);
         long perThread = quantized ? 32 : 1;   // the quantizing kernel writes one 32-value block per thread
         var tx = x;
+        var variant = Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1 * inner / perThread, 128)));
+        if (_cacheStores.TryGetValue(n, out var store))
+        {
+            // #2426: the producing GEMM's store wrote these rows of the cache at the steps it served (SmallMatrixCacheStore), when the
+            // rows read here are its output's (else its f32 rows stay and this launch runs at every step).
+            var y = store.Copy.Y;
+            if (x.Buffer == y.Buffer && x.ByteOffset == y.ByteOffset && x.Type == DataType.F32 && x.Symbol == y.Symbol && s0 == store.Copy.Columns
+                && s1 == inner && r1 * inner == store.Copy.Columns && seq is null && pages is null && compression == 1 && f16 && _launchCondition is null)
+            {
+                store.Copy.Taken.Add((n, 1));
+                variant = variant with { When = b => !(store.Copy.HalfOnly && store.Served(b)) };
+            }
+            else
+            {
+                store.Copy.Failed = true;
+            }
+        }
+
         Emit($"cache_write {state.Buffer.Name}", [n],
-            [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1 * inner / perThread, 128)))],
+            [variant],
             [Pointer(x), Pointer(state), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(x),
              .. state.Type == DataType.F8E4M3 ? (KernelArg[])[new FloatArg(InverseKvScale(n.Inputs[0]))] : []],
             [x, .. PresentTables(seq, pages)], [state]);
@@ -435,6 +453,7 @@ internal sealed partial class GraphLowerer
 
         var scalarKernel = Lib("attention.slang", "main", plan.Macros);
         AttentionSplitStore? combineCodes = null;
+        var registerHalves = new List<DecodeHalfStore>();
         for (int slice = 0; slice < slices; slice++)
         {
             long firstRow = slice * sliceRows;
@@ -474,6 +493,8 @@ internal sealed partial class GraphLowerer
             var fp4Forms = new Dictionary<CompiledKernel, Func<KernelVariant>>(ReferenceEqualityComparer.Instance);
             // #1480: their forms with an epilogue's macros (the output gate, PlanAttentionGate), by kernel.
             var gateForms = new Dictionary<CompiledKernel, Func<IReadOnlyDictionary<string, string>, KernelVariant>>(ReferenceEqualityComparer.Instance);
+            // #2426: the FMR_OH forms (by mode) of fm's register variants over an f16 cache and of their FMR_QH twins, by kernel.
+            var registerHalfForms = new Dictionary<CompiledKernel, Func<int, KernelVariant>>(ReferenceEqualityComparer.Instance);
             if (slice == 0 && flash)
             {
                 bool native = keySplits == 1 && NativeFlashAttention(plan);
@@ -511,6 +532,8 @@ internal sealed partial class GraphLowerer
                 {
                     if (Frag8RegisterVariant(plan, Frag8ConvertWhen(plan), plan.Macros, convert: true) is { } registerConverted)
                     {
+                        // #2426: its twin reading the f16 query words the rope stores (AddQueryHalfVariants below).
+                        nativeVariants[registerConverted] = () => Frag8RegisterVariant(plan, Frag8ConvertWhen(plan), WithMacros(plan.Macros, ("FMR_QH", 1)), convert: true)!;
                         variants.Add(registerConverted);
                     }
 
@@ -521,6 +544,15 @@ internal sealed partial class GraphLowerer
                 {
                     if (Frag8Flash(plan) && Frag8RegisterVariant(plan, FlashWhen(plan), plan.Macros) is { } registerVariant)
                     {
+                        // #2426: its twin reading the f16 query words the rope stores (AddQueryHalfVariants below), and the forms of
+                        // both that store the o projection's f16 rows (PlanFrag8HalfOutput).
+                        registerHalfForms[registerVariant.Kernel] = mode => Frag8RegisterVariant(plan, FlashWhen(plan), WithMacros(plan.Macros, ("FMR_OH", mode)))!;
+                        nativeVariants[registerVariant] = () =>
+                        {
+                            var twin = Frag8RegisterVariant(plan, FlashWhen(plan), WithMacros(plan.Macros, ("FMR_QH", 1)))!;
+                            registerHalfForms[twin.Kernel] = mode => Frag8RegisterVariant(plan, FlashWhen(plan), WithMacros(plan.Macros, ("FMR_QH", 1), ("FMR_OH", mode)))!;
+                            return twin;
+                        };
                         variants.Add(registerVariant);
                     }
 
@@ -549,6 +581,7 @@ internal sealed partial class GraphLowerer
             if (slices == 1)
             {
                 // #1571: the f16 query rows rope_qkv stores at the steps this launch runs attn_prefill_native.cu (not with the mixed step's decode launch).
+                // #2426: or those the rope stores at the steps this launch runs fm's register form.
                 variants = AddQueryHalfVariants(plan, variants, [.. nativeVariants.Keys], v => nativeVariants[v](), mixed?.Decode.When);
                 // #1276: the o projection's FP4 rows from the native variants' FN_F4OUT forms, in a launch of their own.
                 (variants, fp4) = PlanAttentionFp4(plan, variants, fp4Forms, mixed?.Decode.When);
@@ -601,6 +634,13 @@ internal sealed partial class GraphLowerer
                 (variants, halfOut) = PlanFlashHalfCopy(plan, variants, flashVariant, keySplits);
             }
 
+            // #2426: fm's register form writes the o projection's plain f16 rows (a launch of its own: one more pointer).
+            DecodeHalfStore? registerHalf = null;
+            if (slices == 1 && decodeHalf is null && fp4 is null && gate is null && splitOut is null && combineCodes is null && queryHalf is null && halfOut is null)
+            {
+                (variants, registerHalf) = PlanFrag8HalfOutput(plan, variants, registerHalfForms);
+            }
+
             bool splitLaunch = split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch;
             var launchArrivals = slice == 0 ? tailArrivals ?? arrivals : null;
             var queryForms = queryHalf is null ? null : QueryHalfForms(plan, queryHalf, queryWhen!, keySplits, ref variants, splitOut);
@@ -614,6 +654,12 @@ internal sealed partial class GraphLowerer
             if (decodeHalf is not null)
             {
                 EmitAttentionLaunch(plan, decodeHalf.Variants, part, firstRow, splitLaunch, launchArrivals, splitRows: decodeHalf.Copy);
+            }
+
+            if (registerHalf is not null)
+            {
+                EmitAttentionLaunch(plan, registerHalf.Variants, part, firstRow, splitLaunch, launchArrivals, readsPart: fmConverted, splitRows: registerHalf.Copy);
+                registerHalves.Add(registerHalf);
             }
 
             if (queryForms is not null)
@@ -681,6 +727,12 @@ internal sealed partial class GraphLowerer
         if (decodeHalf is not null)
         {
             EmitDecodeHalfConversion(plan, decodeHalf);
+        }
+
+        foreach (var registerHalf in registerHalves)
+        {
+            // #2426: the steps of the copy that another form than fm's register form ran (several runs, the mixed form).
+            EmitDecodeHalfConversion(plan, registerHalf);
         }
     }
 

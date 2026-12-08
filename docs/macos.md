@@ -1000,6 +1000,13 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   steps of several sequences, shorter steps and wider heads keep the threadgroup form, and so do batch-invariant compiles. The arithmetic
   is the threadgroup form's (f16 queries and probabilities, f32 accumulators), the sum orders differ. Apple M6 (benchmarks/2425.md):
   a 2,048-row pass costs 28 ps per query-key pair at head size 128 against 33.4 before. `SHARPLIGHT_ATTN_FM_REG=0` turns it off.
+- **f16 rows around the prompt attention (#2426).** At the steps of that register form the rows next to the attention are written as
+  f16 by the kernels that compute them, instead of f32 rows that a launch of their own converts: the query rope stores f16 words of
+  Q · scale (what `fm` rounds its queries to), `fm` stores the f16 rows the o projection's GEMM reads (plain f16: each output value is a
+  weighted mean of f16 cache values), and the value projection's GEMM stores the f16 cache rows (from 17 rows on; the cache write's
+  launch stays for decode steps). The stored values are the conversions' bits, so results do not change. The M6 moves ~130 GB/s, and
+  each of these launches walked 2,048 x 1,024-2,048 values: a 2,048-row pass of Qwen3-1.7B 384.5 → 375.1 GPU ms, prefill +1.2 to +2.5 % on Qwen3-1.7B / 4B (MLX 4-bit, 512-4,096 tokens), decode level (benchmarks/2426.md).
+  `SHARPLIGHT_ATTN_FM_O_F16=0` / `SHARPLIGHT_ATTN_FM_Q16=0` / `SHARPLIGHT_SG_CACHE_STORE=0` restore the separate launches.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over

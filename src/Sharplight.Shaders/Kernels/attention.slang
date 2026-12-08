@@ -973,6 +973,13 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #ifndef O_H16
 #define O_H16 0
 #endif
+// FMR_OH / FMR_QH (#2426; fm's register form FMT_REG over an f16 cache): see FMT_REG.
+#ifndef FMR_OH
+#define FMR_OH 0
+#endif
+#ifndef FMR_QH
+#define FMR_QH 0
+#endif
 // O_F16 (#1813; bidirectional fa in one key range): fa writes the output's row-ranged f16 copy for the o projection as the combine does
 // with key ranges (see the combine's O_F16): rows of HQ * DV halves, flags in oh_flags for rows with a value reaching 2^15, and with
 // O_F16 2 only the f32 values whose f16 reaches 2^15.
@@ -1024,9 +1031,9 @@ struct Params
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
     uint* arrivals;   // DEC_FUSED_COMBINE: [T, DEC_GROUPS] split arrivals of `decode`, zero between launches (else unused)
-#if O_SPLIT || O_H16
+#if O_SPLIT || O_H16 || FMR_OH
     uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row;
-                      // O_H16 (fe): its plain f16 rows, HQ * DV halves per row
+                      // O_H16 (fe), FMR_OH (fm): its plain f16 rows, HQ * DV halves per row
 #endif
 #if O_Q8
     uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
@@ -2353,11 +2360,19 @@ uint fmt_conv_slot(int* runs, uint u)
 // any other. Steps of one run of at least FM_BK rows without window or lookahead (so every workgroup has a whole tile of keys); the
 // softmax is fmt_softmax's (the same references, P · 2^FMT_PBITS as f16, per-lane sums), other sum orders.
 // Apple M6, 2,048 rows over a deep cache: 28 ps per query-key pair at head size 128 against 33.4 in the threadgroup form.
+// FMR_OH (#2426; an f16 value cache itself, no FMT_KVCONV): the store writes the output as the plain f16 rows p.ys (HQ · DV halves per
+// row: the bits of to_f16 of the f32 values) that the o projection's gemm_sg reads, so its x→f16 conversion does not run. No range
+// guard, as fe's O_H16: every output value is a combination of f16 V values with weights that sum to one. 1: the f32 rows too; 2: these
+// rows only. FMR_QH (#2426): p.q holds the query rows as f16 words of Q · SCALE (word e of the row tensor's bytes at element e, written
+// by rope_row's Q16 form: the bits of this kernel's own conversion of the f32 rows).
 #ifndef FMT_KVCONV
 #define FMT_KVCONV 0
 #endif
 #if WINDOW || LOOKAHEAD || MIX_RUN > 0 || (PAGED && !FMT_KVCONV) || D % 16 != 0 || DV % 32 != 0 || D > 128 || DV > 128 || FM_TQ % 16 != 0 || FM_BK % 32 != 0
 #error fm FMT_REG: one run without window or lookahead over f16 rows a fixed stride apart, head sizes of 16 .. 128 (values: multiples of 32)
+#endif
+#if FMR_OH && FMT_KVCONV
+#error fm FMR_OH: the plain f16 output rows need an f16 value cache (no converted copy)
 #endif
 #define FMR_NSG (FM_TQ / 16)
 #define FMR_HEAD 4.0                           // fmt_softmax's FMT_HEAD and FMT_PBITS
@@ -2407,6 +2422,21 @@ static inline h8 load_q(const device float* p, int stride, short2 c, int rows, f
     }
     return r;
 }
+// The same of f16 query rows that hold Q · scale already (FMR_QH).
+static inline h8 load_qh(const device half* p, int stride, short2 c, int rows)
+{
+    h8 r = h8(0.0h);
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++)
+    {
+        if (c.y + i * 8 < rows)
+        {
+#pragma clang loop unroll(full)
+            for (short j = 0; j < 4; j++) r[i * 4 + j] = p[(c.y + i * 8) * stride + c.x + j];
+        }
+    }
+    return r;
+}
 // c (16 x 32: fragments c0 | c1) += a (16 x 16) · b, with b = (b0 | b1) of 16 x 32, or with TB the transpose of (b0 ; b1) of 32 x 16.
 // Operands copied in this order, each in a loop of its own (as MLX's NAX fragments).
 template <bool TB>
@@ -2443,12 +2473,14 @@ static inline void mma(thread f8& c0, thread f8& c1, const thread h8& a, const t
 // fm FMT_REG: the 16 query rows of SIMD-group sg (rows sg·16 .. of the workgroup's `rows`, f32 rows qstride apart) against keys [0, L)
 // (f16 rows kstride / vstride apart, L at least a tile); row r of the workgroup sees the keys below vis0 + r. The arrays only carry the
 // sizes: qn = D / 2, sn = keys per tile / 2, an = DV / 2 elements (8 per lane and 16 x 16 fragment).
+// qh: the query rows are f16 words of Q · scale (FMR_QH). oh / omode (FMR_OH): the output also (1) or only (2) as f16 rows.
 // The shape of this function is measured, not incidental (Apple M6, 2,048 rows x 10,240 keys x 16 heads of 128, ps per query-key pair):
 // as written 28.0; K / V pointers recomputed per tile instead of advanced 32; a second copy of the tile body for the last tile (bounded
 // loads; never run) 48; packed_half4 loads 47; P kept as f16 across the P·V loop instead of converted at each product 33.
 template <size_t QN, size_t SN, size_t AN>
 static inline void sl_fmr_run(const device float* q, int qstride, int rows, const device half* k, int kstride, const device half* v, int vstride,
     int L, int vis0, int sg, float scale, float head, float pln, int hasSink, float sink, device float* o, int ostride,
+    int qh, device half* oh, int omode,
     thread metal::array<half, QN>& qn, thread metal::array<float, SN>& sn, thread metal::array<float, AN>& an)
 {
     constexpr short TD = QN / 8, TK = SN / 8, TV = AN / 8, KT = TK * 16;
@@ -2457,7 +2489,7 @@ static inline void sl_fmr_run(const device float* q, int qstride, int rows, cons
     const short2 c = sl_fmr::coord();
     const int g0 = sg * 16;
     rows -= g0;
-    q += g0 * qstride;
+    q = qh ? (const device float*)((const device half*)q + g0 * qstride) : q + g0 * qstride;
     vis0 += g0;
     f8 acc[TV];
 #pragma clang loop unroll(full)
@@ -2465,7 +2497,10 @@ static inline void sl_fmr_run(const device float* q, int qstride, int rows, cons
     float2 m = -1e30f, l = 0;
     h8 qreg[TD];
 #pragma clang loop unroll(full)
-    for (short i = 0; i < TD; i++) qreg[i] = sl_fmr::load_q(q + i * 16, qstride, c, rows, scale);
+    for (short i = 0; i < TD; i++)
+    {
+        qreg[i] = qh ? sl_fmr::load_qh((const device half*)q + i * 16, qstride, c, rows) : sl_fmr::load_q(q + i * 16, qstride, c, rows, scale);
+    }
     // Two rounds over one copy of the tile body: the full tiles, then (when keys are left) one tile over the last KT keys, in which the
     // mask hides the keys the tiles before it have summed.
     const int full = L / KT;
@@ -2579,20 +2614,27 @@ static inline void sl_fmr_run(const device float* q, int qstride, int rows, cons
         for (short i = 0; i < 8; i++)
         {
             const short r = c.y + (i >> 2) * 8;
-            if (r < rows) o[(g0 + r) * ostride + id * 16 + c.x + (i & 3)] = acc[id][i] * f[i >> 2];
+            if (r < rows)
+            {
+                const float x = acc[id][i] * f[i >> 2];
+                const int at = (g0 + r) * ostride + id * 16 + c.x + (i & 3);
+                if (omode != 2) o[at] = x;
+                if (omode != 0) oh[at] = half(x);
+            }
         }
     }
 }
 )"
 
 void fmr_run(float* q, int qstride, int rows, half* k, int kstride, half* v, int vstride, int L, int vis0, int sg, float scale, float head, float pln,
-             int hasSink, float sink, float* o, int ostride, inout half qn[D / 2], inout float sn[FM_BK / 2], inout float an[DV / 2])
+             int hasSink, float sink, float* o, int ostride, int qh, half* oh, int omode,
+             inout half qn[D / 2], inout float sn[FM_BK / 2], inout float an[DV / 2])
 {
     __target_switch
     {
     case metal:
         __requirePrelude(FMR_PRELUDE);
-        __intrinsic_asm "sl_fmr_run($0, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, *($17), *($18), *($19))";
+        __intrinsic_asm "sl_fmr_run($0, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, *($20), *($21), *($22))";
     }
 }
 
@@ -2625,10 +2667,23 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint rows = min(uint(FM_TQ), qT - t0);
     uint L = nPast + t0 + rows;   // keys the workgroup's last query sees
     float* o = p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV;
+#if FMR_OH
+    half* oh = (half*)p.ys + (uint64_t(qRow0 + t0) * HQ + h) * DV;
+#else
+    half* oh = (half*)o;   // unused
+#endif
     if (L < FM_BK)
     {
         // The lowering sends only steps of at least FM_BK rows here. Should one arrive, fail loudly (NaN output) instead of reading past the cache.
-        for (uint i = ltid.y * 32 + ltid.x; i < rows * DV; i += FMR_NSG * 32) o[uint64_t(i / DV) * HQ * DV + i % DV] = asfloat(0x7fc00000u);
+        for (uint i = ltid.y * 32 + ltid.x; i < rows * DV; i += FMR_NSG * 32)
+        {
+#if FMR_OH != 2
+            o[uint64_t(i / DV) * HQ * DV + i % DV] = asfloat(0x7fc00000u);
+#endif
+#if FMR_OH
+            *(uint16_t*)(oh + uint64_t(i / DV) * HQ * DV + i % DV) = uint16_t(0x7e00u);
+#endif
+        }
         return;
     }
 #if HAS_SINKS
@@ -2646,8 +2701,13 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     half* kp = (half*)byteAt(p.kc, row * D * 2);
     half* vp = (half*)byteAt(p.vc, row * VRS * 2);
 #endif
-    fmr_run(p.q + uint64_t(qRow0 + t0) * QS0 + uint64_t(h) * QS1, int(QS0), int(rows), kp, int(HKV * D), vp, int(HKV * VRS), int(L), int(nPast + t0 + 1),
-            int(ltid.y), SCALE, FMR_HEAD, FMR_PLN, HAS_SINKS, sink, o, int(HQ * DV), qn, sn, an);
+#if FMR_QH
+    float* qp = (float*)((half*)p.q + uint64_t(qRow0 + t0) * QS0 + uint64_t(h) * QS1);   // f16 words at the row tensor's element strides
+#else
+    float* qp = p.q + uint64_t(qRow0 + t0) * QS0 + uint64_t(h) * QS1;
+#endif
+    fmr_run(qp, int(QS0), int(rows), kp, int(HKV * D), vp, int(HKV * VRS), int(L), int(nPast + t0 + 1),
+            int(ltid.y), SCALE, FMR_HEAD, FMR_PLN, HAS_SINKS, sink, o, int(HQ * DV), FMR_QH, oh, FMR_OH, qn, sn, an);
 }
 #else
 #if !FM_TQD

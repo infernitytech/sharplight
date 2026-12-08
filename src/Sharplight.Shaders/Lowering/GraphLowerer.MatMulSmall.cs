@@ -291,12 +291,14 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the unsplit <c>gemm_sg</c> and its <c>splitk_reduce</c> apply <paramref name="epilogue"/> (a folded bias / GELU / residual
     /// group of f16 / bf16 weights, #1757) in their store: the tensor-operation form 2 (one tile, <c>MM_EPI</c> in its per-element store),
-    /// dense output rows of N, not a member of a multi-output group. <c>SHARPLIGHT_SG_EPILOGUE=0</c> keeps the group's own launch.
+    /// dense output rows of N, not a member of a multi-output group (but for the identity epilogue of a cache store,
+    /// <see cref="SmallMatrixCacheStore"/>, which no group launch has to repeat: the steps a group's launch serves keep the cache write).
+    /// <c>SHARPLIGHT_SG_EPILOGUE=0</c> keeps the group's own launch.
     /// </summary>
     private bool SmallMatrixEpilogue(MatMulPlan p, MatMulEpilogueCode? epilogue)
         => epilogue is not null && DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2
            && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
-           && !_multiGemmOf.ContainsKey(p.Node);
+           && (!_multiGemmOf.ContainsKey(p.Node) || _smallMatrixKvCopies.GetValueOrDefault(p.Node) is { RowSlot: not null });
 
     /// <summary>
     /// The unsplit <c>gemm_sg</c> (tensor-operation form 2) with <paramref name="epilogue"/> in its store (#1757): it undoes the row-ranged
@@ -373,9 +375,9 @@ internal sealed partial class GraphLowerer
             variants = [new KernelVariant(rows, Kernel(0), b => SmallMatrixGrid(p, b, 1, tile))];
         }
 
-        KernelArg[] copyArgs = kv is not null ? [Pointer(kv.Copy)] : storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
+        KernelArg[] copyArgs = kv is not null ? [Pointer(kv.Copy), .. KvRowArgs(kv)] : storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
         TensorRef[] copyWrites = kv is not null ? [kv.Copy] : storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
-        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : " →f16 k/v"), [p.Node, .. epilogue.Group], variants,
+        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : kv.RowSlot is null ? " →f16 k/v" : " →f16 cache"), [p.Node, .. epilogue.Group], variants,
             [Pointer(half), Pointer(p.W), Pointer(epilogue.Output), .. MatMulEpilogueArgs(epilogue), .. copyArgs, TokenArg(p.X, p.RowsPerLead)],
             [half, p.W, .. epilogue.Args], [epilogue.Output, .. copyWrites]);
         Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && rows(b);
@@ -386,6 +388,104 @@ internal sealed partial class GraphLowerer
         }
 
         return served;
+    }
+
+    /// <summary>The runtime scalars after the copy's pointer when the store writes a KV cache's rows (<see cref="KvHalfCopy.RowSlot"/>, #2426).</summary>
+    private KernelArg[] KvRowArgs(KvHalfCopy kv) => kv.RowSlot is null ? [] : [new PointerArg(_runtime, 0)];
+
+    /// <summary>
+    /// A value projection's cache store (#2426): when the unsplit <c>gemm_sg</c> of <paramref name="p"/> on tensor operations can take a
+    /// store epilogue (<see cref="SmallMatrixEpilogue"/>) and its output is read only by a plain <c>CacheWrite</c> into a single sequence's
+    /// contiguous f16 cache (no sequence rows, pages or compression; through reshapes; the value rows of a transformer layer, whose
+    /// keys go through the rope), the store and the split-K reduction write the cache's f16 rows themselves (<c>Y_HALF</c> 2 with
+    /// <c>Y_HALF_RT</c>: the bits <c>cache_write</c> converts the f32 rows to, at the rows from the step's first position on) and the
+    /// cache write's launch runs only at the other steps (the matvecs' few rows). Before, the GEMM wrote f32 rows that the launch copied:
+    /// 0.09 ms per layer at 2,048 rows on Qwen3-1.7B (Apple M6). Returns the identity epilogue that selects the store form and the
+    /// cache write; null where it does not apply. The f32 rows are skipped only once the cache write's lowering confirmed the rows it
+    /// reads (<see cref="KvHalfCopy.HalfOnly"/>; until then both are written, the same bits twice). <c>SHARPLIGHT_SG_CACHE_STORE=0</c>
+    /// disables it.
+    /// </summary>
+    private (MatMulEpilogueCode Identity, Node Write)? SmallMatrixCacheStore(MatMulPlan p)
+    {
+        var value = p.Node.Output;
+        if (!DiagnosticSwitches.SmallMatrixCacheStore || !DiagnosticSwitches.SmallMatrixEpilogue || _launchCondition is not null
+            || _opt.MatMulInputStatistics is not null || p.RowsPerLead != 1 || p.N % 8 != 0 || RootOf(value) != value || _segmentOutputs.Contains(value)
+            || p.Y.Type != DataType.F32 || p.Y.Buffer != _arena || !DenseRowsOf(p.Y, p.N))
+        {
+            return null;
+        }
+
+        Node? write = null;
+        foreach (var (node, input, _) in ReadersOfRoot(value))
+        {
+            if (node.Op.Category == OpCategory.View)
+            {
+                if (_segmentOutputs.Contains(node.Output))
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if (node.Op.Name != "CacheWrite" || input != 1 || write is not null)
+            {
+                return null;
+            }
+
+            write = node;
+        }
+
+        if (write is null || write.Inputs.Length > 2 || write.Attributes.Get("compression", 1L) != 1 || write.Inputs[0].Type != DataType.F16
+            || _absorbedRope.ContainsKey(write.Inputs[1]) || _absorbedNorms.ContainsKey(write.Inputs[1]))
+        {
+            return null;
+        }
+
+        var state = Ref(write.Inputs[0]);
+        long rowValues = state.Rank < 2 ? 0 : state.Shape.Skip(1).Aggregate(1L, (a, d) => a * d);
+        const string Source = "#include \"math_ext.slang\"\nfloat mm_epi(float m0, float a0, float a1, float a2) {\n  return m0;\n}\n#include \"matmul.slang\"\n";
+        var identity = new MatMulEpilogueCode(Source, [], [], p.Y, [], "", value);
+        if (state.Type != DataType.F16 || !state.IsDense || rowValues != p.N)
+        {
+            return null;
+        }
+
+        var copy = new KvHalfCopy
+        {
+            Y = p.Y,
+            Copy = state,
+            Columns = p.N,
+            Column0 = 0,
+            KvColumn0 = 0,
+            Expected = [(write, 1)],
+            ExpectedQueries = [],
+            RowSlot = Slot(write),
+        };
+        _smallMatrixKvCopies[p.Node] = copy;
+        if (!SmallMatrixEpilogue(p, identity))
+        {
+            _smallMatrixKvCopies.Remove(p.Node);
+            return null;
+        }
+
+        _cacheStores[write] = new CacheStore(copy);
+        _deferredCopyChecks.Add(copy.Settle);
+        return (identity, write);
+    }
+
+    /// <summary>The cache stores of <see cref="SmallMatrixCacheStore"/> by their cache write.</summary>
+    private readonly Dictionary<Node, CacheStore> _cacheStores = [];
+
+    /// <summary>
+    /// A cache write whose rows the producing GEMM's store writes (<see cref="SmallMatrixCacheStore"/>): the store's rows and the steps
+    /// at which a launch of the GEMM wrote them (set once its launches are emitted).
+    /// </summary>
+    private sealed class CacheStore(KvHalfCopy copy)
+    {
+        public KvHalfCopy Copy { get; } = copy;
+
+        public Func<Bindings, bool> Served { get; set; } = _ => false;
     }
 
     /// <summary>
@@ -461,7 +561,7 @@ internal sealed partial class GraphLowerer
             served.Operand.Served.Add(b => (relativeCondition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1);
         }
 
-        KernelArg[] kvArgs = kv is null ? [] : [Pointer(kv.Copy)];
+        KernelArg[] kvArgs = kv is null ? [] : [Pointer(kv.Copy), .. KvRowArgs(kv)];
         reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), .. kvArgs, reduceArgs[^1]];
         CompiledKernel Reduce(int split, int kvMode)
         {
@@ -476,7 +576,7 @@ internal sealed partial class GraphLowerer
 
         (int Mode, Func<Bindings, bool> When)[] modes = kv is null ? [(0, _ => true)] : relative is not null ? [(2, _ => true)]
             : [(1, _ => !kv.HalfOnly), (2, _ => kv.HalfOnly)];
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(relative is not null ? " →f16 relattn" : kv is null ? "" : " →f16 k/v")}", [p.Node, .. stored?.Group ?? []],
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(relative is not null ? " →f16 relattn" : kv is null ? "" : kv.RowSlot is null ? " →f16 k/v" : " →f16 cache")}", [p.Node, .. stored?.Group ?? []],
             [.. splits.Select(v => v.Split).Distinct().Order().SelectMany(split => modes.Select(m => new KernelVariant(
                 b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && m.When(b), Reduce(split, m.Mode), b => new Grid(Grid.Div(p.RowCount(b) * n, 256)))))],
             reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], kv is null ? [y] : [y, kv.Copy]);

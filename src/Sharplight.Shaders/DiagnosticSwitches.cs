@@ -1456,6 +1456,18 @@ internal static class DiagnosticSwitches
     public static bool AttentionFrag8FlashRegisters { get; } = ReadBool("SHARPLIGHT_ATTN_FM_REG") is not false;
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_O_F16=0</c>): <c>fm</c>'s register form over an f16 value cache stores f32 rows only, and the o projection's
+    /// <c>gemm_sg</c> converts them (<c>x→ranged f16</c>) instead of reading the plain f16 rows <c>fm</c> writes (<c>FMR_OH</c>, #2426).
+    /// </summary>
+    public static bool AttentionFrag8FlashOutputHalf { get; } = ReadBool("SHARPLIGHT_ATTN_FM_O_F16") is not false;
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_Q16=0</c>): the query rope stores f32 rows at every step, also where <c>fm</c>'s register form reads them
+    /// (else f16 words of Q · scale there, <c>Q16</c> in rope.slang / <c>FMR_QH</c>, #2426; the attention computes the same bits either way).
+    /// </summary>
+    public static bool AttentionFrag8FlashQueryHalf { get; } = ReadBool("SHARPLIGHT_ATTN_FM_Q16") is not false;
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>) when <c>fm</c>'s tensor form loads each K / V tile after the preceding tensor operation instead of
     /// fetching it into registers before it (staged after it).
     /// </summary>
@@ -2665,6 +2677,12 @@ internal static class DiagnosticSwitches
     /// folded elementwise group (bias, GELU, residual of f16 / bf16 weights) in their store; the group runs as its own launch (before #1757).
     /// </summary>
     public static bool SmallMatrixEpilogue { get; } = IsNotZero("SHARPLIGHT_SG_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SG_CACHE_STORE=0</c>): Metal's <c>gemm_sg</c> on tensor operations writes f32 rows for a value projection and the
+    /// cache write's launch copies them into the f16 KV cache, instead of the GEMM's store writing the cache rows (<c>Y_HALF_RT</c>, #2426).
+    /// </summary>
+    public static bool SmallMatrixCacheStore { get; } = IsNotZero("SHARPLIGHT_SG_CACHE_STORE");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY=0</c>): Metal's dual <c>gemm_sg</c> (gate / up with the epilogue in its store) writes the f32

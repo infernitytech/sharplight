@@ -234,6 +234,9 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     /// <inheritdoc />
     public long DeviceMemoryBytes { get; }
 
+    /// <summary>The full labels of the program's launches, in program order (tests check which forms were planned).</summary>
+    internal IEnumerable<string> LaunchLabels => _program.Launches.Select(l => l.Name);
+
     /// <summary>GPU time (first to last command) of the most recent <see cref="Execute(RunParameters)"/>, in ms. Waits for the execution.</summary>
     public double LastGpuMs
     {

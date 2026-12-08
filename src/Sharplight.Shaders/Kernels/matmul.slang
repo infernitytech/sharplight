@@ -221,6 +221,9 @@ struct Params
 #endif
 #if Y_HALF
     uint8_t* yh;   // Y_HALF: the f16 rows of y's columns Y_HALF_C0 .. N - 1
+#ifdef Y_HALF_RT
+    uint* yrt;     // Y_HALF_RT: the runtime scalars; row t of the launch is row yrt[Y_HALF_RT] + t of yh (an f16 KV cache)
+#endif
 #endif
 #if MM_EPI_F16
     uint8_t* yh16;   // MM_EPI_F16: the f16 copy of the group's output (dense rows of N halves)
@@ -255,6 +258,16 @@ struct Params
     MM_EPI_SCALARS   // splitk_reduce of gemm_mmq's store epilogue (#1746): the group's one-element constants (mm_epi.slang)
 };
 
+// Y_HALF_RT (gemm_sg's GEMM_TM 2 MM_EPI store and splitk_reduce, #2426): yh is a single sequence's contiguous f16 KV cache
+// ([ctx, N] halves) and the launch's rows go to its rows from runtime scalar Y_HALF_RT (the positions before the step) on, as
+// cache_write writes them: the value projection stores the cache rows itself.
+#if Y_HALF
+#ifdef Y_HALF_RT
+#define Y_HALF_PTR(p) ((p).yh + uint64_t((p).yrt[Y_HALF_RT]) * uint64_t(N - Y_HALF_C0) * 2)
+#else
+#define Y_HALF_PTR(p) ((p).yh)
+#endif
+#endif
 #if Y_HALF
 // The store of value v at row t, column n of y (rows of Y_STRIDE) with Y_HALF: the f16 copy of columns from Y_HALF_C0 and, with
 // Y_HALF 1 or below Y_HALF_F32, the f32 value.
@@ -2588,7 +2601,7 @@ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
 #endif
     float v = MM_STORE(s, t, n);
 #if Y_HALF
-    y_half_store(yb, p.yh, t, n, v);
+    y_half_store(yb, Y_HALF_PTR(p), t, n, v);
     return;
 #endif
     float* yr = yb + uint64_t(t) * yStride + n;
@@ -2629,7 +2642,7 @@ void sg_epi_store4(Params p, float* yb, uint yStride, uint t, uint n, float4 s, 
     // and its four halves are 8-byte aligned), the f32 values with Y_HALF 1 or below Y_HALF_F32.
     if (n >= Y_HALF_C0)
     {
-        *(uint2*)(p.yh + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
+        *(uint2*)(Y_HALF_PTR(p) + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
             = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
     }
     if (Y_HALF == 1 || n < Y_HALF_F32) *(float4*)yr = v;
@@ -4262,7 +4275,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
 #endif
     #undef ACC_PROBE
-#if Y_HALF && (!GEMM_SPLIT || Y_SPLIT || GEMM_FRAG8 || SPLITK != 1 || MOE || DUAL || MULTI > 1 || SPLITK_FUSED || GEMM_SLICES > 1)
+#if Y_HALF && (!GEMM_SPLIT || Y_SPLIT || GEMM_FRAG8 || SPLITK != 1 || MOE || DUAL || MULTI > 1 || SPLITK_FUSED || GEMM_SLICES > 1 || defined(Y_HALF_RT))
 #error "gemm_cm2 with Y_HALF is the staged split-f16 store (no K split, block-split rows, 8x8 fragments, experts, dual, multi-output or slices)"
 #endif
 #if GEMM_SPLIT
@@ -5163,7 +5176,7 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     // gemm_mmq's column members (#1746): each column through its member's group into the member's output.
     mm_store_split(p, i / N, uint(i % N), s);
 #elif Y_HALF
-    y_half_store(p.y, p.yh, i / N, uint(i % N), MM_STORE(s, i / N, uint(i % N)));
+    y_half_store(p.y, Y_HALF_PTR(p), i / N, uint(i % N), MM_STORE(s, i / N, uint(i % N)));
 #elif MM_EPI_F16
     // The group's output also as the next f16 GEMM's copy (#1748, as gemm_cm2's unsplit MM_EPI_F16 store): dense rows of N halves,
     // with MM_EPI_F16_RANGE unscaled + the row's flag from 2^15 on; MM_EPI_F16 2 keeps only the f32 values whose f16 reaches 2^15.

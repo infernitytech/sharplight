@@ -67,6 +67,15 @@ void pair_angles(int* pos, float* ff, uint t, uint i, uint i0, uint i1, out floa
 }
 
 #if !defined(KERNEL_ROPE_ROW) && !defined(KERNEL_ROPE_QKV)
+// Q16 (#2426): y holds the rows as f16 words of the values times Q16_SCALE (word e of its bytes at element e; see rope_row).
+#ifndef Q16
+#define Q16 0
+#endif
+#if Q16
+#define ROPE_ST(i, v) *(uint16_t*)byteAt((uint8_t*)p.y, ((uint64_t(t) * H + h) * D + (i)) * 2) = f2h((v) * float(Q16_SCALE))
+#else
+#define ROPE_ST(i, v) yr[i] = (v)
+#endif
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void main(uint3 dtid : SV_DispatchThreadID, uniform Params p)
@@ -93,13 +102,13 @@ void main(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     {
         float c, s, c2, s2;
         pair_angles(p.pos, p.ff, t, pairIndex, i0, i1, c, s, c2, s2);
-        yr[i0] = x0 * c - x1 * s;
-        yr[i1] = x0 * s2 + x1 * c2;
+        ROPE_ST(i0, x0 * c - x1 * s);
+        ROPE_ST(i1, x0 * s2 + x1 * c2);
     }
     else
     {
-        yr[i0] = x0;
-        yr[i1] = x1;
+        ROPE_ST(i0, x0);
+        ROPE_ST(i1, x1);
     }
 }
 #endif
@@ -108,6 +117,10 @@ void main(uint3 dtid : SV_DispatchThreadID, uniform Params p)
 // ---------------------------------------------------------------------------------------------
 // Row variant: one workgroup per (t, h). NORM: RmsNorm (weight w[D], EPS) of the row before rotating.
 // CACHE_OUT: store into a [ctx, H, D] cache at row rt[RT_N_PAST] + t (CACHE_F16: f16 cache) instead of y.
+// Q16 (#2426, without CACHE_OUT): y holds the rows as f16 words of the values times Q16_SCALE (the attention's scale) instead of f32.
+#ifndef Q16
+#define Q16 0
+#endif
 struct RowParams
 {
     float* x;
@@ -140,6 +153,9 @@ void store(RowParams p, uint t, uint h, uint i, float v)
 #else
     *(float*)byteAt((uint8_t*)p.y, di * 4) = v;
 #endif
+#elif Q16
+    // #2426: the row as f16 words of v · Q16_SCALE (word e of y's bytes at element e), which fm's register form reads as its queries.
+    *(uint16_t*)byteAt((uint8_t*)p.y, ((uint64_t(t) * H + h) * D + i) * 2) = f2h(v * float(Q16_SCALE));
 #else
     ((float*)p.y)[(uint64_t(t) * H + h) * D + i] = v;
 #endif
