@@ -121,12 +121,6 @@ quality() {  # quality <engine> <name> <model path>
       guarded "$name $eng ppl" "$OUT_DIR/mem-quality.tsv" "$PPL" "$mp" --text "$WIKI" --provider metal --seq 2048 --chunk 2048 --tokens 8192 \
         --score-from 1024 --bos auto > "$log" 2>&1 < /dev/null
       v=$(grep -E 'predictions, mean NLL' "$log" | grep -oE 'PPL [0-9.]+' | grep -oE '[0-9.]+$')
-      if [ -z "$v" ]; then
-        # Gemma (262,144 tokens): 2,048 logits rows overflow InferenceSession's byte count (OverflowException); 1,024-row steps fit.
-        guarded "$name $eng ppl-1024" "$OUT_DIR/mem-quality.tsv" "$PPL" "$mp" --text "$WIKI" --provider metal --seq 2048 --chunk 1024 \
-          --tokens 8192 --score-from 1024 --bos auto > "$log" 2>&1 < /dev/null
-        v=$(grep -E 'predictions, mean NLL' "$log" | grep -oE 'PPL [0-9.]+' | grep -oE '[0-9.]+$')
-      fi
       guarded "$name $eng chat" "$OUT_DIR/mem-quality.tsv" "$CLI" "$mp" --provider metal --chat -n 48 --ctx 1024 -p "$PROMPT" \
         > "$OUT_DIR/chat_metal_$name.txt" 2> /dev/null < /dev/null ;;
     mlx-metal)
