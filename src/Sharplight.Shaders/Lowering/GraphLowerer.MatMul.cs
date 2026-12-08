@@ -1196,7 +1196,9 @@ internal sealed partial class GraphLowerer
             // keep single rows (matvec) and larger batches (gemm_cm2). The epilogue (a projection's bias, a residual add) goes into
             // its store where the product is dense rows of N.
             var beforeSkinny = _launchCondition;
-            var skinnyCode = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
+            // #2102: over int-dot weights too (their group folded for the matvec's or the int8 GEMM's store, e.g. Gemma's logit soft cap
+            // after a Q8_0 LM head), whose skinny rows ran the group as its own launch over the [rows, vocab] logits.
+            var skinnyCode = generic is not null && (gemmEpilogue || DiagnosticSwitches.SkinnyIntDotEpilogue) && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
                              && plan.Macros["Y_STRIDE"] == plan.N.ToString(CultureInfo.InvariantCulture) && DiagnosticSwitches.SkinnyEpilogue
                 ? epilogueCode ?? MatMulEpilogueSource(n, generic)
                 : null;
