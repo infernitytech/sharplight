@@ -10,14 +10,15 @@ Agent notes for `src/Sharplight.Hip` (#2065, first part). User-facing state: doc
   `HipCodeGenerator`, compile-only `HipProfileDevice`). `CompilePortableAsync` compiles whole models for RDNA targets without a GPU.
 - What does not: running anything. `CheckAvailability` is always unavailable (its reason lists runtime, hiprtc and GPUs), `OpenDevice` throws
   `NotSupportedException`, the project is not packable and no host registers it. Next steps: #2075 (HipDevice / HipSegment, execution),
-  #2076 (WMMA matrix forms), #2077 (wave64 / CDNA), #2078 (hiprtc compile time).
+  #2077 (wave64 / CDNA), #2078 (hiprtc compile time); matrix cores: WMMA forms done (#2076, below), native WMMA layout #2391, CDNA MFMA #2392.
 - Targets: RDNA (wave32: gfx10xx / gfx11xx / gfx12xx) and CDNA (AMD Instinct, wave64: gfx908 / gfx90a / gfx942 / gfx950, #2034); code
   target `hsaco_<gfx>`, subgroup 32, 64 KiB LDS. The kernels' CUDA forms (`SL_TARGET_CUDA` in common.slang etc.) assume 32-lane warps;
   on wave64 they run as **two logical 32-lane warps per wavefront** (see "Wave64" below). Older GCN (gfx906 and before) is unsupported
   (`HipDeviceProperties.Unsupported`).
 - Lowering target `ShaderTarget.HipCode`: every `_opt.Target == ShaderTarget.Ptx` rule stays off, so no hand-written CUDA C++ kernel (`.cu`)
-  or PTX-specific tile rule is chosen; the HIP profiles carry no `native_*` / `matrix_*` / `tensor_copies` features either. The Slang
-  compile itself runs for `CudaSource` (`SL_TARGET_CUDA=1`), as for the CUDA provider. `SlangCompiler.CompilesCuda(HipCode)` is true (the
+  or PTX-specific tile rule is chosen; the HIP profiles carry no `native_*` / `tensor_copies` features, and `matrix_*` only on RDNA 3 / 4
+  (WMMA, below). The Slang compile itself runs for `CudaSource` (`SL_TARGET_CUDA=1`, plus `SL_TARGET_HIP=1` for `HipCode`:
+  `SlangCompiler.TargetMacros` of the kernel's own target), as for the CUDA provider. `SlangCompiler.CompilesCuda(HipCode)` is true (the
   translator takes CUDA C++), so a new `.cu` kernel must stay gated by a CUDA-only feature, or hiprtc rejects its PTX.
 
 ## The HIP prelude
@@ -50,6 +51,26 @@ unchanged), `__syncwarp` is a wavefront barrier. Code that reads the hardware la
 `sl_wave_first` on HIP). The lowering keeps `SubgroupSize = 32` on every HIP target (`HipCodeGenerator.WarpSize`); profiles report
 `subgroup_size` 32 and the hardware `wavefront_size`. Native 64-lane forms (reductions / tiles over all 64 lanes) are #2077.
 
+## Matrix cores: WMMA (RDNA 3 / 4, #2076)
+
+`HipDeviceProperties.Features(arch)` lists `matrix_f16` / `matrix_bf16` / `matrix_int8` / `matrix_mma_layout` for gfx11xx / gfx12xx
+(`HasWmma`); RDNA 2 and CDNA list none (MFMA: #2392). The lowering then picks the same cooperative-matrix kernels as on CUDA (gemm_cm2,
+gemm_sk, fe / fes, conv_cl, moe_gemm, mmq, ...), compiled from their CUDA forms:
+
+- `cuda_mma.slang` keeps its fragment structs and the **mma.sync register layout** on HIP (so every kernel and lowering rule that assumes
+  `MatrixMmaLayout` or `CompilesCuda(target)` stays correct). Its C++ prelude has `SL_HIP` branches: lane id `__lane_id() & 31`, no
+  ldmatrix / movmatrix / `__cvta_generic_to_shared` (loads take the element path), no PTX MMAs.
+- `hip_wmma.slang` (included under `SL_TARGET_HIP`) does each `coopMatMulAdd` as one WMMA 16x16x16 (two for int8 / E4M3, K = 32):
+  operands and the accumulator are exchanged between the mma.sync and the WMMA layouts with `ds_bpermute` rounds in which all readers of
+  one source want the same value (the source picks it from its own lane id). gfx11 and gfx12 differ in the WMMA layouts
+  (`__GFX11__`; the `_gfx12` builtins). E4M3 compiles on gfx12 (not listed as a feature), traps on gfx11.
+- `tools/hip/wmma_exchange_check.py` mirrors the exchange formulas on 32 simulated lanes and checks A·B + C for both layouts; run it after
+  changing them. It checks the index algebra, not the hardware layouts (taken from AMD's RDNA 3 / 4 WMMA documentation): numbers need an
+  AMD GPU and #2075.
+- Cost: ~24-32 bpermutes and ~300 selects per product; most gfx12 matrix kernels spill a few SGPRs (lane masks) to scratch. Native
+  WMMA-layout fragments are #2391. `HipWmmaTests` compiles every product for gfx1100 / gfx1151 / gfx1201; check the instructions with
+  `SHARPLIGHT_HIP_DUMP_SOURCE` and the wheel's `llvm-objdump -d --mcpu=<gfx>` (`_rocm_sdk_core/lib/llvm/bin`).
+
 ## Kernel census
 
 `tools/hip/census.sh <dump dir>` compiles every Slang kernel of a `SHARPLIGHT_DUMP_KERNELS` dump (any provider's run; library kernels
@@ -57,7 +78,8 @@ against today's library with the dumped macros, generated sources as dumped) for
 (`HipKernelCensusTests.CompilesTheKernelsOfADumpDirectory`, opt-in through `SHARPLIGHT_HIP_CENSUS_*`). hiprtc compiles one kernel at a time
 per process (~1-2 s each with the prelude, #2078), so the script runs shards as parallel processes. The dump includes kernels only the
 CUDA lowering chooses (cooperative-matrix forms on mma.sync / ldmatrix PTX, `cuda_mma.slang`): the HIP profiles have no `matrix_*`
-features, so the HIP lowering never selects them (WMMA / MFMA forms: #2076); count those apart from real failures.
+features, so the HIP lowering never selected them before #2076 (WMMA; the 2026-12-07 census below predates it), and CDNA still has none
+(MFMA: #2392); count those apart from real failures.
 
 Census of 2026-12-07 (#2034; ROCm 7.13 pip hiprtc, Slang of main at 95d3c3169): the 7,771 Slang kernels (45 file / entry pairs) of the
 #1322 CUDA test-suite dump (`SHARPLIGHT_DUMP_KERNELS` over Cuda.Tests on an RTX 5090, so CUDA's lowering choices); raw results:
