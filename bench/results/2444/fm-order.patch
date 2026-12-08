@@ -1,0 +1,20 @@
+diff --git a/src/Sharplight.Shaders/Kernels/attention.slang b/src/Sharplight.Shaders/Kernels/attention.slang
+index bd3c5296c..27b9fc8ba 100644
+--- a/src/Sharplight.Shaders/Kernels/attention.slang
++++ b/src/Sharplight.Shaders/Kernels/attention.slang
+@@ -2647,6 +2647,15 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+     g_pages = p.pages;
+ #endif
+     uint h = gid.x, t0 = gid.y * FM_TQ;
++#ifndef FM_ORD
++#define FM_ORD 0
++#endif
++#if FM_ORD && !MULTI_SEQ
++    {
++        uint qt = (p.T + FM_TQ - 1) / FM_TQ, lin = gid.x * qt + gid.y;
++        h = lin % HQ; t0 = (lin / HQ) * FM_TQ;
++    }
++#endif
+     uint hk = h / (HQ / HKV);
+     uint qT = p.T, qRow0 = 0;
+ #if MULTI_SEQ

@@ -172,6 +172,21 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   ffn_down [12288→4096] at 2,048 rows 14.0 → 11.8 ms (the rate of the other GEMMs), a 2,048-row pass −5.9 % / −2.9 % / −0.3 % on Qwen3-8B /
   4B / 1.7B; bit-identical. Any kernel that maps `threadgroup_position_in_grid` to work items for locality has to assume that start order
   (measured on the M6 only; `SHARPLIGHT_GEMM_SG_MACROS=SG_TM2_ORD=0` restores the old index, with `SG_TM2_G=8`).
+  **Start order in full** (#2444, benchmarks/2444.md; `tg_order W H [spin] [depth] [threads]`): 2-D grids of any shape and threadgroup
+  size start two grid columns at a time with all their rows; with a depth the column pair stays the slowest index and its rows of all
+  slices start in one window (start index `(x * D + z) * H + y`); 1-row and 1-column grids start in index order. In flight: 110-150
+  threadgroups of 128 threads (~60 of 256, ~13 of 1,024), so a grid of about a hundred such groups runs at once whatever its order
+  (the K-split `gemm_sg` launches: orders level). Rule for a new kernel: **what shares inputs goes on the y axis** (or on an order laid
+  over the start index). The review of the existing ones: attention kernels take (heads, query tiles) — all query tiles of 3-4 heads
+  share one KV head's rows, and the opposite order measured within ±1.5 % (`bench/results/2444/fm-order.patch`); the conv kernels take
+  (pixel tiles, output-channel tiles) — the image is streamed once; both already fit. Changed: form 2's group size is 4 token tiles for
+  weights of a byte or more per value (Q8_0, f16 / bf16: the W tile is the larger share of a tile's reads; down projection −3 to −5 %,
+  a pass −1.5 %), 2 below (4-bit files are 3-5 % slower on the down projection with 4) — the best group follows the weight width, not
+  the column count; and form 1 takes the same order (`SG_ORD` 1, groups of `SG_G` = 256 tokens: Qwen3-8B pass −14.5 %). The simdgroup
+  form has the order behind `SHARPLIGHT_GEMM_SG_MACROS=SG_ORD=1`, **off**: M1-M4's start order is unmeasured and an order over the
+  wrong index scatters tiles (on the M6 it gains 0.7-2 % of a pass). Same caveat for `grouped_tile` (`GEMM_GROUP`, x-fastest index),
+  which Apple GPUs reach only through `gemm_cm2`'s 8x8-fragment split form (M1-M4). Compare variants with `bench/s2444/ab.sh`
+  (profiles alternated in one call; an 8K-token profile already drifts ~2 % with the power state).
   Slang cannot build an `__intrinsic_asm` string from adjacent literals: one full-string macro per (BN, K, SIMD-groups) case. The dual form
   (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0`) runs a gate / up pair as 128 x 32 tiles of each matrix with the epilogue and the
   f16 copy for the down projection in its store; 64 rows of each spill (2-3x slower) and 128 x 32 tiles on 8 SIMD-groups gave NaN.
