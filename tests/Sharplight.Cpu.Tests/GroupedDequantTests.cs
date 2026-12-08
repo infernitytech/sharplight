@@ -184,6 +184,109 @@ public unsafe class GroupedDequantTests
         }
     }
 
+    /// <summary>
+    /// q8_1_g64 (MLX affine 8-bit / 6-bit, group 64; #2279): the CPU dequantizer and the managed block decoder against the documented
+    /// layout. The product of a code and an f16 scale is exact in f32, so a fused multiply-add gives the same bits. q8_1b_g64 holds the
+    /// scale and offset as bf16, which reaches scales below f16's normal range.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Q8WithOffsetInGroupsOf64(bool wide)
+    {
+        var type = wide ? DataType.Q8_1B_G64 : DataType.Q8_1_G64;
+        var rng = new Random(65);
+        int blocks = 5;
+        var bytes = new byte[blocks * 68];
+        rng.NextBytes(bytes);
+        var expected = new float[blocks * 64];
+        for (int b = 0; b < blocks; b++)
+        {
+            var block = bytes.AsSpan(b * 68, 68);
+            float d = (float)(rng.NextDouble() * 0.002 + 1e-5);
+            float m = (float)(rng.NextDouble() * -0.2);
+            if (wide)
+            {
+                // A scale below the smallest f16 value.
+                d = BFloat16.ToFloat(BFloat16.FromFloat(d * 1e-6f));
+                m = BFloat16.ToFloat(BFloat16.FromFloat(m));
+                Assert.NotEqual(d, (float)(Half)d);
+                BitConverter.TryWriteBytes(block, BFloat16.FromFloat(d));
+                BitConverter.TryWriteBytes(block[2..], BFloat16.FromFloat(m));
+            }
+            else
+            {
+                d = WriteHalf(block, d);
+                m = WriteHalf(block[2..], m);
+            }
+
+            for (int i = 0; i < 64; i++)
+            {
+                expected[b * 64 + i] = block[4 + i] * d + m;
+            }
+        }
+
+        Assert.Equal(68, type.BlockBytes);
+        Assert.Equal(expected, Decode(type, bytes));
+        Assert.Equal(expected, BlockDecoder.Decode(type, bytes));
+        IntDotDecodes(wide ? WeightFormat.Q8_1B_G64 : WeightFormat.Q8_1_G64, bytes, expected, smallCodes: false);
+    }
+
+    /// <summary>
+    /// q6_1_g64 (MLX affine 6-bit, group 64; #2409): { f16 d; f16 m; ql[32]; qh[16] }, code j = nibble j / 32 of ql[j % 32] | bits
+    /// 2 * (j / 16) of qh[j % 16] &lt;&lt; 4; the CPU dequantizer, the managed block decoder and the integer-dot decoder against the layout.
+    /// </summary>
+    [Fact]
+    public void Q6WithOffsetInGroupsOf64()
+    {
+        var rng = new Random(66);
+        int blocks = 5;
+        var bytes = new byte[blocks * 52];
+        rng.NextBytes(bytes);
+        var expected = new float[blocks * 64];
+        var codes = new int[64];
+        for (int b = 0; b < blocks; b++)
+        {
+            var block = bytes.AsSpan(b * 52, 52);
+            float d = WriteHalf(block, (float)(rng.NextDouble() * 0.004 + 1e-4));
+            float m = WriteHalf(block[2..], (float)(rng.NextDouble() * -0.2));
+            // Pack independent codes (the last block: all 63) the way the importer does.
+            block[4..].Clear();
+            for (int j = 0; j < 64; j++)
+            {
+                codes[j] = b == blocks - 1 ? 63 : rng.Next(64);
+                block[4 + (j & 31)] |= (byte)((codes[j] & 15) << (4 * (j >> 5)));
+                block[36 + (j & 15)] |= (byte)((codes[j] >> 4) << (2 * (j >> 4)));
+                expected[b * 64 + j] = codes[j] * d + m;
+            }
+        }
+
+        Assert.Equal(52, DataType.Q6_1_G64.BlockBytes);
+        Assert.Equal(expected, Decode(DataType.Q6_1_G64, bytes));
+        Assert.Equal(expected, BlockDecoder.Decode(DataType.Q6_1_G64, bytes));
+        IntDotDecodes(WeightFormat.Q6_1_G64, bytes, expected, smallCodes: true);
+    }
+
+    /// <summary>The integer-dot decoder of <paramref name="format"/> gives a · u + b = <paramref name="expected"/> bit for bit (d · u is exact in f32).</summary>
+    private static void IntDotDecodes(WeightFormat format, byte[] bytes, float[] expected, bool smallCodes)
+    {
+        Assert.True(IntDot.Supports(format));
+        Assert.Equal(smallCodes, IntDot.HasSmallCodes(format));
+        var u = new byte[expected.Length];
+        var a = new float[expected.Length / IntDot.GroupSize];
+        var o = new float[expected.Length / IntDot.GroupSize];
+        fixed (byte* src = bytes, pu = u)
+        fixed (float* pa = a, po = o)
+        {
+            IntDot.Decode(format, src, expected.Length, pu, pa, po);
+        }
+
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(expected[i], MathF.FusedMultiplyAdd(a[i / IntDot.GroupSize], u[i], o[i / IntDot.GroupSize]));
+        }
+    }
+
     [Fact]
     public void TernaryWithF32Scale()
     {

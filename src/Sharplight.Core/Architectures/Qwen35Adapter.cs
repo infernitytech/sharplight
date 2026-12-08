@@ -211,7 +211,7 @@ internal sealed class Qwen35Adapter : IModelAdapter
             string g = $"layers.{il}";
             if (IsRecurrent(il))
             {
-                states.Add(convState[il] = RecurrentStates.ConvWindow(g, hp.ConvKernel - 1, convChannels));
+                states.Add(convState[il] = RecurrentStates.ConvWindow(g, hp.ConvKernel - 1, convChannels, options.RecurrentStateType));
                 states.Add(ssmState[il] = RecurrentStates.Scan(g, hp.SsmDtRank, headVDim, hp.SsmState, options.RecurrentStateType));
             }
             else

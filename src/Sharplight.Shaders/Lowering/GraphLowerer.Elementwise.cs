@@ -436,6 +436,7 @@ internal sealed partial class GraphLowerer
         var guards = new Dictionary<int, string>();
         var prefill = new List<Value>();
         var rangedCopies = new List<RangedNormCopy>();
+        var completeCopies = AddCompleteHalfCopyOutputs(pass2Values, pass2Outputs, shape[^1]);
         AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill, rangedCopies);
         var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
         int? fp8Output = fp8Copy?.Index;
@@ -487,6 +488,7 @@ internal sealed partial class GraphLowerer
             Pass2Outputs = pass2Outputs,
             Pass2Guards = pass2Guards,
             RangedHalfOutputs = rangedCopies.ToDictionary(r => r.Half, r => (r.Source, r.Flags, r.Group)),
+            CompleteRangedHalfOutputs = completeCopies,
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,

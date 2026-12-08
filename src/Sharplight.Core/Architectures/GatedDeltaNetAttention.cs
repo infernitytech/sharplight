@@ -70,7 +70,7 @@ internal sealed class GatedDeltaNetAttention
                 "Gated DeltaNet layers need linear_attention.{key,value}_head_{count,dim}, with value heads a multiple of the key heads.");
         }
 
-        return (RecurrentStates.ConvWindow(group, _kernel - 1, ConvChannels),
+        return (RecurrentStates.ConvWindow(group, _kernel - 1, ConvChannels, stateType),
             RecurrentStates.Scan(group, _valueHeads, _valueDim, _keyDim, stateType));
     }
 

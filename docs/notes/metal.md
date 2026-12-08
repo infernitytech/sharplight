@@ -103,7 +103,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   llama.cpp (same GGUF) per checkpoint, twice, with a PPL gate and `mem_guard.py`'s memory record (pressure level, swap-outs, wired peak; it kills
   a run past 14 GB wired). On the M6 Sharplight leads llama.cpp everywhere and mlx-lm on 512-token prefills; mlx-lm leads long prefills (its attention
   costs 31 vs 52 ms per 1,000 cached tokens per 2,048-row pass on Qwen3-1.7B, #2277) and led shallow decode on its 4-bit files until #2278 kept their
-  group-64 blocks (`q4_1_g64`, 4.5 bits per weight; as `q4_1` they took 5.0: benchmarks/2278.md). 8-bit MLX files decode to BF16 (#2279), mlx-community's Gemma 4 files do not load (#2280), and a Q8_0 GGUF keeps ~8 GB in the
+  group-64 blocks (`q4_1_g64`, 4.5 bits per weight; as `q4_1` they took 5.0: benchmarks/2278.md). 8-bit MLX files decoded to BF16 until #2279 (now `q8_1_g64`, 8.5 bits per weight: benchmarks/2279.md), mlx-community's Gemma 4 files did not load until #2280, and a Q8_0 GGUF keeps ~8 GB in the
   compressor next to its Metal buffers (#2283). Split an mlx-lm prefill into its depth-0 cost and its per-key slope with `bench/s2236/mlx_chunks.py`,
   Sharplight's profile into launch classes with `bench/s2236/sharplight_profile.sh`. Single passes dip 10-15 % on the shared machine: take the faster of two.
 
@@ -334,7 +334,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   of the mapping; the first wrap waits for it and takes its locks over. Before committing its residency set the segment unlocks the sources of
   every weight it copies (#1307, `MetalSegment.ReleaseCopiedSourceLocks`): held through the commit, a repacked Q8_0 model was locked and
   resident at once (Gemma 4 E4B Q8_0: 8.2 + 8.7 GB wired) and the 16 GB Mac mini hung in a kernel watchdog panic. Keep it off the load threads (`LoadThreads.Scheduler` is what lowering
-  and kernel loads run on). `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
+  and kernel loads run on).
+  Copied weights are uploaded into resident buffers (#2283, docs/macos.md "Resident before the upload"): the segment commits the residency
+  set before `UploadWeights` and `MetalResidencySet.BeginKeepResident` re-requests the residency every 250 ms until 30 s after the upload,
+  because Metal unwires a set no command buffer uses after 2.5-4.5 s. Unwired shared-storage buffers are plain anonymous memory: on the
+  16 GB Mac mini a Q8_0 8B model was compressed while it was uploaded (compressor +7-8 GB, read as "a second copy" in #2236) and
+  decompressed by the first `requestResidency`. `SHARPLIGHT_MTL_RESIDENT_UPLOAD=0` off; `bench/s2283/timeline.py` shows wired /
+  compressor over a load (mem_guard.py records peaks only, machine-wide: other slots' memory is in them).
+  `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off. Measure with cold files, interleaved (`bench/results/s355/ab.sh`).
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
   Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped

@@ -13,7 +13,9 @@ What it does so far:
   `CreateKnownProfile("mi300x")` (known models: `HipProvider.KnownDevices`).
 
 Libraries are searched in `HipProviderOptions.RuntimeDirectory` (or `SHARPLIGHT_HIP_RUNTIME_DIR`), `$ROCM_PATH/lib`, `/opt/rocm/lib`
-(Windows: `%HIP_PATH%\bin`), then the system's library path. `SHARPLIGHT_HIP_DUMP_SOURCE=dir` writes every kernel's HIP C++ and code object.
+(Windows: `%HIP_PATH%\bin`), then the system's library path. Kernels compile in up to `HipProviderOptions.CompileProcesses` worker processes (`sharplight-hiprtc`,
+shipped next to the library on Linux; default half the logical processors, 0 compiles in the host process), since hiprtc compiles one
+kernel at a time per process (#2399). `SHARPLIGHT_HIP_DUMP_SOURCE=dir` writes every kernel's HIP C++ and code object.
 
 On Instinct GPUs the kernels run by default as two 32-lane halves per wavefront. `DeviceOptions.SubgroupSize = 64` (in
 `PortableCompilationRequest.DeviceOptions`, or a profile with `subgroupSize` 64) lowers them for the whole 64-lane wavefront instead

@@ -14,6 +14,15 @@ public interface IPreparedModel : IDisposable
     /// </summary>
     public long? ShrinkableTo => null;
     /// <summary>
+    /// Device memory every compilation of an unlimited <see cref="Load"/> keeps free on its devices beyond what it places (the load's
+    /// <see cref="Runtime.PlacementOptions.DeviceReserveBytes"/>: <see cref="Tasks.TaskLoadOptions.DeviceReserveBytes"/>, else
+    /// <see cref="Runtime.PlacementOptions.DefaultReserveFor"/> of its devices), or 0 when it keeps none. <see cref="ModelHost"/> admits a load
+    /// without a limit only when its requirement fits with at least this much free in every pool, whatever <see cref="ModelHostOptions.ReserveBytes"/>
+    /// says, so a model the placement would refuse midway (a tower compiled after the decoders) is refused or makes room up front (#2414).
+    /// Defaults to 0.
+    /// </summary>
+    public long PlacementReserveBytes => 0;
+    /// <summary>
     /// Compiles and uploads the model. <paramref name="primaryLimit"/> caps what the primary device may hold (the rest must be offloaded or the
     /// load fails); null = no cap beyond the device's own budget. <paramref name="cancellationToken"/> abandons the load (between compilations,
     /// segments, kernels and weight uploads): it then throws <see cref="OperationCanceledException"/> after releasing what it allocated. The host

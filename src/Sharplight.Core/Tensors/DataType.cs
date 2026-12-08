@@ -109,6 +109,22 @@ public sealed class DataType : IEquatable<DataType>
     /// of its byte j, j&gt;=16 in the high nibble of byte j-16); value = q * d + m. The affine group-64 quantization of MLX checkpoints.
     /// </summary>
     public static readonly DataType Q4_1_G64 = Register("q4_1_g64", DataTypeKind.Quantized, 64, 36);
+    /// <summary>
+    /// 8-bit unsigned codes, group 64, with an f16 scale and an f16 offset: { f16 d; f16 m; u8 q[64] } (68 bytes, 8.5 bits per
+    /// value); value = q * d + m. The affine group-64 quantization of MLX checkpoints at 8 bits (and 6 bits, whose codes stay below 64).
+    /// </summary>
+    public static readonly DataType Q8_1_G64 = Register("q8_1_g64", DataTypeKind.Quantized, 64, 68);
+    /// <summary>
+    /// <see cref="Q8_1_G64"/> with a bf16 scale and a bf16 offset: { bf16 d; bf16 m; u8 q[64] } (68 bytes); value = q * d + m. For MLX
+    /// checkpoints whose scales and biases are bf16 values f16 cannot hold (scales below f16's normal range).
+    /// </summary>
+    public static readonly DataType Q8_1B_G64 = Register("q8_1b_g64", DataTypeKind.Quantized, 64, 68);
+    /// <summary>
+    /// 6-bit unsigned codes, group 64, with an f16 scale and an f16 offset: { f16 d; f16 m; u8 ql[32]; u8 qh[16] } (52 bytes, 6.5 bits
+    /// per value); code j = low | high &lt;&lt; 4 with low in the low (j &lt; 32) or high (j &gt;= 32) nibble of ql[j % 32] and high in bits
+    /// 2 * (j / 16) of qh[j % 16]; value = code * d + m. The affine group-64 quantization of MLX checkpoints at 6 bits, at the file's size.
+    /// </summary>
+    public static readonly DataType Q6_1_G64 = Register("q6_1_g64", DataTypeKind.Quantized, 64, 52);
     /// <summary>ggml 5-bit blocks of 32 with an f16 scale (22 bytes).</summary>
     public static readonly DataType Q5_0 = Register("q5_0", DataTypeKind.Quantized, 32, 22);
     /// <summary>ggml 5-bit blocks of 32 with f16 scale and minimum (24 bytes).</summary>

@@ -1,0 +1,8 @@
+qwen17b-mlx-8bit	sharplight-metal	mlx-community/Qwen3-1.7B-8bit	-	1.7
+qwen17b-mlx-8bit	mlx-metal	mlx-community/Qwen3-1.7B-8bit	-	1.7
+qwen4b-mlx-8bit	sharplight-metal	mlx-community/Qwen3-4B-8bit	-	4.0
+qwen4b-mlx-8bit	mlx-metal	mlx-community/Qwen3-4B-8bit	-	4.0
+qwen8b-mlx-8bit	sharplight-metal	mlx-community/Qwen3-8B-8bit	-	8.1
+qwen8b-mlx-8bit	mlx-metal	mlx-community/Qwen3-8B-8bit	-	8.1
+e4b-mlx-8bit	sharplight-metal	mlx-community/gemma-4-e4b-it-8bit	-	8.3
+e4b-mlx-8bit	mlx-metal	mlx-community/gemma-4-e4b-it-8bit	-	8.3

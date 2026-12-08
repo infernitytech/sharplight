@@ -36,13 +36,21 @@ internal static unsafe partial class IntDot
     public static bool Supports(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q4_1 or WeightFormat.Q5_0
         or WeightFormat.Q5_1 or WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q6_K or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS
         or WeightFormat.Q4_1_G64 or WeightFormat.MXFP4 or WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS
-        or WeightFormat.IQ3_S;
+        or WeightFormat.IQ3_S or WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64 or WeightFormat.Q6_1_G64;
 
     /// <summary>
     /// Whether the decoded codes of <paramref name="f"/> stay below 128, so <c>vpmaddubsw</c> cannot saturate and needs no
     /// sign handling (8-bit and codebook formats use the full 0..255 range).
     /// </summary>
-    public static bool HasSmallCodes(WeightFormat f) => f is not (WeightFormat.Q8_0 or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS);
+    public static bool HasSmallCodes(WeightFormat f) =>
+        f is not (WeightFormat.Q8_0 or WeightFormat.IQ4_NL or WeightFormat.IQ4_XS or WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64);
+
+    /// <summary>
+    /// Whether <paramref name="f"/> has a free offset per block (value = d * u + m: Q4_1, Q5_1, the K formats' mins, the MLX group-64 forms)
+    /// rather than an offset fixed by its zero point (value = d * (u - c)). Among the formats whose codes reach 128 only Q8_1_G64 /
+    /// Q8_1B_G64 have one, so their <c>sdot</c> chunks keep the offsets (<see cref="IntGemm.LayoutOf"/>).
+    /// </summary>
+    public static bool HasFreeOffset(WeightFormat f) => f is WeightFormat.Q8_1_G64 or WeightFormat.Q8_1B_G64;
 
     /// <summary>
     /// Quantizes <paramref name="k"/> (a multiple of 32) values: per block of 32 the scale is max|x| / 127 and the values

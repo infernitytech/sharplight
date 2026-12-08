@@ -16,7 +16,8 @@ namespace Sharplight.Hip;
 /// (<see cref="HipPreludeIndex"/>); one hiprtc rejects with them is compiled again with the whole prelude (counted in
 /// <see cref="Statistics"/>), so the selection costs time when it misses, never a kernel. The kernels assume 32-lane subgroups, as on
 /// CUDA: RDNA targets compile for wave32, CDNA targets (wave64 only) run them as two logical 32-lane warps per wavefront (hip_compat.h). Needs no
-/// GPU. Thread-safe.
+/// GPU. Thread-safe: hiprtc compiles one program at a time per process, so concurrent kernels compile in worker processes
+/// (<see cref="HiprtcWorkerPool"/>, #2399; <see cref="HipProviderOptions.CompileProcesses"/>) and in this process when none can run.
 /// </summary>
 internal sealed partial class HiprtcTranslator : KernelTranslator
 {
@@ -35,8 +36,8 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
     ];
 
     /// <summary>
-    /// hiprtc compiles one program at a time per process (#2078: 8 threads take as long as one, 8 processes 6.7x less); calls wait
-    /// here instead of inside hiprtc, so <see cref="Statistics"/> times the compiles themselves.
+    /// hiprtc compiles one program at a time per process (#2078: 8 threads take as long as one, 8 processes 6.7x less); in-process
+    /// calls wait here instead of inside hiprtc, so <see cref="Statistics"/> times the compiles themselves.
     /// </summary>
     private static readonly Lock s_compileLock = new();
 
@@ -163,9 +164,28 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
     [GeneratedRegex(@"extern\s+""C""\s+__global__[^{;]*\)\s*\{")]
     private static partial Regex KernelEntryPattern();
 
-    /// <summary>Compiles one source with hiprtc and returns its code object.</summary>
+    /// <summary>
+    /// Compiles one source with hiprtc and returns its code object: in a worker process (<see cref="HiprtcWorkerPool"/>, #2399), else
+    /// in this process.
+    /// </summary>
     /// <exception cref="KernelCompilationException">hiprtc rejected the source.</exception>
-    internal static unsafe byte[] Compile(string source, string fileName, string[] options)
+    internal static byte[] Compile(string source, string fileName, string[] options)
+    {
+        HipLibraries.EnsureResolver();
+        long start = Stopwatch.GetTimestamp();
+        if (HiprtcWorkerPool.Shared.TryCompile(source, fileName, options, s_headers, out byte[] code, out string log, out int result))
+        {
+            // One compile per worker at a time: the round trip is the compile (plus a few ms of pipe I/O), not a wait.
+            Interlocked.Add(ref s_ticks, Stopwatch.GetTimestamp() - start);
+            return result == 0 ? code : throw new KernelCompilationException($"hiprtc rejected {fileName} ({result}):\n{Errors(log)}");
+        }
+
+        return CompileInProcess(source, fileName, options);
+    }
+
+    /// <summary>Compiles one source with this process's hiprtc (one compile at a time, <see cref="s_compileLock"/>).</summary>
+    /// <exception cref="KernelCompilationException">hiprtc rejected the source.</exception>
+    internal static unsafe byte[] CompileInProcess(string source, string fileName, string[] options)
     {
         HipLibraries.EnsureResolver();
         var pinned = new List<nint>();
@@ -247,8 +267,14 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
             HiprtcApi.hiprtcGetProgramLog(program, p);
         }
 
+        return Errors(Encoding.UTF8.GetString(log));
+    }
+
+    /// <summary>The error lines of a hiprtc log (at most 20), or its first 40 lines when none says error.</summary>
+    private static string Errors(string log)
+    {
         // Only the errors: the full log repeats the whole prelude context of every note.
-        var lines = Encoding.UTF8.GetString(log).TrimEnd('\0').Split('\n');
+        var lines = log.TrimEnd('\0').Split('\n');
         var errors = lines.Where(l => l.Contains("error", StringComparison.Ordinal)).Take(20).ToArray();
         return string.Join('\n', errors.Length > 0 ? errors : lines.Take(40));
     }

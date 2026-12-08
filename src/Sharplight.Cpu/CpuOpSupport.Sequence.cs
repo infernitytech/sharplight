@@ -172,9 +172,9 @@ internal static partial class CpuOpSupport
     private static OpSupport CheckCausalConv1d(Node node)
     {
         var ins = node.Inputs;
-        if (ins[0].Type != DataType.F32 || ins[2].Type != DataType.F32)
+        if (ins[0].Type != DataType.F32 || (ins[2].Type != DataType.F32 && ins[2].Type != DataType.BF16 && ins[2].Type != DataType.F16))
         {
-            return OpSupport.No("CausalConv1d needs f32 activations and state");
+            return OpSupport.No("CausalConv1d needs f32 activations and an f32, bf16 or f16 state");
         }
 
         bool hasBias = node.Attributes.Get("bias", false) || (ins.Length > 3 && ins[3].Type != DataType.I32);

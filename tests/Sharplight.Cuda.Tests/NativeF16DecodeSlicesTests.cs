@@ -9,7 +9,7 @@ namespace Sharplight.Cuda.Tests;
 /// shapes: gate = GELU(tanh)(x · W1ᵀ) · p ([2560 → 256], the group and the f16 copy the next product reads in the last block's store) and
 /// y = gate · W2ᵀ ([256 → 2560], K too short for gemm_cm2 to split: unsplit, the ranged copy's row scales undone in the store, no
 /// f16_range_unscale launch). One row of x reaches 2^15 (its f16 copy is row-scaled) and one row of the gate does (its copy is flagged and
-/// completed by the range fix-up). Decode batches of 9-64 rows, one ending inside a 16-row fragment, against the CPU and the generated GEMMs.
+/// completed by the range fix-up in the gate's launch, #2362). Decode batches of 9-64 rows, one ending inside a 16-row fragment, against the CPU and the generated GEMMs.
 /// Sliced (#2101): p is a column slice of a wider input, as Gemma 4's per-layer input of one layer is of the [T, layers · 256] tensor; the
 /// store reads it at its row stride (no dense_f32 copy).
 /// </summary>
@@ -43,6 +43,8 @@ public sealed class NativeF16DecodeSlicesTests
         Assert.Contains(launches, l => l.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && l.Contains(" slices fused[GeluTanh,Mul] f16 copy", StringComparison.Ordinal));
         Assert.Contains(launches, l => l.Contains($"[{Inner}→{Hidden}]", StringComparison.Ordinal) && l.Contains(" slices", StringComparison.Ordinal));
         Assert.DoesNotContain(launches, l => l.Contains("f16_range_unscale", StringComparison.Ordinal));
+        // #2362: the gate's last tile completes the flagged rows of its ranged copy in the launch.
+        Assert.DoesNotContain(launches, l => l.Contains("f16_range_fixup", StringComparison.Ordinal));
         Assert.DoesNotContain(launches, l => l.Contains("gemm_cm2", StringComparison.Ordinal));
         Assert.DoesNotContain(launches, l => l.Contains("dense_f32", StringComparison.Ordinal));
         for (int t = 0; t < rows; t++)
@@ -104,6 +106,8 @@ public sealed class NativeF16DecodeSlicesTests
                 segment.ResetProfile();
             }
 
+            // Twice: the second run sees the counts and flags the first left (zero again after its fix-ups).
+            model.Run(parameters);
             model.Run(parameters);
             foreach (var segment in cuda)
             {

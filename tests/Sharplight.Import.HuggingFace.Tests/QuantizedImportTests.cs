@@ -49,7 +49,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-quark-mxfp4", "mxfp4" },
         { "tiny/tiny-llama-mlx-4bit-g64", "q4_1_g64" },
         { "tiny/tiny-llama-mlx-4bit-g32", "q4_1" },
-        { "tiny/tiny-llama-mlx-8bit-g64", "bf16" },
+        { "tiny/tiny-llama-mlx-8bit-g64", "q8_1_g64" },
         { "NVFP4_Qwen3-0.6B-FP4", "nvfp4_gs" },
         { "mgoin_Qwen3-0.6B-NVFP4", "nvfp4_gs" },
     };
@@ -62,6 +62,30 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
     [MemberData(nameof(Checkpoints))]
     public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => Check(output, checkpoint, type, vulkan: true);
 
+    /// <summary>
+    /// MLX checkpoints whose <c>model.layers.0.mlp.down_proj</c> has a few rows of tiny weights (mk_tiny_quantized.py
+    /// <c>small_rows</c>, #2408), so some of its BF16 scales are no f16 values: that weight keeps its codes as bytes behind the bf16 scales
+    /// and biases (<c>q8_1b_g64</c>; #2279 at 8 bits, #2408 at 4 bits instead of BF16 for the whole weight). The other weights keep their
+    /// f16 forms.
+    /// </summary>
+    public static TheoryData<string, string, string> SmallScaleCheckpoints() => new()
+    {
+        { "tiny/tiny-llama-mlx-4bit-g64-small-scales", "q4_1_g64", "q8_1b_g64" },
+        { "tiny/tiny-llama-mlx-8bit-g64-small-scales", "q8_1_g64", "q8_1b_g64" },
+    };
+
+    [Theory]
+    [MemberData(nameof(SmallScaleCheckpoints))]
+    public void SmallBf16ScalesDequantizeLikeTheLibraryOnCpu(string checkpoint, string type, string smallType) =>
+        Check(output, checkpoint, type, vulkan: false, typeOf: SmallScaleType(smallType));
+
+    [Theory]
+    [MemberData(nameof(SmallScaleCheckpoints))]
+    public void SmallBf16ScalesDequantizeLikeTheLibraryOnVulkan(string checkpoint, string type, string smallType) =>
+        Check(output, checkpoint, type, vulkan: true, typeOf: SmallScaleType(smallType));
+
+    private static Dictionary<string, string> SmallScaleType(string type) => new() { ["model.layers.0.mlp.down_proj.weight"] = type };
+
     /// <summary>Converts the weights of one checkpoint and compares them with the library's dequantization (see the class summary).</summary>
     /// <param name="output">The test output.</param>
     /// <param name="checkpoint">Checkpoint directory under ~/models/hf/quant.</param>
@@ -70,7 +94,9 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
     /// <param name="tolerance">0: bit for bit. Else the largest absolute difference allowed (torchao int4 with f16-rounded biases, #522),
     /// plus one BF16 ulp of the value against a BF16 reference; against an F32 reference the mean difference must also stay below that of
     /// decoding the formula to BF16.</param>
-    internal static void Check(ITestOutputHelper output, string checkpoint, string type, bool vulkan, double tolerance = 0)
+    /// <param name="typeOf">Weights (by name) that must convert to another type than <paramref name="type"/>.</param>
+    internal static void Check(ITestOutputHelper output, string checkpoint, string type, bool vulkan, double tolerance = 0,
+        IReadOnlyDictionary<string, string>? typeOf = null)
     {
         string directory = Path.Combine(Home, "models", "hf", "quant", checkpoint);
         string referenceDirectory = Path.Combine(directory, "sharplight-reference");
@@ -92,7 +118,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
 
             string weightName = name["dequant.".Length..] + ".weight";
             var weight = resolved[weightName].ToWeightInfo();
-            Assert.Equal(DataType.Get(type), weight.Type);
+            Assert.Equal(DataType.Get(typeOf?.GetValueOrDefault(weightName) ?? type), weight.Type);
             float[] actual = Decode(weight, device!);
             float[] library = WeightValues.ReadFloats(expected.ToWeightInfo());
             Assert.Equal(library.Length, actual.Length);

@@ -79,6 +79,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
   chunked delta rule and the chunked Mamba-2 SSD scan after every 64-row chunk, #11 / #114, the chunked Wkv7 after every 32-row chunk, #161). Keep that rule in new recurrence kernels: it makes outputs independent of how
   rows are batched, which speculative verification and prefix-cache snapshots rely on.
+  Conv windows (#2313): `CausalConv1d` takes an f32, f16 or bf16 window (`STATE_FMT` in recurrent.slang, only the gated delta rule layers'
+  windows declare it: `RecurrentStates.ConvWindow(..., type)` in Qwen35Adapter / GatedDeltaNetAttention). The window holds inputs, not
+  sums, so the rule is different: every conv kernel rounds each x load to the window type (`x_load` → `state_round`; CPU: `CausalConv1dOp`
+  rounds its x taps, widens / narrows the whole state per step). A tap then has the same value from x or from the window, the stores are
+  exact, and the outputs equal the f32 conv over pre-rounded inputs (`RecurrentState16Tests.SixteenBitConvWindowEqualsRoundedInputs`).
   Chunked RWKV-7 (`wkv7_chunked.slang`, #161, benchmarks §207): f32 without matrix units, head size 64, three launches (chunk-parallel
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
@@ -223,6 +228,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   norm · silu(z)) are row-ranged and prefill-only: the norm stores them unscaled, raises the reader row's flag (`RangeFlags`) from 2^15
   on and stores those values' f32 too; `f16_range_fixup` with `FIXUP_FROM_HALF` follows the norm. Read through a reshape (per-head norms
   → output projection) they are laid out in the readers' rows (`_copyRowGroups`, `SHARPLIGHT_NORM_GROUPED_COPY`; `GroupedNormHalfCopyTests`).
+  Complete ranged copies (#2349, `AddCompleteHalfCopyOutputs`, `SHARPLIGHT_NORM_COMPLETE_RANGE`): a norm in the register form (one
+  256-thread workgroup per row, at most 32 values per thread, no subgroup rows / wide workgroups) writes an unbounded output's row-ranged
+  copy whole: row maximum, scaled values, scale word, the same bytes as `to_f16_ranged`, with no flags and no fix-up. This is used at
+  every row count from 2 on when all matmul readers have f16 / bf16 weights and read x in rows of the norm's length (Gemma 4's post-FFN sum
+  → per-layer-input gate; `PostNormResidualHalfCopyTests`). Joined rows (per-head norms) keep the flagged form above.
   Elementwise groups without a norm get the same copies (#1148, `ElementwiseRowCopies`): a fused group lowered as a launch of its own
   (never a matmul's separate epilogue under `_launchCondition`, which skips the steps its GEMM serves) whose output fp8 / f16 tensor-core
   GEMMs read at prefill sizes takes the row form, `EmitRowNormKernel` with `RowNormKernelSource.NoNorm` (no first pass, no `nrm`), and writes

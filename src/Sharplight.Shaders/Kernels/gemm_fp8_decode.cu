@@ -39,8 +39,13 @@
 // banks), so both paths give the same bits. No block barrier: each warp waits for its own copies (cp.async.wait_group, __syncwarp).
 // The ring needs F8D_DYN_BYTES of dynamic shared memory.
 //
+// F8D_QSTORE (#2348; DUAL only): besides the f32 outputs, the down projection's E4M3 activation rows of them at q (QCAP rows,
+// quantize_fp8's layout with the dense scale copy), written by the block that completes each 128-value group (fp8_group_store.cu, placed
+// in front of this file; counters at qarr, one per group, zero before the launch): quantize_fp8's codes and scales bit for bit.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, DUAL, F8D_EPI2 (DUAL), MULTI, MULTI_O1, MULTI_O2, F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
-// F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none), F8D_SMEM, F8D_SB, F8D_STAGES.
+// F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none), F8D_SMEM, F8D_SB, F8D_STAGES,
+// F8D_QSTORE, QCAP (F8D_QSTORE).
 // Requires K % (128 * F8D_KS) == 0 (with F8D_SMEM: K % (128 * F8D_KS * F8D_SB) == 0), N % 128 == 0, N % F8D_TILE_ROWS == 0. Grid: x = at
 // most the block tiles.
 #ifndef DUAL
@@ -86,6 +91,12 @@
 #define F8D_ROWS (16 * F8D_OUT_FRAGS)
 #define F8D_TILE_ROWS (F8D_ROWS * F8D_RT)
 #define F8D_TILES (N / F8D_TILE_ROWS)
+#ifndef F8D_QSTORE
+#define F8D_QSTORE 0
+#endif
+#if F8D_QSTORE && (!DUAL || (F8D_TILE_ROWS % 128 != 0 && 128 % F8D_TILE_ROWS != 0))
+#error "gemm_fp8_decode: F8D_QSTORE needs DUAL and block tiles that are whole 128-value groups or parts of one"
+#endif
 #ifndef F8D_SMEM
 #define F8D_SMEM 0
 #endif
@@ -138,6 +149,10 @@ struct F8dParams
 #if MULTI > 2
     float* y_2;
 #endif
+#endif
+#if F8D_QSTORE
+    f8d_u8* q;
+    f8d_u32* qarr;
 #endif
     f8d_u32 T;
 };
@@ -602,6 +617,18 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                 }
             }
         }
+#if F8D_QSTORE
+        // The E4M3 rows of the tile's 128-value groups, by the block completing each (its block barriers also order the reuse of red).
+#if F8D_TILE_ROWS >= 128
+#pragma unroll 1
+        for (f8d_u32 gi = 0; gi < F8D_TILE_ROWS / 128; gi++)
+        {
+            f8q_group_store<F8D_THREADS / 32, (8 * F8D_NT + F8D_THREADS / 32 - 1) / (F8D_THREADS / 32)>(p.y, Y_STRIDE, p.q, p.qarr, tile * (F8D_TILE_ROWS / 128) + gi, 1, p.T);
+        }
+#else
+        f8q_group_store<F8D_THREADS / 32, (8 * F8D_NT + F8D_THREADS / 32 - 1) / (F8D_THREADS / 32)>(p.y, Y_STRIDE, p.q, p.qarr, tile / (128 / F8D_TILE_ROWS), 128 / F8D_TILE_ROWS, p.T);
+#endif
+#endif
 #if F8D_KS > 1
         // The next tile's partial sums reuse red.
         __syncthreads();

@@ -137,6 +137,70 @@ public class ModelHostTests
     }
 
     [Fact]
+    public async Task PlacementReserve_RefusesAModelThatFitsOnlyWithoutIt()
+    {
+        // #2414: the host keeps nothing in reserve, but the load's compilations keep 1 GiB free; 8.5 of 9 GiB free would fail in placement.
+        var pool = new FakePool("gpu", 10 * GiB) { External = GiB };
+        var l = new FakeLoader(pool, 8 * GiB + (GiB / 2)) { PlacementReserve = GiB };
+        using var host = Host(reserve: 0);
+        host.Register(Reg("m", l));
+        var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal("insufficient_memory", ex.Code);
+        Assert.Contains("8704 MiB", ex.Message);
+        Assert.Contains("8192 MiB are free after keeping 1024 MiB in reserve", ex.Message);
+        Assert.Equal(8 * GiB, ex.Available);
+        Assert.Equal(0, l.Loads);
+
+        pool.External = GiB / 2;   // 9.5 GiB free: 8.5 GiB with the placement reserve kept
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(1, l.Loads);
+        Assert.Null(l.LastLimit);
+    }
+
+    [Fact]
+    public async Task PlacementReserve_EvictsAnIdleModelToKeepIt()
+    {
+        var pool = new FakePool("gpu", 10 * GiB);
+        var a = new FakeLoader(pool, GiB);
+        var b = new FakeLoader(pool, 8 * GiB + (GiB / 2)) { PlacementReserve = GiB };
+        using var host = Host(reserve: 0);
+        host.Register(Reg("a", a));
+        host.Register(Reg("b", b));
+        using (await host.AcquireAsync("a", cancellationToken: TestContext.Current.CancellationToken))
+        {
+        }
+
+        // 9 GiB free fits b's estimate but not with its placement reserve: the idle model makes room.
+        using var lease = await host.AcquireAsync("b", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
+        Assert.Equal(ModelState.Loaded, host.Get("b")!.State);
+        Assert.Null(b.LastLimit);
+    }
+
+    [Fact]
+    public async Task PlacementReserve_BelowTheHostReserve_ChangesNothing()
+    {
+        var pool = new FakePool("gpu", 10 * GiB);
+        var l = new FakeLoader(pool, 8 * GiB) { PlacementReserve = GiB };
+        using var host = Host(reserve: 2 * GiB);
+        host.Register(Reg("m", l));
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Null(l.LastLimit);
+    }
+
+    [Fact]
+    public async Task PlacementReserve_ShrinkableModel_LoadsWithTheFreeMemoryAsItsLimit()
+    {
+        // A limited load sizes its caches to the limit and keeps no placement reserve of its own, so the host's figure stays the limit.
+        var pool = new FakePool("gpu", 10 * GiB) { External = GiB };
+        var l = new FakeLoader(pool, 8 * GiB + (GiB / 2)) { ShrinkableTo = 4 * GiB, PlacementReserve = GiB };
+        using var host = Host(reserve: 0);
+        host.Register(Reg("m", l));
+        using var lease = await host.AcquireAsync("m", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(9 * GiB, l.LastLimit);
+    }
+
+    [Fact]
     public async Task Eviction_UnloadsLeastRecentlyUsedIdleModel()
     {
         var pool = new FakePool("gpu", 10 * GiB);
