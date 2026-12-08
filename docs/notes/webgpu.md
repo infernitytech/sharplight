@@ -65,15 +65,26 @@ feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(
 
 ## Host side
 
-`WebGpuSegment` allocates one buffer per `BufferDecl`; per launch the distinct buffers become slots, each bound as a window from its
-lowest used offset (aligned to `minStorageBufferOffsetAlignment`, at most `maxStorageBufferBindingSize` and 2^offset bits).
+`WebGpuSegment` allocates one buffer per `BufferDecl`, except memory shared with the graph's other segments on the device (#2291, as on
+Vulkan / CUDA; `WebGpuDevice.SharedArenas` by `StateScope`): activation buffers by name (the lowering's liveness-packed `activations`
+arena and its scratch buffers: a later segment that needs more allocates a larger one, which the segments after it share), and the
+inputs / outputs that cross segments, which are `WebGpuBuffer.View`s (an offset) into the memory of `CompileOptions.SegmentIo`
+(`SharedSegmentIoCopies` = 1). A sparse segment keeps its own activations (it runs on a worker thread). Per launch the distinct buffers
+become slots, each bound as a window from its lowest used offset (the view's offset included; aligned down to
+`minStorageBufferOffsetAlignment`, at most `maxStorageBufferBindingSize` and 2^offset bits). Where these limits cut a window short of its
+buffer's end, a launch whose `Reads` / `Writes` range reaches past the window fails at compile time (`NotSupportedException` naming the
+launch) instead of wrapping its offsets. Split-K: WebGPU orders every dispatch, so the lowering uses one split-K scratch buffer instead
+of three in rotation (`LoweringOptions.OrdersEveryDispatch`). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291,
+[benchmarks/2291.md](../benchmarks/2291.md)): SmolLM2-135M 269.0 → 221.0 MiB, Qwen3-0.6B 947.8 → 887.8 MiB. With `SHARPLIGHT_LOAD_TIMING=1`
+(`TaskLoadOptions.LoadTiming`) each segment logs its allocated bytes and buffers by kind (`[load] webgpu segment N: ...`).
 Params are 256-byte blocks in one buffer (the last 20 bytes are reserved for a folded grid, so arguments may take 236); a pipeline's layout
 has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
 cached per (launch, pipeline layout, block). The parameter buffer keeps its blocks between executions:
 only blocks whose bytes changed (symbols) are written. Launches of a run share one compute pass, submitted every 64 launches
 (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
-Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, activation arenas.
+Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
+(`IDeviceForwardingSegment`: the host still reads a value back and writes it into the same place).
 
 Weight streaming and sparse experts (#2186; design in memory.md): WebGPU has no host-mapped device memory, so every copy is a
 `wgpuQueueWriteBuffer` (8 MiB chunks, each under `WebGpuDevice.Gate`, an empty submit every 64 MiB so wgpu frees its staging). A queue
