@@ -1,0 +1,1 @@
+# 345a6d16d sharplight --provider metal --batch 2048 (loadavg { 1.68 1.41 3.14 })

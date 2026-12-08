@@ -1,0 +1,33 @@
+# name	engine	geometric mean tok/s per pass over the points every pass measured	points taken from each pass
+e4b-mlx-4bit	mlx-metal	pass1=324.63 pass2=294.21	pass1:6
+e4b-mlx-4bit	sharplight-metal		
+e4b-mlx-8bit	mlx-metal	pass1=243.23 pass2=241.13	pass1:5 pass2:1
+e4b-mlx-8bit	sharplight-metal		
+e4b-q4_k_m	llama-metal	pass1=275.86 pass2=275.50	pass1:3 pass2:3
+e4b-q4_k_m	sharplight-metal	pass1=239.76 pass2=240.88	pass1:3 pass2:4
+e4b-q8_0	llama-metal	pass1=225.17 pass2=223.42	pass1:5 pass2:1
+e4b-q8_0	sharplight-metal	pass1=190.34 pass2=189.00	pass1:7
+qwen17b-mlx-4bit	mlx-metal	pass1=576.53 pass2=583.30	pass1:3 pass2:3
+qwen17b-mlx-4bit	sharplight-metal	pass1=446.80 pass2=445.19	pass1:4 pass2:3
+qwen17b-mlx-8bit	mlx-metal	pass1=458.94 pass2=439.33	pass1:6
+qwen17b-mlx-8bit	sharplight-metal	pass1=266.84 pass2=265.68	pass1:5 pass2:2
+qwen17b-q4_k_m	llama-metal	pass1=457.51 pass2=458.59	pass1:3 pass2:3
+qwen17b-q4_k_m	sharplight-metal	pass1=398.22 pass2=417.34	pass1:1 pass2:6
+qwen17b-q8_0	llama-metal	pass1=384.28 pass2=369.91	pass1:5 pass2:1
+qwen17b-q8_0	sharplight-metal	pass1=329.41 pass2=345.54	pass1:3 pass2:4
+qwen4b-mlx-4bit	mlx-metal	pass1=264.48 pass2=255.00	pass1:6
+qwen4b-mlx-4bit	sharplight-metal	pass1=193.28 pass2=196.56	pass1:2 pass2:5
+qwen4b-mlx-8bit	mlx-metal	pass1=197.08 pass2=171.18	pass1:6
+qwen4b-mlx-8bit	sharplight-metal	pass1=113.63 pass2=104.28	pass1:7
+qwen4b-q4_k_m	llama-metal	pass1=206.73 pass2=205.87	pass1:5 pass2:1
+qwen4b-q4_k_m	sharplight-metal	pass1=190.88 pass2=191.05	pass1:5 pass2:2
+qwen4b-q8_0	llama-metal	pass1=168.34 pass2=167.86	pass1:3 pass2:3
+qwen4b-q8_0	sharplight-metal	pass1=153.62 pass2=142.47	pass1:6 pass2:1
+qwen8b-mlx-4bit	mlx-metal	pass1=129.25 pass2=154.76	pass2:6
+qwen8b-mlx-4bit	sharplight-metal	pass1=103.09 pass2=116.06	pass1:1 pass2:6
+qwen8b-mlx-8bit	mlx-metal	pass1=85.87 pass2=111.93	pass1:1 pass2:5
+qwen8b-mlx-8bit	sharplight-metal		
+qwen8b-q4_k_m	llama-metal	pass1=113.96 pass2=115.81	pass1:3 pass2:3
+qwen8b-q4_k_m	sharplight-metal	pass1=113.18 pass2=111.37	pass1:6 pass2:1
+qwen8b-q8_0	llama-metal	pass1=100.46 pass2=100.70	pass1:2 pass2:4
+qwen8b-q8_0	sharplight-metal	pass1=80.97 pass2=90.26	pass1:1 pass2:6

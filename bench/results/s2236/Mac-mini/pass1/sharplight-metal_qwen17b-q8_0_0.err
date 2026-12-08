@@ -1,0 +1,12 @@
+gpu_lock: waiting for the machine's GPU lock (/tmp/sharplight/metal-gpu.lock, #1898), held by pid 45191 since 00:49:16: ~/.venvs/vllm-metal/bin/python -I bench/s2236/mlx_chunks.py ~/models/s2236-gap/Qwen3-1.7B-4bit
+gpu_lock: got the GPU lock after 0.3 min
+Graph optimization (sharplight-ir/9): decode 676 -> 676 nodes, decode_embeddings 675 -> 675 nodes, embed 620 -> 620 nodes, classify 620 -> 620 nodes [43 ms]
+Loaded Qwen3-1.7B (decoder, text-generation, components decoder): 310 tensors, 1.83 GB [265 ms]
+Uploading weights 1.83 / 1.83 GB (Apple M6)
+Compiling 74 / 74, 23 cached (Apple M6)
+Compiled 'decode' in 2144 ms
+slot 0 Apple M6: 30 groups, 1.72 GiB weights+state
+1 segment(s): [0@0: 677 nodes]
+Ready (decode)
+segment 0: 285 dispatches, 228 barriers per step (metal)
+device memory, slot 0 Apple M6: holds 2007 MiB of 6459 MiB (weights+state 1757 MiB, beyond 250 MiB; total 12124 MiB, budget 6459 MiB, used 2007 MiB (ours 2005 MiB), available 4451 MiB)

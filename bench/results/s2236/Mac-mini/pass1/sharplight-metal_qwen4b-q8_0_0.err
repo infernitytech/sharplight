@@ -1,0 +1,12 @@
+gpu_lock: waiting for the machine's GPU lock (/tmp/sharplight/metal-gpu.lock, #1898), held by pid 86519 since 01:37:48: samples/Sharplight.Cli/bin/Release/net11.0/sharplight ~/models/s2236-gap/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf --provider me
+gpu_lock: got the GPU lock after 0.9 min
+Graph optimization (sharplight-ir/9): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [49 ms]
+Loaded Qwen3-4B (decoder, text-generation, components decoder): 398 tensors, 4.27 GB [261 ms]
+Uploading weights 4.27 / 4.27 GB (Apple M6)
+Compiling 80 / 80, 25 cached (Apple M6)
+Compiled 'decode' in 2148 ms
+slot 0 Apple M6: 38 groups, 4.00 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 401 dispatches, 328 barriers per step (metal)
+device memory, slot 0 Apple M6: holds 4453 MiB of 10122 MiB (weights+state 4094 MiB, beyond 358 MiB; total 12124 MiB, budget 10122 MiB, used 4453 MiB (ours 4450 MiB), available 5669 MiB)

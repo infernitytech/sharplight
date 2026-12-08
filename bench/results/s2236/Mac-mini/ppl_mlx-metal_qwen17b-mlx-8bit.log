@@ -1,0 +1,2 @@
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (299078 > 131072). Running this sequence through the model will result in indexing errors
+RESULT {"name": "qwen17b-mlx-8bit", "engine": "mlx-lm", "mlx_lm": "0.32.3.dev12+g4cfc64784", "mlx": "0.32.4", "load_s": 0.3360579013824463, "batch": 2048, "results": {}, "ppl": {"ppl": 15.33951496756738, "nll": 2.7304321766365773, "predictions": 4092, "bos": false}, "peak_gb": 5.312587804}
