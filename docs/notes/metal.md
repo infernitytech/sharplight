@@ -106,6 +106,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   group-64 blocks (`q4_1_g64`, 4.5 bits per weight; as `q4_1` they took 5.0: benchmarks/2278.md). 8-bit MLX files decoded to BF16 until #2279 (now `q8_1_g64`, 8.5 bits per weight: benchmarks/2279.md), mlx-community's Gemma 4 files did not load until #2280, and a Q8_0 GGUF keeps ~8 GB in the
   compressor next to its Metal buffers (#2283). Split an mlx-lm prefill into its depth-0 cost and its per-key slope with `bench/s2236/mlx_chunks.py`,
   Sharplight's profile into launch classes with `bench/s2236/sharplight_profile.sh`. Single passes dip 10-15 % on the shared machine: take the faster of two.
+  #2318 (benchmarks/2318.md) took a 2,048-row pass apart on both sides: the **GEMMs are at parity** (MLP 8.7 ms per layer in both, q / k / v / o
+  at 17-18 TFLOPS); what Sharplight pays more is memory traffic around them — the M6 GPU moves ~130 GB/s, every elementwise launch over
+  2,048 x hidden rows is bound by that, and mlx-lm keeps bf16 activations where Sharplight keeps an f32 residual plus f16 copies. Count the
+  bytes a launch reads and writes before adding one. `bench/s2318/mlx_parts.py` gives mlx-lm's cost per part in place (a part replaced by a
+  no-op), `mlx_reps.py` back-to-back 16K prefills: **consecutive 16K prefills slow down ~10 % over 8-9 repetitions in both engines**
+  (mlx-lm 4,629 -> 5,100 ms, Sharplight 4,985 -> 5,573 ms), so an A/B must alternate its sides or start each from an idle machine.
 
 - Timing on the shared Mac mini (#949, benchmarks §357): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
@@ -259,6 +265,18 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   N = 256 products (`sl_fmt_halves`). `newComputePipelineState`'s `maxTotalThreadsPerThreadgroup` stays 1024 for every `fm` variant (no register
   signal on the M6); time parts of a kernel by compiling them out instead (skip the score product / softmax / P·V, compare per-layer profiles). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
+  Residual add in `gemm_sg`'s store (#2318, `GraphLowerer.UseResidualSmallGemm`): the #1149 fold (`[Add]+RmsNorm` with its producing matmul
+  as `MatMulHead`) also applies on tensor operations for every weight `gemm_sg` stages — the store epilogue (`MM_EPI`, as #1757's folded
+  groups) adds the residual rows, the norm reads the stored sum and writes only the next GEMMs' copy (58.8 -> 25.2 MB per norm launch on
+  Qwen3-1.7B at 2,048 rows; norm launches 23.3 -> 9.0 ms per pass, the o / down GEMMs +3.5). Unsplit GEMM only (split-K halves, multi-GEMM
+  groups and the few-row matvec keep the norm's add); bit-identical (`SmallMatrixResidualGemmTests`); `SHARPLIGHT_SG_RESIDUAL=0`.
+  The dual gate / up `gemm_sg` with a row-ranged f16 copy stores only the copy where every reader takes it (`DUAL_Y16` 2, from
+  `ReadersUseCopyFrom`'s row count up): the f32 row is written just for values outside the half range, which `f16_range_fixup`
+  (`FIXUP_FROM_HALF`) then reads back (`SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY=0`).
+  Deep-cache `fm` parts at 8K keys (#2318): score product and P·V ~235 ms each of 518 (~16.4 TFLOPS), softmax ~82. Tried without gain
+  (`bench/results/2318/fm-experiments.patch`): P·V split over two halves of the SIMD groups, K / V from a 512-key window (not memory-bound),
+  multiply mode with a manual accumulate, half-precision `exp` / `exp2`. MLX's kernels (`sdpa_blocked.h`, `steel_gemm_fused_nax.h`) run
+  `matmul2d` per SIMD group with cooperative input tensors (`execution_simdgroup`) and 16x16 fragments.
   #2277 (benchmarks/2277.md): over a deep cache (2,048 rows x 4K-16K keys) both products are near the `matmul2d` rate (score product ~22,
   P·V ~15 TFLOPS); the cost was the softmax's per-tile cross-lane reductions (8 `WaveReadLaneAt` per row and tile: 1,140 of 3,160 ms on
   Qwen3-1.7B at 16K). `fmt_softmax` keeps a reference per row that moves only when a tile's score passes it by more than `FMT_HEAD`

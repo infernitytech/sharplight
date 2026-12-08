@@ -18,7 +18,9 @@ internal sealed partial class GraphLowerer
     /// (read nowhere else) and an f32 tensor of the output's shape (the residual stream) takes the matmul as its
     /// <see cref="LoweringUnit.MatMulHead"/>: <see cref="LowerResidualMatMul"/> runs it at the group's place and lets the hand-written f16 or
     /// FP8 GEMM add the residual in its store. Only on devices with those GEMMs (CUDA) and for weights they read (f16 / bf16, block-scaled
-    /// E4M3, NVFP4 on the FP4 GEMM); no unit between the matmul and the group may write state. <c>SHARPLIGHT_RESIDUAL_GEMM=0</c> disables it.
+    /// E4M3, NVFP4 on the FP4 GEMM), and on Metal's tensor operations for every weight <c>gemm_sg</c> stages (#2318,
+    /// <see cref="UseResidualSmallGemm"/>); no unit between the matmul and the group may write state. <c>SHARPLIGHT_RESIDUAL_GEMM=0</c>
+    /// disables it.
     /// </summary>
     private void FoldResidualMatMuls(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
@@ -44,7 +46,7 @@ internal sealed partial class GraphLowerer
             }
 
             var matmul = add.Inputs.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || !ResidualStoreWeight(matmul.Inputs[1]))
+            if (matmul is null || !ResidualStoreWeight(matmul, matmul.Inputs[1]))
             {
                 continue;
             }
@@ -72,11 +74,12 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when a weight of this type and shape may run on a GEMM that adds residual rows in its store: f16 / bf16 matrices with the
-    /// hand-written f16 GEMM, block-scaled E4M3 ones with the hand-written FP8 GEMM, NVFP4 ones with the FP4 GEMM (#1554).
+    /// hand-written f16 GEMM, block-scaled E4M3 ones with the hand-written FP8 GEMM, NVFP4 ones with the FP4 GEMM (#1554), and on Metal's
+    /// tensor operations every matrix <paramref name="matmul"/> may run on <c>gemm_sg</c> (#2318).
     /// <see cref="LowerMatMul"/> decides per matmul (<see cref="UseResidualF16Gemm"/>, <see cref="UseResidualFp8Gemm"/>,
-    /// <see cref="UseResidualFp4Gemm"/>).
+    /// <see cref="UseResidualFp4Gemm"/>, <see cref="UseResidualSmallGemm"/>).
     /// </summary>
-    private bool ResidualStoreWeight(Value w)
+    private bool ResidualStoreWeight(Node matmul, Value w)
     {
         if (w.Kind != ValueKind.Weight || w.Shape.Rank != 2 || w.Shape.Dims.Any(d => d.IsSymbolic))
         {
@@ -84,10 +87,31 @@ internal sealed partial class GraphLowerer
         }
 
         var type = ReaderWeightType(w);
+        if (SmallMatrixResidualDevice && !CoopUsable(matmul, type, w.Shape[1].Fixed) && SmallMatrixGemmUsable(matmul, type, w.Shape[1].Fixed))
+        {
+            return true;
+        }
+
         return ((type == DataType.F16 || type == DataType.BF16) && NativeGemmF16)
                || ((type == DataType.F8E4M3_B128 || type == ShaderTypes.F8E4M3_B128R || type == ShaderTypes.F8E4M3_B128G) && NativeGemmFp8)
                || UsesNativeFp4(w.Weight, type);
     }
+
+    /// <summary>
+    /// True on devices whose <c>gemm_sg</c> applies a store epilogue (Metal 4 tensor operations, form 2: <see cref="SmallMatrixEpilogue"/>)
+    /// unless <c>SHARPLIGHT_SG_RESIDUAL=0</c> (#2318).
+    /// </summary>
+    private bool SmallMatrixResidualDevice
+        => DiagnosticSwitches.SmallMatrixResidual && DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2;
+
+    /// <summary>
+    /// True when matmul <paramref name="p"/> runs on <c>gemm_sg</c> (tensor operations, any weight format it stages) and its unsplit store
+    /// adds the residual Add <paramref name="epilogue"/> (<c>MM_EPI</c>, #2318), as its split-K reduction does; the few-row launches below
+    /// the GEMM keep the norm's add. Apple M6, Qwen3-1.7B (MLX 4-bit) at 2,048 rows: the <c>[Add]+RmsNorm</c> launch moves 58.8 MB per
+    /// layer half at the GPU's ~130 GB/s, the norm of the stored sum 25.2 MB (docs/benchmarks/2318.md).
+    /// </summary>
+    private bool UseResidualSmallGemm(MatMulPlan p, MatMulEpilogue epilogue)
+        => SmallMatrixResidualDevice && p.SmallMatrix && !p.SplitHalf && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
 
     /// <summary>The operand of residual Add <paramref name="add"/> that is not <paramref name="matmul"/>'s product.</summary>
     private static Value ResidualInput(Node add, Node matmul) => add.Inputs[add.Inputs[0] == matmul.Output ? 1 : 0];

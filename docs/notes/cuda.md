@@ -274,11 +274,18 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the RTX 4090 (160-byte windows ~806, 320-byte ~922; `bench/results/s2361/copy_model.cu`), which is where the 33-64-row GEMMs sat.
   `MQN_WPAIR` 2 copies each step pair's 160 contiguous bytes at once (2 activation / 4 weight stages, `NativeMmqRawStages`): 64 rows gate / up
   226 → 176 µs, down 118 → 87, in_proj 97 → 70, bit-identical. Think in copy windows per row, not stages: more stages of 80-byte windows
-  did not help. Also for the compact `q4z_g32c` (#2344; a pair = one 148-byte block, both steps' 6-chunk windows issued together; 64-row
-  tiles only, 128-row ones do not fit). Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
+  did not help. Also for the compact `q4z_g32c` (#2344; a pair = one 148-byte block). There the ring holds block slots (`MQN_WBLK`,
+  #2386, docs/benchmarks/2386.md, `NativeMmqBlockSlots`): each row's block is copied once per pair as its 10 16-byte chunks into a
+  176-byte slot row (a 44-word stride: conflict-free B words), 2 slots in place of 4 stages, so 128-row tiles take the pair ring too
+  (92 KiB). The steps' 6-chunk windows copied 12 chunks per pair and needed 104 KiB on 128-row tiles. A slot's stage reuse is the
+  windows', counted in blocks; a range starting at an odd step copies its first block whole. Bit-identical; `MQN_WBLK=0` keeps the
+  windows. RTX 4090, `q4z_g32c` with slots against the stored blocks with pairs: 64 rows 3-16 % faster per GEMM, 2,048 rows level
+  or ahead. Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
-  narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
+  narrowest tile, whose grid fills half to all of the SMs in one round, then the largest split of that tile still in one round (#2375:
+  64-row tiles of a 4096-row matrix are exactly half of the RTX 4090's SMs; split 2 fills them, down 39 → 33 µs with pair copies;
+  `SHARPLIGHT_NATIVE_KQ_FILL=0`) (else the 64-row rule before it); multi-output members must be
   multiples of the tile, the dual form keeps its matrices' split. On the RTX PRO 6000 Max-Q the GEMM is held by the 300 W cap, not by
   DRAM: with the math in, the SM clock falls to ~1.1-1.5 GHz (copies alone run at ~1.97 GHz and reach ~1.48 TB/s of a ~1.55 TB/s read
   ceiling, `bench/results/s2191/rd.cu`), and fewer, longer-streaming blocks spend less per byte (Qwen3.8-27B-AWQ 16-row step 19.15 → 18.2 ms;
@@ -297,7 +304,8 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   row) and 1024-value chunks were slower than the 20-byte blocks at large K on the RTX 4090 (three streams per row, ~20 % more L2 sector
   requests); the 148-byte blocks keep a step's bytes together. RTX 4090, Qwen3-8B-AWQ as group 32: 16-row decode step −5.3 %, but 64-row
   steps +1.3 % and 2,048-row prompts +0.2-2.4 % (compute-bound launches pay the int8 ring's 6 chunks per step and the decode GEMM's window
-  over-read; #2386). `SHARPLIGHT_Q4Z_COMPACT=0` keeps the stored blocks.
+  over-read). Since #2361 (int8 GEMM from 49 rows on Ada) and #2386 (block slots on its ring) compact wins or is level at every size
+  (docs/benchmarks/2386.md). `SHARPLIGHT_Q4Z_COMPACT=0` keeps the stored blocks.
 - Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
   latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,

@@ -1009,7 +1009,10 @@ internal sealed partial class GraphLowerer
         bool residualF16 = residualNorm && epilogue is not null && !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseResidualF16Gemm(plan, epilogue);
         bool residualFp8 = residualNorm && epilogue is not null && fp8Gemm && UseResidualFp8Gemm(plan, epilogue);
         bool residualFp4 = residualNorm && epilogue is not null && fp4Gemm && UseResidualFp4Gemm(plan, epilogue);
-        if (residualNorm && !residualF16 && !residualFp8 && !residualFp4)
+        // #2318: Metal's gemm_sg on tensor operations adds it in its unsplit store (MM_EPI).
+        bool residualSmall = residualNorm && epilogue is not null && !invariant && !mmq && !fp8Gemm && !fp4Gemm && !residualF16
+                             && !UseIntDotMatvec(n, plan.W.Type, plan.K) && UseResidualSmallGemm(plan, epilogue);
+        if (residualNorm && !residualF16 && !residualFp8 && !residualFp4 && !residualSmall)
         {
             epilogue = null;
         }
@@ -1039,6 +1042,16 @@ internal sealed partial class GraphLowerer
         if (smallEpilogue && !SmallMatrixEpilogue(plan, epilogueCode))
         {
             epilogueCode = null;
+        }
+
+        if (residualSmall)
+        {
+            epilogueCode = MatMulEpilogueSource(n, epilogue!);
+            if (!SmallMatrixEpilogue(plan, epilogueCode))
+            {
+                epilogueCode = null;
+                epilogue = null;
+            }
         }
 
         // #1797: a fused Q / K / V projection read only by bidirectional attention also writes attention's f16 K / V rows from that store.

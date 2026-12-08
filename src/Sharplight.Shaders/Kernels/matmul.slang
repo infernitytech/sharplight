@@ -136,7 +136,8 @@
 // round to nearest even, so the copy is identical to a separate conversion). With DUAL_Y16_RANGE the copy is row-ranged
 // (common.slang, f16_range_scale): values from 2^15 on raise the row's flag in y16_flags to the bits of their magnitude (atomic
 // max, per subgroup tile), and the f16_range_fixup launch after this one converts those rows again with their range scale and
-// writes every scale word.
+// writes every scale word. DUAL_Y16 2 (dual gemm_sg on tensor operations, #2318; every reader takes the copy): y keeps only the values
+// whose f16 reaches 2^15.
 #ifndef DUAL_Y16
 #define DUAL_Y16 0
 #endif
@@ -2815,12 +2816,21 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #else
         float v = epi2(tacc[i], tacc2[i]);
 #endif
-        yb[uint64_t(t) * yStride + n] = v;
 #if DUAL_Y16
-        *(uint16_t*)(p.y16 + (uint64_t(t) * N + n) * 2) = uint16_t(f32tof16(v));
+        uint hv = f32tof16(v);
+        *(uint16_t*)(p.y16 + (uint64_t(t) * N + n) * 2) = uint16_t(hv);
 #if DUAL_Y16_RANGE
         if (abs(v) >= 32768.0) InterlockedMax(p.y16_flags[t], asuint(abs(v)));
 #endif
+#if DUAL_Y16 == 2
+        // #2318: every reader takes the copy, so y keeps only the values whose f16 reaches 2^15 (as MM_EPI_F16 2; f16_range_fixup
+        // completes a flagged row from its f16 values and, for those values, from y).
+        if ((hv & 0x7FFFu) >= 0x7800u) yb[uint64_t(t) * yStride + n] = v;
+#else
+        yb[uint64_t(t) * yStride + n] = v;
+#endif
+#else
+        yb[uint64_t(t) * yStride + n] = v;
 #endif
     }
 #elif GEMM_TM == 2 && SG_SPLIT

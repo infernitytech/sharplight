@@ -1,0 +1,193 @@
+diff --git a/src/Sharplight.Shaders/Kernels/attention.slang b/src/Sharplight.Shaders/Kernels/attention.slang
+index 6eba28921..786a4cd3e 100644
+--- a/src/Sharplight.Shaders/Kernels/attention.slang
++++ b/src/Sharplight.Shaders/Kernels/attention.slang
+@@ -2352,6 +2352,14 @@ groupshared half fmKV[FMT_KVR][FM_KS];
+ #if FMT_QKS > 1 && (FM_TQD == 1 || !FMT_KVDEV || D % (FMT_QKS * 16) != 0 || FM_NSG % FMT_QKS != 0)
+ #error fm FMT_QKS: the split score product needs K from device memory, staged or f16-copied queries and D a multiple of 16 slices
+ #endif
++// #2318: FMT_PVS 2 (K / V from device memory, DV a multiple of 128 up to 256) splits the P·V product's output columns between two halves
++// of the SIMD-groups (sl_fmt_pv_vd_split).
++#ifndef FMT_PVS
++#define FMT_PVS 1
++#endif
++#if FMT_PVS > 1 && (!FMT_KVDEV || D > DV || DV % (FMT_PVS * 64) != 0 || DV > 256 || FM_NSG % FMT_PVS != 0)   // (no ?: in Slang's #if: FM_KVD == DV)
++#error fm FMT_PVS: the split P·V product needs V from device memory and DV (the padded tile width) a multiple of 64 columns per slice, at most 256
++#endif
+ groupshared float fmS[FMT_QKS * FM_BQ][FM_SS];
+ groupshared half fmP[FM_BQ][FM_PS];
+ groupshared float fmR[FM_NSG][FMT_RPS];     // row factors, row r = sg * FMT_RPS + i at [sg][i]
+@@ -2517,6 +2525,53 @@ static inline void sl_fmt_pv_vd(threadgroup metal::array<metal::array<half, PS>,
+         for (int i = 0; i < n; i++) acc[h * CH + i] = c[i];
+     }
+ }
++// FMT_PVS (#2318): sl_fmt_pv_vd with the output columns split over the SIMD-groups — slice g = sg / (NSG / PVS) (its own matmul2d of
++// NSG / PVS SIMD-groups, as the score product's slices) accumulates columns [g·N / PVS, (g + 1)·N / PVS) of p · v. A thread carries the
++// CAP elements of its slice's destination (BQ·N / PVS over 32·NSG / PVS threads: as many as of the unsplit product).
++template <int PVS, size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
++static inline void sl_fmt_pv_vd_split(threadgroup metal::array<metal::array<half, PS>, BQ>& p, device half* v, int vstride, int keys,
++    threadgroup metal::array<metal::array<half, KS>, KR>& kv, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc, int sg)
++{
++    constexpr int G = int(NSG) / PVS, NC = (int(KS) - 8) / PVS;
++    sl_fmt::pv_op<BQ, NC, PS, G> mm;
++    auto tp = sl_fmt::TH(&p[0][0], metal::dextents<int32_t, 2>(PS, BQ), metal::array<int, 2>({1, int(PS)}));
++    auto tv = metal::tensor(v + (sg / G) * NC, metal::dextents<int32_t, 2>(NC, keys), metal::array<int, 2>({1, vstride}));
++    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
++    int n = metal::min(int(CAP), int(c.get_capacity()));
++    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
++    sl_fmt_cap_guard<CAP>(c);
++    mm.run(tp, tv, c);
++    for (int i = 0; i < n; i++) acc[i] = c[i];
++}
++// o[row * stride + g·N / PVS + col] = acc * r[row] of sl_fmt_pv_vd_split's slices (N = KS - 8 columns, all stored)
++// experiment: multiply mode, added to the carried accumulators afterwards
++template <int PVS, size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
++static inline void sl_fmt_pv_vd_split_m(threadgroup metal::array<metal::array<half, PS>, BQ>& p, device half* v, int vstride, int keys,
++    threadgroup metal::array<metal::array<half, KS>, KR>& kv, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc, int sg)
++{
++    constexpr int G = int(NSG) / PVS, NC = (int(KS) - 8) / PVS;
++    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BQ, NC, PS, false, false, false,
++        mpp::tensor_ops::matmul2d_descriptor::mode::multiply), metal::execution_simdgroups<G>> mm;
++    auto tp = sl_fmt::TH(&p[0][0], metal::dextents<int32_t, 2>(PS, BQ), metal::array<int, 2>({1, int(PS)}));
++    auto tv = metal::tensor(v + (sg / G) * NC, metal::dextents<int32_t, 2>(NC, keys), metal::array<int, 2>({1, vstride}));
++    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
++    int n = metal::min(int(CAP), int(c.get_capacity()));
++    mm.run(tp, tv, c);
++    for (int i = 0; i < n; i++) acc[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] + c[i] : 0.0f;
++}
++template <int PVS, size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
++static inline void sl_fmt_store_split(threadgroup metal::array<metal::array<half, PS>, BQ>& p, threadgroup metal::array<metal::array<half, KS>, KR>& kv,
++    threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc, device float* o, int rows, int stride, int sg)
++{
++    constexpr int G = int(NSG) / PVS, NC = (int(KS) - 8) / PVS;
++    sl_fmt::pv_op<BQ, NC, PS, G> mm;
++    auto c = mm.template get_destination_cooperative_tensor<sl_fmt::TH, sl_fmt::TH, float>();
++    int n = metal::min(int(CAP), int(c.get_capacity()));
++    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
++    sl_fmt_cap_guard<CAP>(c);
++    auto to = metal::tensor(o + (sg / G) * NC, metal::dextents<int32_t, 2>(NC, rows), metal::array<int, 2>({1, stride}));
++    c.store(to);
++}
+ // acc = diag(r) acc + p · v
+ template <size_t BQ, size_t PS, size_t BK, size_t KS, size_t NSG, size_t RPS, size_t CAP>
+ static inline void sl_fmt_pv(threadgroup metal::array<metal::array<half, PS>, BQ>& p, threadgroup metal::array<metal::array<half, KS>, BK>& v,
+@@ -2597,6 +2652,28 @@ void fmt_pv_vd(__constref groupshared half[FM_PS][FM_BQ] pr, half* v, int vstrid
+ {
+     __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_pv_vd(*($0), $1, $2, $3, $4, *($5), *($6), *($7))"; }
+ }
++#if FMT_PVS == 2
++#if X_PVM == 1
++#define FMT_PV_SPLIT "sl_fmt_pv_vd_split_m<2>(*($0), $1, $2, $3, *($4), *($5), *($6), int($7))"
++#else
++#define FMT_PV_SPLIT "sl_fmt_pv_vd_split<2>(*($0), $1, $2, $3, *($4), *($5), *($6), int($7))"
++#endif
++#define FMT_STORE_SPLIT "sl_fmt_store_split<2>(*($0), *($1), *($2), *($3), $4, $5, $6, int($7))"
++#elif FMT_PVS > 1
++#error fm FMT_PVS: 1 or 2 slices of the P·V product
++#endif
++#if FMT_PVS > 1
++void fmt_pv_vd_split(__constref groupshared half[FM_PS][FM_BQ] pr, half* v, int vstride, int keys, __constref groupshared half[FM_KS][FMT_KVR] kv,
++                     __constref groupshared float[FMT_RPS][FM_NSG] r, inout float acc[FMT_CAP], uint sg)
++{
++    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm FMT_PV_SPLIT; }
++}
++void fmt_store_split(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupshared half[FM_KS][FMT_KVR] v, __constref groupshared float[FMT_RPS][FM_NSG] r,
++                     inout float acc[FMT_CAP], float* o, int rows, int stride, uint sg)
++{
++    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm FMT_STORE_SPLIT; }
++}
++#endif
+ void fmt_pv(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupshared half[FM_KS][FM_BK] v, __constref groupshared float[FMT_RPS][FM_NSG] r,
+             inout float acc[FMT_CAP])
+ {
+@@ -2769,9 +2846,20 @@ void fmt_softmax(uint j0, bool open, uint sg, uint lane, float qScale, uint rowO
+         [ForceUnroll]
+         for (uint c = 0; c < FMT_CPL; c++)
+         {
++#if X_EXP == 1
++            half ph = s[c] > -1e29 ? exp(half(max(s[c] - mb, -30.0))) : half(0.0);
++            float pe = float(ph);
++            ps += pe;
++            fmP[r][cl + c * FMT_LPR] = ph;
++#elif X_EXP == 2
++            float pe = s[c] > -1e29 ? exp2((s[c] - mb) * 1.4426950408889634) : 0.0;
++            ps += pe;
++            fmP[r][cl + c * FMT_LPR] = half(pe);
++#else
+             float pe = s[c] > -1e29 ? exp(s[c] - mb) : 0.0;
+             ps += pe;
+             fmP[r][cl + c * FMT_LPR] = half(pe);
++#endif
+         }
+         l[it] += ps;
+         if (cl == 0) fmR[sg][r - sg * FMT_RPS] = corr;
+@@ -2902,6 +2990,15 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+         uint64_t row = (region + j0) * HKV + hk;
+ #else
+         uint64_t row = kv_row(kvRow, j0) + hk;
++#endif
++#if X_SAME == 1
++        uint64_t rowK = kv_row(kvRow, j0 % 512) + hk, rowV = row;
++#elif X_SAME == 2
++        uint64_t rowV = kv_row(kvRow, j0 % 512) + hk, rowK = row;
++#elif X_SAME == 3
++        uint64_t rowV = kv_row(kvRow, j0 % 512) + hk, rowK = rowV;
++#else
++        uint64_t rowK = row, rowV = row;
+ #endif
+         int keys = int(min(uint(FM_BK), L - j0));
+ #if FMT_QKS > 1 && FM_TQD == 2
+@@ -2911,14 +3008,23 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+         fmt_qk_dd(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), FMT_KPTR(row), int(HKV * D), keys,
+                   fmS, fmR, int(D));
+ #elif FMT_QKS > 1
+-        fmt_qk_split_tq(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D), sg);
++#if X_SKIP != 2
++        fmt_qk_split_tq(fmQ, FMT_KPTR(rowK), int(HKV * D), keys, fmS, fmR, int(D), sg);
++#endif
+ #else
+         fmt_qk_kd(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D));
+ #endif
+         GroupMemoryBarrierWithGroupSync();   // scores visible; the previous tile's P·V done with P and the row factors
++#if X_SKIP != 3
+         fmt_softmax(j0, fmt_open(j0, nPast, t0), sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
++#endif
+         GroupMemoryBarrierWithGroupSync();
+-        fmt_pv_vd(fmP, FMT_VPTR(row), int(HKV * VRS), keys, int(DV), fmKV, fmR, acc);
++#if X_SKIP == 1
++#elif FMT_PVS > 1
++        fmt_pv_vd_split(fmP, FMT_VPTR(rowV), int(HKV * VRS), keys, fmKV, fmR, acc, sg);
++#else
++        fmt_pv_vd(fmP, FMT_VPTR(rowV), int(HKV * VRS), keys, int(DV), fmKV, fmR, acc);
++#endif
+     }
+     GroupMemoryBarrierWithGroupSync();
+ #else
+@@ -2982,7 +3088,11 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+         if (cl == 0) fmR[sg][rowOf[it] - sg * FMT_RPS] = l[it] > 0 ? f / l[it] : 0.0;
+     }
+     GroupMemoryBarrierWithGroupSync();
++#if FMT_PVS > 1
++    fmt_store_split(fmP, fmKV, fmR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FM_BQ), qT - t0)), int(HQ * DV), sg);
++#else
+     fmt_store(fmP, fmKV, fmR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FM_BQ), qT - t0)), int(DV), int(HQ * DV));
++#endif
+ }
+ #else
+ #define FM_NSG 4
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
+index 0fdd9d563..4735b126c 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
+@@ -1512,6 +1512,11 @@ internal sealed partial class GraphLowerer
+             macros["FMT_PF"] = DiagnosticSwitches.AttentionFrag8FlashTensorPrefetch ? "1" : "0";
+             macros["FMT_KVDEV"] = tile.DeviceKv ? "1" : "0";
+             macros["FMT_QKS"] = tile.ScoreSlices.ToString(CultureInfo.InvariantCulture);
++            macros["FMT_PVS"] = (Environment.GetEnvironmentVariable("X_PVS") ?? "1");
++            macros["X_SAME"] = (Environment.GetEnvironmentVariable("X_SAME") ?? "0");
++            macros["X_EXP"] = (Environment.GetEnvironmentVariable("X_EXP") ?? "0");
++            macros["X_SKIP"] = (Environment.GetEnvironmentVariable("X_SKIP") ?? "0");
++            macros["X_PVM"] = (Environment.GetEnvironmentVariable("X_PVM") ?? "0");
+         }
+ 
+         else
