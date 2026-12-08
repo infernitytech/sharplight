@@ -673,7 +673,7 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
     [ForceUnroll] for (uint k = 0; k < DC_K; k++) num += (sl + k * DC_SL < ns ? dcW[sl + k * DC_SL] : 0.0) * a[k];
     for (uint s0 = DC_K * DC_SL; s0 < ns; s0 += DC_K * DC_SL)   // only for very wide rows (few split lanes)
     {
-        [ForceUnroll]
+        SL_UNROLL_IN_LOOP
         for (uint k = 0; k < DC_K; k++)
         {
             uint s = s0 + sl + k * DC_SL;

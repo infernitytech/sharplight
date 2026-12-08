@@ -21,6 +21,9 @@ internal sealed class WebGpuDevice : IComputeDevice
     // SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS=0 keeps all buffer slots in every pipeline, the unused ones bound to dummy buffers (#2188; A/B).
     private static readonly bool s_dropUnusedSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS") ?? true;
 
+    // SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0 keeps the WGSL switches (the slot dispatch) instead of if / else chains (#2147; A/B).
+    private static readonly bool s_switchChains = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_SWITCH_CHAINS") ?? true;
+
     private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string Shape), WebGpuPipeline> _pipelines = [];
     private readonly CompilationArtifacts _ownArtifacts = new();
     private bool _disposed;
@@ -151,6 +154,11 @@ internal sealed class WebGpuDevice : IComputeDevice
             if (foldedGrid && !WgslGridFold.TryApply(code, out code))
             {
                 throw new NotSupportedException($"{kernel.Name}:{kernel.EntryPoint}: the entry point cannot run a grid above WebGPU's workgroups per dimension.");
+            }
+
+            if (s_switchChains)
+            {
+                code = WgslSwitchLowering.Apply(code, out _);
             }
 
             try
