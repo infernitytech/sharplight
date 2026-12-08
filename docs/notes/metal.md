@@ -78,6 +78,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`buf[i / 4][i % 4] = x` with consecutive `i` across threads). Valid MSL, but on the Apple M6 such component stores race like
   read-modify-writes of the whole vector and lose writes (natten_tiled's unaligned staging gave wrong outputs for every query). Stage one
   whole vector per thread (`float4(p[x], p[x + 1], p[x + 2], p[x + 3])`); one thread storing several components of its own vector is fine.
+  Census (#2182): only Slang's MSL shows it (MoltenVK's MSL of the same kernel passes). `gemm_wide` had the pattern and gave wrong outputs
+  on the M6 under `SHARPLIGHT_GEMM_WIDE=force` (by default its 32 KB tile keeps it off Apple GPUs): under `SL_TARGET_METAL` its shared tiles
+  are scalar arrays (`WIDE_AT` / `WIDE_GET4`). The other kernels with such stores never compile to MSL: conv_cl (`sA`, 16x16 f16 / bf16
+  fragments), conv_int8.slang (`sMem`, SPIR-V with int8 matrices), attention's FE_REG (`feBuf`, MMA fragment layout) and wkv7_chunked
+  (`cS`, 48 KB of shared memory against Apple's 32; store whole vectors there before it may run on Metal).
+  `ThreadgroupVectorStoreCodeTests` (Vulkan.Tests, no device) fails on a new kernel with such a store until it is reviewed.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
