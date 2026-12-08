@@ -80,6 +80,90 @@ internal static partial class WgslSlotSpecialization
     }
 
     /// <summary>
+    /// Removes the slots from <paramref name="bufferCount"/> on (#2188): their <c>case u32(K)</c> blocks in the slot switches and their
+    /// declarations. A launch's pointers only address the slots the host assigned (0 to its buffer count - 1), so those cases are dead,
+    /// and without their declarations the pipeline layout and the bind groups need only 1 + <paramref name="bufferCount"/> bindings
+    /// instead of 1 + all slots, each of which wgpu validates and tracks per dispatch (unused ones were bound to dummy buffers).
+    /// </summary>
+    /// <param name="wgsl">The kernel's WGSL.</param>
+    /// <param name="bufferCount">The number of buffers the launch binds (slots 0 to <paramref name="bufferCount"/> - 1).</param>
+    /// <param name="applied">True when the result declares no slot from <paramref name="bufferCount"/> on (its layout needs bindings 0
+    /// to <paramref name="bufferCount"/> only); false leaves the kernel as it was (another shape, or no slot to remove).</param>
+    /// <returns>The rewritten WGSL, or <paramref name="wgsl"/>.</returns>
+    public static string DropUnusedSlots(string wgsl, int bufferCount, out bool applied)
+    {
+        applied = false;
+        var declarations = SlotDeclaration().Matches(wgsl);
+        if (declarations.Count == 0 || bufferCount >= declarations.Max(d => SlotOf(d.Groups["name"].Value)) + 1)
+        {
+            return wgsl;
+        }
+
+        var unused = declarations.Where(d => SlotOf(d.Groups["name"].Value) >= bufferCount)
+            .Select(d => d.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
+        var cut = new List<(int Start, int End)>();
+        foreach (Match declaration in declarations)
+        {
+            if (unused.Contains(declaration.Groups["name"].Value))
+            {
+                cut.Add((declaration.Index, declaration.Index + declaration.Length));
+            }
+        }
+
+        foreach (Match label in CaseLabel().Matches(wgsl))
+        {
+            int slot = int.Parse(label.Groups["slot"].ValueSpan, System.Globalization.CultureInfo.InvariantCulture);
+            if (slot < bufferCount)
+            {
+                continue;
+            }
+
+            int open = SkipSpace(wgsl, label.Index + label.Length);
+            int close = open < wgsl.Length && wgsl[open] == '{' ? ClosingBrace(wgsl, open) : -1;
+            if (close < 0)
+            {
+                return wgsl;
+            }
+
+            // Only the case of a slot switch: its block uses that slot's variable and no other slot's.
+            string body = wgsl[open..close];
+            var used = SlotUse().Matches(body).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToList();
+            if (used.Count != 1 || !unused.Contains(used[0]) || SlotOf(used[0]) != slot)
+            {
+                return wgsl;
+            }
+
+            cut.Add((label.Index, close + 1));
+        }
+
+        var sb = new StringBuilder(wgsl.Length);
+        int copied = 0;
+        foreach (var (start, end) in cut.OrderBy(c => c.Start))
+        {
+            if (start < copied)
+            {
+                return wgsl;
+            }
+
+            sb.Append(wgsl, copied, start - copied);
+            copied = end;
+        }
+
+        sb.Append(wgsl, copied, wgsl.Length - copied);
+        string result = sb.ToString();
+        foreach (string name in unused)
+        {
+            if (Regex.IsMatch(result, @"\b" + Regex.Escape(name) + @"\b"))
+            {
+                return wgsl;
+            }
+        }
+
+        applied = true;
+        return result;
+    }
+
+    /// <summary>
     /// Makes every read-write slot a plain <c>array&lt;u32&gt;</c> when the kernel only loads and stores whole words through its
     /// pointers (no narrow stores, which read-modify-write their word with <c>atomicAnd</c> / <c>atomicOr</c>, and no <c>Interlocked</c>
     /// operations): <c>atomicLoad(&amp;(s[i]))</c> becomes <c>s[i]</c> and <c>atomicStore(&amp;(s[i]), v);</c> becomes <c>s[i] = v;</c>.
@@ -296,6 +380,35 @@ internal static partial class WgslSlotSpecialization
 
         return true;
     }
+
+    // The matching '}' of the brace at `open`, or -1.
+    private static int ClosingBrace(string text, int open)
+    {
+        int depth = 0;
+        for (int i = open; i < text.Length; i++)
+        {
+            if (text[i] == '{')
+            {
+                depth++;
+            }
+            else if (text[i] == '}' && --depth == 0)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    // The slot of a slot variable name sl_wgK_N.
+    private static int SlotOf(string name) =>
+        int.Parse(name.AsSpan(5, name.IndexOf('_', 5) - 5), System.Globalization.CultureInfo.InvariantCulture);
+
+    [GeneratedRegex(@"\bcase\s+u32\(\s*(?<slot>\d+)\s*\)\s*:")]
+    private static partial Regex CaseLabel();
+
+    [GeneratedRegex(@"\bsl_wg\d+_\d+\b")]
+    private static partial Regex SlotUse();
 
     [GeneratedRegex(@"\bsl_params_[A-Za-z0-9_]*\[\(u32\((?<offset>\d+)\)\)/4\]")]
     private static partial Regex ParameterWord();
