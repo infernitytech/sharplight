@@ -49,6 +49,24 @@ internal sealed class FitAdvisor
     public Task<IReadOnlyList<DeviceMemory>> GetMemoryAsync(CancellationToken cancellationToken)
         => _memory?.RefreshAsync(cancellationToken) ?? ReadMemoryAsync(cancellationToken);
 
+    /// <summary>
+    /// Reads the memory of every physical device now and passes it to <paramref name="use"/>; false when reading or using it failed (a page
+    /// then shows no fit badges).
+    /// </summary>
+    /// <param name="use">Rates the page's models against the memory.</param>
+    public async Task<bool> TryUseMemoryAsync(Action<IReadOnlyList<DeviceMemory>> use)
+    {
+        try
+        {
+            use(await GetMemoryAsync(CancellationToken.None));
+            return true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
     private async Task<IReadOnlyList<DeviceMemory>> ReadMemoryAsync(CancellationToken cancellationToken)
     {
         var mode = _settings.Current.Residency.FitMemoryMode;
@@ -123,6 +141,11 @@ internal sealed class FitAdvisor
     /// <summary>The GPU memory a model could use (<see cref="FitSuggestions.GpuBytes"/>).</summary>
     /// <param name="memory">The devices' memory.</param>
     public long GpuBytes(IReadOnlyList<DeviceMemory> memory) => Fit(memory).GpuBytes(memory);
+
+    /// <summary>The usable system memory: the largest of the non-GPU devices' <see cref="DeviceMemory.UsableBytes"/>, 0 without one.</summary>
+    /// <param name="memory">The devices' memory.</param>
+    public static long SystemBytes(IReadOnlyList<DeviceMemory> memory)
+        => memory.Where(device => !device.IsGpu).Select(device => device.UsableBytes).DefaultIfEmpty(0).Max();
 
     /// <summary>Plans loading a model of <paramref name="footprint"/> with <paramref name="settings"/>.</summary>
     /// <param name="footprint">The estimated footprint.</param>

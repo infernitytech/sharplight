@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Threading;
 
 namespace Sharplight.Studio.ViewModels.Models;
 
@@ -11,13 +12,12 @@ internal sealed partial class ResidentModelsViewModel : ObservableObject
 {
     private readonly StudioServices _services;
     private readonly INavigator _navigator;
-    private readonly object _refreshLock = new();
-    private bool _refreshing;
-    private bool _refreshAgain;
+    private readonly SerializedRefresh _refresh;
 
     public ResidentModelsViewModel(StudioServices services, INavigator navigator)
     {
         _services = services;
+        _refresh = new SerializedRefresh(RefreshCore);
         _navigator = navigator;
         services.Runtime.ModelsChanged += (_, _) => services.Dispatcher.Post(Refresh);
         Refresh();
@@ -78,32 +78,8 @@ internal sealed partial class ResidentModelsViewModel : ObservableObject
     /// <summary>Re-reads models and devices.</summary>
     public void Refresh()
     {
-        // Serialized: the runtime raises ModelsChanged from engine threads (after a load, unload or lease), and a dispatcher that runs inline
-        // off the UI thread would otherwise edit the collection while another refresh enumerates it. A refresh requested from inside a
-        // refresh (a collection or property handler reaching the runtime) runs after the current one.
-        lock (_refreshLock)
-        {
-            if (_refreshing)
-            {
-                _refreshAgain = true;
-                return;
-            }
-
-            _refreshing = true;
-            try
-            {
-                do
-                {
-                    _refreshAgain = false;
-                    RefreshCore();
-                }
-                while (_refreshAgain);
-            }
-            finally
-            {
-                _refreshing = false;
-            }
-        }
+        // Serialized (SerializedRefresh): ModelsChanged comes from engine threads, and a refresh requested from inside one runs after it.
+        _refresh.Run();
     }
 
     private void RefreshCore()

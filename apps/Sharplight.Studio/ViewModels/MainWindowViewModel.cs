@@ -24,6 +24,7 @@ using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.Studio.ViewModels.TimeSeries;
 using Sharplight.Studio.ViewModels.Vision;
 using Sharplight.Studio.ViewModels.Welcome;
+using Sharplight.Studio.Services.Platform;
 
 namespace Sharplight.Studio.ViewModels;
 
@@ -219,13 +220,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
 
     /// <summary>Opens a link (documentation, issue tracker) in the browser.</summary>
     [RelayCommand]
-    public void OpenLink(string? url)
-    {
-        if (!string.IsNullOrEmpty(url))
-        {
-            _services.Platform.Open(url);
-        }
-    }
+    public void OpenLink(string? url) => _services.Platform.OpenLink(url);
 
     /// <summary>Shows the third-party credits (Settings, Data and about).</summary>
     private Task ShowCreditsAsync()

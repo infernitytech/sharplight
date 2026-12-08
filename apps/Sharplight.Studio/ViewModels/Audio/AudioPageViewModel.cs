@@ -28,8 +28,6 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     private const string SegmentsName = "segments.txt";
     private const string MusicName = "music.wav";
     private const string TagsName = "tags.txt";
-    private static readonly FileFilter s_audioFiles = new("Audio files", ["*.wav", "*.flac", "*.mp3", "*.ogg", "*.oga", "*.opus"]);
-    private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private AudioBuffer? _audio;
     private string? _resultPath;
@@ -467,10 +465,9 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task ChooseFileAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Choose audio", [s_audioFiles, s_allFiles], allowMultiple: false);
-        if (files.Count > 0)
+        if (await Services.Platform.PickFileAsync("Choose audio", AudioFiles.Filter, FileFilter.All) is { } file)
         {
-            await SetAudioAsync(files[0]);
+            await SetAudioAsync(file);
         }
     }
 

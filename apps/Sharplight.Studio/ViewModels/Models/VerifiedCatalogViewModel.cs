@@ -231,14 +231,8 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
 
     private async Task EstimateFitAsync()
     {
-        try
-        {
-            RateFit(await _advisor.GetMemoryAsync(CancellationToken.None));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            // Without device figures the variants show no fit badge.
-        }
+        // Without device figures the variants show no fit badge.
+        await _advisor.TryUseMemoryAsync(RateFit);
     }
 
     private void RateFit(IReadOnlyList<DeviceMemory> memory)
@@ -246,7 +240,7 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
         // What the devices can hold for Sharplight (memory other applications occupy is not counted), not their total memory.
         // Integrated GPUs next to a discrete one are left out: their memory is the system memory (FitAdvisor.GpuBytes).
         long gpu = _advisor.GpuBytes(memory);
-        long system = memory.Where(device => !device.IsGpu).Select(device => device.UsableBytes).DefaultIfEmpty(0).Max();
+        long system = FitAdvisor.SystemBytes(memory);
         foreach (var variant in _all.SelectMany(entry => entry.Variants))
         {
             variant.EstimateFit(gpu, system);

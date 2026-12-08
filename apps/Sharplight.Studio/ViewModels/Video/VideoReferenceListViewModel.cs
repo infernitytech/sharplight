@@ -8,6 +8,7 @@ using Sharplight.Studio.Services.Platform;
 using Sharplight.Video;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;
+using Sharplight.Studio.Services.Audio;
 
 namespace Sharplight.Studio.ViewModels.Video;
 
@@ -25,8 +26,6 @@ internal sealed partial class VideoReferenceListViewModel : ObservableObject
     private const int ThumbnailHeight = 96;
     private const int WaveformWidth = 160;
 
-    private static readonly string[] s_audioExtensions = [".wav", ".flac", ".mp3", ".ogg", ".oga", ".opus"];
-    private static readonly FileFilter s_audioFiles = new("Audio files", [.. s_audioExtensions.Select(extension => "*" + extension)]);
 
     private readonly IPlatformServices _platform;
     private readonly Action<string> _notice;
@@ -101,7 +100,7 @@ internal sealed partial class VideoReferenceListViewModel : ObservableObject
     {
         string extension = Path.GetExtension(path);
         return ImageFiles.IsImage(path) ? VideoReferenceKind.Image
-            : s_audioExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? VideoReferenceKind.Audio
+            : AudioFiles.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? VideoReferenceKind.Audio
             : _decoders.FileExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? VideoReferenceKind.Video
             : null;
     }
@@ -157,7 +156,7 @@ internal sealed partial class VideoReferenceListViewModel : ObservableObject
         FileFilter filter = which switch
         {
             "video" => new FileFilter("Videos", [.. _decoders.FileExtensions.Select(extension => "*" + extension)]),
-            "audio" => s_audioFiles,
+            "audio" => AudioFiles.Filter,
             _ => ImageFiles.Filter,
         };
         var files = await _platform.PickFilesAsync($"Add reference {which ?? "picture"}s", [filter], allowMultiple: true);

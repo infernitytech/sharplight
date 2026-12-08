@@ -47,8 +47,6 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     /// <summary>How far the reply may run behind the conversation before the page says the device cannot keep up (beyond one update's own latency).</summary>
     public static readonly TimeSpan LagTolerance = TimeSpan.FromSeconds(1);
 
-    private static readonly FileFilter s_audioFiles = new("Audio files", ["*.wav", "*.flac", "*.mp3", "*.ogg", "*.oga", "*.opus"]);
-    private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private AudioBuffer? _audio;
     private IRecording? _recording;
@@ -384,10 +382,9 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     [RelayCommand]
     private async Task ChooseFileAsync()
     {
-        var files = await Services.Platform.PickFilesAsync("Choose audio", [s_audioFiles, s_allFiles], allowMultiple: false);
-        if (files.Count > 0)
+        if (await Services.Platform.PickFileAsync("Choose audio", AudioFiles.Filter, FileFilter.All) is { } file)
         {
-            await SetAudioAsync(files[0]);
+            await SetAudioAsync(file);
         }
     }
 

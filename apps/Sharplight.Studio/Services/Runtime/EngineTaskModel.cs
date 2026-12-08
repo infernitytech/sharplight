@@ -3,7 +3,6 @@ using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Studio.Models;
-using Sharplight.Studio.Services.Threading;
 using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Services.Runtime;
@@ -17,9 +16,7 @@ internal sealed class EngineTaskModel : IEngineModel
 {
     private readonly ModelHost _host;
     private readonly Action _changed;
-    private readonly UpdateThrottle _publish;
-    private LoadProgressTracker _tracker = new();
-    private bool _hasProgress;
+    private readonly LoadStatusPublisher _load;
 
     public EngineTaskModel(ModelLoadRequest request, ComputeDeviceOption device, ModelHost host, bool pinned, Action changed)
     {
@@ -33,7 +30,7 @@ internal sealed class EngineTaskModel : IEngineModel
         Capabilities = request.Capabilities;
         _host = host;
         _changed = changed;
-        _publish = new UpdateThrottle(PublishNow);
+        _load = new LoadStatusPublisher(changed);
         LoadedAt = DateTimeOffset.UtcNow;
     }
 
@@ -68,10 +65,14 @@ internal sealed class EngineTaskModel : IEngineModel
     public DateTimeOffset LoadedAt { get; }
 
     /// <inheritdoc/>
-    public LoadStatus? LoadStatus { get; private set; }
+    public LoadStatus? LoadStatus => _load.Status;
 
     /// <inheritdoc/>
-    public IProgress<LoadStatus>? LoadListener { get; set; }
+    public IProgress<LoadStatus>? LoadListener
+    {
+        get => _load.Listener;
+        set => _load.Listener = value;
+    }
 
     /// <inheritdoc/>
     public CancellationTokenSource Abandon { get; } = new();
@@ -189,18 +190,16 @@ internal sealed class EngineTaskModel : IEngineModel
     /// <summary>Called by the host's loader for every new instance.</summary>
     internal void OnInstanceLoaded(LoadedModel _)
     {
-        LoadStatus = null;
-        _tracker = new LoadProgressTracker();
-        _hasProgress = false;
+        _load.Clear();
         _changed();
     }
 
     /// <summary>A load log line: shown until structured progress arrives (ignored once the model is loaded).</summary>
     internal void OnLoadMessage(string message)
     {
-        if (State == ResidentState.Loading && !_hasProgress)
+        if (State == ResidentState.Loading && !_load.HasProgress)
         {
-            Publish(Runtime.LoadStatus.Message(message));
+            _load.Message(message);
         }
     }
 
@@ -213,51 +212,19 @@ internal sealed class EngineTaskModel : IEngineModel
             return;
         }
 
-        _hasProgress = true;
-        Publish(_tracker.Report(progress));
+        _load.Progress(progress);
     }
 
     /// <inheritdoc/>
     public void OnHostChanged()
     {
-        if (State is ResidentState.Ready or ResidentState.Busy or ResidentState.Loading)
-        {
-            return;
-        }
-
-        LoadStatus = null;
-        _tracker = new LoadProgressTracker();
-        _hasProgress = false;
+        _load.OnHostChanged(State);
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
         Abandon.Cancel();
-        _publish.Dispose();
-    }
-
-    /// <summary>
-    /// Shows a load status: the engine reports per kernel and per uploaded tensor, so listeners and <see cref="IModelRuntime.ModelsChanged"/>
-    /// hear about it at most about 15 times a second (the latest status), and at once when the load is done.
-    /// </summary>
-    private void Publish(LoadStatus status)
-    {
-        LoadStatus = status;
-        _publish.Request();
-        if (status.IsDone)
-        {
-            _publish.Flush();
-        }
-    }
-
-    private void PublishNow()
-    {
-        if (LoadStatus is { } status)
-        {
-            LoadListener?.Report(status);
-        }
-
-        _changed();
+        _load.Dispose();
     }
 }
