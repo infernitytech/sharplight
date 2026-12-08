@@ -1029,9 +1029,15 @@ public static class PlacementPlanner
         // where 0.55 GB were used, and the pool shrunk to fit then left 7 GB free (benchmarks.md §105).
         long io = graph.Inputs.Concat(graph.Outputs.Values).Distinct().Where(v => v.Kind == ValueKind.Input || v.Kind == ValueKind.Intermediate)
             .Where(v => v.Type.Kind != DataTypeKind.String).Sum(v => ValueBytes(v, options));
-        long act = EstimateArena(graph, options) + io + (256L << 20) + (weights + states - kvStates) / 25;
+        long act = EstimateArena(graph, options) + io + (256L << 20) + ScratchBytes(weights + states - kvStates);
         return new ModelFootprint(weights, states, act);
     }
+
+    /// <summary>
+    /// The scratch share of <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/>'s activations for
+    /// <paramref name="residentBytes"/> of weights and per-sequence state: a few percent (1/25) of them.
+    /// </summary>
+    internal static long ScratchBytes(long residentBytes) => residentBytes / 25;
 
     /// <summary>
     /// Bytes of the activation arena a GPU lowering of <paramref name="graph"/> allocates with <paramref name="options"/> (one buffer: on a device
