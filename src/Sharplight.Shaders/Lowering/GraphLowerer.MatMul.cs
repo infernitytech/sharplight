@@ -462,7 +462,7 @@ internal sealed partial class GraphLowerer
             // instead of the dual skinny GEMM at 5-8 rows and the dual form from 9.
             kquantDual = EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
                 a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-                DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), kquantRange.Min - 1, skinnyRows: true);
+                DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), kquantRange.Min - 1, skinnyRows: true, output: output);
             if (kquantDual is not null)
             {
                 var beforeKQuant = _launchCondition;
@@ -542,7 +542,7 @@ internal sealed partial class GraphLowerer
         // K-quant pairs at 9-64 rows: the hand-written K-quant GEMM's dual form, the group in its store (unless it serves them from 5 rows already).
         kquantDual ??= dualFp8 ? null : EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-            DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow);
+            DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow, output: output);
         // K-quant / Q8_0 pairs on the hand-written int8 MMA GEMM (prompt batches, above the K-quant decode GEMM's dual form): its dual
         // form, the group in its store.
         var mmqDual = dualFp8 ? null : EmitNativeMmqDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
