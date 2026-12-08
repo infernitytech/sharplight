@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- #2167 feasibility spike: C# binding of bashkit's C ABI (libbashkit) and a "bash" tool for Microsoft.Extensions.AI.
-       The native library is not in git; tools/fetch-native.sh downloads the pinned release archive into native/<rid>/. -->
+       The native library is not in git; fetch-native.sh (next to this file) downloads the pinned release archive into native/<rid>/. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>sharplight-bashkit</AssemblyName>
