@@ -124,7 +124,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
     internal int ContextsPerPass { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)

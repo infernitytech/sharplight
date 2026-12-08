@@ -91,16 +91,7 @@ internal sealed class Rwkv6GgufMapping : IGgufArchitectureMapping, IGgufSplitMap
     };
 
     /// <inheritdoc/>
-    public string? MapWeightName(string name, GgufMetadataView g)
-    {
-        if (s_global.TryGetValue(name, out var globalName))
-        {
-            return globalName;
-        }
-
-        var m = GgufTensorNames.Block().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var c) ? $"layers.{m.Groups[1].Value}.{c}" : null;
-    }
+    public string? MapWeightName(string name, GgufMetadataView g) => GgufMappingHelpers.MapBlockWeightName(name, s_global, s_layer);
 
     /// <inheritdoc/>
     public IReadOnlyList<WeightInfo>? Split(string ggufName, WeightInfo tensor, GgufMetadataView gguf)

@@ -62,7 +62,7 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
     public int DefaultRecycles { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     /// <inheritdoc/>
     /// <remarks>Folds one short sequence: the first run of the graph happens at load.</remarks>

@@ -107,29 +107,11 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(_llm) ? _llm : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model, _llm);
 
     /// <inheritdoc/>
-    public async Task PrepareAsync(CancellationToken cancellationToken = default)
-    {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await Task.Run(() => Compile(cancellationToken), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => GatedCompilation.RunAsync(_gate, Compile, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<RobotActionResult> PredictAsync(RobotObservation observation, RobotActionOptions? options = null, CancellationToken cancellationToken = default)

@@ -1,6 +1,4 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
-using Sharplight.Audio;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -137,13 +135,8 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
-        int mels = AudioConfig(config).Int("num_mel_bins", 128);
         var features = Features(directory);
-        return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
-        {
-            ["feature-extractor/mel-filters"] = new MemoryWeightSource(
-                () => MemoryMarshal.AsBytes(SlaneyMelFilterBank.Create(mels, features.Fft, features.Rate).AsSpan()).ToArray()),
-        };
+        return HfMappingHelpers.MelFilterAttachments(AudioConfig(config).Int("num_mel_bins", 128), features.Fft, features.Rate);
     }
 
     // norm · (1 + linear2(gelu(linear1(t)))) with t the sinusoidal embedding of the delay: [cos(delay · f_i)..., sin(delay · f_i)...].

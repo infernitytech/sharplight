@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Audio;
 using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
@@ -17,6 +18,9 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
 {
     /// <summary>Formats tried, in order, when the requested one has no encoder on this machine.</summary>
     private static readonly string[] s_fallbacks = [".webm", ".mp4", ".apng", ".gif"];
+
+    /// <summary>The extensions of --reference files read as pictures.</summary>
+    private static readonly string[] s_imageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
 
     /// <summary>The extensions only the bundled FFmpeg encoders write (GIF and APNG have managed encoders as well).</summary>
     private static readonly string[] s_bundledExtensions = [".mp4", ".m4v", ".webm", ".mov", ".mkv"];
@@ -39,8 +43,24 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         }, cancellationToken);
         using var generator = runtime.Services.GetRequiredService<TaskClientProvider>().Create<IVideoGenerator>(model);
         Console.WriteLine($"Loaded {generator.Metadata.ModelName} ({generator.Metadata.Architecture}) on {device.Info.Name} in {stopwatch.Elapsed.TotalSeconds:F1} s");
-        using var result = await GenerateAsync(generator, cancellationToken);
-        await WriteAsync(encoders, output, result, cancellationToken);
+        var request = await RequestAsync(runtime.Services, cancellationToken);
+        try
+        {
+            using var result = await GenerateAsync(generator, request, cancellationToken);
+            await WriteAsync(encoders, output, result, cancellationToken);
+        }
+        finally
+        {
+            // The generator borrows the reference media.
+            foreach (var reference in request.References)
+            {
+                reference.Image?.Dispose();
+                reference.Video?.Audio?.Dispose();
+                reference.Video?.Dispose();
+                reference.Audio?.Dispose();
+            }
+        }
+
         return ExitCodes.Success;
     }
 
@@ -69,16 +89,26 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
             companions[AuxiliaryRoles.ImageEncoder] = imageEncoder;
         }
 
+        if (settings.TextEncoder is { } textEncoder)
+        {
+            companions[AuxiliaryRoles.TextEncoder] = textEncoder;
+        }
+
+        if (settings.AudioVae is { } audioVae)
+        {
+            companions[AuxiliaryRoles.AudioVae] = audioVae;
+        }
+
         return companions;
     }
 
     /// <summary>One generation with progress and timings per phase.</summary>
-    private async Task<VideoGenerationResult> GenerateAsync(IVideoGenerator generator, CancellationToken cancellationToken)
+    private async Task<VideoGenerationResult> GenerateAsync(IVideoGenerator generator, VideoGenerationRequest request, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
         var phaseStart = new Dictionary<VideoGenerationPhase, double>();
         VideoGenerationResult? result = null;
-        await foreach (var update in generator.GenerateStreamingAsync(Request(), Options(), cancellationToken))
+        await foreach (var update in generator.GenerateStreamingAsync(request, Options(), cancellationToken))
         {
             phaseStart.TryAdd(update.Phase, stopwatch.Elapsed.TotalSeconds);
             result = update.Result ?? result;
@@ -93,13 +123,32 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         return result ?? throw new InvalidOperationException("Video generation produced no result.");
     }
 
-    private VideoGenerationRequest Request() => new()
+    /// <summary>The request: the prompts, the keyframes and the reference media, each read by its file extension.</summary>
+    private async Task<VideoGenerationRequest> RequestAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        Prompt = settings.Prompt,
-        NegativePrompt = settings.NegativePrompt,
-        Image = settings.Image is null ? null : ReadImage(settings.Image),
-        LastImage = settings.LastImage is null ? null : ReadImage(settings.LastImage),
-    };
+        var references = new List<VideoReference>();
+        foreach (string path in settings.References)
+        {
+            if (!File.Exists(path))
+            {
+                throw new SampleException($"Reference '{path}' does not exist.", ExitCodes.InvalidInput);
+            }
+
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            references.Add(extension == ".wav" ? VideoReference.FromAudio(services.GetRequiredService<IAudioFileDecoder>().Decode(path))
+                : s_imageExtensions.Contains(extension) ? VideoReference.FromImage(ReadImage(path))
+                : VideoReference.FromVideo(await services.GetRequiredService<VideoDecoderCatalog>().ReadClipAsync(path, cancellationToken: cancellationToken)));
+        }
+
+        return new VideoGenerationRequest
+        {
+            Prompt = settings.Prompt,
+            NegativePrompt = settings.NegativePrompt,
+            Image = settings.Image is null ? null : ReadImage(settings.Image),
+            LastImage = settings.LastImage is null ? null : ReadImage(settings.LastImage),
+            References = references,
+        };
+    }
 
     private VideoGenerationOptions Options() => new()
     {

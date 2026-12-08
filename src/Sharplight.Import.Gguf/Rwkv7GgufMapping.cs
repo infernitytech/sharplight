@@ -86,16 +86,7 @@ internal sealed class Rwkv7GgufMapping : IGgufArchitectureMapping
     };
 
     /// <inheritdoc/>
-    public string? MapWeightName(string name, GgufMetadataView g)
-    {
-        if (s_global.TryGetValue(name, out var globalName))
-        {
-            return globalName;
-        }
-
-        var m = GgufTensorNames.Block().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var c) ? $"layers.{m.Groups[1].Value}.{c}" : null;
-    }
+    public string? MapWeightName(string name, GgufMetadataView g) => GgufMappingHelpers.MapBlockWeightName(name, s_global, s_layer);
 
     /// <summary>The fused interpolation factors are stored [6, 1, 1, C]; canonical weights are [6, C].</summary>
     public WeightInfo MapWeight(WeightInfo w, GgufMetadataView g)

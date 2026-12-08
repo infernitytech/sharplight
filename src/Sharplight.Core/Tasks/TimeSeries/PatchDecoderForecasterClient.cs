@@ -69,7 +69,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
     public IReadOnlyList<float> QuantileLevels => _levels;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -97,16 +97,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     /// <summary>The timesfm package's filling of missing values: leading ones are dropped, the others linearly interpolated between their neighbours.</summary>
     internal static double[] Fill(ReadOnlySpan<float> history)
