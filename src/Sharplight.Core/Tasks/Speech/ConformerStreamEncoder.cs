@@ -12,12 +12,13 @@ namespace Sharplight.Speech;
 /// layer's attention context (its normed inputs of the last left-context rows) and depthwise convolution context (its last kernel − 1 inputs)
 /// are kept here between runs. The rows equal the offline encoder's rows over the whole recording (<see cref="WellKnown.EncodeGraph"/>):
 /// the encoder is causal and its attention sees only the chunks of the left context, so nothing a row depends on comes after its chunk.
-/// Runs end at chunk boundaries except the last one of the stream. Not thread-safe.
+/// Runs end at chunk boundaries except the last one of the stream. Models trained with several lookaheads (the component's <c>chunkChoices</c>) stream
+/// with the chunk <see cref="Reset"/> chooses (<see cref="ChooseChunkRows"/>); the left context and the caches are the same for all of them. Not thread-safe.
 /// </summary>
 internal sealed class ConformerStreamEncoder : IDisposable
 {
-    // The longest run (in rows) one graph execution takes; longer stretches are cut into runs at chunk boundaries.
-    private const int MaxRunChunks = 16;
+    // The longest run (in rows) one graph execution takes (at least one chunk); longer stretches are cut into runs at chunk boundaries.
+    private const int MaxRunRows = 64;
 
     private readonly CompiledModel _graph;
     private readonly Dim _offlineRows;
@@ -29,7 +30,9 @@ internal sealed class ConformerStreamEncoder : IDisposable
     private readonly Value _attentionInput;
     private readonly Value _convInput;
     private readonly Value? _prompt;
-    private readonly int _leftChunks;
+    private readonly int _leftContext;
+    private readonly int _runRows;
+    private int _leftChunks;
     private readonly int _layers;
     private readonly int _convRows;
     private readonly int _hidden;
@@ -57,16 +60,19 @@ internal sealed class ConformerStreamEncoder : IDisposable
     public ConformerStreamEncoder(TaskModel model, CancellationToken cancellationToken)
     {
         var component = model.Description.Component(ModelComponentRoles.Encoder);
-        ChunkRows = Math.Max(component.ConfigValue("chunkRows", 1), 1);
-        _leftChunks = component.ConfigValue("leftContext", 0) / ChunkRows;
-        CacheRows = component.ConfigValue("leftContext", 0);
+        ChunkChoices = SpeechEncoder.ChunkChoicesOf(component);
+        _leftContext = component.ConfigValue("leftContext", 0);
+        CacheRows = _leftContext;
+        DefaultChunkRows = Math.Max(component.ConfigValue("chunkRows", 1), 1);
+        SetChunkRows(DefaultChunkRows);
+        _runRows = Math.Max(MaxRunRows, ChunkChoices[^1]);
         _layers = component.ConfigValue("streamLayers", 0);
         _convRows = component.ConfigValue("streamConvRows", 0);
         _offlineRows = model.Definition.Graphs[WellKnown.EncodeGraph].Outputs[WellKnown.EncoderOutput].Shape[0];
         MaxFrames = (int)component.SymbolBounds[WellKnown.AudioFrameSymbol];
         Factor = (int)Math.Round((double)MaxFrames / RowsOf(MaxFrames));
         MarginRows = MarginOf(Factor);
-        int maxRows = MaxRunChunks * ChunkRows;
+        int maxRows = _runRows;
         var bounds = new Dictionary<string, long>(StringComparer.Ordinal)
         {
             [WellKnown.AudioFrameSymbol] = FramesFor(maxRows + MarginRows) + Factor,
@@ -97,8 +103,14 @@ internal sealed class ConformerStreamEncoder : IDisposable
         }
     }
 
-    /// <summary>Rows per attention chunk (lookahead + 1).</summary>
-    public int ChunkRows { get; }
+    /// <summary>Rows per attention chunk (lookahead + 1) of the current stream (<see cref="Reset"/>).</summary>
+    public int ChunkRows { get; private set; }
+
+    /// <summary>The chunk size of the model's own streaming lookahead (its <c>chunkRows</c>).</summary>
+    public int DefaultChunkRows { get; }
+
+    /// <summary>The chunk sizes (rows) the model was trained with, ascending (one unless it has several lookaheads).</summary>
+    public IReadOnlyList<int> ChunkChoices { get; }
 
     /// <summary>Rows of attention context cached per layer.</summary>
     public int CacheRows { get; }
@@ -177,16 +189,43 @@ internal sealed class ConformerStreamEncoder : IDisposable
         return end ? RowsOf(frames) : CompleteRowsOf(frames) / ChunkRows * ChunkRows;
     }
 
-    /// <summary>The last row of the next run from <see cref="Rows"/> towards <paramref name="ready"/> (exclusive): at most <see cref="MaxRunChunks"/> chunks.</summary>
+    /// <summary>The last row of the next run from <see cref="Rows"/> towards <paramref name="ready"/> (exclusive): the whole chunks of up to 64 rows (one at least).</summary>
     /// <param name="ready">The rows ready (<see cref="ReadyRows"/>).</param>
-    public int RunEnd(int ready) => Math.Min(ready, Rows + (MaxRunChunks * ChunkRows));
+    public int RunEnd(int ready) => Math.Min(ready, Rows + RunLimit);
 
-    /// <summary>Clears the caches for a new stream.</summary>
-    public void Reset()
+    /// <summary>
+    /// The chunk of <paramref name="choices"/> (rows, ascending) whose duration is nearest to <paramref name="interval"/> (the smaller one on a tie): live
+    /// transcription updates once per interval, so a chunk up to about that long adds no waiting, and the longer lookahead is the more accurate one — with
+    /// 0.32 s chunks Nemotron 3.5 ASR misses the last word or period of recordings that end right after the speech, as NeMo and transcribe.cpp do (#2252).
+    /// </summary>
+    /// <param name="choices">The chunk sizes (<see cref="ChunkChoices"/>).</param>
+    /// <param name="interval">The update interval (<see cref="LiveTranscriptionOptions.UpdateInterval"/>).</param>
+    /// <param name="rowSeconds">Seconds per encoder row.</param>
+    public static int ChooseChunkRows(IReadOnlyList<int> choices, TimeSpan interval, double rowSeconds)
+        => choices.OrderBy(c => Math.Abs((c * rowSeconds) - interval.TotalSeconds)).ThenBy(c => c).First();
+
+    /// <summary>Clears the caches for a new stream with chunks of <paramref name="chunkRows"/> rows (one of <see cref="ChunkChoices"/>).</summary>
+    /// <param name="chunkRows">The stream's chunk size; <see langword="null"/>: <see cref="DefaultChunkRows"/>.</param>
+    public void Reset(int? chunkRows = null)
     {
+        SetChunkRows(chunkRows ?? DefaultChunkRows);
         Array.Clear(_attentionCache);
         Array.Clear(_convCache);
         Rows = 0;
+    }
+
+    // Rows one run takes at most: whole chunks.
+    private int RunLimit => Math.Max(1, _runRows / ChunkRows) * ChunkRows;
+
+    private void SetChunkRows(int chunkRows)
+    {
+        if (!ChunkChoices.Contains(chunkRows))
+        {
+            throw new ArgumentOutOfRangeException(nameof(chunkRows), chunkRows, $"The encoder streams in chunks of {string.Join(", ", ChunkChoices)} rows.");
+        }
+
+        ChunkRows = chunkRows;
+        _leftChunks = _leftContext / chunkRows;
     }
 
     /// <summary>
@@ -200,9 +239,9 @@ internal sealed class ConformerStreamEncoder : IDisposable
     {
         int first = Rows;
         int count = end - first;
-        if (count <= 0 || count > MaxRunChunks * ChunkRows)
+        if (count <= 0 || count > RunLimit)
         {
-            throw new ArgumentOutOfRangeException(nameof(end), end, $"A run takes 1 to {MaxRunChunks * ChunkRows} rows after row {first}.");
+            throw new ArgumentOutOfRangeException(nameof(end), end, $"A run takes 1 to {RunLimit} rows after row {first}.");
         }
 
         int windowRow = (int)(WindowStart(first) / Factor);

@@ -252,6 +252,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the language tags (`<en-US>`, ...) as normal pieces; the mapping makes bracketed tags control tokens, as transformers and transcribe.cpp do. The model writes
   `.` `▁` `<en-US>` `▁Next` at every sentence end, so frame recognizers collapse runs of spaces (`FrameSpeechRecognizer.SingleSpaced`; transformers' text keeps
   the double space). The Mac mini has `~/models/hf/nemotron-3.5-asr-streaming-0.6b` and `~/models/speech-gguf/nemotron-3.5-asr-streaming-0.6b{-Q8_0,.q8_0}.gguf`.
+  Lookaheads (#2252, docs/benchmarks/2252.md): the checkpoint (`supported_num_lookahead_tokens`) and transcribe.cpp's GGUF (`att_context_size_choices`)
+  list the trained lookaheads 0 / 3 / 6 / 13 → `encoder.attention.lookaheads` → encoder config `chunkChoices` (rows); NVIDIA's q8_0 names only 3.
+  File transcription runs the longest (`SpeechEncoder.ChunkRows`, transcribe.cpp's offline setting = transformers at 13), live the chunk nearest
+  `UpdateInterval` (`ConformerStreamEncoder.ChooseChunkRows`; default 1 s → 14 rows). At 0.32 s chunks the model loses the last word / period of
+  recordings that stop right after the speech (transformers, NeMo, transcribe.cpp streaming alike) — padding silence does not fix it. Tests pin
+  the chunk with `FrameSpeechRecognizer.FileChunkRows` / `LiveChunkRows` when they compare against lookahead-3 references. fedora-ws has
+  `~/models/speech-gguf/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf`, transcribe.cpp `fcdf11ce` CPU in `~/src/transcribe.cpp/build-cpu/bin`, and the
+  cut FLEURS clips `~/models/audio/fleurs-*-cut.wav` (`NemotronAsrEndingTests`; artifact `models/fleurs-cut-endings-issue-2252.tar.gz`).
 
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
