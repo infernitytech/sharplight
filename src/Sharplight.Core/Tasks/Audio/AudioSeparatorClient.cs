@@ -72,16 +72,7 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     private IReadOnlyList<SeparatedStem> Separate(AudioBuffer mixture, float overlap, IProgress<double>? progress, CancellationToken cancellationToken)
     {

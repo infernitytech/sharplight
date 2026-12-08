@@ -67,16 +67,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     private PooledBuffer<float> Probabilities(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
     {

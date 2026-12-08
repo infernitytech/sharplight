@@ -113,19 +113,7 @@ internal sealed class TextRecognizerClient : ITextRecognizer
         => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(image);
-        image.Validate();
-        options ??= new TextRecognitionOptions();
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.Run(() =>
-        {
-            lock (_gate)
-            {
-                return Recognize(image, options, cancellationToken);
-            }
-        }, cancellationToken);
-    }
+        => TextRecognitionRuns.RunAsync(image, options, _gate, Recognize, cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>Reads one small grey image for at most two tokens (#1522; tasks that take an input text get a short one): the encoder and the decoder take fixed input sizes, so their first runs happen at load.</remarks>

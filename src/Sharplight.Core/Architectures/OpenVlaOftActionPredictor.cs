@@ -117,18 +117,8 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         => TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
-    public async Task PrepareAsync(CancellationToken cancellationToken = default)
-    {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await Task.Run(() => Compile(cancellationToken), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => GatedCompilation.RunAsync(_gate, Compile, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<RobotActionResult> PredictAsync(RobotObservation observation, RobotActionOptions? options = null, CancellationToken cancellationToken = default)

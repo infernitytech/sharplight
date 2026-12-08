@@ -120,18 +120,8 @@ internal sealed class Pi0FastActionPredictor : IRobotActionPredictor
         => TaskServices.Resolve(serviceType, serviceKey, this, _model, _llm);
 
     /// <inheritdoc/>
-    public async Task PrepareAsync(CancellationToken cancellationToken = default)
-    {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await Task.Run(() => Compile(cancellationToken), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => GatedCompilation.RunAsync(_gate, Compile, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<RobotActionResult> PredictAsync(RobotObservation observation, RobotActionOptions? options = null, CancellationToken cancellationToken = default)
@@ -380,20 +370,7 @@ internal sealed class Pi0FastActionPredictor : IRobotActionPredictor
     private static readonly char[] PythonWhitespace = [' ', '\t', '\n', '\r', '\v', '\f'];
 
     private (string Dataset, (Pi0Normalizer State, Pi0Normalizer Action) Normalizers) Statistics(string? dataset)
-    {
-        if (dataset is null)
-        {
-            return _statistics.Count switch
-            {
-                0 => ("", (Pi0Normalizer.Identity, Pi0Normalizer.Identity)),
-                1 => (_statistics.Keys.First(), _statistics.Values.First()),
-                _ => throw new ArgumentException($"This model carries the statistics of {_statistics.Count} datasets; name one in RobotActionOptions.Dataset ({string.Join(", ", _statistics.Keys)}).", nameof(dataset)),
-            };
-        }
-
-        return _statistics.TryGetValue(dataset, out var normalizers) ? (dataset, normalizers)
-            : throw new ArgumentException($"Unknown dataset '{dataset}' (known: {string.Join(", ", _statistics.Keys)}).", nameof(dataset));
-    }
+        => Pi0Normalizer.Select(_statistics, dataset);
 
     private static JsonElement? Feature(JsonElement dataset, string name) => dataset.TryGetProperty(name, out var f) ? f : null;
 }

@@ -1152,13 +1152,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         return compiled;
     }
 
-    private void Release(string key)
-    {
-        if (_compiled.Remove(key, out var compiled))
-        {
-            compiled.Dispose();
-        }
-    }
+    private void Release(string key) => CompiledModels.Release(_compiled, key);
 
     private static Graph.Value Input(CompiledModel model, string name) => model.Graph.Inputs.Single(i => i.Name == name);
 }

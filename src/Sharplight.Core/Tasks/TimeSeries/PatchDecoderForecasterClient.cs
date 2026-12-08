@@ -97,16 +97,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
     /// <summary>The timesfm package's filling of missing values: leading ones are dropped, the others linearly interpolated between their neighbours.</summary>
     internal static double[] Fill(ReadOnlySpan<float> history)

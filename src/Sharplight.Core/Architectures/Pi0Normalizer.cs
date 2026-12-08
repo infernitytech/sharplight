@@ -63,6 +63,30 @@ internal sealed record Pi0Normalizer(string Mode, float[] Center, float[] Spread
 
     private float Range(int i) => Spread[i] - Center[i] is var d && d != 0 ? d : Eps;
 
+    /// <summary>
+    /// The dataset a request normalizes with and its state and action normalizers: the named one, or without a name the only one (the identity
+    /// for a model that carries no statistics).
+    /// </summary>
+    /// <param name="statistics">The normalizers by dataset name.</param>
+    /// <param name="dataset">The requested dataset, or <see langword="null"/> for the model's only one.</param>
+    /// <exception cref="ArgumentException">The dataset is unknown, or none is named and the model carries several.</exception>
+    public static (string Dataset, (Pi0Normalizer State, Pi0Normalizer Action) Normalizers) Select(
+        Dictionary<string, (Pi0Normalizer State, Pi0Normalizer Action)> statistics, string? dataset)
+    {
+        if (dataset is null)
+        {
+            return statistics.Count switch
+            {
+                0 => ("", (Pi0Normalizer.Identity, Pi0Normalizer.Identity)),
+                1 => (statistics.Keys.First(), statistics.Values.First()),
+                _ => throw new ArgumentException($"This model carries the statistics of {statistics.Count} datasets; name one in RobotActionOptions.Dataset ({string.Join(", ", statistics.Keys)}).", nameof(dataset)),
+            };
+        }
+
+        return statistics.TryGetValue(dataset, out var normalizers) ? (dataset, normalizers)
+            : throw new ArgumentException($"Unknown dataset '{dataset}' (known: {string.Join(", ", statistics.Keys)}).", nameof(dataset));
+    }
+
     private static float[] Floats(JsonElement f, string key)
         => f.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetSingle())]
             : throw new InvalidDataException($"pi0: the statistics lack '{key}'.");

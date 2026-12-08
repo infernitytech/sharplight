@@ -1605,13 +1605,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private static bool IsTextGraph(string key)
         => key is DiffusionGraphs.TextEncode or DiffusionGraphs.TextEncode2 or DiffusionGraphs.TextEncode3 or WellKnown.VisionEncodeGraph;
 
-    private void Release(string graph)
-    {
-        if (_compiled.Remove(graph, out var compiled))
-        {
-            compiled.Dispose();
-        }
-    }
+    private void Release(string graph) => CompiledModels.Release(_compiled, graph);
 
     private static Graph.Value Input(CompiledModel model, string name) => model.Graph.Inputs.Single(i => i.Name == name);
 

@@ -179,16 +179,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         _gate.Dispose();
     }
 
-    private int CheckHorizon(int horizon)
-    {
-        ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, "options");
-        if (horizon > _maxHorizon)
-        {
-            throw new ArgumentOutOfRangeException("options", $"The horizon {horizon} exceeds the model's longest horizon {_maxHorizon}.");
-        }
-
-        return horizon;
-    }
+    private int CheckHorizon(int horizon) => TimeSeriesHorizon.Check(horizon, _maxHorizon);
 
     private int CheckPatchSize(int? patchSize)
     {
