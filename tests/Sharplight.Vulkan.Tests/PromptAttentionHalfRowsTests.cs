@@ -90,6 +90,11 @@ public sealed class PromptAttentionHalfRowsTests
     /// <summary>
     /// The steps against the CPU, within the error of the f16 activations and caches; a child run also writes the outputs to a file.
     /// The last case's values reach the upper half of f16's range (attention outputs from 2^15 on stay plain f16 rows).
+    /// The bound measures the f16 rows, so on CUDA (#2452, RTX 4090) the projections keep f16 activations: with
+    /// <see cref="DeviceFeatures.NativeGemmInt8"/> the int8 GEMM reads q8_1 activations from 65 rows (llama.cpp's MMQ scheme; projections alone
+    /// 3.7e-3 relative RMS instead of 3.5e-4). Through the softmax and the o projection over the attention outputs, that reached 4-9 % of a
+    /// row's largest output in single elements. The large-value case also turns <see cref="DeviceFeatures.HalfRateF32Accumulation"/> off: the
+    /// prefill attention's f16 P · V chunks (<c>FN_PV16</c>, GeForce cards) overflow above values of ~2,000 and give NaN (#2456).
     /// </summary>
     [Theory]
     [InlineData("q4_k", 64, true, "neox", 0.03f, 0, 0f)]
@@ -106,7 +111,13 @@ public sealed class PromptAttentionHalfRowsTests
         int maxTokens = s_steps.Max();
         int ctx = s_steps.Sum() + 64;
         string[] labels = [];
-        var got = Diff.RunVulkan(graph, steps, maxTokens: maxTokens, ctx: ctx,
+        var disabled = new HashSet<string> { DeviceFeatures.NativeGemmInt8 };
+        if (common != 0)
+        {
+            disabled.Add(DeviceFeatures.HalfRateF32Accumulation);
+        }
+
+        var got = Diff.RunVulkan(graph, steps, maxTokens: maxTokens, ctx: ctx, disabledFeatures: disabled,
             inspect: m => labels = [.. (m.Segments[0] as Sharplight.Metal.MetalSegment)?.LaunchLabels ?? []]);
         var want = Diff.RunCpu(graph, steps, maxTokens: maxTokens, ctx: ctx);
         for (int s = 0; s < want.Count; s++)
