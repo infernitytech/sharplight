@@ -107,7 +107,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Metal decode step, which follows the weight bytes, ran at 0.57-0.74x of mlx-lm). `SHARPLIGHT_MLX_Q8=0` decodes to BF16 for A/B runs.
   mlx-lm writes scales and biases in the weights' dtype: BF16 ones that f16 cannot hold (scales under 6.1e-5 lose bits as f16 subnormals;
   5 weights of Qwen3-4B-8bit, 7 of Qwen3-8B-8bit = 0.9 GB of codes) take `q8_1b_g64`, the same block with a bf16 scale and offset, instead of
-  falling back to BF16 for the whole weight. The 2 to 5-bit types have only the f16 form (their scales are 17x larger at 4 bits).
+  falling back to BF16 for the whole weight. The 2 to 5-bit types have only the f16 form (their scales are ~17x larger at 4 bits): such a
+  weight (group a multiple of 64) takes `q8_1b_g64` too, codes widened to bytes, 8.5 bits per weight instead of 16 (#2408,
+  benchmarks/2408.md). A 4.5-bit bf16 sibling of `q4_1_g64` was not worth its kernels: of 8 mlx-community 4 / 3-bit files (Qwen3 0.6B-14B,
+  Gemma 4 E2B / E4B) only Qwen3-14B-4bit has one such weight (`embed_tokens`, 61 of 12.2M scales, the smallest 2.4e-6).
+  Tiny checkpoints with such scales: `tiny-llama-mlx-{4,8}bit-g64-small-scales` (mk_tiny_quantized.py `small_rows`: four rows of
+  `layers.0.mlp.down_proj` scaled by 1e-4; artifact `models/tiny-llama-mlx-small-scales-issue-2408.tar.gz`, extract into `~/models/hf`),
+  checked bit for bit in `QuantizedImportTests.SmallBf16ScalesDequantizeLikeTheLibrary*`.
   Generic kernels only (`load8_q8_1_g64`, quant_group.slang; no integer-dot decoder on the CPU): on the M6 the single-row matvec is at
   the DRAM rate with them (~139 GB/s; a step of 16 codes per thread behind one scale load measured the same and was not kept).
 - MLX group-64 weights (#2278, benchmarks/2278.md): `q4_1_g64` ({ f16 d; f16 m; u8 qs[32] }, two `q4_1` code runs per block) keeps mlx-lm's

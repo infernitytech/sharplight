@@ -16,7 +16,9 @@ namespace Sharplight.Import.HuggingFace;
 /// in groups of 64 (mlx-lm's default) keep their groups too (<see cref="DataType.Q4_1_G64"/>: one scale and bias per 64 codes, 4.5 bits
 /// per weight as in the file instead of Q4_1's 5.0, #2278; <c>SHARPLIGHT_MLX_G64=0</c> reads them as Q4_1). 6 to 8-bit weights
 /// in groups of a multiple of 64 keep their codes as bytes (<see cref="DataType.Q8_1_G64"/>: 8.5 bits per weight, the file's size at
-/// 8 bits, #2279; <see cref="DataType.Q8_1B_G64"/> where the scales and biases are bf16 values that are no f16 values; <c>SHARPLIGHT_MLX_Q8=0</c> decodes them to BF16). Other bit
+/// 8 bits, #2279; <see cref="DataType.Q8_1B_G64"/> where the scales and biases are bf16 values that are no f16 values; <c>SHARPLIGHT_MLX_Q8=0</c> decodes them to BF16).
+/// 2 to 5-bit weights in groups of a multiple of 64 whose bf16 scales or biases are no f16 values take <see cref="DataType.Q8_1B_G64"/> as well
+/// (8.5 bits per weight, #2408; rare: one weight in the published Qwen3 / Gemma 4 4-bit files checked). Other bit
 /// widths and group sizes decode to BF16. The FP modes (<c>mxfp4</c>, <c>nvfp4</c>, <c>mxfp8</c>, no biases) are read by
 /// <see cref="HfMlxFloatWeights"/>.
 /// </summary>
@@ -25,7 +27,7 @@ internal static unsafe class HfMlxWeights
     /// <summary><c>SHARPLIGHT_MLX_G64=0</c>: group-64 weights of up to 4 bits as Q4_1 (the scale and bias repeated per 32 codes), for A/B runs.</summary>
     private static readonly bool s_group64 = FeatureToggles.ReadBool("SHARPLIGHT_MLX_G64") ?? true;
 
-    /// <summary><c>SHARPLIGHT_MLX_Q8=0</c>: 6 to 8-bit weights decoded to BF16 (as before #2279), for A/B runs.</summary>
+    /// <summary><c>SHARPLIGHT_MLX_Q8=0</c>: 6 to 8-bit weights (and 2 to 5-bit ones with bf16-only scales) decoded to BF16 (as before #2279), for A/B runs.</summary>
     private static readonly bool s_bytes64 = FeatureToggles.ReadBool("SHARPLIGHT_MLX_Q8") ?? true;
 
     /// <summary>The checkpoint tensors with MLX-quantized weights converted and their scale and bias tensors removed.</summary>
@@ -129,9 +131,11 @@ internal static unsafe class HfMlxWeights
         nint packed = (nint)codes.Pointer;
         long rowWordBytes = words * 4;
         // Scales and biases as f16 where every one is an f16 value, else as bf16 where the file has them so (a bf16 scale below f16's
-        // normal range is no f16 value: Qwen3-8B-8bit has 7 such weights).
+        // normal range is no f16 value: Qwen3-8B-8bit has 7 such weights). 2 to 5-bit weights have only the f16 forms; with bf16 scales
+        // that are no f16 values (Qwen3-14B-4bit's embed_tokens, #2408) they take the bf16 byte form too, 8.5 bits per weight instead of 16.
         bool half = HfPackedBits.FitsHalf(scales) && HfPackedBits.FitsHalf(biases);
-        if (s_bytes64 && bits is >= 6 and <= 8 && group % 64 == 0 && (half || (scales.DType == "BF16" && biases.DType == "BF16")))
+        bool bf16 = scales.DType == "BF16" && biases.DType == "BF16";
+        if (s_bytes64 && (bits is >= 6 and <= 8 || (bits is >= 2 and <= 5 && !half)) && group % 64 == 0 && (half || bf16))
         {
             return Converted(codes, half ? DataType.Q8_1_G64 : DataType.Q8_1B_G64, shape, rows, (row, destination) =>
             {
