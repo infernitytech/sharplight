@@ -739,8 +739,9 @@ internal sealed partial class GraphLowerer
     /// bit and the readers' quantize_fp8 launch goes. By default the rows of <c>gemm_fp8_decode.cu</c> (<see cref="Fp8DecodeKernelMaxRows"/>),
     /// whose small blocks share the SMs and hide each block's arrival (Gemma 4 E4B FP8 on the RTX 4090 at 16 rows: the pair +1.2 µs, down's
     /// quantize_fp8 -1.8 µs per layer); <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to <see cref="NativeFp8DecodeFormMaxRows"/>,
-    /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=2</c>) run one or two blocks per SM in waves, where each block's fence and counter round trip delays
-    /// the next wave (64 rows: the pair +3.8 µs against -2.5 µs). Not under batch-invariant serving nor without the decode form; the output
+    /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=2</c>) run one or two blocks per SM in waves: their blocks only signal and a designated block per group
+    /// quantizes it (#2421, benchmarks/2421.md), but the split groups' pass at the end of the last wave still costs more than down's
+    /// quantize_fp8 saves (64 rows: the pair +2.7 µs against -2.4 µs, the step +0.03 ms; 24-32 rows level). Not under batch-invariant serving nor without the decode form; the output
     /// conditions of <see cref="Fp8StorableOutput"/>. <c>SHARPLIGHT_FP8_DECODE_QSTORE=0</c> turns it off.
     /// </summary>
     private long Fp8DecodeStoreMaxRows(Value? output, TensorRef y, long n, long k, string? cudaEpilogue)

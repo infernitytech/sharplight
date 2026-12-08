@@ -63,9 +63,12 @@
 // unscaled and the fix-up multiplies its sums: the same results. F8N_KADD (#1361 measurement switch) as gemm_fp8_tma.cu's.
 //
 // F8N_QSTORE (#2348; DUAL in one token tile (T <= F8N_BM), without F8N_KS or with the tail split F8N_KSW): besides the f32 outputs (y, or
-// yout with F8N_KSW), the down projection's E4M3 activation rows of them at q (QCAP rows, quantize_fp8's layout with the dense scale copy),
-// written by the block that completes each 128-value group (fp8_group_store.cu, placed in front of this file; counters at qarr, one per
-// group, zero before the launch): quantize_fp8's codes and scales bit for bit, so the readers' quantize_fp8 launch goes.
+// yout with F8N_KSW), the down projection's E4M3 activation rows of them at q (QCAP rows, quantize_fp8's layout with the dense scale copy):
+// quantize_fp8's codes and scales bit for bit, so the readers' quantize_fp8 launch goes. A 128-value group spans F8N_QPARTS tiles; one
+// designated block per group, dispatched after the group's other blocks, waits for their signals (counters at qarr, one per group, zero
+// before the launch) and quantizes the group from the f32 rows in L2 (fp8_group_store.cu, placed in front of this file; #2421): the plain
+// tiles and the tail split's split groups by the group's last tile (its fix-up), the tail split's groups of whole tiles by the split blocks
+// of the last wave. The other blocks signal and leave without waiting for the counter's return.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
 // MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD, F8N_QSTORE, QCAP (F8N_QSTORE). Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
@@ -364,6 +367,28 @@ static __device__ __forceinline__ const f8n_u8* f8n_wrow(const F8nParams& p, con
     return f8n_wcodes(w, row);
 }
 
+#if F8N_QSTORE
+// Tiles per 128-value group and rows per warp of the group pass (fp8_group_store.cu).
+#define F8N_QPARTS (128 / F8N_BOUT)
+#define F8N_QROWS ((F8N_BM + F8N_THREADS / 32 - 1) / (F8N_THREADS / 32))
+#ifdef F8N_KSW
+// The tail split's deferred groups (#2421): the groups all of whose tiles run whole, [0, F8N_QDEFER). Their whole tiles only signal; split
+// block j (blockIdx.x - F8N_KSW, F8N_QSPLIT of them) quantizes groups j, j + F8N_QSPLIT, ... while its first stages' copies are in flight:
+// the whole tiles ran in the earlier waves, so the wait is short, and the passes spread over the last wave's blocks. (After the slice the
+// passes lengthened the last wave; keeping them off the slices of groups' last tiles, which run the split groups' passes, gained nothing.)
+#define F8N_QDEFER (F8N_KSW / F8N_QPARTS)
+#define F8N_QSPLIT ((N / F8N_BOUT - F8N_KSW) * F8N_KS)
+static __device__ __forceinline__ void f8n_deferred_passes(const F8nParams& p)
+{
+#pragma unroll 1
+    for (f8n_u32 g = blockIdx.x - F8N_KSW; g < F8N_QDEFER; g += F8N_QSPLIT)
+    {
+        f8q_wait_pass<F8N_THREADS / 32, F8N_QROWS>(p.yout, Y_STRIDE, p.q, p.qarr, g, F8N_QPARTS, p.T);
+    }
+}
+#endif
+#endif
+
 extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8nParams p)
 {
     extern __shared__ __align__(128) f8n_u8 smem[];
@@ -541,6 +566,13 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
         f8n_commit();
     }
+#if F8N_QSTORE && defined(F8N_KSW)
+    // The deferred groups' passes of a split block, while its first stages' copies are in flight.
+    if (!skWhole)
+    {
+        f8n_deferred_passes(p);
+    }
+#endif
 
 #if F8N_SLICES > 1
     float total[F8N_FM][F8N_FN][4];
@@ -865,13 +897,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
     }
 #if F8N_QSTORE
-    // The E4M3 rows of the tile's 128-value group, by the block completing it (the split tiles' fix-up blocks below).
+    // The E4M3 rows of the tile's 128-value group (#2421): a whole tile signals its stores (the deferred groups' passes run in the split
+    // blocks, the others' in the fix-up of the group's last tile); a plain decode tile signals, or, the group's last tile, waits and quantizes.
 #ifdef F8N_KSW
     if (skWhole)
-#endif
     {
-        f8q_group_store<F8N_THREADS / 32, (F8N_BM + F8N_THREADS / 32 - 1) / (F8N_THREADS / 32)>(yb, ys, p.q, p.qarr, n0 / 128, 128 / F8N_BOUT, p.T);
+        f8q_signal(p.qarr, n0 / 128);
     }
+#else
+    if ((n0 / F8N_BOUT) % F8N_QPARTS != F8N_QPARTS - 1)
+    {
+        f8q_signal(p.qarr, n0 / 128);
+    }
+    else
+    {
+        f8q_wait_pass<F8N_THREADS / 32, F8N_QROWS>(yb, ys, p.q, p.qarr, n0 / 128, F8N_QPARTS - 1, p.T);
+    }
+#endif
 #endif
 #if F8N_KS > 1
     // The split's fix-up: the last block of the output tile to arrive sums its slices (the stores above made visible first).
@@ -943,7 +985,15 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
     }
 #if F8N_QSTORE
-    f8q_group_store<F8N_THREADS / 32, (F8N_BM + F8N_THREADS / 32 - 1) / (F8N_THREADS / 32)>(p.yout, Y_STRIDE, p.q, p.qarr, n0 / 128, 128 / F8N_BOUT, p.T);
+    // The group's last tile waits for the others (whole tiles' and fix-ups' signals) and quantizes the group; the others signal.
+    if (skTile % F8N_QPARTS != F8N_QPARTS - 1)
+    {
+        f8q_signal(p.qarr, n0 / 128);
+    }
+    else
+    {
+        f8q_wait_pass<F8N_THREADS / 32, F8N_QROWS>(p.yout, Y_STRIDE, p.q, p.qarr, n0 / 128, F8N_QPARTS - 1, p.T);
+    }
 #endif
 #else
     const f8n_u64 sliceElems = (f8n_u64)p.T * N;
