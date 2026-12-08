@@ -61,6 +61,18 @@ night, priority medium: "N tests of <suite> failed only in the full run on <host
 messages and their counts, the suites of the run without results, and "memory pressure" when the messages are out-of-memory errors
 (`InsufficientMemoryException`, "has no room") or a suite was killed (exit 137). They are not recorded as failing in `state.json`, so a
 failure the next night is probed again. A probe without a result XML counts as unknown (like an unbuildable commit), not as a pass.
+A probe counts as good only when the test passes there (#2168): the cases of the test that failed at the night's commit must pass, or the
+test must not exist yet. A skip ("No cuda device"), a case that did not run, a resource failure (GPU placement / device OOM, host OOM,
+device unavailable) or a failure with another exception type than the night's is **inconclusive**: a skip or a resource failure is probed
+once more (after the GPU wait), then the search takes the nearest other commit of the range, and a range it cannot narrow is drafted as
+"first bad merge unknown: between X and Y, inconclusive probes (X: GPU OOM, ...)" instead of naming a merge. The good end (the suite's
+last night) is only assumed to pass — a skipped case leaves no failure in the full run either — so it is probed when the search ends next
+to it; a test that fails there too gets "fails at the good end as well". A test that does not exist at the good end (`git grep` of its
+class and method in `tests/<suite>`, no build) is searched only from the first commit that has it; failing there, it is drafted as
+"fails on main since it was added in #N" (no regression to bisect). #2162 (9031898e6dc8, 2026-12-07) blamed 61a1e04ba for
+ProteinStructureReferenceTests.MatchesTransformers(hf, vulkan) because its "good" probes had failed with a `DeviceOutOfMemoryException`
+(BatchBench held the GPU) and an `InsufficientMemoryException` and been skipped for "No cuda device"; the test (#1851) had failed with
+the same assertion since its first night.
 
 Shared GPU (#1686): the GPU classes on NVIDIA record the night's GPU occupancy (`tools/nightly/gpu_occupancy.py`) before and every 30 s
 during each suite and each probe: `nvidia-smi` used / total memory and the compute apps on the run's GPUs (those in

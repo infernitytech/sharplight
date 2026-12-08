@@ -8,6 +8,13 @@ public sealed record GenerationRequest : GenerationRequestBase
     /// <summary>Maximum generated tokens; 0 or less means as many as the context window allows. Always capped by the room left in the context.</summary>
     public int MaxTokens { get; init; } = 256;
     /// <summary>
+    /// Compute the prompt into the engine's reusable context and end without generating (finish <see cref="FinishReason.Length"/>, no generated
+    /// tokens): a warm-up of a prefix later requests start with (<see cref="Chat.ModelService.WarmUpAsync"/>). The sequential engine then needs
+    /// no logits, so a prompt a session holds completely costs nothing (<see cref="GenerationUsage.CachedTokens"/> = the prompt). A hint: an
+    /// engine or decoder that does not know it (masked-diffusion models) generates up to <see cref="MaxTokens"/> tokens as usual, so set that to 1.
+    /// </summary>
+    public bool PromptOnly { get; init; }
+    /// <summary>
     /// The reasoning effort of a model that steers its layers by effort (<see cref="IBatchDecoder.ReasoningEfforts"/>, Raon-1: <c>low</c>,
     /// <c>medium</c>, <c>high</c>, ...; <c>none</c> = thinking off, which the prompt should turn off too); null = the model's default. Every
     /// row of the sequence carries the effort's factor, and cached KV is only shared between requests with the same factor. Ignored by models

@@ -155,13 +155,15 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   a device: `SHARPLIGHT_TEST_PROVIDER=webgpu-profile SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json> SHARPLIGHT_DUMP_KERNELS=DIR dotnet run
   --project tests/Sharplight.Vulkan.Tests -c Release` dumps the WGSL of every kernel the suite compiles (its tests then fail where they
   run the graphs; only the dump matters), the widest corpus for check-wgsl.sh. 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
-  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
-  parser depth on an unrolled 128-deep `max` chain, #2166). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
+  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass (at `sg1` too since #2166: Tint's parser stops at a nesting
+  depth of ~128, and Slang folds an unrolled `r = max(r, a[i])` / `s = fma(w[i], x[i], s)` loop into one nested expression, so such loops
+  over more than 32 steps stay rolled on WGSL, `SL_WGSL_LONG_CHAIN(n)` in common.slang: attention's `WG / SG` partials at `sg1`,
+  `recurrent_conv1d`'s taps). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
   `sg8v_s9`, `sg32_s9`, checked with `GPU=1` so f16 kernels are covered) has no uniformity error left; 12 per profile fail otherwise:
   `int64_t*` parameters (#2179, fixed: `SlI64` / `SlU64`), NaN constants (fixed by #2176: Tint folds `asfloat(0x7FC00000u)` /
   `asfloat(0x7F800000u)` and rejects the constant, so kernels write `SL_NAN` / `SL_INF` (common.slang; on WGSL the bitcast of a function
   parameter, which is no constant expression, and `1.0 / 0.0`, Slang's `_slang_getInfinity` helper) or `1.0 / 0.0` / `-1.0 / 0.0`) and
-  128-tap `fma` chains in `recurrent_conv1d` (#2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
+  128-tap `fma` chains in `recurrent_conv1d` (fixed by #2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
   (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
   keeps the analysis on unless `UNIFORMITY=off`.
 - **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile

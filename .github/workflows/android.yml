@@ -134,7 +134,7 @@ jobs:
         run: |
           lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
           tools/aot-check/ci-step.sh "$RID smoke host" ${{ matrix.clang }} -std=c11 -Wall -Wextra -Werror -pedantic -Isrc/Sharplight.Native/include \
-            tools/c-api-check/smoke.c -o "$RUNNER_TEMP/dist/smoke-$RID" -L"$lib" -lSharplight.Native
+            tools/c-api-check/smoke.c -o "$RUNNER_TEMP/dist/smoke-$RID" -L"$lib" -lSharplight.Native -lm
           tools/aot-check/ci-step.sh "$RID check publish" bash -c \
             'source tools/aot-check/publish.sh && publish_aot tools/android-check/Sharplight.AndroidCheck "$RUNNER_TEMP/check"'
           cp "$RUNNER_TEMP/check/Sharplight.AndroidCheck" "$RUNNER_TEMP/dist/android-check-$RID"

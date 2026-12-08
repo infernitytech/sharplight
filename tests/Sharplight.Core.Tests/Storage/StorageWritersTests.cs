@@ -28,7 +28,6 @@ public sealed partial class StorageWritersTests
         ["apps/Sharplight.Studio/Services/CodingTools/CodingToolsService.cs"] = "Settings > Coding tools (#1003): the user's home, where ~/.claude/settings.json and ~/.codex/config.toml live (third-party config, not Sharplight data)",
         ["apps/Sharplight.Studio/Services/Server/KestrelApiServer.cs"] = "ASP.NET content root (read only, no static files)",
         ["samples/Sharplight.Cli/HttpServer.cs"] = "ASP.NET content root (read only, no static files)",
-        ["src/Sharplight.Bashkit/BashkitLibrary.cs"] = "loads the bashkit native library shipped next to the app (read only, #2167 / #2258)",
     };
 
     [Fact]

@@ -44,15 +44,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
   #237; fixed `[H, W, C]` with `OnnxImportOptions.ImageSizes` / a declared shape, else flattened `[H·W, C]` + `OnnxOutputLayout.OuterSymbols`).
   Codecs live in `Sharplight.ImageCodecs` (on top of Core since #1085: public `ImageCodec.Decode` / `Read` return an `RgbImage`; the op uses the internal
-  `DecodeSamples` with its gray / BGR layouts): own JPEG, JPEG 2000, WebP, Netpbm and TIFF decoders
-  bit-exact with Pillow (libjpeg-turbo / OpenJPEG / libwebp), which the node tests compare exactly — StbImageSharp's JPEG is ±2 off, so keep
-  it for PNG / BMP / GIF only. `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes (`tools/gen-jpeg2000-tests.py`,
-  `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.DecodeSamples(data, maxPixels)` checks the header's size before
-  any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound) — a new decoder must call
-  `PixelLimit.Check` right after parsing its dimensions. JPEG 2000 tier-1 runs code-blocks in parallel and the wavelet column passes on
-  `Vector<T>` lanes; keep them bit-exact (no FMA, same operation order as the scalar lines). Tier-1 (`CodeBlockDecoder`, #297, benchmarks §173) uses OpenJPEG's
-  per-stripe-column flag words and a branch-free `MqDecoder.Decode` on registers held in locals; conditional (`?:`) selects there
-  compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
+  `DecodeSamples` with its gray / BGR layouts). Since #2296 they are SkiaSharp's (`SkiaImageDecoder`; native `libSkiaSharp` per RID, Linux from
+  `SkiaSharp.NativeAssets.Linux.NoDependencies`, the version Avalonia uses in Studio): JPEG and WebP through libjpeg-turbo / libwebp are bit-exact
+  with Pillow, which the node tests compare exactly (#2296 checked 4:4:4 / 4:2:2 / 4:2:0 / progressive / gray JPEG and every libwebp fixture; JPEG
+  ~3x faster than the former managed decoder). JPEG 2000, TIFF, Netpbm, PSD and TGA are refused by signature (`NotSupportedException`; human
+  decision in #2296, the three node tests are skip-listed). `Sharplight.ImageCodecs.Tests` compares fixtures with Pillow decodes
+  (`tools/gen-jpeg-tests.py`, `tools/gen-webp-tests.py`; a venv with `pillow numpy` is enough). `ImageCodec.DecodeSamples(data, maxPixels)` checks
+  the header's size (`SKCodec.Info`) before any image-sized allocation (`ImageTooLargeException`, #255; `ImageDecodeOp` passes its compiled bound);
+  Skia needs a header up to the first scan / IDAT, so hostile-header tests patch real files.
 
 - Dynamic int8 files (#1696, benchmarks/1696.md): DynamicQuantizeLinear is emitted as Reduce / Round(Div) / Clip (bit-equal to ORT's codes)
   and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums). The CPU lowering (#1714,

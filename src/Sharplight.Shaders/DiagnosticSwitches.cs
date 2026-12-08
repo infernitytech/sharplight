@@ -2005,6 +2005,12 @@ internal static class DiagnosticSwitches
     public static bool SkinnyEpilogue { get; } = IsNotZero("SHARPLIGHT_SKINNY_EPILOGUE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_SKINNY_INTDOT_EPILOGUE=0</c>) keeps a group folded after a matmul of int-dot weights (Q8_0 / K-quants; e.g. Gemma's
+    /// logit soft cap after a Q8_0 LM head) as its own launch at the skinny GEMM's rows instead of applying it in that store (#2102).
+    /// </summary>
+    public static bool SkinnyIntDotEpilogue { get; } = IsNotZero("SHARPLIGHT_SKINNY_INTDOT_EPILOGUE");
+
+    /// <summary>
     /// True (<c>SHARPLIGHT_SPLITK_FUSED=1</c>) runs the split-K reduction of gemm_cm2 and the fp8 GEMM in the last workgroup of each
     /// output tile (splitk.slang) instead of its own launch (<c>splitk_reduce</c>). Off by default: on the RTX PRO 4500 the last
     /// workgroup's serial read of the tile's slices cost more than the launch it saves (benchmarks.md section 61).
@@ -2636,6 +2642,13 @@ internal static class DiagnosticSwitches
     /// them (scale vector, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1704).
     /// </summary>
     public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_MMQ_CUDA_EPILOGUE=0</c>): on CUDA the Slang int8 GEMM (the row counts below the hand-written int8 GEMM's, e.g.
+    /// 33-127 rows of a Q8_0 LM head on Blackwell) stores the product and the group folded after it (Gemma's logit soft cap) runs as its own
+    /// launch, as before #2102.
+    /// </summary>
+    public static bool MmqCudaEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_CUDA_EPILOGUE");
 
     /// <summary>
     /// <c>SHARPLIGHT_MMQ_SLICED_EPILOGUE=0</c>: on Vulkan, a product whose columns are sliced into the members of a QDQ encoder's merged

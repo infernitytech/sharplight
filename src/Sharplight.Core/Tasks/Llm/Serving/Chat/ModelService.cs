@@ -646,7 +646,7 @@ public sealed class ModelService
         _ = BuildConstraint(probe, full);
         var request = new GenerationRequest
         {
-            PromptTokens = full.Tokens[..common], Sampling = SamplingOptions.Greedy, MaxTokens = 1, Priority = prefix.Priority, Tenant = prefix.Tenant,
+            PromptTokens = full.Tokens[..common], Sampling = SamplingOptions.Greedy, MaxTokens = 1, PromptOnly = true, Priority = prefix.Priority, Tenant = prefix.Tenant,
             CachePartition = prefix.CachePartition, CacheSalt = prefix.CacheSalt, Timeout = prefix.Timeout, QueueTimeout = prefix.QueueTimeout,
             ReasoningEffort = ReasoningEffort(prefix),
         };
@@ -742,8 +742,10 @@ public sealed class ModelService
         bool forced = useTools && r.ToolChoice.Mode is ToolChoiceMode.Required or ToolChoiceMode.Function;
         bool strict = useTools && r.ToolChoice.Mode == ToolChoiceMode.Auto && r.Tools.Any(t => t.Strict);
         var format = r.ResponseFormat;
-        // Only a template-specific format tells which syntax to enforce (an unknown template lists all of them).
-        var callFormat = _formats.Count == 1 ? _formats[0] : null;
+        // Only a template-specific format tells which syntax the model writes by itself (an unknown template lists all of them, and the parser
+        // reads each): strict tools are enforced in that syntax only. A forced call has to be made whatever the template says, so a template
+        // that names no syntax gets the first listed one (#2320: SmolLM2's template renders no tools; its forced call was free text).
+        var callFormat = _formats.Count == 1 || (forced && _formats.Count > 1) ? _formats[0] : null;
         if (format is null && !(callFormat is not null && (forced || strict)))
         {
             return null;

@@ -80,6 +80,11 @@ internal static partial class SingleFileCheckpoint
                 return WanConfig.Architecture;
             }
 
+            if (MiniMaxH3Checkpoint.TransformerPrefix(names) is not null)
+            {
+                return MiniMaxH3Config.Architecture;
+            }
+
             if (HunyuanVideoCheckpoint.TransformerPrefix(names) is not null)
             {
                 return HunyuanVideoFolder.Architecture;

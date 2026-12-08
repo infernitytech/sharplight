@@ -239,6 +239,13 @@ public sealed class SpeechOpsTests
     /// operands (the elementwise qc / qp, the split-K reductions or separate bias launches of k, v and the positions) instead of its conversion
     /// launches; matvec row counts (1) convert them. Rows 150 take the split GEMMs of 512-wide projections.
     /// </summary>
+    /// <remarks>
+    /// A single row of Q8_0 weights runs on the integer-dot matvec over q8_1-quantized activations on SPIR-V compiles
+    /// (<see cref="CompileOptions.ExactSingleRowActivations"/>, under every matrix precision), so that step is bound by the 8-bit activations and
+    /// not by f16: with one key the output is the v projection's row, whose 512 terms of |x| &lt;= 1 (a step of 1/127) times weights of up to
+    /// 0.05 err by 1.3e-3 rms, 5.1e-3 at most over its 512 values (#2322: the same values on the M6 and on CI's M1 through MoltenVK, under
+    /// Strict too; Metal, which keeps single rows on the f32 matvec, stays within 3.2e-4). A missing bias (up to 0.1) is still far off.
+    /// </remarks>
     [Theory]
     [InlineData("q8_0")]
     [InlineData("f16")]
@@ -268,7 +275,9 @@ public sealed class SpeechOpsTests
         b.Output("y", b.Emit1("RelativeAttention", [qc, qp, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(Dim)))));
         var steps = new[] { 1, 37, 150 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * Hidden, 80 + i)), (positions, Rnd.F(((2L * t) - 1) * Hidden, 90 + i)))).ToList();
         IProfiledSegment? segment = null;
+        bool intDotRow = type == DataType.Q8_0 && TestSwitches.Provider == VulkanProvider.ProviderName;
         double err = Diff.Check("RelativeAttention", b.Build(), steps, 2e-3, 2e-3, maxTokens: 160, what: $"conformer block {weightType}", precision: MatrixPrecision.Fast,
+            stepAtol: step => intDotRow && steps[step].T == 1 ? 1.5e-2 : 0,
             inspect: m =>
             {
                 segment = m.Segments[0] as IProfiledSegment;
