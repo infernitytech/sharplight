@@ -1620,6 +1620,56 @@ another process:
 
   `SHARPLIGHT_LOAD_TIMING=1` prints `[load] segment N: unlocked X MB of copied weights' sources before the residency commit`.
 
+### Resident before the upload (#2283)
+
+Report (#2236's memory record, Mac mini M6 16 GB): every Sharplight run of a Q8_0 GGUF showed a compressor peak of ~8.1 GB, one
+more copy of the weights beside the 8.7 GB in Metal buffers; llama.cpp stayed near 1 GB. At 16K the machine reached the critical
+pressure level and swapped out 2.2M pages.
+
+There is no second copy. Q8_0 is repacked straight into the Metal buffers' contents (`WeightCopier.CopyChunk`), no scratch stays
+alive, and the mapped source is page cache. The 8 GB are the Metal buffers themselves, on their way in. A timeline of the load
+(`bench/s2283/timeline.py`, Gemma 4 E4B Q8_0, `--bench 512`) shows it:
+
+- Shared-storage buffers are ordinary anonymous memory until they are resident. The segment filled them first (12.7 s) and the
+  residency set was committed at the first execution. With less free memory than the model's size (other processes, the file's own
+  page cache), the system compressed the weights as fast as they were written: the compressor grew from 3.6 to 8.2 GB during the
+  upload while wired memory stayed at 2.0 GB. The first `requestResidency` then decompressed and wired them (7.7 s, compressor back
+  to 1.5 GB).
+- Committing the set before the upload is not enough. `requestResidency` wires the empty buffers in 0.1-1.5 s, but Metal ends the
+  residency of a set that no command buffer uses 2.5-4.5 s later: wired memory fell from 10.6 back to 2.2 GB in the middle of the
+  upload, and the rest went through the compressor as before. The same happened with the default settings, where the segment
+  already committed early for the prefault's locks (#1052).
+- **Fix: resident before the upload, and kept so.** `MetalSegment` commits the residency set before it copies weights, and
+  `MetalResidencySet.BeginKeepResident` asks for the residency again every 250 ms (0.1 ms when resident) until 30 s after the
+  upload, by when the first execution's command buffers hold it. A model that is loaded and not run is Metal's to unwire again.
+  The sources of copied weights are unlocked before the commit as before (#1307). `SHARPLIGHT_MTL_RESIDENT_UPLOAD=0` restores the
+  old order.
+
+Qwen3-8B Q8_0 (8.71 GB), `sharplight --provider metal --bench 512 --batch 2048` with `SHARPLIGHT_MTL_PREFAULT_LOCK=0
+SHARPLIGHT_MTL_NO_COPY=0`, alternating runs on the Mac mini (other agent slots running):
+
+| | Compressor growth | Swap-outs (16 KiB pages) | Upload + `requestResidency` | pp512 / decode tok/s |
+|---|---:|---:|---:|---:|
+| Resident upload | 0.39 / 0.36 GB | 0 / 0 | 7.9 / 8.5 s | 1144 / 17.8, 1140 / 17.9 |
+| `SHARPLIGHT_MTL_RESIDENT_UPLOAD=0` | 6.9 / 7.8 GB | 1,446 / 495 | 11.8 / 10.2 s | 1137 / 17.8, 1135 / 17.8 |
+
+`MODELS=qwen8b ROWS=q8_0 ENGINES=sharplight-metal bench/s2236/run.sh` (peak wired / peak compressor in MB / pressure level /
+swap-outs per run, as docs/benchmarks/2236.md "Memory"; three passes in this order within 25 minutes):
+
+| N | Resident upload, busy machine | `SHARPLIGHT_MTL_RESIDENT_UPLOAD=0` | Resident upload |
+|---|---|---|---|
+| 1 | 11,035 / 4,934 / 4 / 196,268 | 10,956 / 8,158 / 2 / 122,968 | 10,997 / 1,702 / 1 / 0 |
+| 512 | 11,051 / 2,808 / 2 / 108,952 | 11,057 / 8,154 / 2 / 96,196 | 11,063 / 1,719 / 1 / 24 |
+| 4,096 | 11,610 / 2,933 / 4 / 594,859 | 11,557 / 8,144 / 2 / 210,504 | 11,551 / 1,712 / 1 / 0 |
+| 16,384 | 13,343 / 7,018 / 4 / 1,512,903 | 13,514 / 8,132 / 2 / 584,104 | 13,285 / 3,328 / 2 / 72,839 |
+
+The first pass ran while other slots' test suites held memory (load average 8.5, 1.9 GB of swap in use at its start): what
+the wired model displaces then is other processes' memory, which is where the compressor and the swap-outs of that pass come from.
+Its peaks are machine-wide, so they include that. At 16,384 tokens the 16K KV cache and compute buffers leave under 1 GB free
+(llama.cpp swaps there too, #2236). Decode and prefill are the same as in #2236 (18.1 / 17.8 / 16.8 / 13.8 tok/s at depth
+0 / 512 / 4K / 16K, pp512 1139, pp4096 1017, pp16384 716 tok/s in the third pass). With the default settings (prefault lock,
+wrapped mappings) Gemma 4 E4B Q8_0 peaks at 3.3 GB of compressor instead of 8.2 GB (`e4b_default_settings_mem.tsv`).
+
 ### Weights held once (#940)
 
 Report (M1 Pro, NativeAOT, the transcribe.cpp GGUFs): wired memory after loading Parakeet Ultra +1.64 GB (transcribe.cpp +0.92 GB) and

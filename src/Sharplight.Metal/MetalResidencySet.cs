@@ -22,7 +22,14 @@ internal sealed unsafe class MetalResidencySet : IDisposable
     /// <summary>... or that took at least this long.</summary>
     private const double MinReportedMs = 5;
 
+    /// <summary>Period of the requests that keep the set resident during an upload (<see cref="BeginKeepResident"/>).</summary>
+    private const int KeepResidentPeriodMs = 250;
+
     private readonly Lock _lock = new();
+    /// <summary>Uploads in progress (<see cref="BeginKeepResident"/>), their timer and the end of the last one's linger (guarded by <see cref="_lock"/>).</summary>
+    private int _keepers;
+    private Timer? _keepTimer;
+    private long _keepUntil;
     /// <summary>The queues the set is attached to (guarded by <see cref="_lock"/>).</summary>
     private readonly List<nint> _queues = [];
     private bool _pending;
@@ -193,6 +200,82 @@ internal sealed unsafe class MetalResidencySet : IDisposable
         }
     }
 
+    /// <summary>
+    /// Keeps the committed set resident until the matching <see cref="EndKeepResident"/> (#2283): Metal ends the residency of a set no
+    /// command buffer uses a few seconds after <c>requestResidency</c> (Mac mini M6, macOS 27: 2.5-4.5 s), which unwires its buffers
+    /// in the middle of a weight upload; the system then compresses what the upload wrote. While a segment uploads, a timer asks for
+    /// the residency again every <see cref="KeepResidentPeriodMs"/> ms (0.1 ms when the set is resident).
+    /// </summary>
+    internal void BeginKeepResident()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _keepers++;
+            _keepTimer ??= new Timer(_ => KeepResident(), null, KeepResidentPeriodMs, KeepResidentPeriodMs);
+        }
+    }
+
+    /// <summary>
+    /// Ends one <see cref="BeginKeepResident"/>; the set is kept resident for <paramref name="lingerMs"/> more (the time until the
+    /// first execution, whose command buffers keep it resident themselves). After that an unused set is Metal's to unwire again.
+    /// </summary>
+    internal void EndKeepResident(int lingerMs)
+    {
+        lock (_lock)
+        {
+            _keepers = Math.Max(0, _keepers - 1);
+            _keepUntil = Math.Max(_keepUntil, Environment.TickCount64 + lingerMs);
+        }
+    }
+
+    /// <summary>Whether the timer of <see cref="BeginKeepResident"/> runs (an upload in progress, or the linger after one).</summary>
+    internal bool KeepsResident
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _keepTimer is not null;
+            }
+        }
+    }
+
+    private void KeepResident()
+    {
+        // A commit in progress holds the lock for as long as its requestResidency wires: skip the tick.
+        if (!_lock.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_keepers == 0 && Environment.TickCount64 >= _keepUntil)
+            {
+                _keepTimer?.Dispose();
+                _keepTimer = null;
+                return;
+            }
+
+            using var pool = AutoreleasePool.Push();
+            ObjCRuntime.SendVoid(Handle, Selectors.RequestResidency);
+        }
+        finally
+        {
+            _lock.Exit();
+        }
+    }
+
     /// <summary>Detaches the set from its queues, ends its residency and releases it.</summary>
     public void Dispose()
     {
@@ -204,6 +287,8 @@ internal sealed unsafe class MetalResidencySet : IDisposable
             }
 
             _disposed = true;
+            _keepTimer?.Dispose();
+            _keepTimer = null;
             foreach (nint queue in _queues)
             {
                 ObjCRuntime.SendVoid(queue, Selectors.RemoveResidencySet, Handle);
