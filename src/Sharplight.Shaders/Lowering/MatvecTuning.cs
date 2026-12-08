@@ -51,6 +51,30 @@ internal sealed record MatvecTuning
     /// </summary>
     public bool GridSubBlockSteps { get; init; }
 
+    /// <summary>
+    /// Q4_1_G64 (MLX affine 4-bit, group 64) split-K steps of one 8-byte run of codes (<c>MV_G64_SUB</c>, #2465: two 32-bit code loads and one
+    /// load of the block's scale and offset per 16 weights instead of 8 byte loads and a scale / offset load per 8), in every split-K matvec
+    /// of the compile like <see cref="Q4HalfSteps"/>, and in <c>matvec_nr</c>. 0: the 8-weight groups; 1: run steps with every weight decoded as
+    /// before (<c>d * q + m</c>); 2: run steps with the block's scale and offset applied to the sums (<c>d * sum(q x) + m * sum(x)</c>, one
+    /// multiply-add per weight less; rounds differently); 3 (#2473): as 2 with the codes decoded four at a time, a mask and one
+    /// <c>unpack_unorm4x8_to_float</c> per four weights instead of a shift, a mask and a conversion per weight (the codes as q / 255, the
+    /// high nibbles in place as 16 q / 255, with 255 and 255 / 16 in the groups' scales; rounds differently again). Same step time on the
+    /// Apple M6 (memory-bound), less GPU power with every form: Qwen3-4B 4-bit at depth 0 10.5 / 8.2 / 7.6 / 6.8 W (docs/benchmarks/2465.md,
+    /// 2473.md).
+    /// </summary>
+    public int GroupRunSteps { get; init; }
+
+    /// <summary>
+    /// ggml Q4_K / Q6_K split-K steps of one 8-byte run of codes (<c>MV_KQ_SUB</c>, #2474), in every split-K matvec of the compile like
+    /// <see cref="Q4HalfSteps"/>. Q4_K: 16 weights of two sub-blocks from two 32-bit code loads and one decode of both sub-blocks' 6-bit
+    /// scales and mins (the super-block header as four words), instead of 8 byte loads and a scale / min decode from byte loads per 8
+    /// weights. Q6_K: 16 weights of two quarters of a 128-value half (one <c>ql</c> run and its <c>qh</c> bytes, the half's scales as two words).
+    /// 0: the 8-weight groups; 1: run steps with every weight decoded as before; 2: run steps with each group's scale applied to its sum
+    /// and Q4_K's min to the sum of the group's activations (rounds differently). On the Apple M6 the Q4_K groups were clock-bound
+    /// (GPU at P12-P13): docs/benchmarks/2474.md.
+    /// </summary>
+    public int KQuantRunSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -85,6 +109,21 @@ internal sealed record MatvecTuning
         if (GridSubBlockSteps)
         {
             parts.Add("iq2 / iq3 sub-block steps");
+        }
+
+        if (GroupRunSteps != 0)
+        {
+            parts.Add(GroupRunSteps switch
+            {
+                3 => "q4_1_g64 run steps, codes unpacked four at a time, scale and offset on the sums",
+                2 => "q4_1_g64 run steps, scale and offset on the sums",
+                _ => "q4_1_g64 run steps",
+            });
+        }
+
+        if (KQuantRunSteps != 0)
+        {
+            parts.Add(KQuantRunSteps == 2 ? "q4_k / q6_k run steps, scales and mins on the sums" : "q4_k / q6_k run steps");
         }
 
         if (ExtraMacros.Count > 0)

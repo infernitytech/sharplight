@@ -1,0 +1,4 @@
+q4km 0 decode run 0: 198 steps, GPU ms median 18.86 (first 26.87, min 18.70, max 26.87), wall 19.16 ms/step = 52.19 tok/s, host gap 0.093 ms, GPU idle 0.275 ms, 18.3 W, state P12.5
+q4km 16384 decode run 3: 64 steps, GPU ms median 35.99 (first 36.29, min 35.80, max 36.64), wall 36.25 ms/step = 27.58 tok/s, host gap 0.066 ms, GPU idle 0.246 ms, 15.0 W, state P11.9
+q4km 16384 decode run 4: 64 steps, GPU ms median 36.02 (first 36.43, min 35.84, max 37.83), wall 36.34 ms/step = 27.52 tok/s, host gap 0.062 ms, GPU idle 0.239 ms, 14.9 W, state P11.9
+q4km 16384 decode run 5: 64 steps, GPU ms median 35.99 (first 36.54, min 35.79, max 36.54), wall 36.25 ms/step = 27.58 tok/s, host gap 0.055 ms, GPU idle 0.230 ms, 14.9 W, state P11.9

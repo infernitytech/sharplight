@@ -9,7 +9,11 @@ namespace Sharplight.Metal;
 /// <item>Apple10 (M5 / M6; measured on the M6): Q4_0 half-block steps and 8 SIMD-groups per row of <c>matvec_sk</c> from K = 2048 (Gemma 4
 /// 12B QAT q4_0 decode kernels 53.8 → 50.9 ms per step; at K = 1024 8 SIMD-groups leave threads idle: Qwen3-0.6B's gate / up 0.84 → 1.04 ms),
 /// and NVFP4 sub-block steps (#1311: Gemma 4 E4B NVFP4 GGUF dual gate / up [2560→10240] 327 → 199 µs, decode 32.2 → 45.2 tok/s at depth 512),
-/// and IQ2 / IQ3 grid-format sub-block steps (#1298: dual gate / up [5120→17408] IQ2_XXS 481 → 397 µs, IQ2_S 495 → 399 µs, IQ3_XXS 496 → 457 µs).</item>
+/// and IQ2 / IQ3 grid-format sub-block steps (#1298: dual gate / up [5120→17408] IQ2_XXS 481 → 397 µs, IQ2_S 495 → 399 µs, IQ3_XXS 496 → 457 µs),
+/// and Q4_1_G64 run steps with the scale and offset on the sums (#2465, docs/benchmarks/2465.md: the decode step is memory-bound either way,
+/// Qwen3-4B MLX 4-bit at depth 0 60.5 → 60.8 tok/s, GPU power 10.4 → 7.4 W),
+/// and Q4_K / Q6_K run steps with the scales and mins on the sums (#2474, docs/benchmarks/2474.md: the Q4_K groups were clock-bound, the GPU
+/// at P12-P13; Qwen3-4B Q4_K_M at depth 0 52 → 54 tok/s at about half the GPU power).</item>
 /// <item>Apple7 (M1; measured on a customer's M1 Pro, #1104, benchmarks §332.1): llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every
 /// format (4 rows per SIMD-group, 2 SIMD-groups per threadgroup), single rows and the row-invariant buckets alike: Gemma 4 12B QAT q4_0 decode
 /// 12.88 → 19.05 tok/s at depth 512 (KV f16; 77.0 → 52.0 ms per step, llama.cpp b12774 20.5), +42-48 % at depths 512 / 2048 with KV f16
@@ -71,6 +75,26 @@ internal static class MetalMatvecTuning
             tuning = tuning with { GridSubBlockSteps = iq };
         }
 
+        if (DiagnosticSwitches.MatvecGroupRunSteps is { } runs)
+        {
+            if (runs is not (0 or 1 or 2 or 3))
+            {
+                throw new ArgumentException($"SHARPLIGHT_MTL_MV_G64_SUB={runs}: 0 (8-weight groups), 1 (run steps), 2 (run steps, scale and offset on the sums) or 3 (2 with the codes unpacked four at a time).");
+            }
+
+            tuning = tuning with { GroupRunSteps = runs };
+        }
+
+        if (DiagnosticSwitches.MatvecKQuantRunSteps is { } kq)
+        {
+            if (kq is not (0 or 1 or 2))
+            {
+                throw new ArgumentException($"SHARPLIGHT_MTL_MV_KQ_SUB={kq}: 0 (8-weight groups), 1 (run steps) or 2 (run steps, scales and mins on the sums).");
+            }
+
+            tuning = tuning with { KQuantRunSteps = kq };
+        }
+
         if (DiagnosticSwitches.MatvecExtraMacros.Count > 0)
         {
             tuning = tuning with { ExtraMacros = DiagnosticSwitches.MatvecExtraMacros };
@@ -87,7 +111,7 @@ internal static class MetalMatvecTuning
     /// <summary>The measured defaults of a family (see the class summary).</summary>
     public static MatvecTuning FamilyDefault(int appleFamily) => appleFamily switch
     {
-        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true, Fp4SubBlockSteps = true, GridSubBlockSteps = true },
+        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true, Fp4SubBlockSteps = true, GridSubBlockSteps = true, GroupRunSteps = 3, KQuantRunSteps = 2 },
         7 => MatvecTuning.Default with { RowsPerSubgroupFormats = new HashSet<string>(["all"], StringComparer.OrdinalIgnoreCase) },
         _ => MatvecTuning.Default,
     };

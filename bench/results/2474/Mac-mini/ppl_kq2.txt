@@ -1,0 +1,4 @@
+sequence 0: 511 tokens, mean NLL 2.51970, PPL 12.4248
+sequence 1: 511 tokens, mean NLL 3.12212, PPL 22.6943
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 1022 predictions, mean NLL 2.82091, PPL 16.7921
+argmax hash 5fb66636faeb20c2

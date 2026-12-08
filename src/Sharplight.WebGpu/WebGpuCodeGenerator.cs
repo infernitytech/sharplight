@@ -20,6 +20,10 @@ internal sealed class WebGpuCodeGenerator
 
     private const string CodeTargetPrefix = "wgsl_";
 
+    // SHARPLIGHT_WEBGPU_SIBLING_CELLS_MIB: the MiB of sibling output cells per segment (#2460, LoweringOptions.SiblingCellBytes; default 64,
+    // 0 = every output in the activation arena, an A/B switch).
+    private static readonly long SiblingCellBytes = Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_WEBGPU_SIBLING_CELLS_MIB") ?? 64) * (1L << 20);
+
     /// <param name="subgroupSize">The subgroup size kernels are specialized for: the adapter's, a logical one, or 1 without subgroups.</param>
     /// <param name="logicalSubgroups">True for logical subgroups of <paramref name="subgroupSize"/> lanes inside larger or varying hardware ones.</param>
     /// <param name="bufferSlots">Storage buffer slots per kernel (bindings 1 to this many; binding 0 holds the parameters).</param>
@@ -148,6 +152,8 @@ internal sealed class WebGpuCodeGenerator
             CrossWorkgroupFences = false,
             // Every dispatch of a pass sees the writes of the one before: the split-K launches share one scratch buffer (#2291).
             OrdersEveryDispatch = true,
+            // The outputs of sibling launches in buffers of their own, so wgpu lets them run together (#2460).
+            SiblingCellBytes = SiblingCellBytes,
             Cache = cache,
             MatMulInputStatistics = (device as WebGpuDevice)?.Options.MatMulInputStatistics,
         });

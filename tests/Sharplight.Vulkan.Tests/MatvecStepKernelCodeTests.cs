@@ -5,7 +5,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The split-K matvecs over Q4_0 half-block steps (#71, CUDA C++ only since #436, forced on here for SPIR-V and Metal too:
 /// matmul.slang <c>load_step</c> / <c>step_x</c>, <c>MV_STEP_GROUPS</c> 2), over NVFP4 sub-block steps (<c>MV_FP4_SUB</c>, #1311: Metal
-/// Apple10's default; NVFP4, NVFP4_GS and the planar forms) and the
+/// Apple10's default; NVFP4, NVFP4_GS and the planar forms), over Q4_1_G64 run steps (<c>MV_G64_SUB</c> 1 to 3, #2465, #2473: Metal Apple10's default is 3), over Q4_K / Q6_K run steps (<c>MV_KQ_SUB</c> 1 and 2, #2474: Metal Apple10's default is 2) and the
 /// per-group step of the other formats compile to SPIR-V, CUDA C++ and Metal without a device (several columns and rows per
 /// workgroup, the multi-output q / k / v form; the dual form needs a generated epilogue and is covered by DualGemmTests), so a host without a working Vulkan driver still checks the SPIR-V side.
 /// </summary>
@@ -17,6 +17,9 @@ public sealed class MatvecStepKernelCodeTests
     private const int Nvfp4Gs = 60;
     private const int Nvfp4P = 140;
     private const int Nvfp4PGs = 141;
+    private const int Q4_1G64 = 69;
+    private const int Q4K = 12;
+    private const int Q6K = 14;
 
     [Fact]
     public void KernelsCompileToSpirVCudaAndMetal()
@@ -25,23 +28,35 @@ public sealed class MatvecStepKernelCodeTests
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
         {
             // Q4_0: both step forms on every target (MV_Q4_HALF's default depends on the target); the NVFP4 forms with MV_FP4_SUB (the same switch).
-            foreach (var (format, half) in new[] { (Q4_0, "0"), (Q4_0, "1"), (Q8_0, "0"), (Nvfp4, "1"), (Nvfp4Gs, "1"), (Nvfp4P, "1"), (Nvfp4PGs, "1") })
+            foreach (var (format, half) in new[] { (Q4_0, "0"), (Q4_0, "1"), (Q8_0, "0"), (Nvfp4, "1"), (Nvfp4Gs, "1"), (Nvfp4P, "1"), (Nvfp4PGs, "1"), (Q4_1G64, "1"), (Q4_1G64, "2"), (Q4_1G64, "3"), (Q4K, "1"), (Q4K, "2"), (Q6K, "1"), (Q6K, "2") })
             {
                 foreach (var (cols, rows) in new[] { (1, 1), (1, 2), (4, 2), (8, 1) })
                 {
                     var m = Macros(format);
-                    m[format == Q4_0 ? "MV_Q4_HALF" : "MV_FP4_SUB"] = half;
+                    m[StepMacro(format)] = half;
                     m["MV_COLS"] = $"{cols}";
                     m["MV_SK_ROWS"] = $"{rows}";
                     m["MV_FMA_CHAIN"] = rows > 1 ? "1" : "0";
                     Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk", target, m, null, TestContext.Current.CancellationToken).Code.Length > 0, $"matvec_sk {format} {cols} {rows} {target}");
                 }
 
+                // The rows-per-SIMD-group matvec takes the Q4_1_G64 run step too (#2465).
+                if (format == Q4_1G64)
+                {
+                    foreach (int cols in new[] { 1, 4 })
+                    {
+                        var nr = Macros(format);
+                        nr[StepMacro(format)] = half;
+                        nr["MV_COLS"] = $"{cols}";
+                        Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_nr", target, nr, null, TestContext.Current.CancellationToken).Code.Length > 0, $"matvec_nr {format} {cols} {target}");
+                    }
+                }
+
                 // One row, one row with the members' bias rows (MULTI_BIAS, #60) and a row-invariant bucket of 4 columns (#156).
                 foreach (var (cols, bias) in new[] { (1, false), (1, true), (4, false) })
                 {
                     var multi = Macros(format);
-                    multi[format == Q4_0 ? "MV_Q4_HALF" : "MV_FP4_SUB"] = half;
+                    multi[StepMacro(format)] = half;
                     multi["MV_COLS"] = $"{cols}";
                     multi["MULTI"] = "3";
                     multi["MVM_WG1"] = "768";
@@ -67,6 +82,14 @@ public sealed class MatvecStepKernelCodeTests
         }
     }
 
+    private static string StepMacro(int format) => format switch
+    {
+        Q4_0 => "MV_Q4_HALF",
+        Q4_1G64 => "MV_G64_SUB",
+        Q4K or Q6K => "MV_KQ_SUB",
+        _ => "MV_FP4_SUB",
+    };
+
     private static Dictionary<string, string> Macros(int format) => new()
     {
         ["SG"] = "32", ["WFMT"] = $"{format}", ["K"] = "3072", ["N"] = "3072", ["X_STRIDE"] = "3072", ["Y_STRIDE"] = "3072",
@@ -76,8 +99,10 @@ public sealed class MatvecStepKernelCodeTests
     private static int RowBytes(int format) => format switch
     {
         Q4_0 => 3072 / 32 * 18,
-        Nvfp4 or Nvfp4P => 3072 / 64 * 36,
+        Nvfp4 or Nvfp4P or Q4_1G64 => 3072 / 64 * 36,
         Nvfp4Gs or Nvfp4PGs => 3072 / 64 * 40,
+        Q4K => 3072 / 256 * 144,
+        Q6K => 3072 / 256 * 210,
         _ => 3072 / 32 * 34,
     };
 }

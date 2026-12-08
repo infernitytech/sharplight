@@ -1,0 +1,20 @@
+# watt.sh, depth 0, one run each (3 x 256 steps), in the order taken. "groups": 8-weight groups (MV_G64_SUB unset), "sums": MV_G64_SUB=2.
+form                                                   GPU ms/step  tok/s   W     state
+groups (default layout: 8 SIMD-groups per row)         16.26        60.46   10.4  P7.7
+groups, SHARPLIGHT_MTL_MV_SK_SG=4                      16.51        59.42   10.5  P7.0
+groups, SHARPLIGHT_MTL_MV_SK_SG=2                      16.80        58.44    9.0  P7.0
+groups, SHARPLIGHT_MTL_MV_SK_SG=1                      17.25        56.89    8.7  P7.0
+groups, SHARPLIGHT_MTL_MV_NR=all (4 rows x 2 SG)       17.61        55.73    8.8  P7.2
+runs (MV_G64_SUB=1)                                    16.18        60.39    8.0  P7.0
+sums (MV_G64_SUB=2)                                    16.13        60.83    7.4  P7.0
+sums, SHARPLIGHT_MTL_MV_SK_SG=4                        16.25        60.37    7.1  P7.0
+sums, SHARPLIGHT_MTL_MV_SK_SG=2                        16.54        59.34    7.0  P7.0
+sums, SHARPLIGHT_MV_ROWS=1                             16.06        61.09    8.5  P7.0
+sums, SHARPLIGHT_MV_ROWS=4                             16.84        58.31    6.7  P7.8
+sums, SHARPLIGHT_MV_ROWS=4 SHARPLIGHT_MTL_MV_SK_SG=4   17.21        57.02    8.2  P9.9
+sums, SHARPLIGHT_MV_ROWS=8 SHARPLIGHT_MTL_MV_SK_SG=4   19.41        50.70    9.8  P12.9
+sums, codes masked in place, x pre-scaled (removed)    16.12-16.15  60.4-60.8  7.6-7.7  P7.0   (against sums 7.4-7.5 in the same rotation)
+sums, SHARPLIGHT_MTL_MV_NR=all (4 rows x 2 SG)         17.32        56.55    9.0  P10.5
+sums, MV_NR=all MV_NR_SG=4                             17.30        56.74    9.2  P10.6
+sums, MV_NR=all MV_NR_R0=2                             16.99        57.69    6.5  P7.0
+sums, MV_NR=all MV_NR_R0=2 MV_NR_SG=8                  17.06        57.57    6.5  P7.0

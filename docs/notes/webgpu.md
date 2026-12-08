@@ -32,6 +32,8 @@ rewrite or prelude change):
 - `uniform Params p` → a read-only `ByteAddressBuffer` at binding 0, `p = buf.Load<Params>(0)` (naga's SPIR-V backend panics on
   pointers to std430 struct members, which Slang's uniform-pointer form produces).
 - Lowering: `CrossWorkgroupFences = false`, code target `wgsl_sg<subgroup size>[v]_s<slots>`.
+- A dereference right after `)` is read as a multiplication: `if (c) *(T*)p = v;` fails to compile ("no overload for '*'"); write the
+  braces (mmvq.slang's `quantize_q8_1`, #2462).
 
 ## Subgroups (#2131)
 
@@ -67,7 +69,7 @@ feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(
 
 `WebGpuSegment` allocates one buffer per `BufferDecl`, except memory shared with the graph's other segments on the device (#2291, as on
 Vulkan / CUDA; `WebGpuDevice.SharedArenas` by `StateScope`): activation buffers by name (the lowering's liveness-packed `activations`
-arena and its scratch buffers: a later segment that needs more allocates a larger one, which the segments after it share), and the
+arena, its scratch buffers and the sibling cells of #2460: a later segment that needs more allocates a larger one, which the segments after it share), and the
 inputs / outputs that cross segments, which are `WebGpuBuffer.View`s (an offset) into the memory of `CompileOptions.SegmentIo`
 (`SharedSegmentIoCopies` = 1). A sparse segment keeps its own activations (it runs on a worker thread). Per launch the distinct buffers
 become slots, each bound as a window from its lowest used offset (the view's offset included; aligned down to
@@ -85,8 +87,12 @@ Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so
 immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they
 are blocks in one storage buffer at binding 0. A pipeline's layout has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
 cached per (launch, pipeline layout, block); with immediates, one per (launch, layout). The parameter buffer keeps its blocks between
-executions: only blocks whose bytes changed (symbols) are written, and none while every pipeline of the segment takes immediates. Launches of a run share one compute pass, submitted every 64 launches
-(`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
+executions: only blocks whose bytes changed (symbols) are written, and none while every pipeline of the segment takes immediates. Launches of a run share one compute pass, submitted in pieces
+so the GPU starts while the rest is recorded: 32 launches first (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run), then each piece
+1.5x the one before (`SHARPLIGHT_WEBGPU_SUBMIT_GROWTH`, 1 = even pieces; #2461), a tail under half a piece joins the last one. Each
+submission costs the GPU ~19 µs on an RTX 4090 (wgpu-core adds a "Transit" command buffer per submitted buffer and a pre-pass one per
+compute pass, and the driver idles between submissions), while the host records a launch in ~1.4 µs against ~2 µs of GPU time, so
+growing pieces keep the GPU fed with fewer submissions; growth 2 lets the GPU wait for the host ([benchmarks/2461.md](../benchmarks/2461.md)). WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
 Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
 (`IDeviceForwardingSegment`: the host still reads a value back and writes it into the same place).
@@ -145,15 +151,51 @@ compiles one pipeline per launch shape from text passes over Slang's WGSL (`Wgsl
   profiles (one pass per launch) read ~20 % higher with immediates: compare profiles only at the same setting.
 
 A pass that meets WGSL of another shape leaves the kernel as it was (only the folded grid throws). The toggles are A/B switches.
+**Barriers between independent launches** (#2460, [benchmarks/2460.md](../benchmarks/2460.md), probe `bench/s2460`): wgpu tracks each
+buffer's state per compute pass, per whole buffer. It skips the barrier before a dispatch only when every buffer the dispatch binds is
+new to the pass or read-only both before and now. Read-write → read-write always gets one, and so does any change of state. Passes cost
+~3 µs each (a command buffer of their own), so they are no way out. So the segment records the launches in `HazardTracker`'s barrier
+batches (`SHARPLIGHT_WEBGPU_REORDER`). It binds every buffer a launch reads and does not write read-only (`SHARPLIGHT_WEBGPU_READONLY_VALUES`;
+the runtime scalars too; a launch never binds one WebGPU buffer both ways). The lowering puts the outputs of the units of a dependency
+level that holds several into "sibling cells", activation buffers of their own named `cell:<n>` (`LoweringOptions.SiblingCellBytes`,
+`GraphLowerer.SiblingCells`, `SHARPLIGHT_WEBGPU_SIBLING_CELLS_MIB`, default 64 per segment). Values placed after their level emitted a
+launch take a cell whose last value died 64 levels back (new to the 64-dispatch pass); the level's first launch and multi-output matvec
+members take any free one. Before a batch whose later launches read buffers the pass holds read-write, an empty transition dispatch
+(`WebGpuDevice.TransitionPipeline`, no workgroups) binds them read-only (`SHARPLIGHT_WEBGPU_TRANSITIONS`). `Stats` simulates wgpu's
+states, and `SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1` prints each launch with its batch, barrier and bindings. SmolLM2-135M decode on an RTX
+4090: 395 → 306 barriers, GPU span 1.16-1.20 → 0.97-1.01 ms, +9 MiB at 512 rows. A new launch pattern that keeps its barriers usually
+writes the arena from a non-first launch of a batch, or reads a buffer the batch writes (`SHARPLIGHT_WEBGPU_LIST_LAUNCHES` shows which).
+
 Where the per-dispatch time goes (#2292, [benchmarks/2292.md](../benchmarks/2292.md); tools in `bench/s2292`: a Vulkan layer that rewrites
 wgpu's barriers and timestamps every command buffer, and a wgpu-native microbenchmark). wgpu records a pipeline barrier (1-2 buffer
 barriers, graphics stages included) and a descriptor set bind before every dispatch. The barrier makes each kernel's latency count, not its
 throughput: without barriers a SmolLM2 step is 0.26 ms of GPU work (Vulkan 0.18 ms), with them ~1.0-1.1 ms (Vulkan 0.85 ms with a barrier
 before each of its dispatches, 0.70 ms with its 274). The parts of the ~0.7 ms gap: 121 more barriers (~0.19 ms; wgpu tracks whole
-buffers and every launch touches the shared activation arena, #2460), latency per barrier-separated dispatch (~0.16 ms, of which the
+buffers and every launch touches the shared activation arena; down to 306 since #2460, above), latency per barrier-separated dispatch (~0.16 ms, of which the
 immediates took ~0.1), gaps at the 64-launch submissions (~0.13 ms, #2461), host time before and after the GPU (~0.15-0.2 ms) and kernel
 throughput (~0.08 ms, #2462). Not the cause: naga's bounds checks (it emits none: wgpu turns on robustBufferAccess2, and turning that
 off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproducible), bind group changes (free).
+
+**Kernel throughput** (#2462, [benchmarks/2462.md](../benchmarks/2462.md); per-kernel tools in `bench/s2292`: `BL_MODULES`, `BL_SKIP`,
+`BL_STATS`). Two causes found:
+
+- **Integer addresses hide the slot.** An integer address is `slot << SL_WG_OFFSET_BITS | offset`; `(T*)(uint64_t(p) + n)` turns the slot
+  into `address >> 28`, which no compiler folds (the add might carry into it), so the constant-slot specialization is lost and every load
+  through the result branches over the slots. common.slang's `rowStart` (every `load8` decoder) and `byteAt` use pointer arithmetic on
+  WGSL (offsets are 32 bits there anyway; the integer form stays on the other targets for >4 GiB tensors). SmolLM2-135M Q8_0 decode GPU busy
+  821 → 755 µs per step. New kernel code should not round-trip pointers through integers on WGSL; ~50 such sites remain (#2482).
+- **No int-dot matvec**: the f32 split-K matvec of a 1536 → 576 Q8_0 projection costs WebGPU ~65 µs of a barrier-free SmolLM2 step against
+  ~29 µs for the Vulkan provider's int-dot matvec. WebGPU now reports `int_dot` (`WebGpuAdapterSummary.IntDot`) for GPUs behind Vulkan /
+  D3D12: naga compiles WGSL's `dot4I8Packed` to `OpSDot`. Not behind Metal (no packed int8 dot on Apple GPUs), not on CPU adapters
+  (lavapipe, so the tests' path is unchanged), not in the browser build yet (the page's `wgslLanguageFeatures` would have to be asked;
+  wgpu-native v29's `wgpuInstanceHasWGSLLanguageFeature` aborts the process, "not implemented"). K-quants gain (Qwen3-0.6B Q4_K_M decode
+  ~435 → ~610 tok/s with the slot fix). Single rows of Q8_0 stay on the f32 matvec (`ExactSingleRowActivations`, as on every non-SPIR-V target): the
+  int-dot path's separate `quantize_q8_1` launch adds a barrier-separated dispatch per input, which costs more than the matvec saves
+  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free; #2481). Norms write the
+  q8_1 rows of their int-dot readers only from the readers' first int-dot row count on (`Q8ReaderRow`). The 2-8-row int-dot launches
+  still cost Q8_0-only models 3-5 % of decode in per-step variant selection on the host (#2484).
+
+The rest of the barrier-free gap (SmolLM2 ~251 vs 178 µs) is codegen in the same kernels (dual gate / up matvec, mmvq; #2483).
 
 The #2188 view of the same gap (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
 
@@ -287,7 +329,8 @@ Status (2026-12-07, Chrome for Testing 158):
 
 `wgpuInstanceWaitAny` is unimplemented (poll with `wgpuDevicePoll`), error filter `Internal` panics, subgroups only via the native
 feature `0x00030021`, adapter info reports subgroup sizes 0 (the probe measures them: NVIDIA 32, lavapipe — the fallback adapter — 8),
-`wgpuQuerySetDestroy` followed by `wgpuQuerySetRelease` panics ("Cannot remove a vacant resource"; release only).
+`wgpuQuerySetDestroy` followed by `wgpuQuerySetRelease` panics ("Cannot remove a vacant resource"; release only),
+`wgpuInstanceHasWGSLLanguageFeature` is exported but panics ("not implemented"; the process aborts).
 
 ## Testing
 

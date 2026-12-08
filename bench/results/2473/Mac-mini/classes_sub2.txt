@@ -1,0 +1,6 @@
+[mtl] matvec (Apple family 10): matvec_sk sg=8 from K=2048, q4_0 half-block steps, nvfp4 sub-block steps, iq2 / iq3 sub-block steps, q4_1_g64 run steps, scale and offset on the sums, q4_k / q6_k run steps, scales and mins on the sums
+gateup                  0.1874   150       0.177   8.0   100%   P7.0  P7 100%
+down                    0.0969   145       0.172   7.1   100%   P7.0  P7 100%
+qkv                     0.0612   145       0.173   7.7   100%   P7.1  P7 93% P8 5%
+o                       0.0412   143       0.169   7.3   100%   P7.8  P7 49% P8 27% P9 19% P10 5%
+logits                  1.4547   150       0.175   8.1   100%   P7.0  P7 100%

@@ -23,6 +23,11 @@
 #ifndef SPLITS
 #define SPLITS 1
 #endif
+// Row fold (#2467): the per-(head, row) entries `main` (without SPLITS), `combine` and `decode_combine` take their row from grid y and z,
+// row = y + z * 65535 (Grid.Rows): grids of more than 65,535 rows (video transformers: 75,600 rows of Wan 1280x720x81) stay within the
+// 65,535 workgroups CUDA (and many Vulkan devices) allow along y and z. Workgroups of the last z plane past the T rows leave at once.
+#define ROW_FOLD 65535u
+#define FOLDED_ROW(gid) ((gid).y + (gid).z * ROW_FOLD)
 // MIX_RUN > 0 (multi-sequence steps that mix short and long runs): `decode` / `decode_combine` skip the rows of runs with at
 // least MIX_RUN rows and `fa` skips the runs with fewer, so the two kernels split one step's queries between them.
 #ifndef MIX_RUN
@@ -747,7 +752,11 @@ struct DecodeCombineParams
 [numthreads(DC_WG, 1, 1)]
 void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform DecodeCombineParams p)
 {
-    uint h = gid.x, t = gid.y, tid = ltid.x;
+    uint h = gid.x, t = FOLDED_ROW(gid), tid = ltid.x;
+    if (t >= p.T)
+    {
+        return;   // past the rows of a folded grid
+    }
 #if MULTI_SEQ && MIX_RUN > 0
     if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
@@ -873,7 +882,11 @@ struct CombineParams
 [numthreads(WG, 1, 1)]
 void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform CombineParams p)
 {
-    uint h = gid.x, t = gid.y;
+    uint h = gid.x, t = FOLDED_ROW(gid);
+    if (t >= p.T)
+    {
+        return;   // past the rows of a folded grid
+    }
 #if FE_KCHUNK && MULTI_SEQ
     int* run = p.runs + p.seq[t * 4 + 3] * 4;
     uint local = t - uint(run[1]), qT = uint(run[2]);
@@ -1170,7 +1183,15 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     g_pages = p.pages;
 #endif
     uint h = gid.x;
-    uint t = gid.y + p.row0;
+#if SPLITS > 1
+    uint t = gid.y + p.row0;   // grid z: the key ranges (few rows)
+#else
+    uint t = FOLDED_ROW(gid) + p.row0;
+    if (t >= p.T)
+    {
+        return;   // past the rows of a folded grid
+    }
+#endif
     uint tid = ltid.x;
     uint hk = h / (HQ / HKV);
     uint64_t kvRow = 0;   // multi-sequence: first cache row (x HKV) of the query's slot

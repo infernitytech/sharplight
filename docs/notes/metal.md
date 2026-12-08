@@ -435,6 +435,30 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the 2-byte aligned blocks made `load8`'s 16-bit loads per 8 weights the bound, not the grid lookups — check such a bound by compiling the
   decode out, not by moving tables to threadgroup memory, which cost more in the one-row workgroups) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
   for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
+  Apple10 also takes `q4_1_g64` run steps (#2465, `MV_G64_SUB` 2, `MatvecTuning.GroupRunSteps`, benchmarks/2465.md): a lane takes one 8-byte run
+  of codes (16 weights, two 32-bit loads, one scale / offset load) and applies the block's scale and offset to the sums (`mv_step_add` /
+  `mv_step_offset`); `load8_q4_1_g64` loaded every code byte twice. It does not change the step time (memory-bound) but the GPU's power:
+  **read watts beside tok/s for decode kernels** (`bench/s2465/watt.sh`, `ab.py`; per launch class `classes.sh` / `klass.swift`, which runs a
+  dumped kernel alone in a sustained loop). At a fixed memory-bound speed the watts follow the operations per weight byte, not the thread
+  layout: SIMD-groups per row or rows per SIMD-group moved them by ≤ 1 W and cost speed.
+  #2473 (benchmarks/2473.md) took the rest of the arithmetic out of that step: `MV_G64_SUB` 3 (Apple10's default now) decodes four codes
+  with one mask and one `unpack_unorm4x8_to_float` (codes as q / 255, the high nibbles in place as 16 q / 255, the factors in the group
+  scales) instead of a shift, a mask and a conversion per weight: every weight class −1 W at the same launch time, Qwen3-4B 4-bit at
+  depth 0 7.6 → 6.8 W. **Before hand-decoding packed integers per element in an MSL kernel, look for a vector unpack**
+  (`unpack_unorm4x8_to_float`; a `uchar4` conversion saved less, 7.2 W; for f16 pairs the compiler already converts as a vector). Not yet
+  applied to the Q4_K / Q6_K / Q4_0 steps (#2478). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
+  bytes at 16K keys) and has its own loop now, `bench/s2473/attention.sh` (klass takes 3-D grids, `f16:` caches and `u32s:` tables): its
+  watts are the QK / PV products plus the online-softmax rescale of the lane group's sums once per batch. Two key rows per lane group and
+  batch (`DEC_R=2`) draw 7.7 → 6.9 W in the loop at 16K at the same launch time (3 / 4 rows less still but 1-2 % slower), but a short
+  context's launch takes 9.5 instead of 8.1 µs (0.1-0.25 % of the tok/s at depth 0 / 4K), so one row stays the default (follow-up #2479). A
+  branch that rescales only when the maximum rises made the launch clock-bound (P11, 11.3 W): no data-dependent branches in memory-bound
+  SIMD-group loops. Fewer SIMD-groups for K = 2,560 (4 or 5 instead of 8): ≤ 0.3 W for 0.3-0.6 % of the speed, not taken.
+  `SHARPLIGHT_ATTN_DECODE_MACROS=NAME=v,...` passes experiment macros to the decode attention (`KLANES` / `DEC_R` replace the lowering's).
+  The same for ggml's Q4_K / Q6_K (#2474, `MV_KQ_SUB` 2, `MatvecTuning.KQuantRunSteps`, benchmarks/2474.md): a lane takes one 8-byte run of codes
+  (16 weights of two sub-blocks / quarters; Q4_K's 6-bit scales and mins of both decoded once from the header's words) and applies scales
+  and mins to the sums. There the 8-weight groups (`load8_q4_k`: byte loads, a scale / min decode per group) were **clock-bound**: the
+  governor held P12-P13 at 18 W where the run steps stay near P8 at 9-10 W and are 4 % faster — a decode state above P7 means that a
+  kernel's arithmetic costs time. Per class: `bench/s2474/classes.sh` (klass fills `q4k:` / `q6k:` weights).
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
   (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler

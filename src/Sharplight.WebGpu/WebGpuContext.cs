@@ -65,6 +65,15 @@ internal sealed unsafe class WebGpuContext : IDisposable
     public bool HasSubgroups { get; private set; }
 
     /// <summary>
+    /// Whether the shader compiler takes WGSL's <c>packed_4x8_integer_dot_product</c> (<c>dot4I8Packed</c>), which the integer-dot
+    /// matvec (mmvq.slang) compiles to (#2462): on the desktop, where naga (wgpu-native) and Tint (Dawn) both have it. Not asked through
+    /// <c>wgpuInstanceHasWGSLLanguageFeature</c>: wgpu-native v29 exports it but aborts the process ("not implemented"). The browser build
+    /// leaves it off until a browser target asks the page. Says nothing about the hardware: compilers emulate it where the GPU has no packed
+    /// dot product (<see cref="WebGpuAdapterSummary.IntDot"/> decides).
+    /// </summary>
+    public bool HasPackedIntDot => !OperatingSystem.IsBrowser();
+
+    /// <summary>
     /// True when subgroups come from WebGPU's standard <c>subgroups</c> feature, whose WGSL needs the <c>enable subgroups;</c> directive;
     /// false for wgpu-native's own subgroup feature, whose shader compiler rejects the directive.
     /// </summary>
