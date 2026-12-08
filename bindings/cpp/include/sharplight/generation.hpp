@@ -65,6 +65,8 @@ struct ImageGenerationInfo {
     int32_t control_nets = 0;
     /// The modes of a union ControlNet (ImageControl::mode).
     std::vector<int32_t> control_modes;
+    /// What a requested width / height must be a multiple of (64 SD 1.5 / 2.x, 32 SDXL, 16 FLUX / SD3 / ...); 0 = not known.
+    int32_t size_multiple = 0;
     /// Classifier-free guidance: the negative prompt and guidance scale have an effect.
     bool guidance = false;
     /// ImageGenerationOptions::image_guidance_scale applies (instruction editing).
@@ -428,6 +430,7 @@ inline ImageGenerationInfo image_generation_info(sharplight_model *model) {
     out.max_reference_images = field(r.get(), &T::max_reference_images);
     out.control_nets = field(r.get(), &T::control_nets);
     out.control_modes = copy(field(r.get(), &T::control_modes), field(r.get(), &T::control_mode_count));
+    out.size_multiple = field(r.get(), &T::size_multiple);
     out.guidance = has(SHARPLIGHT_IMAGE_GENERATION_GUIDANCE);
     out.image_guidance = has(SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE);
     out.aesthetic = has(SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE);

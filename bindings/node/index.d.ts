@@ -1220,6 +1220,8 @@ export interface ImageGenerationInfo {
   controlNets: number;
   sampler: string | null;
   controlModes: number[];
+  /** What a requested width / height must be a multiple of (64 SD 1.5 / 2.x, 32 SDXL, 16 FLUX / SD3 / ...); 0 = not known. */
+  sizeMultiple: number;
   guidance: boolean;
   imageGuidance: boolean;
   aestheticScoreSupported: boolean;

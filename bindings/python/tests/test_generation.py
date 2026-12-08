@@ -21,6 +21,7 @@ def generator(engine: sharplight.Engine, device: str) -> Iterator[sharplight.Mod
 def test_generate_image(generator: sharplight.Model) -> None:
     info = generator.image_generation_info
     assert info.width > 0 and info.steps > 0 and info.sampler
+    assert info.size_multiple > 0 and 64 % info.size_multiple == 0  # the 64-pixel runs below are multiples of it
     progress: list[sharplight.GenerationProgress] = []
     result = generator.generate_image(
         "a cat", width=64, height=64, steps=2, count=2, seed=7, preview_interval=1, on_progress=progress.append

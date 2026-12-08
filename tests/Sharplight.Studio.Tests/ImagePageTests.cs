@@ -109,6 +109,49 @@ public sealed class ImagePageTests
     }
 
     [Fact]
+    public async Task TheSizeChoices_FollowTheModelsSizeMultiple_AndASizeItRefusesFallsBackToItsDefault()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client);
+        client.Capabilities = client.Capabilities with { SizeMultiple = 16 };
+        var odd = new FakeImageGenerator
+        {
+            Defaults = new(768, 768, 20, 7.5f, "euler"),
+            Capabilities = new() { SupportsClassifierFreeGuidance = true, SizeMultiple = 96 },
+        };
+        var oddModel = new FakeModel("odd-multiple") { Kind = ModelKinds.ImageGeneration };
+        oddModel.Clients[typeof(IImageGenerator)] = odd;
+        services.Runtime.Add(oddModel);
+        var page = new ImagePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SelectModel(services.Runtime.LoadedModels.Single(model => model.Id == "sd-tiny"));
+        await page.ModelDefaults;
+        var size = Choice(page, "size");
+        Assert.Equal("Model default (64 × 64)", size.Choices[0].Label);
+        Assert.Contains(size.Choices, choice => choice.Value == "512x512");
+        size.Deserialize("512x512");
+
+        // 512 is no multiple of 96: the choice is not offered and the size falls back to the model's default.
+        page.SelectModel(oddModel);
+        await page.ModelDefaults;
+        Assert.Equal(["native", "384x384", "768x768"], size.Choices.Select(choice => choice.Value));
+        Assert.Equal("Model default (768 × 768)", size.Choices[0].Label);
+        Assert.Equal("native", size.Value);
+        page.Prompt = "a lighthouse";
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Null(Assert.Single(odd.Requests).Options.Width);
+
+        // A size the model takes stays chosen across a model change.
+        size.Deserialize("768x768");
+        page.SelectModel(services.Runtime.LoadedModels.Single(model => model.Id == "sd-tiny"));
+        await page.ModelDefaults;
+        Assert.Equal("768x768", size.Value);
+        Assert.Equal(9, size.Choices.Count);
+    }
+
+    [Fact]
     public async Task RandomSeed_IsReportedAndReused_ByTheParametersOfTheRun()
     {
         using var services = new TestServices();

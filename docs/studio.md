@@ -813,6 +813,8 @@ terms were accepted does not show the dismissible notice after the download (`Li
 **Image** (image generation, `IImageGenerator`). Type a prompt and optionally a negative prompt; the parameters are the size, steps,
 guidance, sampler (`Samplers`: Euler, Euler Karras, Euler ancestral, DDIM, PNDM, DPM++ 2M, DPM++ 2M Karras), the seed (empty is random,
 a number repeats the picture), the number of images (the seeds follow each other) and *Live preview*; presets *Fast* and *Quality*.
+The size list follows the chosen model (#2302): *Model default* shows the model's own size, and only sizes that are multiples of the
+model's `ImageGenerationCapabilities.SizeMultiple` are offered (a chosen size the next model refuses falls back to its default).
 The streaming call reports every denoising step to the run queue and, every few steps, a low-resolution preview that the page shows
 while the picture takes shape. An *Input image* (choose or drop) makes the run image to image, with a *Strength* slider that appears
 with it; adding a *Mask* (bright areas are regenerated, the rest is kept) makes it inpainting, which the engine supports. The
