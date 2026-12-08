@@ -351,10 +351,14 @@ internal sealed partial class GraphLowerer
     /// <see cref="NativeKQuantMinRows"/> to <see cref="NativeKQuantMaxRows"/> rows above <paramref name="fusedBelow"/> (instead of two
     /// K-quant GEMM launches and the elementwise launch); with <paramref name="skinnyRows"/> from <paramref name="fusedBelow"/> + 1 rows
     /// whatever <see cref="NativeKQuantMinRows"/> says (in place of the dual skinny GEMM, <see cref="NativeKQuantSkinnyRange"/>).
-    /// Returns the row counts it serves, or null when it does not apply.
+    /// Where an f16 GEMM reads the group's <paramref name="output"/> as x (the down projection's K-quant decode GEMM), the CUDA form's store
+    /// also writes that GEMM's (row-ranged) f16 copy (<c>KQ_Y16</c>, #2056; <see cref="ProducerHalfCopy"/>), so its <c>to_f16_ranged</c>
+    /// launch does not run at the steps this form serves: the store flags rows reaching 2^15 and <c>f16_range_fixup</c> completes the
+    /// copy (scale words, rescaled flagged rows), as after the dual gemm_cm2. Returns the row counts it serves, or null when it does not apply.
     /// </summary>
     private Func<long, bool>? EmitNativeKQuantDualGemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead,
-        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, string? coopEpilogue, long fusedBelow, bool skinnyRows = false)
+        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, string? coopEpilogue, long fusedBelow, bool skinnyRows = false,
+        Value? output = null)
     {
         if (!DiagnosticSwitches.NativeKQuantDual || weightA.Type != weightB.Type || !UsesNativeKQuantDecode(weightA.Type) || k % 256 != 0
             || n < NativeKQuantColumns || rowsPerLead != 1 || weightA.ByteOffset % 16 != 0 || weightB.ByteOffset % 16 != 0 || !y.IsDense
@@ -381,11 +385,29 @@ internal sealed partial class GraphLowerer
         Func<Bindings, long> rowsOf = b => Rows(b, tx);
         Func<Bindings, bool> decode = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax;
         long? rangeScales = _rangeScales.TryGetValue(half, out long xrs) ? xrs : null;
-        var (variants, scratch, arrivals) = NativeKQuantVariants(weightA.Type, n, k, minRows, rowsMax, false, rangeScales, new Dictionary<string, string> { ["KQ_DUAL"] = "1" },
+        var dualMacros = new Dictionary<string, string> { ["KQ_DUAL"] = "1" };
+        // The down projection's f16 copy of the products, written by the store at the steps this form serves (#2056).
+        var y16 = output is not null && DiagnosticSwitches.KQuantDualHalfCopy && !CoopKQuantDecode && n % 8 == 0 && DenseRowsOf(y, n)
+            ? ProducerHalfCopy(output, y, r => r >= minRows && r <= rowsMax) : null;
+        var flags = y16 is not null && _rangeScales.ContainsKey(y16) ? RangeFlags(rowsMax) : null;
+        if (y16 is not null)
+        {
+            dualMacros["KQ_Y16"] = flags is null ? "1" : "2";
+        }
+
+        var (variants, scratch, arrivals) = NativeKQuantVariants(weightA.Type, n, k, minRows, rowsMax, false, rangeScales, dualMacros,
             decode, rowsOf, CoopKQuantDecode ? coopEpilogue! : epilogue!.Replace("F8N_EPI2", "KQ_EPI2", StringComparison.Ordinal), dual: true);
+        KernelArg[] copyArgs = y16 is null ? [] : flags is null ? [Pointer(y16)] : [Pointer(y16), Pointer(flags)];
+        TensorRef[] copyWrites = y16 is null ? [] : flags is null ? [y16] : [y16, flags];
         Emit($"{label} native kquant decode", nodes, variants,
-            [Pointer(half), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)],
-            [half, weightA, weightB], [y, scratch, arrivals]);
+            [Pointer(half), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), .. copyArgs, TokenArg(x, rowsPerLead)],
+            [half, weightA, weightB], [y, scratch, arrivals, .. copyWrites]);
+        if (flags is not null)
+        {
+            // The rows reaching 2^15: rescaled, every row's scale word written, the flags cleared.
+            EmitRangeFixup(label, nodes, y, y16!, flags, n, x, rowsPerLead, b => decode(b));
+        }
+
         return r => r >= minRows && r <= rowsMax;
     }
 

@@ -20,6 +20,13 @@
 // its own output (dense rows of its width) and, with H_BIAS, its own bias: rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2)
 // w_1's into y_1, the rest w_2's into y_2 (MULTI_O1, MULTI_O2 multiples of 64, so a block's weight tile lies in one matrix).
 //
+// KQ_Y16 (with KQ_DUAL, #2056): the store also writes the products' f16 copy that the down projection's f16 GEMM reads, instead of a
+// to_f16 / to_f16_ranged launch: rows of N halves at y16. KQ_Y16 2: a row-ranged copy (common.slang, f16_range_scale): each product is
+// stored as f16 unscaled, and one of magnitude 2^15 or more raises its row's flag (y16Flags[t]: the bits of the largest such magnitude,
+// red.max); the f16_range_fixup launch after this one writes the scale words, rescales the flagged rows from the f32 products and
+// clears the flags, as after the dual gemm_cm2's store. Bit-identical to to_f16_ranged. (A last-block completion in this launch
+// instead of the fixup launch was measured slower, #2056: its serial tail of fence, counter and flag reads cost ~2.5 us per launch.)
+//
 // H_BIAS: the store adds bias[n]. H_XRS: x is a row-ranged f16 copy whose scale words start at byte H_XRS of x (common.slang,
 // f16_range_scale); the store multiplies each row's sums by the inverse of its scale (before the bias).
 //
@@ -43,6 +50,12 @@
 #endif
 #ifndef KQ_DUAL
 #define KQ_DUAL 0
+#endif
+#ifndef KQ_Y16
+#define KQ_Y16 0
+#endif
+#if KQ_Y16 && !KQ_DUAL
+#error KQ_Y16 is the dual form's store
 #endif
 #if KQ_DUAL && (MULTI || H_BIAS)
 #error "gemm_kq_native: the dual form has neither members nor biases"
@@ -169,6 +182,12 @@ struct KqParams
 #endif
     float* part;        // KQ_SPLIT > 1: the partial slices
     kq_u32* arrivals;   // KQ_SPLIT > 1: one counter per output tile
+#if KQ_Y16
+    unsigned short* y16;   // the products' f16 copy
+#endif
+#if KQ_Y16 == 2
+    kq_u32* y16Flags;      // per-row range flags (f16_range_fixup clears them)
+#endif
     kq_u32 T;
 };
 
@@ -185,6 +204,26 @@ static __device__ __forceinline__ void kq_st1(float* a, float v, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
 }
+
+#if KQ_Y16
+// Predicated f16 store of v (round to nearest even, as to_f16_ranged's f32tof16) and the range flag of a value reaching 2^15: the bits of
+// |v| into the row's flag by an unsigned max (non-negative floats order as their bits), f16_range_fixup's flag form.
+static __device__ __forceinline__ void kq_sth(unsigned short* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.rn.f16.f32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "f"(v), "r"((kq_u32)live) : "memory");
+}
+
+#if KQ_Y16 == 2
+static __device__ __forceinline__ void kq_flag(kq_u32* a, float v, bool live)
+{
+    const float m = fabsf(v);
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q red.global.max.u32 [%0], %1;\n}\n"
+                 :: "l"(a), "r"(__float_as_uint(m)), "r"((kq_u32)(live && m >= 32768.0f)) : "memory");
+}
+
+#endif
+#endif
 
 #if KQ_SPLIT > 1
 // st2 / st1 through the L2 only (__stcg) for the split's partial sums.
@@ -817,7 +856,14 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 #endif
 #if KQ_DUAL
                 // v0 is w's row n / 2, v1 w_1's: the pair's activation product.
-                kq_st1(yr + n / 2, KQ_EPI2(v0, v1), live && n / 2 < (kq_u32)N);
+                const float product = KQ_EPI2(v0, v1);
+                kq_st1(yr + n / 2, product, live && n / 2 < (kq_u32)N);
+#if KQ_Y16
+                kq_sth(p.y16 + (kq_u64)t * N + n / 2, product, live && n / 2 < (kq_u32)N);
+#if KQ_Y16 == 2
+                kq_flag(p.y16Flags + t, product, live && n / 2 < (kq_u32)N);
+#endif
+#endif
 #else
                 // The pair as one store, or (last odd column, a row that is not 8-byte aligned) as two.
                 const bool pair = n + 1 < m.rows && kq_aligned8(yr + n);
