@@ -101,3 +101,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   without `weight_zero_point`, GPTQ `sym`, Marlin) with `WeightInfo.SymmetricZero` (internal; kept by views, joins of parts that all have it,
   not stored in packages). Metal's lowering reads such Q4Z_G32 / Q8Z_G32 weights as Q4_0 / Q8_0 (`LoweringOptions.SymmetricZeroBlocks`,
   `SymmetricBlockSource`, `SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` off); CUDA keeps Q4Z_G32 for its native MMQ GEMMs (#1330, no Q4_0 there).
+
+- MLX group-64 weights (#2278, benchmarks/2278.md): `q4_1_g64` ({ f16 d; f16 m; u8 qs[32] }, two `q4_1` code runs per block) keeps mlx-lm's
+  affine 2 to 4-bit groups of 64 at the file's 4.5 bits per weight; `SHARPLIGHT_MLX_G64=0` reads them as `q4_1` for A/B runs. A block type
+  that only needs the generic kernels is four places: `DataType` + `BlockDecoder` (Core), `Quant` (+ `IntDot.Decode` for the integer-dot
+  path) on the CPU, `FMT_*` + `load8` in common.slang, and the id in `GraphLowerer.s_weightFormats`; tests: `GroupedDequantTests`,
+  `QuantFormatTests` (+ `Rnd.WeightBytes`). The CPU has no fused dot for it yet (#2353); the other importers' group-64 offset forms still
+  write `q4_1` (#2354).

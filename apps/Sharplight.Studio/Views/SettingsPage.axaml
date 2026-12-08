@@ -489,6 +489,15 @@
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="Threads of the engine's CPU kernels, for models on the CPU and layers offloaded to it. 0 = one per logical processor. Restart Studio to apply a change." />
             </StackPanel>
           </Border>
+          <!-- Experimental providers (#2185) -->
+          <Border Classes="card" IsVisible="{Binding WebGpuProviderShipped}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="h3" Text="Experimental" />
+              <ToggleSwitch x:Name="WebGpuProviderSwitch" Content="Experimental: WebGPU provider" IsChecked="{Binding WebGpuProvider}"
+                            AutomationProperties.Name="Experimental: WebGPU provider" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Lists your GPUs a second time, through WebGPU (wgpu-native), beside Vulkan. Slower than Vulkan (about half the speed) and for testing only; pick it per GPU under Compute devices or as a model's device. Restart Studio to apply a change." />
+            </StackPanel>
+          </Border>
           <!-- Engine toggles -->
           <Border Classes="card">
             <StackPanel Spacing="10">

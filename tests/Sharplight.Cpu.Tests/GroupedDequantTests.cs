@@ -130,6 +130,60 @@ public unsafe class GroupedDequantTests
         Assert.Equal(expected, Decode(DataType.Q8A_G32, bytes));
     }
 
+    /// <summary>
+    /// q4_1_g64 (MLX affine 4-bit, group 64; #2278): the CPU dequantizer, the managed block decoder and the integer-dot row decoder
+    /// against the documented layout, and the same values as the q4_1 blocks the importer wrote before (scale and offset per 32).
+    /// </summary>
+    [Fact]
+    public void Q4WithOffsetInGroupsOf64()
+    {
+        var rng = new Random(64);
+        int blocks = 5;
+        var bytes = new byte[blocks * 36];
+        var q4_1 = new byte[blocks * 2 * 20];
+        rng.NextBytes(bytes);
+        var expected = new float[blocks * 64];
+        for (int b = 0; b < blocks; b++)
+        {
+            var block = bytes.AsSpan(b * 36, 36);
+            float d = WriteHalf(block, (float)(rng.NextDouble() * 0.02 + 1e-4));
+            float m = WriteHalf(block[2..], (float)(rng.NextDouble() * -0.2));
+            for (int i = 0; i < 64; i++)
+            {
+                int run = i / 32;
+                int j = i % 32;
+                int code = (block[4 + 16 * run + (j & 15)] >> (j < 16 ? 0 : 4)) & 0xF;
+                expected[b * 64 + i] = code * d + m;
+            }
+
+            for (int run = 0; run < 2; run++)
+            {
+                var half = q4_1.AsSpan((2 * b + run) * 20, 20);
+                block[..4].CopyTo(half);
+                block.Slice(4 + 16 * run, 16).CopyTo(half[4..]);
+            }
+        }
+
+        Assert.Equal(expected, Decode(DataType.Q4_1_G64, bytes));
+        Assert.Equal(expected, Decode(DataType.Q4_1, q4_1));
+        Assert.Equal(expected, BlockDecoder.Decode(DataType.Q4_1_G64, bytes));
+
+        Assert.True(IntDot.Supports(WeightFormat.Q4_1_G64));
+        var u = new byte[blocks * 64];
+        var a = new float[blocks * 64 / IntDot.GroupSize];
+        var o = new float[blocks * 64 / IntDot.GroupSize];
+        fixed (byte* src = bytes, pu = u)
+        fixed (float* pa = a, po = o)
+        {
+            IntDot.Decode(WeightFormat.Q4_1_G64, src, blocks * 64, pu, pa, po);
+        }
+
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(expected[i], a[i / IntDot.GroupSize] * u[i] + o[i / IntDot.GroupSize]);
+        }
+    }
+
     [Fact]
     public void TernaryWithF32Scale()
     {

@@ -79,7 +79,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
   refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
   `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Vulkan's bank ranges are the arena buffers' device addresses (one
-  arena per streamed-weight rank, shared by the layers). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
+  arena per streamed-weight rank, shared by the layers); WebGPU's are per-buffer ranges of `WebGpuDevice.AddressOf` (#2186, webgpu.md). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
 - Split decode reproducibility (#1411): `RunSplit`'s GPU share comes from `SplitBalance` (wall-clock pass times, a neighbor share probed every 8
   passes), and the GPU's sparse products round differently from the CPU's int-dot products, so resident-expert decode with CPU experts is not
   reproducible run to run (Mistral Small 4 119B Q4_K_M on the 5090: top-1 logprobs move by up to 0.25 nats, greedy text diverges at near ties).

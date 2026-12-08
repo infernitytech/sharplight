@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, registered by the CLI (`--provider webgpu`) and the C API on request only). Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native (`Sharplight.WebGpu.Runtime` package), registered by the CLI (`--provider webgpu`), the C API on request only and Studio behind an opt-in setting). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -141,7 +141,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
   Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
   `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
-  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
+  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `BigVganBlocks` (anti-aliased SnakeBeta, AMP block,
+  Kaiser filter, edge indices), `Window.Hann` / `Hamming` instead of private
   wrappers.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Bio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,

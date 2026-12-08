@@ -482,6 +482,18 @@ internal sealed unsafe class WebGpuContext : IDisposable
         ThrowIfFaulted();
     }
 
+    /// <summary>
+    /// Submits the open batch and the queue writes made since the last submission (an empty submission when there is no batch), so that
+    /// the implementation can free their staging memory once they ran (#2186: streamed weights write gigabytes per execution).
+    /// </summary>
+    public void SubmitWrites()
+    {
+        ThrowIfFaulted();
+        EndOpenWork();
+        WgpuApi.wgpuQueueSubmit(_queue, 0, null);
+        ThrowIfFaulted();
+    }
+
     /// <summary>Submits the open batch and waits until the queue finished all submitted work.</summary>
     public void Synchronize()
     {

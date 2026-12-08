@@ -21,8 +21,14 @@ internal sealed class WebGpuDevice : IComputeDevice
     // SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS=0 keeps all buffer slots in every pipeline, the unused ones bound to dummy buffers (#2188; A/B).
     private static readonly bool s_dropUnusedSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_DROP_UNUSED_SLOTS") ?? true;
 
+    // SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0 keeps the WGSL switches (the slot dispatch) instead of if / else chains (#2147; A/B).
+    private static readonly bool s_switchChains = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_SWITCH_CHAINS") ?? true;
+
     private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string Shape), WebGpuPipeline> _pipelines = [];
     private readonly CompilationArtifacts _ownArtifacts = new();
+    private readonly Dictionary<nint, ulong> _bankAddresses = [];
+    private readonly Lock _copyLock = new();
+    private Task _copies = Task.CompletedTask;
     private bool _disposed;
 
     /// <param name="context">The opened context (owned by the device from here on).</param>
@@ -66,8 +72,29 @@ internal sealed class WebGpuDevice : IComputeDevice
     /// <summary>States shared by the segments of one graph on this device (keyed by <see cref="CompileOptions.StateScope"/>).</summary>
     public ConditionalWeakTable<object, Dictionary<StateDefinition, WebGpuBuffer>> SharedStates { get; } = new();
 
+    /// <summary>
+    /// Buffers shared by the segments of one graph on this device (keyed by <see cref="CompileOptions.StateScope"/>, then by purpose): the
+    /// streamed-weight memories (#2186; one buffer per weight rank and <see cref="CompileOptions.StreamBuffer"/>) and the sparse expert banks.
+    /// </summary>
+    public ConditionalWeakTable<object, Dictionary<string, SharedArena<WebGpuBuffer>>> SharedArenas { get; } = new();
+
     /// <inheritdoc />
     public DeviceInfo Info { get; }
+
+    /// <inheritdoc />
+    /// <remarks>Streamed weights are written into shared buffers with queue writes before each execution (#2186).</remarks>
+    public bool StreamsWeights => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The selected experts are written from the mapped banks into the sparse banks with queue writes; the execution, copies included, runs on a
+    /// worker thread (#2186).
+    /// </remarks>
+    public bool StreamsSelectedExperts => true;
+
+    /// <inheritdoc />
+    /// <remarks>Queue writes copy the expert cache's slots before they return, so the slots are released right after (#2186).</remarks>
+    public bool StreamsFromExpertCache => true;
 
     /// <inheritdoc />
     public IReadOnlySet<string> EnabledFeatures { get; }
@@ -85,10 +112,56 @@ internal sealed class WebGpuDevice : IComputeDevice
     /// <remarks>
     /// A launch binds each buffer as one storage binding (at most <c>maxStorageBufferBindingSize</c>) and addresses at most 2^offset bits
     /// bytes of it (28 above 8 slots, 29 else; Kernels/wgsl_ptr.slang), so larger weights are split into row ranges (#2132: a 327 MB f16
-    /// vocabulary projection read garbage past 256 MB).
+    /// vocabulary projection read garbage past 256 MB). <see cref="DeviceMemoryLimits.MaxAllocation"/> lowers it further.
     /// </remarks>
-    public long LargestWeightBuffer => (long)Math.Min(Summary.Limits.MaxBufferSize,
-        Math.Min(Summary.Limits.MaxStorageBufferBindingSize, 1UL << (Code.BufferSlots > 8 ? 28 : 29)));
+    public long LargestWeightBuffer => Math.Min(Options.MemoryLimits.MaxAllocation ?? long.MaxValue, (long)Math.Min(Summary.Limits.MaxBufferSize,
+        Math.Min(Summary.Limits.MaxStorageBufferBindingSize, 1UL << (Code.BufferSlots > 8 ? 28 : 29))));
+
+    /// <summary>
+    /// Runs <paramref name="copy"/> (writes into streamed-weight memories or sparse banks, #2186) on a worker thread after every copy queued
+    /// before it has finished: the copies of the device's segments are queue writes in the order the segments asked for them, so a copy
+    /// into a memory never interleaves with an earlier one into the same memory (a model's load-time copy of its last streamed segment
+    /// and the first pass's copy of its first one).
+    /// </summary>
+    /// <param name="copy">The copy; it takes <see cref="Gate"/> for its device calls.</param>
+    /// <returns>The copy's task (faulted when it fails; a failure does not stop the copies after it).</returns>
+    public Task QueueCopy(Action copy)
+    {
+        lock (_copyLock)
+        {
+            return _copies = _copies.ContinueWith(_ => copy(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Waits until the copies <see cref="QueueCopy"/> queued so far have finished (their failures surface through their own tasks).</summary>
+    public void WaitForCopies()
+    {
+        Task copies;
+        lock (_copyLock)
+        {
+            copies = _copies;
+        }
+
+        ((IAsyncResult)copies).AsyncWaitHandle.WaitOne();
+    }
+
+    /// <summary>
+    /// A device-wide address for a buffer, for <see cref="Runtime.Experts.IDiskExpertBankSegment.DiskBankRanges"/> (WebGPU buffers have none): buffers get
+    /// 2^40-byte ranges of their own, in the order they are first asked for.
+    /// </summary>
+    /// <param name="buffer">The buffer handle.</param>
+    public ulong AddressOf(nint buffer)
+    {
+        lock (_bankAddresses)
+        {
+            if (!_bankAddresses.TryGetValue(buffer, out ulong address))
+            {
+                _bankAddresses[buffer] = address = (ulong)(_bankAddresses.Count + 1) << 40;
+            }
+
+            return address;
+        }
+    }
 
     /// <inheritdoc />
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
@@ -151,6 +224,11 @@ internal sealed class WebGpuDevice : IComputeDevice
             if (foldedGrid && !WgslGridFold.TryApply(code, out code))
             {
                 throw new NotSupportedException($"{kernel.Name}:{kernel.EntryPoint}: the entry point cannot run a grid above WebGPU's workgroups per dimension.");
+            }
+
+            if (s_switchChains)
+            {
+                code = WgslSwitchLowering.Apply(code, out _);
             }
 
             try

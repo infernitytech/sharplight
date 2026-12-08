@@ -588,6 +588,10 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   enabled on an NVIDIA GPU that Vulkan and CUDA both drive). The closed picker also names the provider in use where it differs from the
   choice: "Automatic (Vulkan)", "CUDA (not available, using Vulkan)" (#731). See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
+- **Experimental: WebGPU provider** (#2185; packages for linux-x64, linux-arm64, win-x64 and osx-arm64, which carry wgpu-native, ~7-10 MB):
+  registers the WebGPU provider after Vulkan and CUDA (`WebGpuProvider` in the settings file, off by default; from the next start). Each GPU
+  then gets a *WebGPU* entry beside its Vulkan one (marked "(WebGPU)" in the device lists) and *WebGPU* in its provider picker; *Automatic*
+  stays on Vulkan. WebGPU runs the same kernels at roughly half of Vulkan's speed (docs/benchmarks/2132.md) and is meant for testing.
 - **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
   per logical processor), applied when the CPU device opens, so from the next start.
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,

@@ -252,6 +252,9 @@ float sl_uniform(float v) { return asfloat(sl_uniform(asuint(v))); }
 
 #define SL_UNIFORM(x) sl_uniform(x)
 
+// SL_UNROLL_IN_LOOP (common.slang, #2147): rolled on WGSL, so SwiftShader does not see many conditional loads in one loop body.
+#define SL_UNROLL_IN_LOOP [loop]
+
 // SL_NAN / SL_INF (common.slang, #2176): Tint evaluates bitcast<f32>(u32(0x7FC00000)) as a constant expression and rejects the NaN; the
 // bitcast of a function parameter is no constant expression (a call of a user function never is).
 float sl_float_bits(uint bits) { return asfloat(bits); }

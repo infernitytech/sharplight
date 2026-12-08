@@ -11,7 +11,7 @@ internal sealed partial class GraphLowerer
     private const int NativeKQuantThreads = 256;
 
     /// <summary>Weight rows per block of <c>gemm_kq_native.cu</c> (and per workgroup of <c>gemm_kq.slang</c>, the cooperative-matrix form).</summary>
-    private const int NativeKQuantColumns = 64;
+    internal const int NativeKQuantColumns = 64;
 
     /// <summary>Largest batch the hand-written K-quant decode GEMM serves (one token tile of 64 rows).</summary>
     private const long NativeKQuantMaxRows = 64;
@@ -114,24 +114,88 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_kq_native.cu</c>: <paramref name="tileRows"/> activation rows of 256 f16 values and
-    /// the 16-byte windows of 64 weight rows' blocks (the block itself when every block starts 16-byte aligned, else 14 bytes more).
+    /// the 16-byte windows of <paramref name="columns"/> weight rows' blocks (the block itself when every block starts 16-byte aligned, else
+    /// 14 bytes more).
     /// </summary>
-    private static int NativeKQuantStageBytes(int tileRows, int blockBytes, long k)
+    private static int NativeKQuantStageBytes(int tileRows, int blockBytes, long k, int columns = NativeKQuantColumns)
     {
         bool aligned = blockBytes % 16 == 0 && k / 256 * blockBytes % 16 == 0;
         int chunks = aligned ? blockBytes / 16 : (blockBytes + 14 + 15) / 16;
-        return tileRows * 512 + NativeKQuantColumns * chunks * 16;
+        return tileRows * 512 + columns * chunks * 16;
     }
 
     /// <summary>
-    /// Stages of <c>gemm_kq_native.cu</c>'s copy ring: as many as fit the device's shared memory (2 to 4), at most 96 KiB so that the
-    /// L1 cache keeps some room; 0 or 1 when two do not fit.
+    /// Stages of <c>gemm_kq_native.cu</c>'s copy ring for tiles of <paramref name="columns"/> weight rows: as many as fit the device's shared
+    /// memory (2 to 4), at most 96 KiB so that the L1 cache keeps some room; 0 or 1 when two do not fit.
     /// </summary>
-    private int NativeKQuantStages(int tileRows, int blockBytes, long k)
+    private int NativeKQuantStages(int tileRows, int blockBytes, long k, int columns = NativeKQuantColumns)
     {
-        int stage = NativeKQuantStageBytes(tileRows, blockBytes, k);
+        int stage = NativeKQuantStageBytes(tileRows, blockBytes, k, columns);
         long limit = Math.Min(_opt.MaxSharedMemory, 96L * 1024);
         return (int)Math.Clamp(limit / stage, 0, 4);
+    }
+
+    /// <summary>
+    /// Weight rows per block (64, 128 or 256: <c>KQ_FN</c>) and K split of <c>gemm_kq_native.cu</c> for <paramref name="weightRows"/> weight
+    /// rows (the dual form's interleaved rows of both matrices) in <paramref name="tokenTiles"/> token tiles of <paramref name="tileRows"/>
+    /// rows over <paramref name="steps"/> superblocks (#2191). One block per SM streams its tile, so a second round of blocks costs about a
+    /// round however few blocks it holds, and blocks that each stream more weight rows spend less power per byte at the 300 W cap of the RTX
+    /// PRO 6000 (one activation fragment from shared memory feeds two or four MMAs, the activations are copied once per 128 or 256 weight
+    /// rows). So the rule takes the smallest K split, then the narrowest tile, whose grid fills at least half the SMs in one round; failing
+    /// that, 64-row tiles with <see cref="NativeKQuantSplit"/>. Tiles must not straddle a multi-output member (<paramref name="memberEnds"/>)
+    /// and need two stages of shared memory. <paramref name="split"/> fixes the split (the dual form's: its matrices' own launches', so
+    /// that its sums equal theirs bit for bit). bench/s77_kq on the RTX PRO 6000 (188 SMs), 16 rows, sustained µs, Q4Z_G32 Qwen3.8-27B:
+    /// [5120 → 16384] 48.9 → 38.2 (128-row tiles, 128 blocks), [5120 → 14336] 43.4 (split 2) → 35.8 (128-row tiles), dual gate / up
+    /// [5120 → 17408] x 2 86.0 → 79.6 (256-row tiles); Q4Z_G128 / Q4_K / Q6_K [4096 → 12288] 29.8 / 31.5 / 29.8 → 24.2 / 24.3 / 24.4;
+    /// 32 rows Q4Z_G32 [5120 → 16384] 64.5 → 57.3. <c>SHARPLIGHT_NATIVE_KQ_COLUMNS</c> forces the tile, <c>=64</c> the rule before #2191.
+    /// </summary>
+    private (int Columns, int Split) NativeKQuantTiling(long weightRows, long tokenTiles, int tileRows, long steps, int blockBytes, long k,
+        IReadOnlyList<long> memberEnds, bool multi, int? split = null)
+    {
+        bool Fits(int columns) => weightRows >= columns && memberEnds.All(end => end % columns == 0)
+                                  && NativeKQuantStages(tileRows, blockBytes, k, columns) >= 2;
+        int Tiles64Split() => split ?? NativeKQuantSplit(Grid.Div(weightRows, NativeKQuantColumns * CoopKQuantWeightTiles(multi)) * tokenTiles, steps, tileRows);
+        if (CoopKQuantDecode)
+        {
+            return (NativeKQuantColumns, Tiles64Split());
+        }
+
+        if (DiagnosticSwitches.NativeKQuantColumns is { } forced)
+        {
+            int columns = forced is 128 or 256 && Fits(forced) ? forced : NativeKQuantColumns;
+            return (columns, split ?? (columns == NativeKQuantColumns ? Tiles64Split() : 1));
+        }
+
+        if (_opt.CrossWorkgroupFences && DiagnosticSwitches.NativeKQuantSplit is null
+            && NativeKQuantOneRoundTiling(weightRows, tokenTiles, Math.Max(1, _opt.ComputeUnits), (int)Math.Max(1, Math.Min(4, steps / 2)), Fits, split) is { } tiling)
+        {
+            return tiling;
+        }
+
+        return (NativeKQuantColumns, Tiles64Split());
+    }
+
+    /// <summary>
+    /// The core of <see cref="NativeKQuantTiling"/>: the smallest K split (up to <paramref name="maxSplit"/>, or exactly <paramref name="split"/>),
+    /// then the narrowest weight tile of 64, 128 or 256 rows that <paramref name="fits"/>, whose grid over <paramref name="weightRows"/> rows and
+    /// <paramref name="tokenTiles"/> token tiles holds between half and all of <paramref name="sms"/> blocks; null when none does.
+    /// </summary>
+    internal static (int Columns, int Split)? NativeKQuantOneRoundTiling(long weightRows, long tokenTiles, long sms, int maxSplit, Func<int, bool> fits,
+        int? split = null)
+    {
+        for (int s = split ?? 1; s <= (split ?? maxSplit); s++)
+        {
+            foreach (int columns in (int[])[NativeKQuantColumns, 2 * NativeKQuantColumns, 4 * NativeKQuantColumns])
+            {
+                long blocks = Grid.Div(weightRows, columns) * tokenTiles * s;
+                if (fits(columns) && blocks <= sms && blocks * 2 >= sms)
+                {
+                    return (columns, s);
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -428,16 +492,27 @@ internal sealed partial class GraphLowerer
         bool multi = extra?.ContainsKey("MULTI") == true;
         long columns = Grid.Div(tileRowsTotal, NativeKQuantColumns * CoopKQuantWeightTiles(multi));
         long steps = k / 256;
+        // Multi-output members end at MULTI_O1 (and MULTI_O2 of three): a weight tile must not straddle them.
+        long[] memberEnds = multi
+            ? [.. new[] { "MULTI_O1", extra!["MULTI"] == "3" ? "MULTI_O2" : null }.OfType<string>().Select(key => long.Parse(extra[key], CultureInfo.InvariantCulture))]
+            : [];
         // The dual form splits K as each of its matrices would on its own launch (n rows, not 2 n), so its sums equal the separate
         // launches' bit for bit (#387: at 40 rows on the RTX PRO 4500 the separate Q4_K [1024 → 2048] launches split in two, the dual
         // grid of twice their tiles not at all).
-        long splitColumns = Grid.Div(n, NativeKQuantColumns * CoopKQuantWeightTiles(multi));
-        int Split(long rows) => NativeKQuantSplit(splitColumns * Grid.Div(rows, NativeKQuantTileRows(rows)), steps, NativeKQuantTileRows(rows));
-        // One variant per (token tile rows, split) over the served batches; the split depends on rows only through the token tiles.
-        var configs = new SortedSet<(int TileRows, int Split)>();
+        (int Columns, int Split) Tiling(long rows)
+        {
+            int tileRows = NativeKQuantTileRows(rows);
+            long tokenTiles = Grid.Div(rows, tileRows);
+            int? single = dual ? NativeKQuantTiling(n, tokenTiles, tileRows, steps, blockBytes, k, memberEnds, multi).Split : null;
+            return NativeKQuantTiling(tileRowsTotal, tokenTiles, tileRows, steps, blockBytes, k, memberEnds, multi, single);
+        }
+
+        // One variant per (token tile rows, weight tile rows, split) over the served batches; those depend on rows only through the token tiles.
+        var configs = new SortedSet<(int TileRows, int Columns, int Split)>();
         for (long rows = rowsMin; rows <= rowsMax; rows++)
         {
-            configs.Add((NativeKQuantTileRows(rows), Split(rows)));
+            var (tileColumns, split) = Tiling(rows);
+            configs.Add((NativeKQuantTileRows(rows), tileColumns, split));
         }
 
         long scratchBytes = Math.Max(16, configs.Max(c => c.Split > 1 ? c.Split * rowsMax * tileRowsTotal * 4 : 0));
@@ -447,12 +522,17 @@ internal sealed partial class GraphLowerer
         var variants = configs.Select(c =>
         {
             bool coop = CoopKQuantDecode;
-            int stages = coop ? 1 : NativeKQuantStages(c.TileRows, blockBytes, k);
+            int stages = coop ? 1 : NativeKQuantStages(c.TileRows, blockBytes, k, c.Columns);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("KQ_FMT", NativeKQuantFormat(type)), ("KQ_BM", c.TileRows), ("KQ_SPLIT", c.Split));
             if (!coop)
             {
+                int warpRows = NativeKQuantWarpRows(c.TileRows);
                 macros["KQ_STAGES"] = stages.ToString(CultureInfo.InvariantCulture);
-                macros["KQ_WM"] = NativeKQuantWarpRows(c.TileRows).ToString(CultureInfo.InvariantCulture);
+                macros["KQ_WM"] = warpRows.ToString(CultureInfo.InvariantCulture);
+                if (c.Columns != NativeKQuantColumns)
+                {
+                    macros["KQ_FN"] = (c.Columns / NativeKQuantColumns * warpRows).ToString(CultureInfo.InvariantCulture);
+                }
             }
             else if (CoopKQuantWeightTiles(multi) > 1)
             {
@@ -485,12 +565,13 @@ internal sealed partial class GraphLowerer
             }
 
             var kernel = !coop
-                ? _compiler.CompileCuda("gemm_kq_native.cu", prefix, "gemm_kq_native", NativeKQuantThreads, stages * NativeKQuantStageBytes(c.TileRows, blockBytes, k),
+                ? _compiler.CompileCuda("gemm_kq_native.cu", prefix, "gemm_kq_native", NativeKQuantThreads, stages * NativeKQuantStageBytes(c.TileRows, blockBytes, k, c.Columns),
                     _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken)
                 : dual ? _compiler.Compile("gemm_kq_dual.slang", prefix, "gemm_kq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken)
                 : Lib("gemm_kq.slang", "gemm_kq", macros);
-            Func<Bindings, bool> pick = b => decode(b) && NativeKQuantTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split;
-            return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
+            Func<Bindings, bool> pick = b => decode(b) && NativeKQuantTileRows(rowsOf(b)) == c.TileRows && Tiling(rowsOf(b)) == (c.Columns, c.Split);
+            uint tiles = (uint)Grid.Div(tileRowsTotal, c.Columns * CoopKQuantWeightTiles(multi));
+            return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), tiles, (uint)c.Split));
         }).ToArray();
         return (variants, scratch, arrivals);
     }

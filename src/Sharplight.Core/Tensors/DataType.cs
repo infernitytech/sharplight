@@ -103,6 +103,12 @@ public sealed class DataType : IEquatable<DataType>
     public static readonly DataType Q4_0 = Register("q4_0", DataTypeKind.Quantized, 32, 18);
     /// <summary>ggml 4-bit blocks of 32 with f16 scale and minimum (20 bytes).</summary>
     public static readonly DataType Q4_1 = Register("q4_1", DataTypeKind.Quantized, 32, 20);
+    /// <summary>
+    /// 4-bit unsigned codes, group 64, with an f16 scale and an f16 offset: { f16 d; f16 m; u8 qs[32] } (36 bytes, 4.5 bits per
+    /// value): two 32-value runs of 16 bytes, each laid out like <see cref="Q4_1"/>'s codes (value j&lt;16 of a run in the low nibble
+    /// of its byte j, j&gt;=16 in the high nibble of byte j-16); value = q * d + m. The affine group-64 quantization of MLX checkpoints.
+    /// </summary>
+    public static readonly DataType Q4_1_G64 = Register("q4_1_g64", DataTypeKind.Quantized, 64, 36);
     /// <summary>ggml 5-bit blocks of 32 with an f16 scale (22 bytes).</summary>
     public static readonly DataType Q5_0 = Register("q5_0", DataTypeKind.Quantized, 32, 22);
     /// <summary>ggml 5-bit blocks of 32 with f16 scale and minimum (24 bytes).</summary>

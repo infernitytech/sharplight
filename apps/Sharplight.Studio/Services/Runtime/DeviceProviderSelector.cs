@@ -64,6 +64,7 @@ internal sealed class DeviceProviderSelector
                 {
                     ProviderChoice.Vulkan => ProviderTitles.Vulkan,
                     ProviderChoice.Cuda => ProviderTitles.Cuda,
+                    ProviderChoice.WebGpu => ProviderTitles.WebGpu,
                     _ => _hints.FasterProvider(options) ?? ProviderTitles.Vulkan,
                 };
                 var ordered = options.OrderBy(option => option.Provider == preferred ? 0 : 1).ToList();
