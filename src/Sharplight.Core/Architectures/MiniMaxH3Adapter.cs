@@ -2,6 +2,7 @@ using Sharplight.Audio;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
+using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -11,8 +12,9 @@ namespace Sharplight.Architectures;
 /// one (<c>fl2va</c>: text and zero, one or two keyframes) and the reference one (<c>ref2va</c>: text and reference pictures, videos
 /// and audio), which differ only in their weights — as <see cref="VideoDiffusionGraphs.Denoise"/>
 /// (<see cref="MiniMaxH3TransformerGraphBuilder"/>); with its text encoder (Qwen3-VL-32B's language model, a companion file,
-/// <see cref="MiniMaxH3CompanionAdapter"/>) the text-only <see cref="VideoDiffusionGraphs.TextEncode"/> graph (the hidden state after
-/// layer 50, <c>context</c> of the denoiser); and with the video VAE companion (weights <c>vae.*</c>, metadata <c>minimax_h3.vae.*</c>,
+/// <see cref="MiniMaxH3CompanionAdapter"/>) the <see cref="VideoDiffusionGraphs.TextEncode"/> graph (the hidden state after layer 50,
+/// <c>context</c> of the denoiser), with image rows and the Qwen3-VL vision tower (<see cref="WellKnown.VisionEncodeGraph"/>) for keyframes
+/// and reference pictures (<see cref="MiniMaxH3Presentation"/>) when the encoder file has one; and with the video VAE companion (weights <c>vae.*</c>, metadata <c>minimax_h3.vae.*</c>,
 /// <see cref="MiniMaxH3VideoVaeHyperParameters"/>) its per-tile encoder and decoder graphs <see cref="VideoDiffusionGraphs.VaeEncodeFrame"/>,
 /// <see cref="VideoDiffusionGraphs.VaeEncodeClip"/> and <see cref="VideoDiffusionGraphs.VaeDecodeClip"/> (<see cref="MiniMaxH3VideoVaeGraphBuilder"/>;
 /// the host side is <see cref="MiniMaxH3VideoVae"/>). With the audio VAE companion its
@@ -133,10 +135,8 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
         }
 
         bool hasTextEncoder = src.Has(TextEncoderSourcePrefix + "architecture");
-        if (hasTextEncoder)
-        {
-            graphs[VideoDiffusionGraphs.TextEncode] = BuildTextEncoder(src, transformer, sequence.TextRows);
-        }
+        var properties = new Dictionary<string, object>(StringComparer.Ordinal);
+        bool hasVision = hasTextEncoder && AddTextEncoder(src, transformer, sequence.TextRows, graphs, properties);
 
         return new ModelDefinition
         {
@@ -146,17 +146,22 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
-            Description = Describe(src, transformer, vae, multiple, defaultFrames, hasTextEncoder, audioVae),
+            Properties = properties,
+            Description = Describe(src, transformer, vae, multiple, defaultFrames, hasTextEncoder, hasVision, audioVae),
         };
     }
 
     /// <summary>
-    /// The text-encoder graph over one prompt of <paramref name="rows"/> tokens (the prompt verbatim, no template, no padding): the residual
-    /// stream after decoder layer <c>minimax_h3.text_encoder.layer</c> (default <see cref="DefaultTextEncoderLayer"/>), before any final
-    /// norm. A stack cut for its hidden states (no <c>output_norm.weight</c>: the released text-encoder files hold Qwen3-VL-32B's first 50
-    /// layers) gives the output of its last layer.
+    /// The text-encoder graph over one presentation of <paramref name="rows"/> rows (the prompt verbatim, no template, no padding, after
+    /// the labelled pictures, <see cref="MiniMaxH3Presentation"/>): the residual stream after decoder layer
+    /// <c>minimax_h3.text_encoder.layer</c> (default <see cref="DefaultTextEncoderLayer"/>), before any final norm. A stack cut for its
+    /// hidden states (no <c>output_norm.weight</c>: the released text-encoder files hold Qwen3-VL-32B's first 50 layers) gives the output
+    /// of its last layer. With the encoder's vision tower (Qwen3-VL's, in the same files) the graph takes image rows — inputs
+    /// <c>positions</c> (M-RoPE), <c>embeddings</c> (the tower's rows with their DeepStack blocks) and <c>embedding_mask</c> — and the
+    /// tower is <see cref="WellKnown.VisionEncodeGraph"/>, described by the <c>vision.*</c> properties; returns whether it has one.
     /// </summary>
-    private static Graph.ComputeGraph BuildTextEncoder(ModelSource src, MiniMaxH3HyperParameters transformer, int rows)
+    private static bool AddTextEncoder(ModelSource src, MiniMaxH3HyperParameters transformer, int rows, Dictionary<string, Graph.ComputeGraph> graphs,
+        Dictionary<string, object> properties)
     {
         var textSource = DecoderTextEncoder.Source(src, TextEncoderSourcePrefix, TextEncoderPrefix);
         var decoder = DecoderHyperParameters.Read(textSource);
@@ -174,15 +179,26 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                 : decoder.LogicalLayers;
         }
 
-        return new DecoderGraphBuilder(textSource, new AdapterOptions { IncludeAuxiliaryGraphs = false }, decoder)
-            .BuildLayerHiddenStates(VideoDiffusionGraphs.TextEncode, VideoDiffusionGraphs.Tokens, VideoDiffusionGraphs.Hidden, rows, layer);
+        var vision = VisionParameters.FromMetadata(textSource.Metadata, textSource.Architecture + ".vision.");
+        graphs[VideoDiffusionGraphs.TextEncode] = new DecoderGraphBuilder(textSource, new AdapterOptions { IncludeAuxiliaryGraphs = false }, decoder)
+            .BuildLayerHiddenStates(VideoDiffusionGraphs.TextEncode, VideoDiffusionGraphs.Tokens, VideoDiffusionGraphs.Hidden, rows, [layer],
+                imageRows: vision is not null, deepstackLayers: vision?.DeepstackLayers.Length ?? 0);
+        if (vision is null)
+        {
+            return false;
+        }
+
+        graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, textSource.Weight);
+        vision.WriteProperties(properties);
+        properties[WellKnown.PositionAxes] = decoder.PositionAxes;
+        return true;
     }
 
     // The audio VAE (a companion file, MiniMaxH3CompanionAdapter) is there.
     private static bool HasAudioVae(ModelSource src) => src.Weights.ContainsKey(MiniMaxH3AudioVaeGraphBuilder.WeightPrefix + "dec_in_proj.weight");
 
     private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, MiniMaxH3VideoVaeHyperParameters? vae, int multiple, int defaultFrames,
-        bool hasTextEncoder, MiniMaxH3AudioVaeParameters? audioVae)
+        bool hasTextEncoder, bool hasVision, MiniMaxH3AudioVaeParameters? audioVae)
     {
         string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
         var scheduler = new ComponentConfigBuilder()
@@ -210,7 +226,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             components.Add(new ModelComponent
             {
                 Role = ModelComponentRoles.TextEncoder,
-                Graphs = [VideoDiffusionGraphs.TextEncode],
+                Graphs = hasVision ? [VideoDiffusionGraphs.TextEncode, WellKnown.VisionEncodeGraph] : [VideoDiffusionGraphs.TextEncode],
                 WeightPrefixes = [TextEncoderPrefix],
             });
             components.Add(new ModelComponent { Role = ModelComponentRoles.Tokenizer });

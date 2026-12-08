@@ -340,10 +340,18 @@ internal static partial class QwenVisionHfMapping
         => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 
     /// <summary>Maps one <c>model.visual.*</c> tensor; null when it has no canonical counterpart.</summary>
-    public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, SafetensorsTensor t)
+    public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, SafetensorsTensor t) => MapVisionTensor(c, rawName, t.ToWeightInfo());
+
+    /// <summary>
+    /// Maps one <c>model.visual.*</c> tensor given as a weight view (a tensor of another container than safetensors shards: MiniMax H3's
+    /// metadata-free Qwen3-VL GGUF in transformers' names); null when it has no canonical counterpart.
+    /// </summary>
+    /// <param name="c">The (possibly synthesized) configuration with its <c>vision_config</c>.</param>
+    /// <param name="rawName">The tensor's Hugging Face name.</param>
+    /// <param name="w">The tensor. The patch-embedding kernel is flattened to [first dimension, rest].</param>
+    public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, WeightInfo w)
     {
         string name = HfNames.StripPrefix(rawName);
-        var w = t.ToWeightInfo();
         if (DeepstackMerger().Match(rawName) is { Success: true } ds)
         {
             var layers = DeepstackLayers(VisionConfig(c)!.Value);
