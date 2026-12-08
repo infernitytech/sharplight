@@ -105,7 +105,7 @@ internal sealed class FluxAdapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs, controlNets),
+            Description = DiffusionAddOns.WithAddOns(Describe(src, (int)multiple, transformer, vae, clip, t5, schedulerAttachment), graphs, controlNets),
         };
     }
 
@@ -135,7 +135,7 @@ internal sealed class FluxAdapter : IModelAdapter
         }
     }
 
-    private static ModelDescription Describe(ModelSource src, FluxHyperParameters transformer, AutoencoderHyperParameters vae, ClipTextHyperParameters clip,
+    private static ModelDescription Describe(ModelSource src, int sizeMultiple, FluxHyperParameters transformer, AutoencoderHyperParameters vae, ClipTextHyperParameters clip,
         T5TextHyperParameters t5, bool hasSchedulerAttachment)
     {
         var vaeConfig = new ComponentConfigBuilder()
@@ -202,6 +202,7 @@ internal sealed class FluxAdapter : IModelAdapter
             Config = new ComponentConfigBuilder()
                 .Add(DiffusionConfigKeys.Width, transformer.SampleSize)
                 .Add(DiffusionConfigKeys.Height, transformer.SampleSize)
+                .Add(DiffusionConfigKeys.SizeMultiple, sizeMultiple)
                 .Add(DiffusionConfigKeys.Steps, src.Get(Prefix + "default_steps", transformer.GuidanceEmbed ? 28 : 4))
                 .Add(DiffusionConfigKeys.GuidanceScale, src.Get(Prefix + "default_guidance", transformer.GuidanceEmbed ? 3.5 : 0.0))
                 .Add(DiffusionConfigKeys.ClassifierFreeGuidance, false)

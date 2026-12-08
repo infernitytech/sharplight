@@ -602,7 +602,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   default is the sampler the model was published with. `IImageGenerator.Defaults` (`ImageGenerationDefaults`) reports the values the
   options' `null`s take (size, steps, guidance, sampler, image guidance, aesthetic score); `IImageGenerator.Capabilities`
   (`ImageGenerationCapabilities`) what the model accepts (`SupportsClassifierFreeGuidance`, `MaxReferenceImages`, `SupportsImageGuidance`,
-  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`).
+  `SupportsAestheticScore`, `SupportsTinyAutoencoder`, `SupportsControl`, `ControlNets`, `ControlModes`) and `SizeMultiple`, what a requested
+  width and height must be a multiple of (64 pixels for SD 1.5 / 2.x, 32 for SDXL, 16 for the transformer models; #2284).
 - Classifier-free guidance runs on the host: the negative prompt (or the empty prompt) and the prompt are one batched denoiser run
   per step (two runs for denoisers built for one row). Guidance-distilled models take the scale as a denoiser input instead, and
   models without either (FLUX.1-schnell) ignore it.
@@ -689,7 +690,8 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
   (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
   `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
-  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `size_multiple` (`SizeMultiple`, #2284: what a requested width and
+  height must be a multiple of — 64 for SD 1.5 / 2.x, 32 for SDXL, 16 for FLUX, SD3 and the other transformer models; other sizes fail), `classifier_free_guidance`,
   `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
   `control_modes`, `inpainting_controlnet`, `control_encoding` (`SupportsControlImageEncoding`: the ControlNet takes `encoding`), `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
