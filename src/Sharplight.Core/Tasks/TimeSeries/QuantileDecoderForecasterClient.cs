@@ -59,7 +59,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
     public bool SupportsCovariates => true;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -100,21 +100,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        _compiled.Dispose();
-        foreach (var (compiled, _) in _multivariate.Values)
-        {
-            compiled.Dispose();
-        }
-
-        _gate.Dispose();
-    }
+        => ClientDisposal.Dispose(ref _disposed, _compiled, _multivariate.Values.Select(entry => entry.Compiled), _gate);
 
     private Graph.Value Input(string name) => _compiled.Graph.Inputs.First(v => v.Input!.Name == name);
 

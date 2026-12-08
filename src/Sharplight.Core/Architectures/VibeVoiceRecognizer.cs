@@ -74,30 +74,11 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
-        {
-            return null;
-        }
-
-        return serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : serviceType.IsInstanceOfType(_llm) ? _llm : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model, _llm);
 
     /// <inheritdoc/>
-    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(audio);
-        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
-        var segments = new List<TranscriptionSegment>();
-        await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
-        {
-            segments.Add(segment);
-        }
-
-        string text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0));
-        return new SpeechRecognitionResult(text, options?.Language, segments, audio.Duration);
-    }
+    public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+        => StreamedTranscription.TranscribeAsync(this, audio, options, cancellationToken);
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,

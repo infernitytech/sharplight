@@ -109,13 +109,7 @@ internal sealed class FlowMatchEulerSampler : DiffusionSampler
 
     /// <inheritdoc/>
     public override void AddNoise(ReadOnlySpan<float> original, ReadOnlySpan<float> noise, int index, Span<float> sample)
-    {
-        float sigma = _sigmas[index];
-        for (int i = 0; i < sample.Length; i++)
-        {
-            sample[i] = sigma * noise[i] + (1f - sigma) * original[i];
-        }
-    }
+        => FlowInterpolation.AddNoise(_sigmas[index], original, noise, sample);
 
     /// <inheritdoc/>
     /// <remarks>The flow pipelines keep the fractional part: the start is int(max(steps − steps · strength, 0)).</remarks>

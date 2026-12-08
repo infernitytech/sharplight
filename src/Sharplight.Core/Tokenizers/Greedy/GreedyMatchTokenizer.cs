@@ -195,20 +195,7 @@ internal sealed partial class GreedyMatchTokenizer : ITokenizer
 
     /// <inheritdoc/>
     public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
-    {
-        ArgumentNullException.ThrowIfNull(destination);
-        int written = 0;
-        foreach (int id in ids)
-        {
-            if ((uint)id < (uint)_bytes.Length && !(skipSpecial && IsSpecial(id)))
-            {
-                destination.Write(_bytes[id]);
-                written += _bytes[id].Length;
-            }
-        }
-
-        return written;
-    }
+        => TokenizerDecoding.DecodeBytes(this, ids, destination, skipSpecial);
 
     /// <inheritdoc/>
     public ReadOnlySpan<byte> TokenBytes(int id) => (uint)id < (uint)_bytes.Length ? _bytes[id] : default;

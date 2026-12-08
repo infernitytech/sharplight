@@ -115,7 +115,7 @@ internal sealed class SparseEmbedderClient : ISparseEmbedder
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model, _tokenizer);
 
     /// <inheritdoc/>
     /// <remarks>Embeds one short text (#1468): the first run of the graph happens at load.</remarks>

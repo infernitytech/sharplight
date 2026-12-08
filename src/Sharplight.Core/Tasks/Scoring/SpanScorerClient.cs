@@ -67,7 +67,7 @@ internal sealed class SpanScorerClient : ISpanScorer
     public int MaxOptions => _runner.MaxOptions;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model, _tokenizer);
 
     /// <inheritdoc/>
     /// <remarks>Scores a two-option prompt (#1468): the first run of the span scoring graph happens at load (the vision tower of <see cref="ScoreWithImagesAsync"/> still compiles on its first image request).</remarks>

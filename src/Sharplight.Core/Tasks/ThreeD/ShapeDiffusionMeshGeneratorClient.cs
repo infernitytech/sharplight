@@ -92,7 +92,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     public MeshGenerationDefaults Defaults { get; }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
+        => TaskServices.Resolve(serviceType, serviceKey, _model);
 
     public Task<MeshGenerationResult> GenerateAsync(MeshGenerationRequest request, MeshGenerationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)

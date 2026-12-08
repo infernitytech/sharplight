@@ -64,10 +64,7 @@ internal sealed class Qwen25OmniConversation : ISpeechConversation
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return serviceKey is not null ? null : serviceType.IsInstanceOfType(this) ? this : serviceType.IsInstanceOfType(_model) ? _model : null;
-    }
+        => TaskServices.Resolve(serviceType, serviceKey, this, _model);
 
     /// <inheritdoc/>
     public void Dispose()
