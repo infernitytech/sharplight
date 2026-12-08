@@ -36,7 +36,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
     private int _shareNext;
     private int _decodeChunks;
 
-    /// <summary>Tests: the columns the last run computed on Accelerate or the SME kernel (0: integer tiles only).</summary>
+    /// <summary>Tests: the columns the last run computed on Accelerate or the native int8 kernel (0: integer tiles only).</summary>
     internal long ShareColumns => _shareCols;
 
     /// <summary>
@@ -56,7 +56,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
     {
         _shareCols = 0;
         _panel0 = 0;
-        if (PlanSmeShare())
+        if (PlanNativeShare())
         {
             return;
         }
@@ -136,13 +136,13 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
         CpuParallel.For((int)Math.Min(_m, CpuParallel.Threads), _shareFinishBody);
     }
 
-    /// <summary>One participant: items below the call count make one Accelerate or SME call first; all then claim integer tasks.</summary>
+    /// <summary>One participant: items below the call count make one Accelerate or native-kernel call first; all then claim integer tasks.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ShareBody(int item)
     {
-        if (item < _shareCalls && _smeA != null)
+        if (item < _shareCalls && _nativeA != null)
         {
-            SmeShareCall(item);
+            NativeShareCall(item);
         }
         else if (item < _shareCalls)
         {

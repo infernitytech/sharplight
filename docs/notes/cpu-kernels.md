@@ -8,6 +8,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
+  Native tiers above the managed ones (#2036): the native CPU library (`native/sharplight_cpu`) adds units .NET 11 cannot reach — SME on Apple
+  M4+ (`SmeInt8`) and AMX-INT8 / AMX-BF16 on Intel Xeon 4th gen+ (Sapphire Rapids, Emerald / Granite Rapids; Linux, `AmxGemm`). They are
+  not `SHARPLIGHT_CPU_ISA` tiers (the ISA cap does not turn them off; their own toggles do) and only `DynamicInt8MatMulOp` uses them so far.
+  Open: AVX-512 VNNI / BF16 dots on EPYC Zen 4 / 5 are already the managed `avx512vnni` tier; SVE2 / i8mm (Graviton, Grace) are separate items.
   Paired-row kernels must sum each row exactly as their single-row form (`Simd.Dot4x2` = two `Dot4`s, `SimdDotTests`): callers pair rows and run an odd
   one alone, so a mismatch makes a row's product depend on its place in the pass (#916: split MoE banks were 1 ulp off on AVX-512 / NEON only).
   Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
@@ -165,11 +169,32 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   native.yml's macos job builds it for the packages made on Linux (`native-cpu-osx` artifact into `native/sharplight_cpu/out/`); packed as
   `runtimes/osx-arm64/native/`, flat next to the output in osx-arm64 builds / publishes (NativeAOT, the C API package lists it in package.sh).
   `SmeInt8` loads it with `NativeLibrary.TryLoad` + `GetExport` function pointers (no import resolver), checks FEAT_SME, ABI version and 64-byte
-  streaming vectors; anything missing = managed kernels. Use: `DynamicInt8MatMulOp.Sme.cs` replaces the Accelerate share (above) where it is
+  streaming vectors; anything missing = managed kernels. Use: `DynamicInt8MatMulOp.Native.cs` (since #2036; was `.Sme.cs`) replaces the Accelerate share (above) where it is
   available: from 32 rows the first 65 % of the columns (multiple of 32) are one SME call while the other cores run the `sdot` tiles
   (`SHARPLIGHT_CPU_INT8_SME_SHARE` / `_MIN_ROWS` / `_CALLS`; 2 calls and 55-75 % measured, 65 % / 1 call best or tied). Products 1.3-2.4x the
-  tiles alone, 1.3-1.7x the Accelerate share (1.1-1.5x end to end). Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`). Q8_0 `MatMulOp`
+  tiles alone, 1.3-1.7x the Accelerate share (1.1-1.5x end to end). Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`, `NativeInt8ShareTests`). Q8_0 `MatMulOp`
   products with real per-32 scales stay on NEON / Accelerate: per-group ZA read-outs lose SME's advantage (benchmarks/1795.md §1795.1).
+
+- Native AMX kernels (#2036): `native/sharplight_cpu/src/amx.c`, `libsharplight_cpu.so` (linux-x64; the same library name and ABI as the
+  SME dylib, each platform builds its one C file). `slcpu_amx_gemm_s8` (`tdpbssd`) / `slcpu_amx_gemm_bf16` (`tdpbf16ps`): tmm0-3 are four
+  16x16 accumulators (32x32 outputs), tmm4-5 two A tiles (16 rows x 64 bytes), tmm6-7 two B tiles; per 32-column panel pair every 32-row
+  block of A over all of K, int8 sums converted to f32 once. Layouts: A row-major [rows rounded to 32][kp] (kp = K rounded to 64 int8 / 32
+  bf16, zero tail; `AmxGemm.PackRowS8` writes one row, so a 32-row block starts at row · kp), B per 16-column panel [kp / 4][16][4] int8 or
+  [kp / 2][16][2] bf16 (VNNI quads / pairs: one contiguous 1 KB tile per K step). Linux grants the 8 KB tile state only on request:
+  `slcpu_amx_init` = `arch_prctl(ARCH_REQ_XCOMP_PERM, XFEATURE_XTILEDATA)` once per process (`AmxGemm`'s static constructor; process-wide,
+  covers threads started later); `slcpu_amx_features` checks CPUID leaf 7 (AMX-TILE / INT8 / BF16) and the OS-enabled tile state in XCR0.
+  Each GEMM call runs `ldtilecfg` on the calling thread and `tilerelease` at the end. Built for `-march=x86-64-v2` with AMX only in
+  `target("amx-tile,amx-int8,amx-bf16")` functions, so the library loads on every x64 CPU; gcc 11+ / clang 12+. The csproj builds it on
+  Linux x64 hosts (`BuildSharplightCpuNativeLinux`; failure only prints a message), packs `runtimes/linux-x64/native/`, flat in linux-x64
+  publishes; the C API package lists it (package.sh). Use: `NativeInt8` picks SME or AMX for `DynamicInt8MatMulOp.Native.cs` (formerly
+  `.Sme.cs`); on AMX the share defaults to 100 % of the columns from 16 rows on every participant (column and row slices: each core has
+  its own tile unit), `SHARPLIGHT_CPU_AMX=0` / `SHARPLIGHT_CPU_INT8_AMX_SHARE` / `_MIN_ROWS` / `_CALLS`. Bit-equal to the integer tiles like
+  SME (`NativeInt8ShareTests`, `AmxGemmTests`). The bf16 GEMM has no caller yet (f32 / bf16 `MatMulOp` GEMMs, follow-up).
+  **No swarm machine has AMX**: correctness is checked under Intel SDE (free download, intel.com "Software Development Emulator"),
+  which emulates AMX and the `arch_prctl` permission: `SLCPU_TEST_RUNNER="sde64 -spr --" native/sharplight_cpu/build.sh linux-x64 --test`,
+  and the managed tests as `SHARPLIGHT_CPU_THREADS=4 sde64 -spr -- ./Sharplight.Cpu.Tests -class Sharplight.Cpu.Tests.AmxGemmTests
+  -class Sharplight.Cpu.Tests.NativeInt8ShareTests` (slow: the JIT runs emulated too, minutes). SDE timings mean nothing; speed and the
+  default share / calls / min rows are unmeasured until a real Xeon runs `amx_test` and the int8 products.
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
