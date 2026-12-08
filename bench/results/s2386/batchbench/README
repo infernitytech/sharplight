@@ -1,0 +1,3 @@
+#2386, RTX 4090 (fedora-ws GPU 1), Qwen3-8B-AWQ rewritten as group 32: step.sh rounds 1-3 (<cfg>_decode_<r>.txt, <cfg>_prompt_<r>.txt)
+and one profiled run per configuration (<cfg>_decode_prof.txt: 16 and 64 rows, <cfg>_prompt_prof.txt). blocks = defaults (MQN_WBLK),
+windows = SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_WBLK=0 (the #2361 ring), stored = SHARPLIGHT_Q4Z_COMPACT=0. docs/benchmarks/2386.md.

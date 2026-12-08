@@ -242,7 +242,8 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 // ~806 GB/s, which is where the 64-row decode GEMMs sat (docs/benchmarks/2361.md). MQN_WPAIR 4: groups of four steps (320 bytes; no
 // faster in the GEMM, kept for measurements). The weights lead by MQN_RWN - MQN_WPAIR steps (the group's later steps by more) and take
 // MQN_RWN stages (the lowering: MQN_WPAIR 2, MQN_RWN 4, MQN_RXN 2). The MMAs and the scale tables are unchanged: bit-identical.
-// Q4Z_G32C (#2344): a step pair is one 148-byte block; its two steps' 6-chunk windows (84 bytes each, overlapping by 20) are issued together.
+// Q4Z_G32C (#2344): a step pair is one 148-byte block; its two steps' 6-chunk windows (84 bytes each, overlapping by 20) are issued together,
+// or (MQN_WBLK, below) the block once.
 #ifndef MQN_WPAIR
 #define MQN_WPAIR 0
 #endif
@@ -258,6 +259,18 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #else
 #define MQN_RWL (MQN_RWN - 1)
 #endif
+// MQN_WBLK (Q4Z_G32C with MQN_WPAIR 2 and an even MQN_RWN; the default there, #2386): block slots. The weight ring holds MQN_RWN / 2 slots of
+// one 148-byte block per row (the 10 16-byte chunks around it, 176-byte rows: a 44-word stride keeps the B words of rows g conflict-free),
+// block p in slot (p - s0 / 2) % (MQN_RWN / 2), copied when its even step is due (or with the range's first step, when odd: the whole block
+// then, its first half unread). 10 chunks per row and step pair instead of the windows' 12; 2 slots of 176-byte rows take 352 bytes per row
+// instead of the windows' 4 x 112, so 128-row tiles take the pair ring too. A slot is overwritten MQN_RWL steps before its block's first step, after
+// the barrier that ends the reads of the block before (the step just finished): the windows' stage reuse, by blocks. Bit-identical.
+#ifndef MQN_WBLK
+#define MQN_WBLK (MQN_FMT == 161 && MQN_WPAIR == 2 && MQN_RWN % 2 == 0)
+#endif
+#if MQN_WBLK && (MQN_FMT != 161 || MQN_WPAIR != 2 || MQN_RWN % 2 != 0)
+#error "gemm_mmq_native: MQN_WBLK is Q4Z_G32C's pair ring (MQN_WPAIR 2) with an even MQN_RWN"
+#endif
 // Copy groups a step may leave pending at its top: step s needs x(s) (committed MQN_RXN - 1 steps before) and, for the scale table
 // decoded one step ahead, w(s + 1) (committed MQN_RWL - 1 steps before, at the latest).
 #ifndef MQN_RPEND
@@ -266,15 +279,21 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #define MQN_RXS (MQN_BM * 128)
 #define MQN_RXST (MQN_RXS + MQN_XD)
 #define MQN_RWS (MQN_BN * 64)
-// Q4Z_G32C: 112 bytes per weight row (the 6 chunks around a step's 84 bytes; a 28-word stride keeps the B words of rows g conflict-free).
-#if MQN_FMT == 161
+// Q4Z_G32C: 112 bytes per weight row (the 6 chunks around a step's 84 bytes; a 28-word stride keeps the B words of rows g conflict-free);
+// MQN_WBLK: 176 bytes per row of a block slot, MQN_RWN / 2 slots (MQN_RWSL).
+#if MQN_WBLK
+#define MQN_RWROW 176
+#define MQN_RWSL (MQN_RWN / 2)
+#elif MQN_FMT == 161
 #define MQN_RWROW 112
+#define MQN_RWSL MQN_RWN
 #else
 #define MQN_RWROW 80
+#define MQN_RWSL MQN_RWN
 #endif
 #define MQN_RWST (MQN_BN * MQN_RWROW)
 #define MQN_RW0 (MQN_RXN * MQN_RXST)
-#define MQN_RQ0 (MQN_RW0 + MQN_RWN * MQN_RWST)
+#define MQN_RQ0 (MQN_RW0 + MQN_RWSL * MQN_RWST)
 #if MQN_FMT == 5
 #define MQN_RQS (MQN_BN * 32)
 #else
@@ -850,6 +869,12 @@ static __device__ __forceinline__ void mq_q4z_scale(mq_u32 addr, mq_u32 dz)
 static __device__ __forceinline__ mq_u32 mq_q4zc_m(mq_u32 low, mq_u32 s)
 {
     return (low + 74u * s - 10u * (s & 1u)) & 15u;
+}
+
+// MQN_WBLK: offset of step s's block in its first chunk (148 (s >> 1) = 4 (s >> 1) mod 16).
+static __device__ __forceinline__ mq_u32 mq_q4zc_mb(mq_u32 low, mq_u32 s)
+{
+    return (low + 4u * (s >> 1)) & 15u;
 }
 #endif
 
@@ -1503,9 +1528,12 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     // aligned: the six 16-byte chunks around it go to the row's 112 bytes of the weight stage (as Q4Z_G128's five), read at its offset m.
     // Its group kb (0..3) then has its codes at m + 20 h + 16 kb, its scale at m + 64 - 56 h + 2 kb and its zero in nibble kb & 1 of byte
     // m + 80 - 62 h + kb / 2. The copies may read up to 12 bytes past a row's last block, inside the 16-byte chunk holding its last byte.
+    // MQN_WBLK: the 10 chunks around block p = s / 2 (148 p = 74 s for its even step) go to the row's 176 bytes of the block slot, the
+    // block at offset m (mq_q4zc_mb); step s's group kb then has its codes at m + 84 h + 16 kb, its scale at m + 64 + 8 h + 2 kb and its
+    // zero in nibble kb & 1 of byte m + 80 + 2 h + kb / 2.
 #if MQN_Q4Z
     // Q4Z_G32: five chunks per weight row (its 80 raw bytes), no separate heads; Q4Z_G128: the five chunks around its block; Q4Z_G32C six.
-    constexpr mq_u32 wchunks = MQN_FMT == 161 ? 6 : 5;
+    constexpr mq_u32 wchunks = MQN_WBLK ? 10 : MQN_FMT == 161 ? 6 : 5;
     constexpr mq_u32 xitems = MQN_BM * 10, citems = xitems + MQN_BN * wchunks, hitems = citems;
     constexpr mq_u32 ritems = hitems, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
 #else
@@ -1616,11 +1644,17 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     const mq_u32 tbl = base + MQN_RT0;
     auto rscales = [&](mq_u32 wst, mq_u32 s, mq_u32 tb) {
 #if MQN_FMT == 161
-        // Groups 2 (tid >> 7) + e of the step's half h: scale at m + 64 - 56 h + 2 b, zero in nibble b & 1 of byte m + 80 - 62 h + b / 2.
+        // Groups 2 (tid >> 7) + e of the step's half h: scale at m + 64 - 56 h + 2 b, zero in nibble b & 1 of byte m + 80 - 62 h + b / 2
+        // (MQN_WBLK: m + 64 + 8 h + 2 b, m + 80 + 2 h + b / 2).
         const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN, h = s & 1;
         float2* t = (float2*)(smem + (tb - base));
+#if MQN_WBLK
+        const unsigned char* st = smem + MQN_RW0 + wst * MQN_RWST + row * MQN_RWROW + mq_q4zc_mb(mrow, s);
+        const mq_u32 d2 = *(const mq_u32*)(st + 64 + 8 * h + 4 * bp), zb = st[80 + 2 * h + bp];
+#else
         const unsigned char* st = smem + MQN_RW0 + wst * MQN_RWST + row * MQN_RWROW + mq_q4zc_m(mrow, s);
         const mq_u32 d2 = *(const mq_u32*)(st + 64 - 56 * h + 4 * bp), zb = st[80 - 62 * h + bp];
+#endif
 #pragma unroll
         for (mq_u32 e = 0; e < 2; e++)
         {
@@ -1677,6 +1711,13 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     // step, which may be odd), w(t + 1) with an even t; each into stage (step - s0) % MQN_RWN.
     auto wpair = [&](int j) {
         const int t = j + MQN_RWL;
+#if MQN_WBLK
+        // Block t / 2 into its slot, its even step's source (74 t & ~1 = 148 (t >> 1)).
+        if ((t % 2 == 0 || t == (int)s0) && t < (int)s1)
+        {
+            rcopy(false, 0, 0, true, (mq_u32)((t >> 1) - (int)(s0 >> 1)) % MQN_RWSL, (mq_u32)(t & ~1));
+        }
+#else
         if (t % MQN_WPAIR == 0 || t == (int)s0)
         {
             bool group = true;
@@ -1691,6 +1732,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
                 }
             }
         }
+#endif
     };
 #endif
     // The groups the loop would have committed at steps s0 - MQN_RWL .. s0 - 1: weights of s0 .. s0 + MQN_RWL - 1 (MQN_WPAIR: up to the
@@ -1717,7 +1759,13 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
         constexpr int NF = decltype(nf)::v;
     for (mq_u32 s = s0; s < s1; s++)
     {
-        const mq_u32 i3 = (s - s0) % MQN_RWN, ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
+#if MQN_WBLK
+        // The block slots of steps s and s + 1.
+        const mq_u32 i3 = ((s >> 1) - (s0 >> 1)) % MQN_RWSL, i3n = (((s + 1) >> 1) - (s0 >> 1)) % MQN_RWSL;
+#else
+        const mq_u32 i3 = (s - s0) % MQN_RWN, i3n = (i3 + 1) % MQN_RWN;
+#endif
+        const mq_u32 ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
         asm volatile("cp.async.wait_group %0;\n" :: "n"(MQN_RPEND) : "memory");
         __syncthreads();
 #if !MQN_DEBUG_NOX
@@ -1732,7 +1780,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #endif
         if (s + 1 < s1)
         {
-            rscales((i3 + 1) % MQN_RWN, s + 1, tbl + (tb ^ 1) * MQN_RTBL);
+            rscales(i3n, s + 1, tbl + (tb ^ 1) * MQN_RTBL);
         }
 
         const mq_u32 xs = base + ix * MQN_RXST, ws = base + MQN_RW0 + i3 * MQN_RWST;
@@ -1750,12 +1798,16 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             wro[j] = ws + (ww * MQN_TN + j * 8 + g) * 80 + (((mb >> (4 * j)) + 4 * s) & 15u) + 4 + t4 * 4;
         }
 #elif MQN_FMT == 161
-        // Q4Z_G32C: row * 112 + m + 20 h (+ 16 kb + 4 t4 per read).
+        // Q4Z_G32C: row * 112 + m + 20 h, MQN_WBLK row * 176 + m + 84 h (+ 16 kb + 4 t4 per read).
         mq_u32 wro[MQN_FN];
 #pragma unroll
         for (int j = 0; j < MQN_FN; j++)
         {
+#if MQN_WBLK
+            wro[j] = ws + (ww * MQN_TN + j * 8 + g) * MQN_RWROW + mq_q4zc_mb((mb >> (4 * j)) & 15u, s) + 84 * (s & 1) + t4 * 4;
+#else
             wro[j] = ws + (ww * MQN_TN + j * 8 + g) * MQN_RWROW + mq_q4zc_m((mb >> (4 * j)) & 15u, s) + 20 * (s & 1) + t4 * 4;
+#endif
         }
 #endif
 #ifndef MQN_RKB_UNROLL

@@ -1,0 +1,13 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 125.6 ms; recorded True replayed False record 6.2 submit 0.0 wait 115.6 gpu 122.1
+[run 2] 0+256x8: 118.5 ms; recorded False replayed True record 0.0 submit 1.4 wait 116.9 gpu 116.1
+[run 3] 0+256x8: 117.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 117.4 gpu 117.4
+[run 4] 0+256x8: 118.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 118.1 gpu 118.1
+| 0 | 2048 (8) | 125.6 | 364 / 0 | 118.18 / 119.96, 118.12; mean 119.86 ± 0.95 |  |
+clock warm-ups: 1, 1.1 s
