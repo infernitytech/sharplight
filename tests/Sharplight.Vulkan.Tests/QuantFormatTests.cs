@@ -63,7 +63,7 @@ public sealed class QuantFormatTests
 
     /// <summary>
     /// Single rows of the grid formats at K &gt;= 1024 (#1298): the split-K matvec (<c>matvec_sk</c>; on Apple10 Metal its sub-block steps,
-    /// <c>MV_IQ_SUB</c>, the Q4_1_G64 run steps <c>MV_G64_SUB</c> of #2465 and the Q4_K / Q6_K run steps <c>MV_KQ_SUB</c> of #2474), alone and as the dual gate / up pair with the SiLU·Mul epilogue, against the CPU oracle. K = 2304 is no multiple of
+    /// <c>MV_IQ_SUB</c>, the Q4_1_G64 run steps <c>MV_G64_SUB</c> of #2465, the Q4_K / Q6_K run steps <c>MV_KQ_SUB</c> of #2474 and the Q4_0 half-block steps <c>MV_Q4_HALF</c>; #2478: their unpack forms), alone and as the dual gate / up pair with the SiLU·Mul epilogue, against the CPU oracle. K = 2304 is no multiple of
     /// the 256 sub-blocks a workgroup covers per iteration, N = 37 no multiple of the rows per workgroup.
     /// </summary>
     [Theory]
@@ -88,6 +88,8 @@ public sealed class QuantFormatTests
     [InlineData("q4_k", true)]
     [InlineData("q6_k", false)]
     [InlineData("q6_k", true)]
+    [InlineData("q4_0", false)]
+    [InlineData("q4_0", true)]
     public void SplitKMatVec(string type, bool dual)
     {
         Gpu.Require();

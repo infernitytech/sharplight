@@ -44,7 +44,7 @@ namespace Sharplight.Metal;
 /// <item>Single-row matvecs (decode, #1051; defaults per GPU family in <see cref="MetalMatvecTuning"/>): <c>SHARPLIGHT_MTL_MV_NR=q4_0[,q6_k,..]|all|0</c>
 /// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout; Apple7's default is <c>all</c>, <c>0</c> turns it off), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
 /// SIMD-groups per threadgroup), <c>SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8</c> (SIMD-groups per row of the split-K <c>matvec_sk</c>, 0: the shape rule),
-/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_FP4_SUB=1|0</c> (NVFP4 sub-block steps, #1311), <c>SHARPLIGHT_MTL_MV_IQ_SUB=1|0</c> (IQ2 / IQ3 sub-block steps, #1298), <c>SHARPLIGHT_MTL_MV_G64_SUB=0|1|2|3</c> (Q4_1_G64 run steps, #2465: 1 with the weights decoded as before, 2 with the block's scale and offset applied to the sums), <c>SHARPLIGHT_MTL_MV_KQ_SUB=0|1|2</c> (Q4_K / Q6_K run steps, #2474: 1 with the weights decoded as before, 2 with the scales and mins applied to the sums), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
+/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=0|1|2</c> (Q4_0 half-block steps; 2 with the codes unpacked four at a time, #2478), <c>SHARPLIGHT_MTL_MV_FP4_SUB=1|0</c> (NVFP4 sub-block steps, #1311), <c>SHARPLIGHT_MTL_MV_IQ_SUB=1|0</c> (IQ2 / IQ3 sub-block steps, #1298), <c>SHARPLIGHT_MTL_MV_G64_SUB=0|1|2|3</c> (Q4_1_G64 run steps, #2465: 1 with the weights decoded as before, 2 with the block's scale and offset applied to the sums), <c>SHARPLIGHT_MTL_MV_KQ_SUB=0|1|2|3|4</c> (Q4_K / Q6_K run steps, #2474: 1 with the weights decoded as before, 2 with the scales and mins applied to the sums; #2478: 3 as 2 with the codes unpacked four at a time, 4 as 3 with Q6_K's 32 applied to the sums), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
 /// (the defaults of Apple GPU family n instead of the device's). Any of them set prints the resulting choice once per process.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
@@ -114,8 +114,8 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool SymmetricZeroBlocks { get; } = ReadBool("SHARPLIGHT_MTL_SYMMETRIC_BLOCKS") ?? true;
 
-    /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (1 / 0), or null.</summary>
-    public static bool? MatvecQ4HalfSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_Q4_HALF");
+    /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (0, 1, or 2: the codes unpacked four at a time, #2478), or null.</summary>
+    public static int? MatvecQ4HalfSteps { get; } = ReadInt("SHARPLIGHT_MTL_MV_Q4_HALF");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_FP4_SUB</c>: NVFP4 steps of one 16-value sub-block in the split-K matvecs (1 / 0), or null.</summary>
     public static bool? MatvecFp4SubBlockSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_FP4_SUB");
@@ -126,7 +126,7 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MTL_MV_G64_SUB</c>: Q4_1_G64 steps of one 8-byte run of codes in the split-K matvecs (0, 1, 2: scale and offset on the sums, or 3: 2 with the codes unpacked four at a time, #2473), or null.</summary>
     public static int? MatvecGroupRunSteps { get; } = ReadInt("SHARPLIGHT_MTL_MV_G64_SUB");
 
-    /// <summary><c>SHARPLIGHT_MTL_MV_KQ_SUB</c>: Q4_K / Q6_K steps of one 8-byte run of codes in the split-K matvecs (0, 1 or 2: scales and mins on the sums), or null.</summary>
+    /// <summary><c>SHARPLIGHT_MTL_MV_KQ_SUB</c>: Q4_K / Q6_K steps of one 8-byte run of codes in the split-K matvecs (0, 1, 2: scales and mins on the sums, 3: 2 with the codes unpacked four at a time, or 4: 3 with Q6_K's 32 on the sums, #2478), or null.</summary>
     public static int? MatvecKQuantRunSteps { get; } = ReadInt("SHARPLIGHT_MTL_MV_KQ_SUB");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>

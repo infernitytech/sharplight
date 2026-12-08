@@ -928,7 +928,10 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 // nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). CUDA C++ by default, Metal where the GPU family's
 // matvec tuning sets it (MatvecTuning.Q4HalfSteps: Apple10, #1051, benchmarks section 332); on NVIDIA's Vulkan driver (RTX 4090) the
 // half-block matvecs are 30-45 % slower than the group steps (section 212.5); on CUDA they are 1 % faster (RTX PRO 4500) or equal (RTX 4090). The step's groups are added in order,
-// so a row's sum depends only on the step, which every variant of a format shares.
+// so a row's sum depends only on the step, which every variant of a format shares. MV_Q4_HALF 2 (#2478): the half-block step with the
+// codes decoded four at a time as MV_G64_SUB 3 (mv_unorm4: low nibbles q / 255, high nibbles in place 16 q / 255, d * 255 and
+// d * 255 / 16 as the groups' scales in mv_step_add) and the -8 d as one offset times the sum of the step's 16 activations
+// (mv_step_offset). Rounds differently from 1.
 #if defined(WFMT) && WFMT == FMT_Q4_0 && !defined(MV_Q4_HALF)
 #if SL_TARGET_CUDA
 #define MV_Q4_HALF 1
@@ -982,7 +985,11 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 // and are 1.7 % slower on the M6, Q6_K's are 0.8 % slower at the same power.) 1: every weight is load8's
 // (Q4_K d sc q - dmin mn, Q6_K d sc (q - 32)). 2: the codes stay unscaled (Q6_K: q - 32) and each group's scale multiplies its sum
 // (mv_step_add); Q4_K's min times the sum of the group's activations is added per group (mv_step_offset), as MV_G64_SUB 2. Rounds
-// differently from load8's weights.
+// differently from load8's weights. 3 (#2478): as 2, the codes decoded four at a time as MV_G64_SUB 3 (mv_unorm4). Q4_K: a code word
+// masked to its low nibbles and one masked to its high nibbles (in place, 16 q), 255 and 255 / 16 in the sub-block scales. Q6_K: the
+// four 6-bit codes of a word are assembled with word operations as bytes 4 q (the ql nibbles shifted to bits 2..5, the two qh bits to
+// bits 6..7), one unpack gives 4 q / 255, and 128 / 255 is subtracted from the four at once (q - 32), 255 / 4 in the scale. 4: Q6_K's
+// 32 leaves the weights too and goes through the sum of the group's activations like Q4_K's min (wm = -32 s); Q4_K as 3.
 #if defined(WFMT) && (WFMT == FMT_Q4_K || WFMT == FMT_Q6_K) && defined(MV_KQ_SUB) && MV_KQ_SUB
 #define MV_KQ_STEPS MV_KQ_SUB
 #else
@@ -990,12 +997,24 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #endif
 // MV_STEP_SCALED: mv_step_add multiplies a group's sum by its scale ws. MV_STEP_OFFSET: a group has an offset per row that multiplies
 // the sum of the group's activations (mv_step_offset).
-#if MV_G64_STEPS >= 2 || MV_KQ_STEPS == 2 && WFMT == FMT_Q4_K
+// MV_Q4_UNORM: the Q4_0 half-block step with the codes unpacked four at a time (MV_Q4_HALF 2, #2478).
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF == 2
+#define MV_Q4_UNORM 1
+#else
+#define MV_Q4_UNORM 0
+#endif
+// MV_STEP_ONE_OFFSET: the step's groups share one offset (wm[0]).
+#if MV_G64_STEPS || MV_Q4_UNORM
+#define MV_STEP_ONE_OFFSET 1
+#else
+#define MV_STEP_ONE_OFFSET 0
+#endif
+#if MV_G64_STEPS >= 2 || MV_KQ_STEPS >= 2 && WFMT == FMT_Q4_K || MV_KQ_STEPS == 4 || MV_Q4_UNORM
 #define MV_STEP_OFFSET 1
 #else
 #define MV_STEP_OFFSET 0
 #endif
-#if MV_STEP_OFFSET || MV_KQ_STEPS == 2
+#if MV_STEP_OFFSET || MV_KQ_STEPS >= 2
 #define MV_STEP_SCALED 1
 #else
 #define MV_STEP_SCALED 0
@@ -1157,7 +1176,7 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 
 // The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
 // wm: the groups' offsets (MV_STEP_OFFSET; else 0 and unused).
-#if MV_G64_STEPS == 3
+#if MV_G64_STEPS == 3 || MV_KQ_STEPS >= 3 || MV_Q4_UNORM
 // The four bytes of v as floats over 255 (MSL's unpack_unorm4x8_to_float: one conversion for four codes).
 float4 mv_unorm4(uint v)
 {
@@ -1190,10 +1209,20 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     float a0 = d * float(sc & 0xFFu), a1 = d * float((sc >> 8) & 0xFFu);
     float b0 = dmin * float(mn & 0xFFu), b1 = dmin * float((mn >> 8) & 0xFFu);
     uint c0 = hw[4 + 8 * j + 2 * (u & 3)], c1 = hw[5 + 8 * j + 2 * (u & 3)];
+#if MV_KQ_STEPS >= 3
+    // Low nibbles q / 255, high nibbles in place 16 q / 255: the 255 and the 16 are in the groups' scales.
+    float4 l0 = mv_unorm4(c0 & 0x0F0F0F0F), l1 = mv_unorm4(c1 & 0x0F0F0F0F);
+    float4 h0 = mv_unorm4(c0 & 0xF0F0F0F0), h1 = mv_unorm4(c1 & 0xF0F0F0F0);
+#endif
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
-#if MV_KQ_STEPS == 2
+#if MV_KQ_STEPS >= 3
+        w[0][i] = l0[i];
+        w[0][4 + i] = l1[i];
+        w[1][i] = h0[i];
+        w[1][4 + i] = h1[i];
+#elif MV_KQ_STEPS == 2
         w[0][i] = float((c0 >> (8 * i)) & 0xF);
         w[0][4 + i] = float((c1 >> (8 * i)) & 0xF);
         w[1][i] = float((c0 >> (8 * i + 4)) & 0xF);
@@ -1205,7 +1234,12 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
         w[1][4 + i] = a1 * float((c1 >> (8 * i + 4)) & 0xF) - b1;
 #endif
     }
-#if MV_KQ_STEPS == 2
+#if MV_KQ_STEPS >= 3
+    ws[0] = a0 * 255.0;
+    ws[1] = a1 * (255.0 / 16.0);
+    wm[0] = -b0;
+    wm[1] = -b1;
+#elif MV_KQ_STEPS == 2
     ws[0] = a0;
     ws[1] = a1;
     wm[0] = -b0;
@@ -1228,6 +1262,26 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
         uint sbyte = 2 * qd + (r >> 1);
         float s = d * float(int(((sbyte < 4 ? sw0 : sw1) >> (8 * (sbyte & 3))) << 24) >> 24);
         uint hs = 2 * qd;
+#if MV_KQ_STEPS >= 3
+        // Bytes 4 q: the ql nibbles at bits 2..5, the qh pairs (bits hs, hs + 1 of their bytes) at bits 6..7; what a shift carries in
+        // from the neighbouring byte lies outside the masks.
+        uint n0 = i == 0 ? ql0 << 2 : ql0 >> 2, n1 = i == 0 ? ql1 << 2 : ql1 >> 2;
+        float4 v0 = mv_unorm4((n0 & 0x3C3C3C3C) | ((qh0 << (6 - hs)) & 0xC0C0C0C0));
+        float4 v1 = mv_unorm4((n1 & 0x3C3C3C3C) | ((qh1 << (6 - hs)) & 0xC0C0C0C0));
+#if MV_KQ_STEPS == 3
+        v0 -= 128.0 / 255.0;
+        v1 -= 128.0 / 255.0;
+#else
+        wm[i] = -32.0 * s;
+#endif
+        [ForceUnroll]
+        for (uint k = 0; k < 4; k++)
+        {
+            w[i][k] = v0[k];
+            w[i][4 + k] = v1[k];
+        }
+        ws[i] = s * (255.0 / 4.0);
+#else
         [ForceUnroll]
         for (uint k = 0; k < 4; k++)
         {
@@ -1243,6 +1297,7 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
         }
 #if MV_KQ_STEPS == 2
         ws[i] = s;
+#endif
 #endif
     }
 #elif MV_G64_STEPS
@@ -1311,6 +1366,21 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     uint16_t* q = (uint16_t*)(blk + 2 + (u & 1) * 8);
     uint w0 = uint(q[0]) | (uint(q[1]) << 16);
     uint w1 = uint(q[2]) | (uint(q[3]) << 16);
+#if MV_Q4_UNORM
+    float4 l0 = mv_unorm4(w0 & 0x0F0F0F0F), l1 = mv_unorm4(w1 & 0x0F0F0F0F);
+    float4 h0 = mv_unorm4(w0 & 0xF0F0F0F0), h1 = mv_unorm4(w1 & 0xF0F0F0F0);
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+        w[0][i] = l0[i];
+        w[0][4 + i] = l1[i];
+        w[1][i] = h0[i];
+        w[1][4 + i] = h1[i];
+    }
+    ws[0] = d * 255.0;
+    ws[1] = d * (255.0 / 16.0);
+    wm[0] = -8.0 * d;
+#else
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
@@ -1319,6 +1389,7 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
         w[1][i] = d * (float((w0 >> (8 * i + 4)) & 0xF) - 8.0);
         w[1][4 + i] = d * (float((w1 >> (8 * i + 4)) & 0xF) - 8.0);
     }
+#endif
 #else
     load8(base, rowBytes, row, u, w[0]);
 #endif
@@ -1335,10 +1406,11 @@ float mv_step_add(float acc, float ws, float d)
 #endif
 }
 
-// acc + the groups' offsets wm times the sums sx of the groups' activations (MV_STEP_OFFSET). Q4_1_G64: one offset (wm[0]) for the step.
+// acc + the groups' offsets wm times the sums sx of the groups' activations (MV_STEP_OFFSET). Q4_1_G64 and Q4_0: one offset (wm[0])
+// for the step.
 float mv_step_offset(float acc, float wm[MV_STEP_GROUPS], float sx[MV_STEP_GROUPS])
 {
-#if MV_G64_STEPS
+#if MV_STEP_ONE_OFFSET
     return fma(wm[0], sx[0] + sx[1], acc);
 #else
     [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) acc = fma(wm[i], sx[i], acc);

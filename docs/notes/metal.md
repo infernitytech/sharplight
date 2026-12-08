@@ -445,8 +445,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   with one mask and one `unpack_unorm4x8_to_float` (codes as q / 255, the high nibbles in place as 16 q / 255, the factors in the group
   scales) instead of a shift, a mask and a conversion per weight: every weight class −1 W at the same launch time, Qwen3-4B 4-bit at
   depth 0 7.6 → 6.8 W. **Before hand-decoding packed integers per element in an MSL kernel, look for a vector unpack**
-  (`unpack_unorm4x8_to_float`; a `uchar4` conversion saved less, 7.2 W; for f16 pairs the compiler already converts as a vector). Not yet
-  applied to the Q4_K / Q6_K / Q4_0 steps (#2478). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
+  (`unpack_unorm4x8_to_float`; a `uchar4` conversion saved less, 7.2 W; for f16 pairs the compiler already converts as a vector). #2478
+  (benchmarks/2478.md) applied it to the Q4_K / Q6_K run steps (`MV_KQ_SUB` 3) and the Q4_0 half-block steps (`MV_Q4_HALF` 2,
+  `MatvecTuning.Q4HalfSteps` is a step number now), both Apple10 defaults: Qwen3-4B Q4_K_M 9.5 → 8.0 W, a Q4_0 file 8.4 → 7.0 W, 0.3-0.6 %
+  faster, one-row perplexity unchanged. 6-bit codes are first assembled as bytes `4 q` with word operations (shifts whose carry-in
+  from the neighbouring byte falls outside the masks); a code offset (Q6_K's 32) is one vector subtraction after the unpack (`MV_KQ_SUB` 4
+  puts it on the sum of the activations instead: a tie). `unpack_snorm4x8_to_float` is no two's-complement decode (clamps at −1, divides
+  by 127). `klass` loops give stable watts only for launches above ~80 µs; smaller classes change governor state between series, so
+  decide by the model's rotated A/B. Still byte by byte: `q8_1_g64` / `q6_1_g64` (#2486), Q5_K (#2476). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
   bytes at 16K keys) and has its own loop now, `bench/s2473/attention.sh` (klass takes 3-D grids, `f16:` caches and `u32s:` tables): its
   watts are the QK / PV products plus the online-softmax rescale of the lane group's sums once per batch. Two key rows per lane group and
   batch (`DEC_R=2`) draw 7.7 → 6.9 W in the loop at 16K at the same launch time (3 / 4 rows less still but 1-2 % slower), but a short
