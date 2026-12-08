@@ -956,7 +956,25 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_IQ_STEPS 0
 #endif
-#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS
+// Q4_1_G64 (MV_G64_SUB; MatvecTuning.GroupRunSteps, Metal Apple10, #2465): a step is one 8-byte run of a 64-value block's codes, its low
+// nibbles group 0 and its high ones group 1 (values 16 further on), so two 32-bit loads and one load of the block's scale and offset
+// serve 16 weights where the 8-weight groups loaded every code byte twice (once per nibble, in two threads) and the scale and offset
+// per group. 1: every weight is load8's d * q + m. 2: the codes stay unscaled and the block's scale and offset are applied to the
+// sums, acc + d * sum(q x) + m * sum(x) (mv_step_add with ws = d, mv_step_offset with the offset; what MLX's quantized matvec computes
+// per 4-bit weight), one multiply-add per weight less; the sum of the 16 activations is shared by the rows (and both matrices of the
+// dual form) of a thread. Rounds differently from load8's weights.
+#if defined(WFMT) && WFMT == FMT_Q4_1_G64 && defined(MV_G64_SUB) && MV_G64_SUB
+#define MV_G64_STEPS MV_G64_SUB
+#else
+#define MV_G64_STEPS 0
+#endif
+// MV_STEP_OFFSET: a step has an offset per row that multiplies the sum of the step's activations (mv_step_offset).
+#if MV_G64_STEPS == 2
+#define MV_STEP_OFFSET 1
+#else
+#define MV_STEP_OFFSET 0
+#endif
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS || MV_G64_STEPS
 #define MV_STEP_GROUPS 2
 #elif MV_IQ_STEPS
 #define MV_STEP_GROUPS MV_IQ_STEPS
@@ -1112,12 +1130,40 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 #endif
 
 // The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
-void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS])
+// wm: the step's offset (MV_STEP_OFFSET; else 0 and unused).
+void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS], out float wm)
 {
+    wm = 0.0;
 #if !MV_IQ_STEPS
     [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) ws[i] = 1.0;
 #endif
-#if MV_FP4_STEPS
+#if MV_G64_STEPS
+    // Run u & 3 of block u >> 2: 8 code bytes (the 36-byte blocks keep them 4-byte aligned).
+    uint8_t* blk = base + rowBytes * row + uint64_t(u >> 2) * 36;
+    float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
+    uint* cw = (uint*)(blk + 4 + 8 * (u & 3));
+    uint c0 = cw[0], c1 = cw[1];
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+#if MV_G64_STEPS == 2
+        w[0][i] = float((c0 >> (8 * i)) & 0xF);
+        w[0][4 + i] = float((c1 >> (8 * i)) & 0xF);
+        w[1][i] = float((c0 >> (8 * i + 4)) & 0xF);
+        w[1][4 + i] = float((c1 >> (8 * i + 4)) & 0xF);
+#else
+        w[0][i] = d * float((c0 >> (8 * i)) & 0xF) + m;
+        w[0][4 + i] = d * float((c1 >> (8 * i)) & 0xF) + m;
+        w[1][i] = d * float((c0 >> (8 * i + 4)) & 0xF) + m;
+        w[1][4 + i] = d * float((c1 >> (8 * i + 4)) & 0xF) + m;
+#endif
+    }
+#if MV_G64_STEPS == 2
+    ws[0] = d;
+    ws[1] = d;
+    wm = m;
+#endif
+#elif MV_FP4_STEPS
     // Sub-block u: its scale (times the global scale of the _GS formats) and its 8 code bytes (4-byte aligned in every layout).
 #if WFMT == FMT_NVFP4
     uint8_t* blk = base + rowBytes * row + uint64_t(u >> 2) * 36;
@@ -1160,17 +1206,32 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
 // weights, one multiply per group instead of one per weight), else a plain add (ws is 1).
 float mv_step_add(float acc, float ws, float d)
 {
-#if MV_IQ_STEPS
+#if MV_IQ_STEPS || MV_STEP_OFFSET
     return fma(ws, d, acc);
 #else
     return acc + d;
 #endif
 }
 
+// acc + a step's offset wm times the sum sx of the step's activations (MV_STEP_OFFSET).
+float mv_step_offset(float acc, float wm, float sx)
+{
+    return fma(wm, sx, acc);
+}
+
+// The sum of 8 activations, in a fixed order.
+float mv_sum8(float4 a, float4 b)
+{
+    float4 s = a + b;
+    return (s.x + s.y) + (s.z + s.w);
+}
+
 // Index (in values) of group i of step u along K.
 uint step_x(uint u, int i)
 {
-#if MV_FP4_STEPS || MV_IQ_STEPS
+#if MV_G64_STEPS
+    return (u >> 2) * 64 + ((u >> 1) & 1) * 32 + (u & 1) * 8 + uint(i) * 16;
+#elif MV_FP4_STEPS || MV_IQ_STEPS
     return u * (8 * MV_STEP_GROUPS) + uint(i) * 8;
 #elif MV_STEP_GROUPS == 2
     return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
@@ -1297,18 +1358,20 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     {
         float w[MV_SK_ROWS][MV_STEP_GROUPS][8];
         float ws[MV_SK_ROWS][MV_STEP_GROUPS];
+        float wm[MV_SK_ROWS];
 #if DUAL
         float w2[MV_SK_ROWS][MV_STEP_GROUPS][8];
         float ws2[MV_SK_ROWS][MV_STEP_GROUPS];
+        float wm2[MV_SK_ROWS];
 #endif
         [ForceUnroll]
         for (int r = 0; r < MV_SK_ROWS; r++)
         {
             // Rows past N (N % MV_SK_ROWS != 0) read the last row; their sums are not stored.
             uint row = MV_SK_ROWS == 1 || N % MV_SK_ROWS == 0 ? row0 + r : min(row0 + r, uint(N) - 1);
-            load_step(p.w, ROW_BYTES, row, u, w[r], ws[r]);
+            load_step(p.w, ROW_BYTES, row, u, w[r], ws[r], wm[r]);
 #if DUAL
-            load_step(p.w2, ROW_BYTES, row, u, w2[r], ws2[r]);
+            load_step(p.w2, ROW_BYTES, row, u, w2[r], ws2[r], wm2[r]);
 #endif
         }
         [ForceUnroll]
@@ -1316,11 +1379,17 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         {
             if (c < p.T)
             {
+#if MV_STEP_OFFSET
+                float sx = 0;
+#endif
                 [ForceUnroll]
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
                     float4 a = MV_F4(xp), b = MV_F4(xp + 1);
+#if MV_STEP_OFFSET
+                    sx += mv_sum8(a, b);
+#endif
                     [ForceUnroll]
                     for (int r = 0; r < MV_SK_ROWS; r++)
                     {
@@ -1330,6 +1399,16 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
                     }
                 }
+#if MV_STEP_OFFSET
+                [ForceUnroll]
+                for (int r = 0; r < MV_SK_ROWS; r++)
+                {
+                    acc[r][c] = mv_step_offset(acc[r][c], wm[r], sx);
+#if DUAL
+                    acc2[r][c] = mv_step_offset(acc2[r][c], wm2[r], sx);
+#endif
+                }
+#endif
             }
         }
     }
@@ -1495,6 +1574,55 @@ void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
                     b3 = fma(yl[c][9 + 2 * i], float(qs2[i] & 0xF000u), b3);
                 }
                 acc2[r][c] = fma(d2, fma(sumy[c], -8.0, b0) + b1 + b2 + b3, acc2[r][c]);
+#endif
+            }
+        }
+    }
+#elif MV_G64_STEPS
+    // Q4_1_G64 with the split-K matvecs' run step (load_step, #2465), a lane taking every 32nd run of its rows.
+    [unroll(MV_UNROLL)]
+    for (uint u = lane; u < K / (8 * MV_STEP_GROUPS); u += SG)
+    {
+        float4 a[MV_COLS][MV_STEP_GROUPS], b[MV_COLS][MV_STEP_GROUPS];
+        float sx[MV_COLS];
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            sx[c] = 0;
+            [ForceUnroll]
+            for (int i = 0; i < MV_STEP_GROUPS; i++)
+            {
+                float4* xp = (float4*)(p.x + uint64_t(c < p.T ? c : 0) * X_STRIDE + step_x(u, i));
+                a[c][i] = MV_F4(xp);
+                b[c][i] = MV_F4(xp + 1);
+                sx[c] += mv_sum8(a[c][i], b[c][i]);
+            }
+        }
+        [ForceUnroll]
+        for (int r = 0; r < MV_NR_R0; r++)
+        {
+            float w[MV_STEP_GROUPS][8], ws[MV_STEP_GROUPS], wm;
+            load_step(p.w, ROW_BYTES, rows[r], u, w, ws, wm);
+#if DUAL
+            float w2[MV_STEP_GROUPS][8], ws2[MV_STEP_GROUPS], wm2;
+            load_step(p.w2, ROW_BYTES, rows[r], u, w2, ws2, wm2);
+#endif
+            [ForceUnroll]
+            for (int c = 0; c < MV_COLS; c++)
+            {
+                [ForceUnroll]
+                for (int i = 0; i < MV_STEP_GROUPS; i++)
+                {
+                    acc[r][c] = mv_step_add(acc[r][c], ws[i], dot8_chain(w[i], a[c][i], b[c][i]));
+#if DUAL
+                    acc2[r][c] = mv_step_add(acc2[r][c], ws2[i], dot8_chain(w2[i], a[c][i], b[c][i]));
+#endif
+                }
+#if MV_STEP_OFFSET
+                acc[r][c] = mv_step_offset(acc[r][c], wm, sx[c]);
+#if DUAL
+                acc2[r][c] = mv_step_offset(acc2[r][c], wm2, sx[c]);
+#endif
 #endif
             }
         }

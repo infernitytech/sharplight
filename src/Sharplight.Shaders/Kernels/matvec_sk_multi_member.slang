@@ -16,28 +16,38 @@
     {
         float w[MVM_RN][MV_STEP_GROUPS][8];
         float ws[MVM_RN][MV_STEP_GROUPS];
+        float wm[MVM_RN];
         [ForceUnroll]
         for (int r = 0; r < MVM_RN; r++)
         {
             // Rows past the member's last (a partial team or workgroup) read its last row; their sums are not stored.
-            load_step(MVM_W, ROW_BYTES, min(row0 + r, uint(MVM_NM) - 1), u, w[r], ws[r]);
+            load_step(MVM_W, ROW_BYTES, min(row0 + r, uint(MVM_NM) - 1), u, w[r], ws[r], wm[r]);
         }
         [ForceUnroll]
         for (int c = 0; c < MV_COLS; c++)
         {
             if (MV_COLS == 1 || c < p.T)
             {
+#if MV_STEP_OFFSET
+                float sx = 0;
+#endif
                 [ForceUnroll]
                 for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
                     float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
                     float4 a = MV_F4(xp), b = MV_F4(xp + 1);
+#if MV_STEP_OFFSET
+                    sx += mv_sum8(a, b);
+#endif
                     [ForceUnroll]
                     for (int r = 0; r < MVM_RN; r++)
                     {
                         acc[r][c] = mv_step_add(acc[r][c], ws[r][i], dot8_chain(w[r][i], a, b));
                     }
                 }
+#if MV_STEP_OFFSET
+                [ForceUnroll] for (int r = 0; r < MVM_RN; r++) acc[r][c] = mv_step_offset(acc[r][c], wm[r], sx);
+#endif
             }
         }
     }

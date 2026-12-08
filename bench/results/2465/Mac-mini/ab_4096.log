@@ -1,0 +1,9 @@
+round 0 groups: 48.03 tok/s, 20.53 ms, 10.2 W, P7.7
+round 0 runs: 48.12 tok/s, 20.49 ms, 8.3 W, P7.0
+round 0 sums: 48.24 tok/s, 20.43 ms, 7.8 W, P7.0
+round 1 runs: 48.17 tok/s, 20.47 ms, 8.3 W, P7.0
+round 1 sums: 48.29 tok/s, 20.43 ms, 7.9 W, P7.0
+round 1 groups: 48.05 tok/s, 20.51 ms, 10.4 W, P7.8
+round 2 sums: 48.24 tok/s, 20.43 ms, 7.9 W, P7.0
+round 2 groups: 48.12 tok/s, 20.50 ms, 10.4 W, P7.8
+round 2 runs: 48.13 tok/s, 20.47 ms, 8.4 W, P7.0

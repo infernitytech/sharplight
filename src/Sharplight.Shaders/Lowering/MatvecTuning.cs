@@ -51,6 +51,15 @@ internal sealed record MatvecTuning
     /// </summary>
     public bool GridSubBlockSteps { get; init; }
 
+    /// <summary>
+    /// Q4_1_G64 (MLX affine 4-bit, group 64) split-K steps of one 8-byte run of codes (<c>MV_G64_SUB</c>, #2465: two 32-bit code loads and one
+    /// load of the block's scale and offset per 16 weights instead of 8 byte loads and a scale / offset load per 8), in every split-K matvec
+    /// of the compile like <see cref="Q4HalfSteps"/>, and in <c>matvec_nr</c>. 0: the 8-weight groups; 1: run steps with every weight decoded as
+    /// before (<c>d * q + m</c>); 2: run steps with the block's scale and offset applied to the sums (<c>d * sum(q x) + m * sum(x)</c>, one
+    /// multiply-add per weight less; rounds differently). Same step time on the Apple M6 (memory-bound), less GPU power.
+    /// </summary>
+    public int GroupRunSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -85,6 +94,11 @@ internal sealed record MatvecTuning
         if (GridSubBlockSteps)
         {
             parts.Add("iq2 / iq3 sub-block steps");
+        }
+
+        if (GroupRunSteps != 0)
+        {
+            parts.Add(GroupRunSteps == 2 ? "q4_1_g64 run steps, scale and offset on the sums" : "q4_1_g64 run steps");
         }
 
         if (ExtraMacros.Count > 0)

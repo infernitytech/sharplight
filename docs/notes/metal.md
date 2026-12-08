@@ -435,6 +435,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the 2-byte aligned blocks made `load8`'s 16-bit loads per 8 weights the bound, not the grid lookups — check such a bound by compiling the
   decode out, not by moving tables to threadgroup memory, which cost more in the one-row workgroups) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
   for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
+  Apple10 also takes `q4_1_g64` run steps (#2465, `MV_G64_SUB` 2, `MatvecTuning.GroupRunSteps`, benchmarks/2465.md): a lane takes one 8-byte run
+  of codes (16 weights, two 32-bit loads, one scale / offset load) and applies the block's scale and offset to the sums (`mv_step_add` /
+  `mv_step_offset`); `load8_q4_1_g64` loaded every code byte twice. It does not change the step time (memory-bound) but the GPU's power:
+  **read watts beside tok/s for decode kernels** (`bench/s2465/watt.sh`, `ab.py`; per launch class `classes.sh` / `klass.swift`, which runs a
+  dumped kernel alone in a sustained loop). At a fixed memory-bound speed the watts follow the operations per weight byte, not the thread
+  layout: SIMD-groups per row or rows per SIMD-group moved them by ≤ 1 W and cost speed.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
   (`MV_COLS` 2-8) both, and those rows leave `matvec_sk_multi` and the fused-bias `matvec_sk`; its sums are explicit fmas (no compiler
