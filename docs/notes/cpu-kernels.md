@@ -50,7 +50,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
   Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
   Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328,
-  `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
+  `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums; MLX group-64 `Q4_1_G64` (#2353, `DotQ4_1G64Sdot`: two `Q4_1SdotBlock` runs per 64-value block under the head's scale / offset, bit for bit q4_1's dot of the same values, `IntDotSdotTests.Q4_1G64MatchesQ4_1`), IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
   forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1);
   Q5_1's by the same rule (#348 §184.2: `neondot` cmtst 1.06-1.08x on the M1 in three runs, 0.90-1.04x on the N2; #396 had it on the table from N2 data alone); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one

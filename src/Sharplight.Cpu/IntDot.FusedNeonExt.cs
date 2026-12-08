@@ -326,4 +326,73 @@ internal static unsafe partial class IntDot
 
         return Vec128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
     }
+
+    /// <summary>
+    /// Q4_1_G64 { f16 d; f16 m; u8 qs[32] } (#2353): two runs of Q4_1 codes (run 0 at +4, run 1 at +20) under the block head's scale and
+    /// offset. Each run is <see cref="Q4_1SdotBlock"/>'s arithmetic on one activation block, run 0 on the even accumulators and run 1 on the
+    /// odd ones, so the result is bit for bit <see cref="DotBlocks32Sdot{TOps, TBlock}"/> of the same row stored as Q4_1.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static float DotQ4_1G64Sdot<TOps>(byte* p, Q8Row x, int k)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var acc0 = Vector128<float>.Zero;
+        var acc1 = Vector128<float>.Zero;
+        float mins0 = 0f;
+        float mins1 = 0f;
+        int blocks = k / BlockSize;
+        for (int blk = 0; blk + 2 <= blocks; blk += 2, p += 36)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            Q4_1G64BlockSdot<TOps>(p, x, blk, Vector128.Load(q), Vector128.Load(q + 16), Vector128.Load(q + 32), Vector128.Load(q + 48),
+                ref acc0, ref acc1, ref mins0, ref mins1);
+        }
+
+        return Vector128.Sum(acc0 + acc1) + (mins0 + mins1);
+    }
+
+    /// <summary>Two rows of <see cref="DotQ4_1G64Sdot{TOps}"/> in one pass: the activation codes loaded once per 64 values, each row's arithmetic as alone.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void DotQ4_1G64Sdotx2<TOps>(byte* p0, byte* p1, Q8Row x, int k, out float r0, out float r1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        var acc00 = Vector128<float>.Zero;
+        var acc01 = Vector128<float>.Zero;
+        var acc10 = Vector128<float>.Zero;
+        var acc11 = Vector128<float>.Zero;
+        float mins00 = 0f;
+        float mins01 = 0f;
+        float mins10 = 0f;
+        float mins11 = 0f;
+        int blocks = k / BlockSize;
+        for (int blk = 0; blk + 2 <= blocks; blk += 2, p0 += 36, p1 += 36)
+        {
+            sbyte* q = x.Q + BlockSize * blk;
+            var qa = Vector128.Load(q);
+            var qb = Vector128.Load(q + 16);
+            var qc = Vector128.Load(q + 32);
+            var qd = Vector128.Load(q + 48);
+            Q4_1G64BlockSdot<TOps>(p0, x, blk, qa, qb, qc, qd, ref acc00, ref acc01, ref mins00, ref mins01);
+            Q4_1G64BlockSdot<TOps>(p1, x, blk, qa, qb, qc, qd, ref acc10, ref acc11, ref mins10, ref mins11);
+        }
+
+        r0 = Vector128.Sum(acc00 + acc01) + (mins00 + mins01);
+        r1 = Vector128.Sum(acc10 + acc11) + (mins10 + mins11);
+    }
+
+    /// <summary>One Q4_1_G64 block (activation blocks <paramref name="blk"/> and <paramref name="blk"/> + 1): run 0 into <paramref name="acc0"/> / <paramref name="mins0"/>, run 1 into <paramref name="acc1"/> / <paramref name="mins1"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Q4_1G64BlockSdot<TOps>(byte* p, Q8Row x, int blk, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<sbyte> qc,
+        Vector128<sbyte> qd, ref Vector128<float> acc0, ref Vector128<float> acc1, ref float mins0, ref float mins1)
+        where TOps : struct, IIntDotSdotOps
+    {
+        float d = Q4_1SdotBlock.Scale(p);
+        float m = Q4_1SdotBlock.Min(p);
+        // Q4_1SdotBlock.Lanes reads the codes 4 bytes past its pointer: p for run 0 (+4), p + 16 for run 1 (+20).
+        acc0 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(Q4_1SdotBlock.Lanes<TOps>(p, qa, qb)), BlockScale(x, blk) * d, acc0);
+        acc1 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(Q4_1SdotBlock.Lanes<TOps>(p + 16, qc, qd)), BlockScale(x, blk + 1) * d, acc1);
+        float* gs = x.GroupSums + 2 * blk;
+        mins0 = MathF.FusedMultiplyAdd(m, gs[0] + gs[1], mins0);
+        mins1 = MathF.FusedMultiplyAdd(m, gs[2] + gs[3], mins1);
+    }
 }
