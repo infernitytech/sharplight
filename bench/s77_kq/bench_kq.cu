@@ -221,11 +221,6 @@ int main(int argc, char** argv)
     const int smem = KQ_STAGES * KQ_XBYTES + KQ_WST * KQ_WBYTES;
     CK(cudaFuncSetAttribute(gemm_kq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
     dim3 grid((T + KQ_BM - 1) / KQ_BM, (KQ_PN + KQ_BN - 1) / KQ_BN, KQ_SPLIT);
-        long long units = (long long)grid.x * grid.y * (K / 256);
-        grid = dim3((unsigned)(blocks < units ? blocks : units), 1, 1);
-        printf("stream-K: %d SMs x %d blocks, grid %u, units %lld\n", sms, perSm, grid.x, units);
-    }
-#endif
     gemm_kq_native<<<grid, KQ_THREADS, smem>>>(params(0));
     CK(cudaDeviceSynchronize());
     reference<<<dim3((N + 127) / 128, T), 128>>>(x, wd, yr, T, N, K);
