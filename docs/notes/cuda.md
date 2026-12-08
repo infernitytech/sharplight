@@ -85,6 +85,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- E4M3 rows from the FP8 decode GEMMs (#2348, docs/benchmarks/2348.md, `bench/results/s2348`): the dual gate / up pair's decode forms store the
+  down projection's E4M3 rows beside their f32 rows (`F8D_QSTORE` / `F8N_QSTORE`, `GraphLowerer.Fp8DecodeStoreMaxRows`; launch label `e4m3 out
+  decode`), so the readers' quantize_fp8 launch goes. A 128-value scale group spans 2-8 decode tiles, so every block counts itself in a
+  per-group counter (`fp8_group_store.cu`, prepended to the kernel source; counters `const:fp8-qstore-arrivals`, reset by the completing
+  block) and the completing block reads the group's f32 rows back from L2 and quantizes them with quantize_fp8's arithmetic: bit for bit its
+  codes and scales (`Fp8DecodeStoreTests`, which compares against the same graph with gate · up as a segment output). Default only on
+  `gemm_fp8_decode.cu`'s rows (9-16): its many small blocks per SM hide each block's fence + counter round trip. `gemm_fp8_native.cu`'s
+  decode tiles and tail split (`SHARPLIGHT_FP8_DECODE_QSTORE=2`) run one or two blocks per SM in waves, and that round trip delays every
+  wave: slower than the separate launch on the RTX 4090. The completing block must issue all its row loads before quantizing any (a
+  per-row load loop cost the 64-row pair +6 µs).
 - Groups after a Q8_0 LM head (#2102, docs/benchmarks/2102.md; Gemma's logit soft cap `cap · tanh(logits / cap)`): folded for the
   hand-written int8 GEMM's store (`NativeMmqEpilogueWeights`), they are also applied by the Slang int8 GEMM's store on CUDA (`MmqEpilogueSource`
   for block-scaled products, the rows below the hand-written GEMM's: 33-127 on Blackwell; `SHARPLIGHT_MMQ_CUDA_EPILOGUE=0` off) and by

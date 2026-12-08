@@ -302,10 +302,12 @@ internal sealed partial class GraphLowerer
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows its 32- and 64-row token tiles serve (above the deep ring's and the
     /// streaming GEMM's rows): where the tiles fill whole waves and leave a short last one (<see cref="NativeFp8DualTailSplit"/>), the
     /// full waves' tiles run whole and the rest as K slices whose last block adds them and stores the epilogue. Returns the row counts
-    /// the emitted launch serves.
+    /// the emitted launch serves. With <paramref name="store"/> (#2348, <see cref="Fp8DecodeStoreMaxRows"/>) the launch also stores the E4M3 rows
+    /// of the outputs into its copy (dense scale copy of Qcap rows; group counters at Arrivals).
     /// </summary>
     private Func<long, bool> EmitNativeFp8DualTailSplit(string label, Node[] nodes, TensorRef quantized, TensorRef weightA, TensorRef weightB,
-        TensorRef y, long n, long k, string cudaEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows, TensorRef x, long rowsPerLead)
+        TensorRef y, long n, long k, string cudaEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows, TensorRef x, long rowsPerLead,
+        (TensorRef Copy, long Qcap, TensorRef Arrivals)? store = null)
     {
         int columns = NativeFp8DecodeColumns;
         if (!(DiagnosticSwitches.Fp8DualTailSplit ?? true) || columns == NativeFp8Tile || BatchInvariantFp8(weightA.Type, n, k) || NativeFp8BlockScaledTiles
@@ -348,6 +350,12 @@ internal sealed partial class GraphLowerer
                 ["F8N_KS"] = band.Split.ToString(CultureInfo.InvariantCulture),
                 ["F8N_KSW"] = band.Whole.ToString(CultureInfo.InvariantCulture),
             };
+            if (store is { } q)
+            {
+                extra["F8N_QSTORE"] = "1";
+                extra["QCAP"] = q.Qcap.ToString(CultureInfo.InvariantCulture);
+            }
+
             var v = NativeFp8Variant(n, k, cudaEpilogue, xcap, band.TileRows, columns, b => rows(b) >= band.Min && rows(b) <= band.Max, rows, extra);
             var grid = new Grid((uint)(band.Whole + (tiles - band.Whole) * band.Split), 1, 1);
             return v with { Grid = _ => grid };
@@ -357,6 +365,15 @@ internal sealed partial class GraphLowerer
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var arrivals = SplitArrivals(tiles);
+        if (store is { } stored)
+        {
+            Emit(label + " e4m3 out", nodes, variants,
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), Pointer(stored.Copy),
+                    Pointer(stored.Arrivals), TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [partial, y, arrivals, stored.Copy, stored.Arrivals]);
+            return Serves;
+        }
+
         Emit(label, nodes, variants,
             [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
             [quantized, weightA, weightB], [partial, y, arrivals]);
@@ -508,14 +525,46 @@ internal sealed partial class GraphLowerer
 
         long storeFrom = storeMin;
         bool Stores(long r) => r >= storeFrom && Fp8StoreServes(r, n);
+        // #2348: decode forms up to decodeStoreMax rows store the readers' E4M3 rows beside the f32 rows (their own launches below).
+        long decodeStoreMax = rowsMax >= nativeMin ? Math.Min(rowsMax, Fp8DecodeStoreMaxRows(output, y, n, k, cudaEpilogue)) : 0;
+        bool decodeStore = decodeStoreMax >= nativeMin;
+        bool DecodeStores(long r) => decodeStore && r >= nativeMin && r <= decodeStoreMax;
+        TensorRef? copy = null;
+        long qcap = 0;
+        if (storeMin != long.MaxValue || decodeStore)
+        {
+            // The readers' E4M3 rows of the output (as AddFp8CopyOutput allocates them for a norm), written by the store launches at the
+            // steps Stores / DecodeStores select; their quantize_fp8 launches run for the other steps only (NormFp8Copy).
+            long outRows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
+            long allocatedRows = Fp8ActivationRows(outRows, n + n / 32);
+            var allocation = new object();
+            long offset = _alloc.Allocate(allocation, allocatedRows * (n + n / 32));
+            if (!_rootScratch.TryGetValue(output!, out var list))
+            {
+                _rootScratch[output!] = list = [];
+            }
 
+            list.Add(allocation);
+            long[] shape = [allocatedRows, n + n / 32];
+            copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
+            NoteDenseScales(copy, outRows);
+            _fp8Copies[output!] = (copy, r => Stores(r) || DecodeStores(r));
+            qcap = DenseScaleCapacityOf(copy);
+        }
+
+        Func<long, bool> tailSplit = _ => false;
         if (rowsMax >= nativeMin)
         {
-            // #1958: decode batches whose last wave of tiles is short run the tail split instead.
-            var tailSplit = EmitNativeFp8DualTailSplit($"{label} fp8 native tail-split", nodes, quantized, weightA, weightB, y, n, k, cudaEpilogue!, xcap,
-                nativeMin, rowsMax, rows, x, rowsPerLead);
+            // #1958: decode batches whose last wave of tiles is short run the tail split instead (with the E4M3 store where its rows store).
+            var plainSplit = EmitNativeFp8DualTailSplit($"{label} fp8 native tail-split", nodes, quantized, weightA, weightB, y, n, k, cudaEpilogue!, xcap,
+                decodeStore ? decodeStoreMax + 1 : nativeMin, rowsMax, rows, x, rowsPerLead);
+            var storeSplit = decodeStore
+                ? EmitNativeFp8DualTailSplit($"{label} fp8 native tail-split", nodes, quantized, weightA, weightB, y, n, k, cudaEpilogue!, xcap,
+                    nativeMin, decodeStoreMax, rows, x, rowsPerLead, (copy!, qcap, Fp8StoreArrivals(n)))
+                : _ => false;
+            tailSplit = r => plainSplit(r) || storeSplit(r);
             variants.AddRange(NativeFp8Variants(n, k, cudaEpilogue, xcap, nativeMin, rowsMax, rows, uniformScales)
-                .Select(v => v with { When = b => v.When(b) && !Stores(rows(b)) && !tailSplit(rows(b)) }));
+                .Select(v => v with { When = b => v.When(b) && !Stores(rows(b)) && !DecodeStores(rows(b)) && !tailSplit(rows(b)) }));
         }
 
         // One token tile row (decode): optionally K split with the reduction in the last workgroups (DualFp8Split).
@@ -535,28 +584,21 @@ internal sealed partial class GraphLowerer
 
         Emit($"{label} fp8", nodes, variants, [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
             [quantized, weightA, weightB], [y]);
+        if (decodeStore)
+        {
+            // The decode forms with the E4M3 row store: the f32 rows (read back by each group's last block) and the readers' rows.
+            var storeArrivals = Fp8StoreArrivals(n);
+            Emit($"{label} fp8 e4m3 out decode", nodes, [.. NativeFp8Variants(n, k, cudaEpilogue, xcap, nativeMin, decodeStoreMax, rows,
+                    qcap: qcap).Select(v => v with { When = b => v.When(b) && DecodeStores(rows(b)) && !tailSplit(rows(b)) })],
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), Pointer(copy!), Pointer(storeArrivals), TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [y, copy!, storeArrivals]);
+        }
+
         if (storeMin != long.MaxValue)
         {
-            // The readers' E4M3 rows of the output (as AddFp8CopyOutput allocates them for a norm), written by this launch at the steps
-            // Stores selects; their quantize_fp8 launches run for the other steps only (NormFp8Copy).
-            long outRows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
-            long allocatedRows = Fp8ActivationRows(outRows, n + n / 32);
-            var allocation = new object();
-            long offset = _alloc.Allocate(allocation, allocatedRows * (n + n / 32));
-            if (!_rootScratch.TryGetValue(output!, out var list))
-            {
-                _rootScratch[output!] = list = [];
-            }
-
-            list.Add(allocation);
-            long[] shape = [allocatedRows, n + n / 32];
-            var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
-            NoteDenseScales(copy, outRows);
-            _fp8Copies[output!] = (copy, Stores);
-            long qcap = DenseScaleCapacityOf(copy);
             Emit($"{label} fp8 e4m3 out", nodes, NativeFp8TmaVariants(n, k, cudaEpilogue, xcap, b => Stores(rows(b)), rows, qcap, uniformScales),
-                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), TokenArg(x, rowsPerLead)],
-                [quantized, weightA, weightB], [copy]);
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy!), TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [copy!]);
         }
         var splits = new SortedSet<int>();
         long scratchBytes = 0;

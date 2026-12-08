@@ -62,8 +62,13 @@
 // (each from a fresh accumulator) are added in slice order and the factor multiplies the total; with F8N_KS the partials are stored
 // unscaled and the fix-up multiplies its sums: the same results. F8N_KADD (#1361 measurement switch) as gemm_fp8_tma.cu's.
 //
+// F8N_QSTORE (#2348; DUAL in one token tile (T <= F8N_BM), without F8N_KS or with the tail split F8N_KSW): besides the f32 outputs (y, or
+// yout with F8N_KSW), the down projection's E4M3 activation rows of them at q (QCAP rows, quantize_fp8's layout with the dense scale copy),
+// written by the block that completes each 128-value group (fp8_group_store.cu, placed in front of this file; counters at qarr, one per
+// group, zero before the launch): quantize_fp8's codes and scales bit for bit, so the readers' quantize_fp8 launch goes.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
+// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD, F8N_QSTORE, QCAP (F8N_QSTORE). Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -133,6 +138,9 @@
 #define F8N_PN0 0
 #endif
 #define F8N_PN (N - F8N_PN0)
+#ifndef F8N_QSTORE
+#define F8N_QSTORE 0
+#endif
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
 #define F8N_BN 128
@@ -161,6 +169,9 @@
 #else
 #define F8N_BOUT F8N_BN
 #endif
+#if F8N_QSTORE && (!DUAL || (F8N_KS > 1 && !defined(F8N_KSW)) || 128 % F8N_BOUT != 0)
+#error "gemm_fp8_native: F8N_QSTORE needs DUAL, tiles within a 128-value group and no K split but the tail split"
+#endif
 
 typedef unsigned char f8n_u8;
 typedef unsigned int f8n_u32;
@@ -180,6 +191,10 @@ struct F8nParams
 #endif
 #if F8N_RES
     const float* res;
+#endif
+#if F8N_QSTORE
+    f8n_u8* q;
+    f8n_u32* qarr;
 #endif
 #if MULTI
     const f8n_u8* w_1;
@@ -849,6 +864,15 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             }
         }
     }
+#if F8N_QSTORE
+    // The E4M3 rows of the tile's 128-value group, by the block completing it (the split tiles' fix-up blocks below).
+#ifdef F8N_KSW
+    if (skWhole)
+#endif
+    {
+        f8q_group_store<F8N_THREADS / 32, (F8N_BM + F8N_THREADS / 32 - 1) / (F8N_THREADS / 32)>(yb, ys, p.q, p.qarr, n0 / 128, 128 / F8N_BOUT, p.T);
+    }
+#endif
 #if F8N_KS > 1
     // The split's fix-up: the last block of the output tile to arrive sums its slices (the stores above made visible first).
     __shared__ f8n_u32 f8nLast;
@@ -918,6 +942,9 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             *(float4*)(p.yout + (f8n_u64)t * Y_STRIDE + n) = make_float4(F8N_EPI2(a.x, b.x), F8N_EPI2(a.y, b.y), F8N_EPI2(a.z, b.z), F8N_EPI2(a.w, b.w));
         }
     }
+#if F8N_QSTORE
+    f8q_group_store<F8N_THREADS / 32, (F8N_BM + F8N_THREADS / 32 - 1) / (F8N_THREADS / 32)>(p.yout, Y_STRIDE, p.q, p.qarr, n0 / 128, 128 / F8N_BOUT, p.T);
+#endif
 #else
     const f8n_u64 sliceElems = (f8n_u64)p.T * N;
     for (f8n_u32 i = tid; i < F8N_BM * F8N_BN / 4; i += F8N_THREADS)
