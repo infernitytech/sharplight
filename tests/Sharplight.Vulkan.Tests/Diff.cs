@@ -173,11 +173,14 @@ internal static class Diff
     /// (a mixed compilation), and <paramref name="inspect"/> sees the Vulkan-side model before the first step. <paramref name="precision"/>
     /// is the Vulkan compilation's matrix precision, <paramref name="matMulKernels"/> its matmul kernel overrides. <paramref name="rmsTol"/>
     /// adds that fraction of each float output's root mean square (in the oracle) to its tolerance: for products whose rounding error scales
-    /// with the output's magnitude, not with the entry's own value (entries that cancel to near zero; #1230).
+    /// with the output's magnitude, not with the entry's own value (entries that cancel to near zero; #1230). <paramref name="stepAtol"/>
+    /// gives a step (by index) an absolute tolerance of its own in place of <paramref name="atol"/> (null or a value &lt;= 0: <paramref name="atol"/>),
+    /// for a row count that takes a kernel form with a coarser bound than the other steps'.
     /// </summary>
     public static double Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
         IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, bool cpuFallback = false, Action<CompiledModel>? inspect = null,
-        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null, IComputeDevice? device = null, double rmsTol = 0)
+        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null, IComputeDevice? device = null, double rmsTol = 0,
+        Func<int, double>? stepAtol = null)
     {
         if (device is null)
         {
@@ -248,7 +251,7 @@ internal static class Diff
                 var x = new float[n];
                 var y = new float[n];
                 vk.GetOutput<float>(name, x); cpu.GetOutput<float>(name, y);
-                double outputAtol = atol;
+                double outputAtol = stepAtol?.Invoke(si) is > 0 and var own ? own : atol;
                 if (rmsTol > 0 && n > 0)
                 {
                     double squares = 0;

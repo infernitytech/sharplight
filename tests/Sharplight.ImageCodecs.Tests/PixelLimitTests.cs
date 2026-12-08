@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
 using System.Text;
+using Sharplight.Imaging;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageCodecs.Tests;
 
 /// <summary>
-/// The <c>maxPixels</c> limit of <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, long)"/>: tiny files whose headers declare huge images fail
+/// The <c>maxPixels</c> limit of <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, long)"/>: files whose headers declare huge images fail
 /// with <see cref="ImageTooLargeException"/> before the decoders allocate image-sized buffers, and real images exactly at the limit decode.
 /// </summary>
 public sealed class PixelLimitTests
@@ -17,19 +19,16 @@ public sealed class PixelLimitTests
     public static TheoryData<string, byte[]> HostileHeaders => new()
     {
         { "jpeg", Jpeg(16384, 16384) },
-        { "pnm", Encoding.ASCII.GetBytes("P6\n20000 20000\n255\n") },
-        { "tiff", Tiff(100_000, 100_000) },
-        { "jpeg2000", Jpeg2000Codestream(100_000, 100_000) },
         { "webp-vp8l", WebP("VP8L", [0x2F, 0xFF, 0xFF, 0xFF, 0x0F]) },
         { "webp-vp8", WebP("VP8 ", [0x10, 0x00, 0x00, 0x9D, 0x01, 0x2A, 0xFF, 0x3F, 0xFF, 0x3F, 0, 0]) },
-        { "webp-vp8x", WebP("VP8X", [0x00, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]) },
+        { "webp-vp8x", AnimatedWebP(16384, 16384) },
         { "png", Png(15_000, 15_000) },
     };
 
     public static TheoryData<string> Fixtures()
     {
         var data = new TheoryData<string>();
-        foreach (string format in new[] { "jpeg2000", "webp" })
+        foreach (string format in new[] { "jpeg", "webp" })
         {
             string folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", format);
             if (!Directory.Exists(folder))
@@ -81,53 +80,31 @@ public sealed class PixelLimitTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ImageCodec.DecodeSamples(Jpeg(8, 8), 0L));
     }
 
+    /// <summary>A real JPEG whose frame header (SOF0) declares <paramref name="width"/> x <paramref name="height"/>; Skia reads up to the first scan.</summary>
     private static byte[] Jpeg(int width, int height)
     {
-        var bytes = new List<byte> { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08 };
-        bytes.AddRange([(byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 0x03]);
-        bytes.AddRange([0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9]);
-        return [.. bytes];
-    }
-
-    private static byte[] Tiff(uint width, uint height)
-    {
-        var bytes = new byte[8 + 2 + (2 * 12) + 4];
-        "II*\0"u8.CopyTo(bytes);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 8);
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(8), 2);
-        WriteTiffEntry(bytes.AsSpan(10), 256, width);
-        WriteTiffEntry(bytes.AsSpan(22), 257, height);
+        byte[] bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "jpeg", "baseline-420-64x48.jpg"));
+        int sof = bytes.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xFF, 0xC0]);
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(sof + 5), (ushort)height);
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(sof + 7), (ushort)width);
         return bytes;
     }
 
-    private static void WriteTiffEntry(Span<byte> entry, ushort tag, uint value)
+    /// <summary>A real animated WebP whose VP8X canvas is <paramref name="width"/> x <paramref name="height"/> (its frames stay small).</summary>
+    private static byte[] AnimatedWebP(int width, int height)
     {
-        BinaryPrimitives.WriteUInt16LittleEndian(entry, tag);
-        BinaryPrimitives.WriteUInt16LittleEndian(entry[2..], 4);
-        BinaryPrimitives.WriteUInt32LittleEndian(entry[4..], 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(entry[8..], value);
+        byte[] bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "webp", "anim-lossy-20x14.webp"));
+        Assert.True(bytes.AsSpan(12, 4).SequenceEqual("VP8X"u8));
+        WriteUInt24(bytes.AsSpan(24), width - 1);
+        WriteUInt24(bytes.AsSpan(27), height - 1);
+        return bytes;
     }
 
-    private static byte[] Jpeg2000Codestream(uint width, uint height)
+    private static void WriteUInt24(Span<byte> target, int value)
     {
-        var bytes = new byte[2 + 2 + 41 + 2];
-        bytes[0] = 0xFF;
-        bytes[1] = 0x4F;
-        bytes[2] = 0xFF;
-        bytes[3] = 0x51;
-        var siz = bytes.AsSpan(4);
-        BinaryPrimitives.WriteUInt16BigEndian(siz, 41);
-        BinaryPrimitives.WriteUInt32BigEndian(siz[4..], width);
-        BinaryPrimitives.WriteUInt32BigEndian(siz[8..], height);
-        BinaryPrimitives.WriteUInt32BigEndian(siz[20..], width);
-        BinaryPrimitives.WriteUInt32BigEndian(siz[24..], height);
-        BinaryPrimitives.WriteUInt16BigEndian(siz[36..], 1);
-        siz[38] = 7;
-        siz[39] = 1;
-        siz[40] = 1;
-        bytes[^2] = 0xFF;
-        bytes[^1] = 0x90;
-        return bytes;
+        target[0] = (byte)value;
+        target[1] = (byte)(value >> 8);
+        target[2] = (byte)(value >> 16);
     }
 
     private static byte[] WebP(string fourCc, byte[] payload)
@@ -143,17 +120,29 @@ public sealed class PixelLimitTests
         return bytes;
     }
 
+    /// <summary>A real PNG whose IHDR declares <paramref name="width"/> x <paramref name="height"/> (with a valid CRC: libpng checks it).</summary>
     private static byte[] Png(uint width, uint height)
     {
-        var bytes = new byte[8 + 25 + 12];
-        new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(bytes, 0);
-        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8), 13);
-        "IHDR"u8.CopyTo(bytes.AsSpan(12));
+        byte[] bytes = PngCodec.Encode(new RgbImage(2, 2, new byte[12])).ToArray();
+        Assert.True(bytes.AsSpan(12, 4).SequenceEqual("IHDR"u8));
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16), width);
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(20), height);
-        bytes[24] = 8;
-        bytes[25] = 2;
-        "IEND"u8.CopyTo(bytes.AsSpan(37));   // stb reads the header only from a complete file (CRCs are not checked)
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(29), Crc32(bytes.AsSpan(12, 17)));
         return bytes;
+    }
+
+    private static uint Crc32(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFFFFFF;
+        foreach (byte value in data)
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+        }
+
+        return ~crc;
     }
 }

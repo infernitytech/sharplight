@@ -848,6 +848,10 @@ public sealed class MetalCodeTests
         Assert.All(direct, source => Assert.False(Calls(source, "sl_fmt_qk_kd") || Calls(source, "sl_fmt_qk_dd")));
         Assert.All(staged, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk")));
         Assert.All(staged, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_devh")));
+        // #2277: the softmax moves a row's reference only when one any-lane test finds a score past its headroom, and 32 staged queries
+        // take 64-key tiles where the sliced scores fit beside them (head sizes up to 128; 32 keys at 256, 64 with device queries at 512).
+        Assert.All(tensor, source => Assert.Contains("simd_any(", source));
+        Assert.All(direct, source => Assert.Contains($"threadgroup array<array<half, int({(headSize == 256 ? 32 : 64)})>, int(32)> fmP", source));
     }
 
     /// <summary>
