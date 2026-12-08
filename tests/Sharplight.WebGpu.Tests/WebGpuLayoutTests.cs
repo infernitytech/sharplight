@@ -244,6 +244,14 @@ public sealed class WebGpuLayoutTests
     [InlineData("CompilationInfo", "MessageCount", 8)]
     [InlineData("CompilationInfo", "Messages", 16)]
     [InlineData("CompilationInfo", "SIZE", 24)]
+    [InlineData("NativeLimits", "Chain", 0)]
+    [InlineData("NativeLimits", "MaxImmediateSize", 16)]
+    [InlineData("NativeLimits", "MaxNonSamplerBindings", 20)]
+    [InlineData("NativeLimits", "MaxBindingArrayElementsPerShaderStage", 24)]
+    [InlineData("NativeLimits", "SIZE", 32)]
+    [InlineData("PipelineLayoutExtras", "Chain", 0)]
+    [InlineData("PipelineLayoutExtras", "ImmediateDataSize", 16)]
+    [InlineData("PipelineLayoutExtras", "SIZE", 24)]
     public void MirrorMatchesHeaderLayout(string type, string field, int expected)
     {
         Type? mirror = typeof(WebGpuContext).Assembly.GetType("Sharplight.WebGpu.Interop.Wgpu" + type);

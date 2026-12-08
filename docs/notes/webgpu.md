@@ -77,10 +77,11 @@ launch) instead of wrapping its offsets. Split-K: WebGPU orders every dispatch, 
 of three in rotation (`LoweringOptions.OrdersEveryDispatch`). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291,
 [benchmarks/2291.md](../benchmarks/2291.md)): SmolLM2-135M 269.0 → 221.0 MiB, Qwen3-0.6B 947.8 → 887.8 MiB. With `SHARPLIGHT_LOAD_TIMING=1`
 (`TaskLoadOptions.LoadTiming`) each segment logs its allocated bytes and buffers by kind (`[load] webgpu segment N: ...`).
-Params are 256-byte blocks in one buffer (the last 20 bytes are reserved for a folded grid, so arguments may take 236); a pipeline's layout
-has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
-cached per (launch, pipeline layout, block). The parameter buffer keeps its blocks between executions:
-only blocks whose bytes changed (symbols) are written. Launches of a run share one compute pass, submitted every 64 launches
+Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so arguments may take 236). On wgpu-native they are
+immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they
+are blocks in one storage buffer at binding 0. A pipeline's layout has only the launch's slots (#2188, below; a kernel whose unused slots could not be removed binds dummy buffers to them); bind groups are
+cached per (launch, pipeline layout, block); with immediates, one per (launch, layout). The parameter buffer keeps its blocks between
+executions: only blocks whose bytes changed (symbols) are written, and none while every pipeline of the segment takes immediates. Launches of a run share one compute pass, submitted every 64 launches
 (`SHARPLIGHT_WEBGPU_SUBMIT_DISPATCHES`, 0 = once per run) so the GPU starts while the rest is recorded. WebGPU has no compute bundles,
 so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
 Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
@@ -130,8 +131,27 @@ compiles one pipeline per launch shape from text passes over Slang's WGSL (`Wgsl
   wgpu validates and tracks every binding per dispatch). Host recording of a SmolLM2 step 0.90 → 0.73 ms; wall time unchanged, because
   the GPU, not the host, is the limit at 64-launch submissions.
 
+- **Parameters as immediates** (`SHARPLIGHT_WEBGPU_IMMEDIATES`, default on; #2292, `WgslImmediates`): on wgpu-native (native feature
+  `Immediates` = push constants on Vulkan, up to 256 bytes) the constant-word reads `sl_params_X[(u32(K))/4]` (and the folded grid's
+  `sl_params_X[Nu]`) become `sl_imm.w[K/4]` of a `var<immediate>` block sized to the last word read, and the layout drops binding 0. wgpu-native v29
+  takes the sizes from its native structs only: `WGPUNativeLimits.maxImmediateSize` (the standard limit stays undefined) and
+  `WGPUPipelineLayoutExtras.immediateDataSize` (it ignores the standard `immediateSize`). A kernel's first loads no longer wait for the
+  parameter buffer's descriptor and a load from it: SmolLM2 decode GPU span -8-12 %. The browser build links a no-op
+  `wgpuComputePassEncoderSetImmediates` (Dawn has no such feature). wgpu zeroes the push constants at every `SetPipeline`, so per-launch
+  profiles (one pass per launch) read ~20 % higher with immediates: compare profiles only at the same setting.
+
 A pass that meets WGSL of another shape leaves the kernel as it was (only the folded grid throws). The toggles are A/B switches.
-What is left of the gap to Vulkan (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
+Where the per-dispatch time goes (#2292, [benchmarks/2292.md](../benchmarks/2292.md); tools in `bench/s2292`: a Vulkan layer that rewrites
+wgpu's barriers and timestamps every command buffer, and a wgpu-native microbenchmark). wgpu records a pipeline barrier (1-2 buffer
+barriers, graphics stages included) and a descriptor set bind before every dispatch. The barrier makes each kernel's latency count, not its
+throughput: without barriers a SmolLM2 step is 0.26 ms of GPU work (Vulkan 0.18 ms), with them ~1.0-1.1 ms (Vulkan 0.85 ms with a barrier
+before each of its dispatches, 0.70 ms with its 274). The parts of the ~0.7 ms gap: 121 more barriers (~0.19 ms; wgpu tracks whole
+buffers and every launch touches the shared activation arena, #2460), latency per barrier-separated dispatch (~0.16 ms, of which the
+immediates took ~0.1), gaps at the 64-launch submissions (~0.13 ms, #2461), host time before and after the GPU (~0.15-0.2 ms) and kernel
+throughput (~0.08 ms, #2462). Not the cause: naga's bounds checks (it emits none: wgpu turns on robustBufferAccess2, and turning that
+off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproducible), bind group changes (free).
+
+The #2188 view of the same gap (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
 
 - **A barrier per dispatch**: WebGPU orders every dispatch of a pass. Forcing a barrier before each of the Vulkan provider's 395
   dispatches (274 normally) costs it 0.70 → 0.85 ms per step, so ordering explains about 0.15 ms of the ~0.75 ms gap.
@@ -279,5 +299,7 @@ With it, Vulkan exposes only that GPU.
   `WebGpuLlmTests` (SmolLM2-135M Q8_0 greedy vs the CPU; Vulkan on lavapipe is as far from the CPU as WebGPU).
 - The Vulkan kernel suite on WebGPU: `SHARPLIGHT_TEST_PROVIDER=webgpu dotnet run --project tests/Sharplight.Vulkan.Tests -- -class "*.MatMulTests"`.
   `MatMulTests.OutputsBeyondTheWorkgroupLimit` covers folded grids.
-- Speed against Vulkan on the same GPU: `sharplight <model> --provider webgpu --bench 16` (and `--provider vulkan`).
+- Speed against Vulkan on the same GPU: `sharplight <model> --provider webgpu --bench 16` (and `--provider vulkan`). WebGPU's bench
+  prints no GPU time; `bench/s2292`'s layer (`BL_TIMELINE=1`) gives the GPU span and busy time per step (#2292).
+- The Mesa device-select pin hides lavapipe too: with it set, the lavapipe tests skip ("vulkan had no fallback adapters"). Unset it for them.
   `ElementwiseTests` Asin / Acos fail on lavapipe for the Vulkan provider too (driver precision).

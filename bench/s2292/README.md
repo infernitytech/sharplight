@@ -1,0 +1,24 @@
+# #2292: where WebGPU's per-dispatch time goes (wgpu-native v29, Vulkan backend)
+
+Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md). Neither is part of a build; `build.sh` compiles them with gcc.
+
+- `vk_trace_layer.c` (+ `vk_trace_layer.json`): a Vulkan layer between the application and the driver. It works for wgpu-native's
+  Vulkan backend and for the Vulkan provider alike. It can rewrite or drop compute barriers (`BL_MODE`), force a barrier before every
+  dispatch (`BL_FORCE=1`), turn robustness off (`BL_NOROBUST`), dump / replace SPIR-V modules (`BL_DUMP`, `BL_SUBST`), and put
+  timestamps around every command buffer (`BL_TIMELINE=1`). The last one gives the GPU span, busy and idle time per decode step of
+  WebGPU, whose `--bench` prints no GPU time. The header comment lists the switches. Needs the Vulkan headers (LunarG SDK `include/`).
+- `wgmicro.c`: chains of 400 small dispatches in one compute pass through wgpu-native, timed with pass timestamps. Variants: a
+  barrier before each dispatch (one read-write buffer) or none (a buffer per dispatch), a bind group per dispatch, parameters from a
+  storage buffer or as immediates. Needs a wgpu-native release (`include/webgpu/wgpu.h`, `lib/libwgpu_native.so`).
+
+```bash
+VULKAN_INCLUDE=<sdk>/x86_64/include WGPU_DIR=<wgpu-native release> bench/s2292/build.sh   # into $SHARPLIGHT_SCRATCH/2292
+# pin wgpu to one GPU (docs/notes/webgpu.md "Testing"), then:
+VK_LAYER_PATH=$SHARPLIGHT_SCRATCH/2292 VK_INSTANCE_LAYERS=VK_LAYER_SL_trace BL_TIMELINE=1 \
+  sharplight <model> --provider webgpu --bench 16 --ctx 512 --batch 128 | grep '\[tl\] cluster'
+VK_LAYER_PATH=... VK_INSTANCE_LAYERS=VK_LAYER_SL_trace BL_FORCE=1 sharplight <model> --provider vulkan --bench 16 ...
+$SHARPLIGHT_SCRATCH/2292/wgmicro 400 31
+```
+
+`VK_INSTANCE_LAYERS=VK_LAYER_LUNARG_api_dump` (LunarG SDK) shows the commands wgpu records: one `vkCmdPipelineBarrier` with buffer
+barriers before every dispatch, plus `vkCmdBindDescriptorSets`.

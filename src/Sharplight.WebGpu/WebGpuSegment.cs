@@ -95,6 +95,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     private IDisposable? _inputStatistics;
     private int _parameterLaunches;
     private byte[] _parameterShadow = [];
+
+    // Whether a pipeline of this segment reads its parameters from the parameter buffer; while every one takes them as immediate data
+    // (#2292) the buffer is not written.
+    private bool _parameterBufferRead;
     private long _unsubmittedWrites;
     /// <summary>The copy <see cref="BeginStreaming()"/> started on a worker thread, until an execution waits for it.</summary>
     private Task? _streaming;
@@ -567,7 +571,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             }
         }
 
-        if (lastChanged >= 0)
+        if (lastChanged >= 0 && _parameterBufferRead)
         {
             ctx.WriteBuffer(_parameters, (ulong)(firstChanged * ParameterStride),
                 _parameterShadow.AsSpan(firstChanged * ParameterStride, (lastChanged + 1 - firstChanged) * ParameterStride));
@@ -590,13 +594,20 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             {
                 var plan = _plans[launch];
                 pipeline = _pipelines[(launch, variant.Kernel, folded)] = _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded, plan.Order.Count);
+                if (pipeline.ImmediateBytes == 0 && !_parameterBufferRead)
+                {
+                    // The first pipeline that reads the buffer: it takes everything the shadow holds (nothing is submitted before the
+                    // next flush, so this execution's launches see it).
+                    _parameterBufferRead = true;
+                    ctx.WriteBuffer(_parameters, 0, _parameterShadow);
+                }
             }
 
             nint group = BindGroup(launch, pipeline, i);
             if (timed)
             {
                 int query = 2 * (i % ProfileChunk);
-                ctx.DispatchTimed(pipeline.Pipeline, group, g.X, g.Y, g.Z, _querySet, (uint)query);
+                ctx.DispatchTimed(pipeline.Pipeline, group, g.X, g.Y, g.Z, _querySet, (uint)query, Immediates(pipeline, i));
                 if (query + 2 == 2 * ProfileChunk || i == count - 1)
                 {
                     CollectProfile(selected.AsSpan(i - query / 2, query / 2 + 1));
@@ -604,7 +615,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             }
             else
             {
-                ctx.Dispatch(pipeline.Pipeline, group, g.X, g.Y, g.Z);
+                ctx.Dispatch(pipeline.Pipeline, group, g.X, g.Y, g.Z, Immediates(pipeline, i));
                 if (s_submitDispatches > 0 && (i + 1) % s_submitDispatches == 0 && i + 1 < count)
                 {
                     // The GPU starts on the first launches while the rest are recorded.
@@ -618,6 +629,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         _lastRunTimings = new SegmentRunTimings(_profileMs, Stopwatch.GetElapsedTime(started, recorded).TotalMilliseconds,
             Stopwatch.GetElapsedTime(recorded).TotalMilliseconds, 0, false, false);
     }
+
+    // The leading bytes of launch i's parameter block that its pipeline reads as immediate data (#2292), or none.
+    private ReadOnlySpan<byte> Immediates(WebGpuPipeline pipeline, int i) =>
+        pipeline.ImmediateBytes > 0 ? _parameterShadow.AsSpan(i * ParameterStride, (int)pipeline.ImmediateBytes) : default;
 
     // Reads the start / end times of the launches just dispatched (queries 0..2n) and adds them to ProfileData.
     private void CollectProfile(ReadOnlySpan<(KernelLaunch Launch, KernelVariant Variant)> launches)
@@ -714,19 +729,30 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     private nint BindGroup(KernelLaunch launch, WebGpuPipeline pipeline, int index)
     {
         nint layout = pipeline.Layout;
+        // With immediate data (#2292) the layout has no parameter binding, so one bind group serves the launch at every position.
+        int first = pipeline.ImmediateBytes > 0 ? 1 : 0;
+        if (first == 1)
+        {
+            index = -1;
+        }
+
         if (_bindGroups.TryGetValue((launch, layout, index), out nint group))
         {
             return group;
         }
 
         var plan = _plans[launch];
-        var entries = new WebGpuBinding[1 + pipeline.StorageBindings];
-        entries[0] = new WebGpuBinding(0, _parameters, (ulong)(index * ParameterStride), ParameterStride);
+        var entries = new WebGpuBinding[1 + pipeline.StorageBindings - first];
+        if (first == 0)
+        {
+            entries[0] = new WebGpuBinding(0, _parameters, (ulong)(index * ParameterStride), ParameterStride);
+        }
+
         for (int slot = 0; slot < pipeline.StorageBindings; slot++)
         {
             if (slot < plan.Order.Count)
             {
-                entries[1 + slot] = new WebGpuBinding((uint)(1 + slot), _buffers[plan.Order[slot]].Handle, plan.Windows[slot].Offset, plan.Windows[slot].Size);
+                entries[1 + slot - first] = new WebGpuBinding((uint)(1 + slot), _buffers[plan.Order[slot]].Handle, plan.Windows[slot].Offset, plan.Windows[slot].Size);
             }
             else
             {
@@ -735,7 +761,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                     _dummies[slot] = _dev.Context.CreateBuffer(256, WgpuBufferUsage.Storage);
                 }
 
-                entries[1 + slot] = new WebGpuBinding((uint)(1 + slot), _dummies[slot], 0, 256);
+                entries[1 + slot - first] = new WebGpuBinding((uint)(1 + slot), _dummies[slot], 0, 256);
             }
         }
 
