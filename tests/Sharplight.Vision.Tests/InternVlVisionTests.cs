@@ -1,5 +1,5 @@
 using System.Text;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;

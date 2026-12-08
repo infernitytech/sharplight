@@ -1,5 +1,4 @@
-using Sharplight.ImageCodecs;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Studio.Controls;
 using Sharplight.Studio.Models;

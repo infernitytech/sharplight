@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Sharplight.Models;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;

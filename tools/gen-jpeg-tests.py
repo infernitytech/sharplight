@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Writes JPEG decoder fixtures with Pillow reference decodes (#2296).
 
-For every case it writes `<name>.jpg` and `<name>.png` into tests/Sharplight.ImageCodecs.Tests/Fixtures/jpeg/, where the PNG is
+For every case it writes `<name>.jpg` and `<name>.png` into tests/Sharplight.Images.Tests/Fixtures/jpeg/, where the PNG is
 `Image.open(jpg)` as decoded by Pillow (libjpeg-turbo: islow IDCT, fancy upsampling), converted to RGB or kept gray. Cases cover the
 4:4:4 / 4:2:2 / 4:2:0 chroma subsamplings, progressive scans, grayscale, restart intervals and sizes that are not a multiple of the
-MCU (edge upsampling). `Sharplight.ImageCodecs.Tests` (PillowFixtureTests) decodes them through SkiaSharp and compares exactly.
+MCU (edge upsampling). `Sharplight.Images.Tests` (PillowFixtureTests) decodes them through SkiaSharp and compares exactly.
 
 Usage (in a venv with Pillow and numpy, never the system Python):
     python -I tools/gen-jpeg-tests.py
@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "tests", "Sharplight.ImageCodecs.Tests", "Fixtures", "jpeg")
+OUT = os.path.join(ROOT, "tests", "Sharplight.Images.Tests", "Fixtures", "jpeg")
 
 
 def synthetic(width, height, seed, noise=24):

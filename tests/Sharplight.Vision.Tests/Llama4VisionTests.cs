@@ -1,5 +1,5 @@
 using Sharplight.Architectures;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
 using Sharplight.Models;

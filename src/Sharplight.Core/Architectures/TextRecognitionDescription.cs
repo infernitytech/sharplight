@@ -8,7 +8,7 @@ namespace Sharplight.Architectures;
 /// Builds the <see cref="ModelDescription"/> of an image-to-text recognizer on the encoder-decoder (kind <see cref="ModelKinds.Ocr"/>): the image
 /// <c>encoder</c> (patchified image in, encoder rows out), the <c>decoder</c> (cross-attention over the cached encoder rows, KV-cached self-attention),
 /// the <c>tokenizer</c> component (the tokenizer is stored as an attachment, the canonical <see cref="TokenizerData"/> JSON) and the
-/// <c>feature-extractor</c> with the model's <see cref="Imaging.ImageProcessorConfig"/>. The decoder component's configuration carries
+/// <c>feature-extractor</c> with the model's <see cref="Sharplight.Images.ImageProcessorConfig"/>. The decoder component's configuration carries
 /// <c>startToken</c> and <c>endToken</c> (canonical keys <c>{arch}.decoder_start_token</c> and <c>{arch}.end_token</c>).
 /// </summary>
 internal static class TextRecognitionDescription
@@ -79,7 +79,7 @@ internal static class TextRecognitionDescription
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [Imaging.ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
+                    Config = new Dictionary<string, JsonElement> { [Sharplight.Images.ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
             ],
         };

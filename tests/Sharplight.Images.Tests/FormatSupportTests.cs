@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Sharplight.ImageCodecs.Tests;
+namespace Sharplight.Images.Tests;
 
 /// <summary>
 /// What decoding through Skia (#2296) refuses: formats Skia has no codec for fail with <see cref="NotSupportedException"/> naming the format,

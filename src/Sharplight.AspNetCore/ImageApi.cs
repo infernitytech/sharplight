@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Vision;

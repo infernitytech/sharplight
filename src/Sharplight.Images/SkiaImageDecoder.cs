@@ -1,6 +1,6 @@
 using SkiaSharp;
 
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>
 /// Decodes image files with Skia's codecs (SkiaSharp): JPEG through libjpeg-turbo and WebP through libwebp, so both are bit-exact with Pillow

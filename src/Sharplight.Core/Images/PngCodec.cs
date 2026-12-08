@@ -3,11 +3,11 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using Sharplight.Vision;
 
-namespace Sharplight.Imaging;
+namespace Sharplight.Images;
 
 /// <summary>
 /// PNG encoding for 8-bit RGB images (<see cref="RgbImage"/>) with the BCL's zlib, so generated images can be saved without an imaging
-/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba(RgbImage, ReadOnlySpan{byte}, CompressionLevel, BufferPool?)"/>). Decoding image files is <c>Sharplight.ImageCodecs.ImageCodec</c>'s
+/// dependency; encoding writes truecolor RGB (or RGBA with <see cref="EncodeRgba(RgbImage, ReadOnlySpan{byte}, CompressionLevel, BufferPool?)"/>). Decoding image files is <c>Sharplight.Images.ImageCodec</c>'s
 /// job (every format, PNG included); the engine's own decoder here (non-interlaced 8-bit PNGs, alpha as a separate plane) is internal and serves the
 /// chat layer's default image decoder, which cannot depend on that package.
 /// </summary>

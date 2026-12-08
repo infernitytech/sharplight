@@ -1,4 +1,4 @@
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>The channel layout <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, ImagePixelFormat, long)"/> returns.</summary>
 internal enum ImagePixelFormat

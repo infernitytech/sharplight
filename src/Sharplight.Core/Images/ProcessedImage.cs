@@ -1,4 +1,4 @@
-namespace Sharplight.Imaging;
+namespace Sharplight.Images;
 
 /// <summary>
 /// An image after <see cref="ImageProcessor.Process"/>: normalized planar floats plus the geometry that maps model coordinates back to the source image.

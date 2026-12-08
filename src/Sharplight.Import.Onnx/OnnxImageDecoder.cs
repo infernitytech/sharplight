@@ -1,10 +1,10 @@
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.Runtime;
 
 namespace Sharplight.Import.Onnx;
 
 /// <summary>
-/// The <see cref="IImageDecoder"/> of the IR <c>ImageDecode</c> op over the decoders of <c>Sharplight.ImageCodecs</c> (Skia: JPEG, PNG, WebP,
+/// The <see cref="IImageDecoder"/> of the IR <c>ImageDecode</c> op over the decoders of <c>Sharplight.Images</c> (Skia: JPEG, PNG, WebP,
 /// GIF, BMP, ICO, WBMP; JPEG and WebP bit-exact with Pillow), so the CPU provider runs ONNX <c>ImageDecoder</c>
 /// nodes of runtime bytes without depending on the codecs itself (#933). <c>AddOnnxImporter()</c> registers it and <c>AddCpuProvider()</c>
 /// passes it to the provider; without the container, pass an instance to the <c>CpuProvider</c> constructor. Stateless and thread safe.

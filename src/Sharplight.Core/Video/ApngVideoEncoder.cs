@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Vision;
 
 namespace Sharplight.Video;

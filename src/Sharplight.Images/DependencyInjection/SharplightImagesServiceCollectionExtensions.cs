@@ -1,11 +1,11 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Sharplight.ImageCodecs;
+using Sharplight.Images;
 using Sharplight.Runtime;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the image codecs of <c>Sharplight.ImageCodecs</c> as the engine's <see cref="IImageDecoder"/>.</summary>
-public static class ImageCodecsServiceCollectionExtensions
+/// <summary>Registers the image codecs of <c>Sharplight.Images</c> as the engine's <see cref="IImageDecoder"/>.</summary>
+public static class SharplightImagesServiceCollectionExtensions
 {
     extension(IServiceCollection services)
     {

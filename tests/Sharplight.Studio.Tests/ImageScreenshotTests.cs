@@ -6,7 +6,7 @@ using Avalonia.Logging;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;

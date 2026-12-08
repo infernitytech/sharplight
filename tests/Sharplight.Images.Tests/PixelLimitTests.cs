@@ -1,9 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
-using Sharplight.Imaging;
 using Sharplight.Vision;
 
-namespace Sharplight.ImageCodecs.Tests;
+namespace Sharplight.Images.Tests;
 
 /// <summary>
 /// The <c>maxPixels</c> limit of <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, long)"/>: files whose headers declare huge images fail

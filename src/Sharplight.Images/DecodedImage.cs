@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Sharplight.ImageCodecs;
+namespace Sharplight.Images;
 
 /// <summary>A decoded 8-bit image.</summary>
 /// <param name="Width">Width in pixels.</param>

@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
+using Sharplight.Images;
 
 namespace Sharplight.Serving.Tests;
 

@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Vision;
 
-namespace Sharplight.Imaging;
+namespace Sharplight.Images;
 
 /// <summary>
 /// The host-side preprocessing of an image model, in a format-neutral form: resize, center crop, rescale and normalize. Importers

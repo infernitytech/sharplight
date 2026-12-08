@@ -1,4 +1,4 @@
-namespace Sharplight.Imaging;
+namespace Sharplight.Images;
 
 /// <summary>How an <see cref="ImageProcessor"/> brings an image to the model's input size (before the optional center crop).</summary>
 public enum ImageResizeMode

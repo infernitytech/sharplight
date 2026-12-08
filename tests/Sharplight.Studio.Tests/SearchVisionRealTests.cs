@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Vision;

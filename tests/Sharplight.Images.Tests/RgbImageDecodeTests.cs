@@ -1,7 +1,6 @@
-using Sharplight.Imaging;
 using Sharplight.Vision;
 
-namespace Sharplight.ImageCodecs.Tests;
+namespace Sharplight.Images.Tests;
 
 /// <summary>
 /// The public decode API (#1085): <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, long)"/> returns the <see cref="RgbImage"/> the vision tasks take, for

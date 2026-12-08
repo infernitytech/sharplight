@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;

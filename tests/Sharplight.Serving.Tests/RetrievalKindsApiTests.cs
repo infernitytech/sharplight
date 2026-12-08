@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Vision;
 

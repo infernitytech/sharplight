@@ -301,7 +301,7 @@ Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples
 `IAudioFileDecoder` / `IAudioFileEncoder` (audio files, resolved from the container: `services.AddWavAudioCodecs()` is the built-in WAV, read as integer PCM 8/16/24/32-bit and float 32/64-bit, plain or
 `WAVE_FORMAT_EXTENSIBLE`, written as `AudioEncodingFormat.WavPcm16`, `WavPcm24`, `WavPcm32` or `WavFloat32`; `services.AddSharplightAudio()` adds FLAC, MP3, Ogg Vorbis and Opus decoding and Ogg Opus encoding;
 `AudioEncodeOptions.BitrateKilobitsPerSecond` is null for the encoder's default), `PngCodec` (encode RGB or RGBA); `RgbImage.FromPlanar` / `ToPlanar` convert 8-bit interleaved RGB to and from `[3, height, width]` float planes in any value range.
-Image files are decoded by `Sharplight.ImageCodecs.ImageCodec` (package `Sharplight.ImageCodecs`): `Decode(bytes)` / `Read(path)` return the
+Image files are decoded by `Sharplight.Images.ImageCodec` (package `Sharplight.Images`): `Decode(bytes)` / `Read(path)` return the
 `RgbImage` every vision task takes (through SkiaSharp since #2296: PNG, JPEG, WebP, GIF, BMP, ICO, WBMP; gray replicated to RGB; JPEG 2000, TIFF, Netpbm, PSD, TGA, HEIF / AVIF are not supported), `Decode(bytes, out alpha)`
 also returns the transparency plane, and `maxPixels` rejects oversized headers before decoding (#1085: the one decode API; `PngCodec` only encodes).
 Engine layers that decode images (served chat image parts, visual document embeddings, the ONNX `ImageDecode` op) carry no codecs: they use the

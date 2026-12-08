@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media.Imaging;
-using Sharplight.ImageCodecs;
-using Sharplight.Imaging;
+using Sharplight.Images;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Vision;
 
