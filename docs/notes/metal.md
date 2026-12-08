@@ -78,6 +78,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`buf[i / 4][i % 4] = x` with consecutive `i` across threads). Valid MSL, but on the Apple M6 such component stores race like
   read-modify-writes of the whole vector and lose writes (natten_tiled's unaligned staging gave wrong outputs for every query). Stage one
   whole vector per thread (`float4(p[x], p[x + 1], p[x + 2], p[x + 3])`); one thread storing several components of its own vector is fine.
+  Census (#2182): only Slang's MSL shows it (MoltenVK's MSL of the same kernel passes). `gemm_wide` had the pattern and gave wrong outputs
+  on the M6 under `SHARPLIGHT_GEMM_WIDE=force` (by default its 32 KB tile keeps it off Apple GPUs): under `SL_TARGET_METAL` its shared tiles
+  are scalar arrays (`WIDE_AT` / `WIDE_GET4`). The other kernels with such stores never compile to MSL: conv_cl (`sA`, 16x16 f16 / bf16
+  fragments), conv_int8.slang (`sMem`, SPIR-V with int8 matrices), attention's FE_REG (`feBuf`, MMA fragment layout) and wkv7_chunked
+  (`cS`, 48 KB of shared memory against Apple's 32; store whole vectors there before it may run on Metal).
+  `ThreadgroupVectorStoreCodeTests` (Vulkan.Tests, no device) fails on a new kernel with such a store until it is reviewed.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
@@ -92,6 +98,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   llama.cpp Metal references — so a benchmark waits for test runs and they wait for it. Waiters print the holder (`metal-gpu.lock.holder`) every
   5 min. `SHARPLIGHT_GPU_LOCK=held` (set by the wrappers for their children) skips the lock, `=0` switches it off. Test code that opens a device
   with `new MetalProvider()` outside these helpers (some Families tests) is not covered unless its run is wrapped.
+
+- Against MLX (#2236, benchmarks/2236.md, `bench/s2236`): `run.sh` runs Sharplight, mlx-lm (`~/.venvs/vllm-metal`; same mlx-community safetensors) and
+  llama.cpp (same GGUF) per checkpoint, twice, with a PPL gate and `mem_guard.py`'s memory record (pressure level, swap-outs, wired peak; it kills
+  a run past 14 GB wired). On the M6 Sharplight leads llama.cpp everywhere and mlx-lm on 512-token prefills; mlx-lm leads long prefills (its attention
+  costs 31 vs 52 ms per 1,000 cached tokens per 2,048-row pass on Qwen3-1.7B, #2277) and shallow decode on its 4-bit files (4.5 vs `q4_1`'s 5.0 bits per
+  weight, #2278). 8-bit MLX files decode to BF16 (#2279), mlx-community's Gemma 4 files do not load (#2280), and a Q8_0 GGUF keeps ~8 GB in the
+  compressor next to its Metal buffers (#2283). Split an mlx-lm prefill into its depth-0 cost and its per-key slope with `bench/s2236/mlx_chunks.py`,
+  Sharplight's profile into launch classes with `bench/s2236/sharplight_profile.sh`. Single passes dip 10-15 % on the shared machine: take the faster of two.
 
 - Timing on the shared Mac mini (#949, benchmarks §357): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,

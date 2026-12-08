@@ -1,0 +1,32 @@
+qwen17b-mlx-4bit	sharplight-metal	ok	6/6	
+qwen17b-mlx-4bit	mlx-metal	ok	6/6	
+qwen17b-q4_k_m	sharplight-metal	ok	6/6	
+qwen17b-q4_k_m	llama-metal	ok	6/6	
+qwen17b-mlx-8bit	sharplight-metal	ok	6/6	
+qwen17b-mlx-8bit	mlx-metal	ok	6/6	
+qwen17b-q8_0	sharplight-metal	ok	6/6	
+qwen17b-q8_0	llama-metal	ok	6/6	
+qwen4b-mlx-4bit	sharplight-metal	ok	6/6	
+qwen4b-mlx-4bit	mlx-metal	ok	6/6	
+qwen4b-q4_k_m	sharplight-metal	ok	6/6	
+qwen4b-q4_k_m	llama-metal	ok	6/6	
+qwen4b-mlx-8bit	sharplight-metal	ok	6/6	
+qwen4b-mlx-8bit	mlx-metal	ok	6/6	
+qwen4b-q8_0	sharplight-metal	ok	6/6	
+qwen4b-q8_0	llama-metal	ok	6/6	
+qwen8b-mlx-4bit	sharplight-metal	ok	6/6	
+qwen8b-mlx-4bit	mlx-metal	ok	6/6	
+qwen8b-q4_k_m	sharplight-metal	ok	6/6	
+qwen8b-q4_k_m	llama-metal	ok	6/6	
+qwen8b-mlx-8bit	sharplight-metal	n/a	0	8-bit MLX weights decode to BF16 in Sharplight: 16.2 GB does not fit 16 GB
+qwen8b-mlx-8bit	mlx-metal	ok	6/6	
+qwen8b-q8_0	sharplight-metal	ok	6/6	
+qwen8b-q8_0	llama-metal	ok	6/6	
+e4b-mlx-4bit	sharplight-metal	fail	0/6	error: gemma4: 2076 tensor(s) have no canonical mapping: audio_tower.layers.0.feed_forward1.ffw_layer_1.input_max, audio_tower.layers.0.feed_forward1.ffw_layer_1.input_min, audio_tower.layers.0.feed_f
+e4b-mlx-4bit	mlx-metal	ok	6/6	
+e4b-q4_k_m	sharplight-metal	ok	6/6	
+e4b-q4_k_m	llama-metal	ok	6/6	
+e4b-mlx-8bit	sharplight-metal	n/a	0	8-bit MLX weights decode to BF16 in Sharplight: 16.6 GB does not fit 16 GB
+e4b-mlx-8bit	mlx-metal	ok	6/6	
+e4b-q8_0	sharplight-metal	ok	6/6	
+e4b-q8_0	llama-metal	ok	6/6	
