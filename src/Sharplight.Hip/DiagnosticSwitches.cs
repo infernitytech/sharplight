@@ -10,6 +10,9 @@ namespace Sharplight.Hip;
 /// compiled with hiprtc into <c>dir</c>.</item>
 /// <item><c>SHARPLIGHT_HIP_FULL_PRELUDE=1</c>: every kernel gets the whole HIP prelude instead of the declarations it reaches
 /// (<see cref="HipPreludeIndex"/>; A/B of #2078).</item>
+/// <item><c>SHARPLIGHT_HIP_COMPILE_PROCESSES=n</c>: the most hiprtc worker processes, 0 compiles in this process
+/// (<see cref="HipProviderOptions.CompileProcesses"/>, which takes precedence; <see cref="HiprtcWorkerPool"/>). The workers end after
+/// <c>SHARPLIGHT_COMPILE_IDLE_MS</c> (default 5,000; negative: never) without work.</item>
 /// </list>
 /// The GPUs the provider sees are those the HIP runtime exposes: <c>HIP_VISIBLE_DEVICES</c> / <c>ROCR_VISIBLE_DEVICES</c> select them.
 /// </summary>

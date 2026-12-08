@@ -28,8 +28,10 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
     /// <summary>A provider with <paramref name="options"/>.</summary>
     /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="InvalidOperationException"><see cref="HipProviderOptions.RuntimeDirectory"/> differs from the one this process already loaded the libraries with.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="HipProviderOptions.CompileProcesses"/> is negative.</exception>
     public HipProvider(HipProviderOptions? options = null)
     {
+        HiprtcWorkerPool.Configure(options?.CompileProcesses);
         HipLibraries.Configure(options?.RuntimeDirectory);
     }
 
@@ -157,8 +159,12 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
     }
 
     /// <inheritdoc />
-    /// <remarks>Releases the global sessions of the idle Slang workers.</remarks>
-    public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
+    /// <remarks>Releases the global sessions of the idle Slang workers and ends the idle hiprtc worker processes.</remarks>
+    public void TrimCompilers()
+    {
+        SlangWorkerPool.Shared.Trim();
+        HiprtcWorkerPool.Shared.Trim();
+    }
 
     /// <inheritdoc />
     /// <remarks>The RDNA 3 / RDNA 4 and AMD Instinct (CDNA) GPU models of <c>HipKnownGpus</c>; needs no runtime.</remarks>
