@@ -962,7 +962,11 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 // per group. 1: every weight is load8's d * q + m. 2: the codes stay unscaled and the block's scale and offset are applied to the
 // sums, acc + d * sum(q x) + m * sum(x) (mv_step_add with ws = d, mv_step_offset with the offset; what MLX's quantized matvec computes
 // per 4-bit weight), one multiply-add per weight less; the sum of the 16 activations is shared by the rows (and both matrices of the
-// dual form) of a thread. Rounds differently from load8's weights.
+// dual form) of a thread. Rounds differently from load8's weights. 3 (#2473, Apple10's default): as 2, the codes decoded four at a time:
+// a 32-bit word masked to its low nibbles goes through MSL's unpack_unorm4x8_to_float (four codes as q / 255 in one conversion), the
+// word masked to its high nibbles likewise (16 q / 255, no shift), and the groups' scales carry the 255 and the 255 / 16: 2 integer
+// operations and 2 conversions per 8 weights where 2 spends a shift, a mask and a conversion on each. q / 255 is rounded, so the sums
+// round differently from 2's (one-row decode perplexity of Qwen3-4B 4-bit unchanged, docs/benchmarks/2473.md).
 #if defined(WFMT) && WFMT == FMT_Q4_1_G64 && defined(MV_G64_SUB) && MV_G64_SUB
 #define MV_G64_STEPS MV_G64_SUB
 #else
@@ -986,7 +990,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #endif
 // MV_STEP_SCALED: mv_step_add multiplies a group's sum by its scale ws. MV_STEP_OFFSET: a group has an offset per row that multiplies
 // the sum of the group's activations (mv_step_offset).
-#if MV_G64_STEPS == 2 || MV_KQ_STEPS == 2 && WFMT == FMT_Q4_K
+#if MV_G64_STEPS >= 2 || MV_KQ_STEPS == 2 && WFMT == FMT_Q4_K
 #define MV_STEP_OFFSET 1
 #else
 #define MV_STEP_OFFSET 0
@@ -1153,6 +1157,18 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 
 // The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
 // wm: the groups' offsets (MV_STEP_OFFSET; else 0 and unused).
+#if MV_G64_STEPS == 3
+// The four bytes of v as floats over 255 (MSL's unpack_unorm4x8_to_float: one conversion for four codes).
+float4 mv_unorm4(uint v)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "unpack_unorm4x8_to_float($0)";
+    default: return float4(float(v & 0xFF), float((v >> 8) & 0xFF), float((v >> 16) & 0xFF), float(v >> 24)) * (1.0 / 255.0);
+    }
+}
+#endif
+
 void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS], out float wm[MV_STEP_GROUPS])
 {
     [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) wm[i] = 0.0;
@@ -1235,10 +1251,20 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     float d = h2f(*(uint16_t*)blk), m = h2f(*(uint16_t*)(blk + 2));
     uint* cw = (uint*)(blk + 4 + 8 * (u & 3));
     uint c0 = cw[0], c1 = cw[1];
+#if MV_G64_STEPS == 3
+    // Low nibbles q / 255, high nibbles in place 16 q / 255: the 255 and the 16 are in the groups' scales.
+    float4 l0 = mv_unorm4(c0 & 0x0F0F0F0F), l1 = mv_unorm4(c1 & 0x0F0F0F0F);
+    float4 h0 = mv_unorm4(c0 & 0xF0F0F0F0), h1 = mv_unorm4(c1 & 0xF0F0F0F0);
+#endif
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
-#if MV_G64_STEPS == 2
+#if MV_G64_STEPS == 3
+        w[0][i] = l0[i];
+        w[0][4 + i] = l1[i];
+        w[1][i] = h0[i];
+        w[1][4 + i] = h1[i];
+#elif MV_G64_STEPS == 2
         w[0][i] = float((c0 >> (8 * i)) & 0xF);
         w[0][4 + i] = float((c1 >> (8 * i)) & 0xF);
         w[1][i] = float((c0 >> (8 * i + 4)) & 0xF);
@@ -1250,7 +1276,11 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
         w[1][4 + i] = d * float((c1 >> (8 * i + 4)) & 0xF) + m;
 #endif
     }
-#if MV_G64_STEPS == 2
+#if MV_G64_STEPS == 3
+    ws[0] = d * 255.0;
+    ws[1] = d * (255.0 / 16.0);
+    wm[0] = m;
+#elif MV_G64_STEPS >= 2
     ws[0] = d;
     ws[1] = d;
     wm[0] = m;

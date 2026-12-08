@@ -5,7 +5,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The split-K matvecs over Q4_0 half-block steps (#71, CUDA C++ only since #436, forced on here for SPIR-V and Metal too:
 /// matmul.slang <c>load_step</c> / <c>step_x</c>, <c>MV_STEP_GROUPS</c> 2), over NVFP4 sub-block steps (<c>MV_FP4_SUB</c>, #1311: Metal
-/// Apple10's default; NVFP4, NVFP4_GS and the planar forms), over Q4_1_G64 run steps (<c>MV_G64_SUB</c> 1 and 2, #2465: Metal Apple10's default is 2), over Q4_K / Q6_K run steps (<c>MV_KQ_SUB</c> 1 and 2, #2474: Metal Apple10's default is 2) and the
+/// Apple10's default; NVFP4, NVFP4_GS and the planar forms), over Q4_1_G64 run steps (<c>MV_G64_SUB</c> 1 to 3, #2465, #2473: Metal Apple10's default is 3), over Q4_K / Q6_K run steps (<c>MV_KQ_SUB</c> 1 and 2, #2474: Metal Apple10's default is 2) and the
 /// per-group step of the other formats compile to SPIR-V, CUDA C++ and Metal without a device (several columns and rows per
 /// workgroup, the multi-output q / k / v form; the dual form needs a generated epilogue and is covered by DualGemmTests), so a host without a working Vulkan driver still checks the SPIR-V side.
 /// </summary>
@@ -28,7 +28,7 @@ public sealed class MatvecStepKernelCodeTests
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
         {
             // Q4_0: both step forms on every target (MV_Q4_HALF's default depends on the target); the NVFP4 forms with MV_FP4_SUB (the same switch).
-            foreach (var (format, half) in new[] { (Q4_0, "0"), (Q4_0, "1"), (Q8_0, "0"), (Nvfp4, "1"), (Nvfp4Gs, "1"), (Nvfp4P, "1"), (Nvfp4PGs, "1"), (Q4_1G64, "1"), (Q4_1G64, "2"), (Q4K, "1"), (Q4K, "2"), (Q6K, "1"), (Q6K, "2") })
+            foreach (var (format, half) in new[] { (Q4_0, "0"), (Q4_0, "1"), (Q8_0, "0"), (Nvfp4, "1"), (Nvfp4Gs, "1"), (Nvfp4P, "1"), (Nvfp4PGs, "1"), (Q4_1G64, "1"), (Q4_1G64, "2"), (Q4_1G64, "3"), (Q4K, "1"), (Q4K, "2"), (Q6K, "1"), (Q6K, "2") })
             {
                 foreach (var (cols, rows) in new[] { (1, 1), (1, 2), (4, 2), (8, 1) })
                 {

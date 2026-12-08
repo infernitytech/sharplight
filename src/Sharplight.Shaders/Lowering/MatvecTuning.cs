@@ -56,7 +56,11 @@ internal sealed record MatvecTuning
     /// load of the block's scale and offset per 16 weights instead of 8 byte loads and a scale / offset load per 8), in every split-K matvec
     /// of the compile like <see cref="Q4HalfSteps"/>, and in <c>matvec_nr</c>. 0: the 8-weight groups; 1: run steps with every weight decoded as
     /// before (<c>d * q + m</c>); 2: run steps with the block's scale and offset applied to the sums (<c>d * sum(q x) + m * sum(x)</c>, one
-    /// multiply-add per weight less; rounds differently). Same step time on the Apple M6 (memory-bound), less GPU power.
+    /// multiply-add per weight less; rounds differently); 3 (#2473): as 2 with the codes decoded four at a time, a mask and one
+    /// <c>unpack_unorm4x8_to_float</c> per four weights instead of a shift, a mask and a conversion per weight (the codes as q / 255, the
+    /// high nibbles in place as 16 q / 255, with 255 and 255 / 16 in the groups' scales; rounds differently again). Same step time on the
+    /// Apple M6 (memory-bound), less GPU power with every form: Qwen3-4B 4-bit at depth 0 10.5 / 8.2 / 7.6 / 6.8 W (docs/benchmarks/2465.md,
+    /// 2473.md).
     /// </summary>
     public int GroupRunSteps { get; init; }
 
@@ -109,7 +113,12 @@ internal sealed record MatvecTuning
 
         if (GroupRunSteps != 0)
         {
-            parts.Add(GroupRunSteps == 2 ? "q4_1_g64 run steps, scale and offset on the sums" : "q4_1_g64 run steps");
+            parts.Add(GroupRunSteps switch
+            {
+                3 => "q4_1_g64 run steps, codes unpacked four at a time, scale and offset on the sums",
+                2 => "q4_1_g64 run steps, scale and offset on the sums",
+                _ => "q4_1_g64 run steps",
+            });
         }
 
         if (KQuantRunSteps != 0)

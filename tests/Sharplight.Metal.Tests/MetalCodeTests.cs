@@ -1145,7 +1145,7 @@ public sealed class MetalCodeTests
         Assert.True(m6.Q4HalfSteps);
         Assert.True(m6.Fp4SubBlockSteps);
         Assert.True(m6.GridSubBlockSteps);
-        Assert.Equal(2, m6.GroupRunSteps);
+        Assert.Equal(3, m6.GroupRunSteps);
         Assert.Equal(2, m6.KQuantRunSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
         Assert.Equal(2048, m6.SplitKSubgroupsMinK);
