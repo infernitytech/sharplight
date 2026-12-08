@@ -8,6 +8,12 @@ thread under CPU contention, the vLLM comparison and the serving matrix) moved t
 engine (#1947). The multi-node notes (segment protocol buffers, segment workers, RDMA transport) moved there with the
 `Sharplight.Distributed` package (#1948).
 
+- Engine footprints (#2333): an engine factory's `EstimateFootprint` is what `ModelHost.Admit` compares with the free memory, so keep it near the
+  loaded size (`IGenerationEngine.DeviceMemoryBytes`): per session / lane only the decoder's state, activations and media embedding rows
+  (`LlmModel.MediaRowBytes`); once per engine the weights, their scratch share (`PlacementPlanner.ScratchBytes`) and the media towers
+  (`ChatEngineBuilder.MediaFootprint`: one vision encoder and one audio tower, one image / clip at a time). Measured with
+  sharplight-server's `bench/rag-eval/SetMemBench` (`--only <role>`). Admission keeps no placement reserve (`PlacementOptions.DeviceReserveBytes`),
+  so a model whose estimate fills the last GiB passes admission and can fail in placement.
 - Engine seam (open-core split, #1946, #1947): everything above the engine (`ModelService`, `ModelHost`, `LlmChatModelLoader`, Hosting's
   `ChatModelLoaderFactory`, AspNetCore, CLI, Studio, C API, Extensions.AI) sees only `IGenerationEngine` and picks the engine through
   `IGenerationEngineFactory` (`ChatModelOptions.Engine`, DI in Hosting; null = `SequentialEngineFactory.Default`). The open default is

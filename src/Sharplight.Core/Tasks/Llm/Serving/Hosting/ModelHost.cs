@@ -7,7 +7,8 @@ namespace Sharplight.Llm.Serving.Hosting;
 /// <summary>
 /// Registry and memory-aware host for several models sharing the same devices. Models are registered by name and loaded eagerly
 /// or on first use. Before a model is loaded its footprint is estimated (<see cref="IPreparedModel.Requirements"/>) and checked
-/// against the live free memory of each pool minus its reserve (<see cref="ModelHostOptions.ReserveFor"/>); if it does not fit, the least
+/// against the live free memory of each pool minus its reserve (<see cref="ModelHostOptions.ReserveFor"/>, at least
+/// the load's own placement reserve, <see cref="IPreparedModel.PlacementReserveBytes"/>); if it does not fit, the least
 /// recently used idle models are unloaded, then (if the loader can) layers are offloaded to the fallback device, else the
 /// request fails with <see cref="ModelDoesNotFitException"/>. Models idle for <see cref="ModelHostOptions.IdleTimeout"/> are unloaded.
 /// Loads are serialized (so accounting never races); inference on loaded models is fully concurrent.
@@ -784,12 +785,17 @@ public sealed class ModelHost : IDisposable
             var req = p.Requirements[i];
             while (true)
             {
-                long reserve = _opt.ReserveFor(req.Domain);
-                long avail = req.Domain.PlacementAvailable - reserve;
-                if (avail >= req.Bytes)
+                // The host's reserve (room for other applications) bounds every load; an unlimited load also needs the reserve its own
+                // compilations keep free (#2414): with a smaller host reserve, a model admitted on its estimate alone fails in placement.
+                long hostReserve = _opt.ReserveFor(req.Domain);
+                long reserve = Math.Max(hostReserve, p.PlacementReserveBytes);
+                long free = req.Domain.PlacementAvailable;
+                if (free - reserve >= req.Bytes)
                 {
                     break;
                 }
+
+                long avail = free - hostReserve;
 
                 if (EvictOne(req.Domain, self))
                 {
@@ -809,7 +815,7 @@ public sealed class ModelHost : IDisposable
                     _opt.Log?.Invoke($"Model '{name}' needs {req.Bytes / 1048576.0:F0} MiB on {req.Domain.Name} but only {Math.Max(0, avail) / 1048576.0:F0} MiB are free; offloading layers.");
                     break;
                 }
-                throw new ModelDoesNotFitException(name, req.Bytes, avail, reserve,
+                throw new ModelDoesNotFitException(name, req.Bytes, free - reserve, reserve,
                     $"Pool {req.Domain.Name}: {req.Domain.GetMemoryInfo()}. Loaded: {Loaded()}. Free memory (stop other models or applications), lower the context/slots, or configure a CPU fallback to offload layers.");
             }
         }

@@ -23,8 +23,18 @@ public static class ChatEngineBuilder
     public static bool TakesAudio(LlmModel model, ChatModelOptions chat) => chat.AudioInput && model.SupportsAudio;
 
     /// <summary>The bytes of the vision and audio towers the engine loads beside its decoders.</summary>
-    public static long MediaBytes(LlmModel model, ChatModelOptions chat)
-        => (TakesImages(model, chat) ? model.EstimateVisionFootprint().Total : 0) + (TakesAudio(model, chat) ? model.EstimateAudioFootprint().Total : 0);
+    public static long MediaBytes(LlmModel model, ChatModelOptions chat) => MediaFootprint(model, chat).Total;
+
+    /// <summary>
+    /// The vision and audio towers <see cref="CreateMedia"/> loads beside the decoders: their weights and workspace. An engine has one of each,
+    /// encoding one image or clip at a time, so they count once however many sessions or lanes the engine runs (#2333).
+    /// </summary>
+    public static ModelFootprint MediaFootprint(LlmModel model, ChatModelOptions chat)
+    {
+        var vision = TakesImages(model, chat) ? model.EstimateVisionFootprint() : default;
+        var audio = TakesAudio(model, chat) ? model.EstimateAudioFootprint() : default;
+        return new ModelFootprint(vision.WeightBytes + audio.WeightBytes, vision.StateBytes + audio.StateBytes, vision.ActivationBytes + audio.ActivationBytes);
+    }
 
     /// <summary>
     /// The image / audio prompt builders of an engine whose decoders take media rows (<paramref name="first"/>), or null. Created before the engine
