@@ -101,7 +101,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `text_indices` / `video_indices` / `audio_indices` of `reference/index.json`. The released GGUFs carry no metadata: hyper-parameters come from
   shapes, rotary frequencies from the length of `rope.inv_freq`, the variant from the file name.
 - MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
-  `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion). With
+  `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
+  artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
+  references). With
   `--real <MiniMaxAI vae folder>` it writes references of the released VAE into `~/models/video/minimax-h3-vae/reference`, which
   `ReleasedVaeMatchesDiffusers` compares with Comfy-Org's f16 file there (CPU, minutes). The graphs are per spatial tile and temporal chunk;
   tiling / chunking / blends live in `MiniMaxH3VideoVae` (host), so the generator compiles the three graphs once per tile size. Tiling changes
