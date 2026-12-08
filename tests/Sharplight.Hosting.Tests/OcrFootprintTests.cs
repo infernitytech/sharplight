@@ -1,0 +1,35 @@
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Hosting.Loaders;
+using Sharplight.Architectures;
+using Sharplight.Models;
+using Sharplight.Tasks;
+
+namespace Sharplight.Hosting.Tests;
+
+/// <summary>
+/// Footprints of OCR models from their graphs (#2469): PaddleOCR counts its detector at the built page size beside the recognizer, where the file
+/// rule (weights × 1.25 + 256 MiB) was under the detector's activations alone.
+/// </summary>
+public sealed class OcrFootprintTests
+{
+    private static readonly string PpOcr = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "models", "vision", "PP-OCRv5_server_det_safetensors");
+
+    [Fact]
+    public void PaddleOcrCountsTheDetectorAndTheRecognizer()
+    {
+        Assert.SkipUnless(File.Exists(Path.Combine(PpOcr, "model.safetensors")), "PP-OCRv5_server_det_safetensors missing");
+        using var services = new ServiceCollection().AddSharplight().BuildServiceProvider();
+        var options = TaskLoadOptions.ForKind(ModelKinds.Ocr);
+        options.ModelPath = PpOcr;
+        var token = TestContext.Current.CancellationToken;
+        var hosted = TaskFootprint.FromGraphs(ModelKinds.Ocr, options, null, services, 1, token);
+        Assert.NotNull(hosted);
+
+        using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
+        var detector = model.EstimateComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph);
+        var recognizer = model.EstimateComponent(PpOcrAdapter.RecognizerRole, PpOcrAdapter.RecognizeGraph);
+        Assert.True(hosted.Value.ActivationBytes >= detector.ActivationBytes + recognizer.ActivationBytes, hosted.Value.ToString());
+        Assert.True(hosted.Value.Total > FileFootprint.Estimate(PpOcr, []), $"{hosted.Value} is not above the file rule");
+    }
+}

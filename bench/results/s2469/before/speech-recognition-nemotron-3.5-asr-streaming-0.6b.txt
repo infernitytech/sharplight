@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/nemotron-3.5-asr-streaming-0.6b (speech-recognition)
+baseline: process 386 MiB
+estimate 3299 MiB (TaskModelLoader.Prepare)
+loaded + prepared (11819 ms): process 3130 MiB (+2744), UsedByUs +2720 MiB (peak +2720), tracked 2715 MiB (peak 2715), resident 2720 MiB
+transcribe obama-45s.wav (45.0 s, 657 chars, 139 ms): process 3130 MiB (+2744), UsedByUs +2720 MiB (peak +2720), tracked 2715 MiB (peak 2715), resident 2720 MiB
+peak: UsedByUs +2720 MiB, compilations 2715 MiB; estimate 3299 MiB (at or above the peak)

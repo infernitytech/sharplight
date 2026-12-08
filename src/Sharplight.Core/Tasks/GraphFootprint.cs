@@ -1,3 +1,4 @@
+using Sharplight.Graph;
 using Sharplight.Runtime;
 
 namespace Sharplight.Tasks;
@@ -33,6 +34,45 @@ internal sealed class GraphFootprint(TaskModel model)
     }
 
     /// <summary>
+    /// Adds a graph the client keeps compiled through <see cref="TaskModel.Compile"/> rather than <see cref="TaskModel.CompileComponent"/> (#2469):
+    /// sized with the bounds the client passes there.
+    /// </summary>
+    /// <param name="graph">The graph as the client compiles it.</param>
+    /// <param name="symbolBounds">The symbol bounds the client passes, or null.</param>
+    /// <param name="maxTokens">The row bound the client passes, or null for <see cref="TaskLoadOptions.MaxBatchTokens"/>.</param>
+    /// <param name="contextLength">The context bound the client passes, or null for <see cref="TaskLoadOptions.ContextLength"/>.</param>
+    public GraphFootprint HoldGraph(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds = null, long? maxTokens = null, long? contextLength = null)
+    {
+        var part = Weigh(graph, model.EstimateGraph(graph, symbolBounds, maxTokens, contextLength));
+        _states += part.StateBytes;
+        _activations += part.ActivationBytes;
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a single-sequence session over one of the model's decode graphs, as an <see cref="Llm.LlmModel"/> view of the model compiles it
+    /// (<c>LlmModel.CreateSession</c>, #2469): its KV cache of the view's context and passes of the view's batch rows
+    /// (<see cref="Llm.LlmModel.EstimateSession"/>).
+    /// </summary>
+    /// <param name="graph">The decode graph's name in the model's definition.</param>
+    public GraphFootprint HoldSession(string graph)
+    {
+        using var view = new Llm.LlmModel(model, leaveOpen: true);
+        var part = Weigh(model.Definition.Graph(graph), view.EstimateSession(graph));
+        _states += part.StateBytes;
+        _activations += part.ActivationBytes;
+        return this;
+    }
+
+    /// <summary>Adds bytes the client allocates outside compilations (device buffers of its own), as activations.</summary>
+    /// <param name="bytes">The bytes.</param>
+    public GraphFootprint HoldBytes(long bytes)
+    {
+        _activations += bytes;
+        return this;
+    }
+
+    /// <summary>
     /// Adds stages of a request that run one after the other, each released before the next compiles: the state and activations of the largest
     /// stage (the sum of its graphs), the weights of all.
     /// </summary>
@@ -59,7 +99,12 @@ internal sealed class GraphFootprint(TaskModel model)
     private ModelFootprint Part(string role, string graph, IReadOnlyDictionary<string, long>? dimensions)
     {
         var resolved = model.ResolveComponent(role, graph, dimensions);
-        var part = model.EstimateResolved(role, resolved);
+        return Weigh(resolved, model.EstimateResolved(role, resolved));
+    }
+
+    /// <summary>Counts the weights of <paramref name="resolved"/> not seen before (their share of <paramref name="part"/>'s weights).</summary>
+    private ModelFootprint Weigh(ComputeGraph resolved, ModelFootprint part)
+    {
         long stored = 0;
         long added = 0;
         var names = new HashSet<string>(StringComparer.Ordinal);

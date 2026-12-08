@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/rtdetr_r18vd (object-detection)
+baseline: process 386 MiB
+estimate 353 MiB (TaskModelLoader.Prepare)
+loaded + prepared (12069 ms): process 656 MiB (+270), UsedByUs +238 MiB (peak +238), tracked 238 MiB (peak 238), resident 238 MiB
+object-detection 1024x768 (14 ms): process 660 MiB (+274), UsedByUs +242 MiB (peak +242), tracked 238 MiB (peak 238), resident 238 MiB
+object-detection 640x480 (5 ms): process 660 MiB (+274), UsedByUs +242 MiB (peak +242), tracked 238 MiB (peak 238), resident 238 MiB
+peak: UsedByUs +242 MiB, compilations 238 MiB; estimate 353 MiB (at or above the peak)

@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/moonshine-base (speech-recognition)
+baseline: process 386 MiB
+estimate 865 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1401 ms): process 848 MiB (+462), UsedByUs +397 MiB (peak +397), tracked 396 MiB (peak 396), resident 397 MiB
+transcribe obama-45s.wav (45.0 s, 663 chars, 194 ms): process 850 MiB (+464), UsedByUs +400 MiB (peak +400), tracked 396 MiB (peak 396), resident 397 MiB
+peak: UsedByUs +400 MiB, compilations 396 MiB; estimate 865 MiB (at or above the peak)

@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Speech;
@@ -25,4 +26,10 @@ internal sealed class AudioLanguageSpeechRecognizerFactory : ITaskClientFactory
     public bool CanCreate(TaskModel model) => AudioLanguageSpeechRecognizer.Handles(model);
 
     public ITaskClient Create(TaskModel model) => new AudioLanguageSpeechRecognizer(model, _services);
+
+    /// <summary>
+    /// The audio tower and the language model's multimodal session (KV cache, a prompt pass) <see cref="AudioLanguageSpeechRecognizer"/> compiles at
+    /// its warm-up and keeps (<see cref="SpeechFootprints.AudioLanguage"/>; #2469).
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model) => SpeechFootprints.AudioLanguage(model, ModelComponentRoles.Encoder);
 }

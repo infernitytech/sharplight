@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/dpt-beit-large-384 (depth-estimation)
+baseline: process 386 MiB
+estimate 1897 MiB (TaskModelLoader.Prepare)
+loaded + prepared (3182 ms): process 1882 MiB (+1496), UsedByUs +1454 MiB (peak +1454), tracked 1453 MiB (peak 1453), resident 1454 MiB
+depth-estimation 1024x768 (38 ms): process 1888 MiB (+1502), UsedByUs +1459 MiB (peak +1459), tracked 1453 MiB (peak 1453), resident 1454 MiB
+depth-estimation 640x480 (26 ms): process 1888 MiB (+1502), UsedByUs +1459 MiB (peak +1459), tracked 1453 MiB (peak 1453), resident 1454 MiB
+peak: UsedByUs +1459 MiB, compilations 1453 MiB; estimate 1897 MiB (at or above the peak)

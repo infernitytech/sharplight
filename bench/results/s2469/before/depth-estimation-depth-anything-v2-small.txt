@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/depth-anything-v2-small (depth-estimation)
+baseline: process 386 MiB
+estimate 375 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6611 ms): process 674 MiB (+288), UsedByUs +227 MiB (peak +227), tracked 227 MiB (peak 227), resident 227 MiB
+depth-estimation 1024x768 (19 ms): process 674 MiB (+288), UsedByUs +231 MiB (peak +231), tracked 227 MiB (peak 227), resident 227 MiB
+depth-estimation 640x480 (9 ms): process 674 MiB (+288), UsedByUs +231 MiB (peak +231), tracked 227 MiB (peak 227), resident 227 MiB
+peak: UsedByUs +231 MiB, compilations 227 MiB; estimate 375 MiB (at or above the peak)

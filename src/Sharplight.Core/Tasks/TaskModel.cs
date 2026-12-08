@@ -332,6 +332,25 @@ public sealed class TaskModel : IDisposable
     }
 
     /// <summary>
+    /// The device memory <see cref="Compile"/> of <paramref name="graph"/> with these bounds would take, before anything is compiled (as
+    /// <see cref="EstimateResolved"/> for a component graph; #2469: clients that compile a graph of their own).
+    /// </summary>
+    internal ModelFootprint EstimateGraph(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength)
+    {
+        var options = new CompileOptions
+        {
+            MaxTokens = maxTokens ?? Options.MaxBatchTokens,
+            ContextLength = contextLength ?? Options.ContextLength,
+            SymbolBounds = symbolBounds ?? new Dictionary<string, long>(),
+            DisabledFeatures = Options.CompileDisabledFeatures(),
+            MatrixPrecision = Options.CompileMatrixPrecision(),
+            Performance = Options.Performance,
+            ActivationPrecision = ActivationPrecisionOf(graph.Name),
+        };
+        return PlacementPlanner.Estimate(graph, options, Options.Devices);
+    }
+
+    /// <summary>
     /// Runs a compilation of this model with a token that the model's token (<see cref="CancellationToken"/>) and, while
     /// <paramref name="compile"/> runs, <paramref name="requestToken"/> cancel. Compiled segments keep the token of their options (later
     /// uploads and streamed fills observe it), so the request's token is detached once the compilation returns: a cached result is not

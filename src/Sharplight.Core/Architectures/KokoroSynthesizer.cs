@@ -39,8 +39,8 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
         var acoustic = model.Description.Component(KokoroAdapter.AcousticRole);
         SampleRate = acoustic.ConfigValue("sampleRate", 24000);
         _p = KokoroParameters.From(model.Source);
-        _context = text.ConfigValue("contextLength", 512);
-        _maxFrames = acoustic.SymbolBounds.GetValueOrDefault(WellKnown.TokenSymbol, KokoroAdapter.MaxFrames);
+        _context = ContextLength(model);
+        _maxFrames = MaxFrames(model);
         _vocabulary = JsonSerializer.Deserialize(model.ReadAttachment(KokoroAdapter.TextRole, KokoroAdapter.VocabularyKey), KokoroJsonContext.Default.DictionaryStringInt32) ?? [];
         _voices = text.Attachments.Where(a => a.Key.StartsWith(KokoroAdapter.VoicePrefix, StringComparison.Ordinal) && a.Key.EndsWith(KokoroAdapter.VoiceSuffix, StringComparison.Ordinal))
             .ToDictionary(a => a.Key[KokoroAdapter.VoicePrefix.Length..^KokoroAdapter.VoiceSuffix.Length], a => a.Key, StringComparer.Ordinal);
@@ -51,6 +51,15 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
 
     /// <inheritdoc/>
     public TaskClientMetadata Metadata { get; }
+
+    /// <summary>The phoneme context the text encoder is compiled for (its row bound).</summary>
+    /// <param name="model">A loaded Kokoro model.</param>
+    internal static int ContextLength(TaskModel model) => model.Description.Component(KokoroAdapter.TextRole).ConfigValue("contextLength", 512);
+
+    /// <summary>The decoder frames the acoustic decoder is compiled for (its row bound).</summary>
+    /// <param name="model">A loaded Kokoro model.</param>
+    internal static long MaxFrames(TaskModel model) =>
+        model.Description.Component(KokoroAdapter.AcousticRole).SymbolBounds.GetValueOrDefault(WellKnown.TokenSymbol, KokoroAdapter.MaxFrames);
 
     /// <inheritdoc/>
     public int SampleRate { get; }

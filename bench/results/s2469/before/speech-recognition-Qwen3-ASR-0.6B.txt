@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/Qwen3-ASR-0.6B (speech-recognition)
+baseline: process 386 MiB
+estimate 2497 MiB (TaskModelLoader.Prepare)
+loaded + prepared (18751 ms): process 3444 MiB (+3058), UsedByUs +2938 MiB (peak +2938), tracked 767 MiB (peak 767), resident 2938 MiB
+transcribe obama-45s.wav (45.0 s, 666 chars, 512 ms): process 3444 MiB (+3058), UsedByUs +2938 MiB (peak +2938), tracked 767 MiB (peak 767), resident 2938 MiB
+peak: UsedByUs +2938 MiB, compilations 767 MiB; estimate 2497 MiB (BELOW the peak)

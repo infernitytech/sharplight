@@ -1,6 +1,9 @@
 // #2449: what a video-generation, upscaling or segmentation task model holds on a CUDA device at each stage of a hosted load and its first
 // requests (#2446's FootprintProbe for the other graph-sized kinds).
 // Usage: TaskFootprintProbe <kind> <model file or folder> [steps]
+//   #2469 kinds: speech-recognition (PROBE_AUDIO, default ~/models/audio/obama-45s.wav; PROBE_LANGUAGE, default en), speech-synthesis (a
+//         two-sentence text; PROBE_VOICE / PROBE_VOICE_TEXT for voice-cloning models), depth-estimation, object-detection, ocr,
+//         image-classification, image-embedding (a 1024x768 and a 640x480 image).
 //   kind: video-generation (one default-size video, [steps] denoising steps, default 2), image-upscaling (a 1024² and a 300² image),
 //         image-segmentation (encode + one point), image-segmentation-semantic (semantic; panoptic and instance too when the client is universal).
 // Prints the estimate the host admits the model with (IPreparedModel.Requirements), then per stage this process's device memory (nvidia-smi),
@@ -12,6 +15,8 @@ using Sharplight.Hosting;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Audio;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;
@@ -37,7 +42,15 @@ if (Environment.GetEnvironmentVariable("PROBE_GRAPHS") == "1")
             try
             {
                 var part = sized.EstimateComponent(component.Role, graph);
-                Console.WriteLine($"graph {component.Role}/{graph}: weights {part.WeightBytes >> 20} MiB, state {part.StateBytes >> 20} MiB, activations {part.ActivationBytes >> 20} MiB");
+                string compiled = "";
+                if (Environment.GetEnvironmentVariable("PROBE_COMPILE") == "1")
+                {
+                    // #2469: the graph compiled alone at its built size, against its estimate.
+                    using var one = sized.CompileComponent(component.Role, graph);
+                    compiled = $"; compiled {one.AcceleratorMemoryBytes >> 20} MiB";
+                }
+
+                Console.WriteLine($"graph {component.Role}/{graph}: weights {part.WeightBytes >> 20} MiB, state {part.StateBytes >> 20} MiB, activations {part.ActivationBytes >> 20} MiB{compiled}");
             }
             catch (Exception e)
             {
@@ -155,6 +168,69 @@ switch (kind)
         break;
     }
 
+    case "speech-recognition":
+    {
+        // #2469: one long recording (past a 30 s window) by default, PROBE_AUDIO for another file.
+        var recognizer = instance.GetClient<ISpeechRecognizer>();
+        string audioPath = Environment.GetEnvironmentVariable("PROBE_AUDIO")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/audio/obama-45s.wav");
+        using var audio = ReadWav(audioPath);
+        sw.Restart();
+        // PROBE_LANGUAGE (default en) for models that cannot detect the language (Canary).
+        var result = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = Environment.GetEnvironmentVariable("PROBE_LANGUAGE") ?? "en" });
+        Report($"transcribe {Path.GetFileName(audioPath)} ({audio.Duration.TotalSeconds:F1} s, {result.Text.Length} chars, {sw.ElapsedMilliseconds} ms)");
+        break;
+    }
+
+    case "speech-synthesis":
+    {
+        var synthesizer = instance.GetClient<ISpeechSynthesizer>();
+        const string text = "The quick brown fox jumps over the lazy dog. Memory estimates should hold the largest request a client runs, "
+            + "so this sentence is a little longer than the usual greeting.";
+        sw.Restart();
+        // PROBE_VOICE: a recording for voice-cloning models (Qwen3-TTS Base), PROBE_VOICE_TEXT its words.
+        using var recording = Environment.GetEnvironmentVariable("PROBE_VOICE") is { } voicePath ? ReadWav(voicePath) : null;
+        var synthesis = recording is null ? null : new SpeechSynthesisOptions
+        {
+            Voice = SpeechVoice.FromRecording(recording, Environment.GetEnvironmentVariable("PROBE_VOICE_TEXT")),
+        };
+        var result = await synthesizer.SynthesizeAsync(text, synthesis);
+        Report($"synthesize {text.Length} chars ({sw.ElapsedMilliseconds} ms)");
+        break;
+    }
+
+    case "depth-estimation" or "object-detection" or "ocr" or "image-classification" or "image-embedding":
+    {
+        // #2469: a 1024x768 and a 640x480 image through the kind's request.
+        foreach (var (width, height) in new[] { (1024, 768), (640, 480) })
+        {
+            using var image = Image(width, height);
+            sw.Restart();
+            switch (kind)
+            {
+                case "depth-estimation":
+                    await instance.GetClient<IDepthEstimator>().EstimateAsync(image);
+                    break;
+                case "object-detection":
+                    await instance.GetClient<IObjectDetector>().DetectAsync(image);
+                    break;
+                case "ocr":
+                    await instance.GetClient<ITextRecognizer>().RecognizeAsync(image);
+                    break;
+                case "image-classification":
+                    await instance.GetClient<IImageClassifier>().ClassifyAsync(image);
+                    break;
+                default:
+                    await instance.GetClient<IImageEmbedder>().EmbedImageAsync(image);
+                    break;
+            }
+
+            Report($"{kind} {width}x{height} ({sw.ElapsedMilliseconds} ms)");
+        }
+
+        break;
+    }
+
     default:
         throw new ArgumentException($"unknown kind {kind}");
 }
@@ -177,6 +253,34 @@ static RgbImage Image(int width, int height)
     }
 
     return new RgbImage(width, height, rgb);
+}
+
+// 16-bit PCM WAV (the test recordings), downmixed to mono.
+static AudioBuffer ReadWav(string path)
+{
+    var bytes = File.ReadAllBytes(path);
+    int channels = BitConverter.ToInt16(bytes, 22);
+    int rate = BitConverter.ToInt32(bytes, 24);
+    int at = 12;
+    while (System.Text.Encoding.ASCII.GetString(bytes, at, 4) != "data")
+    {
+        at += 8 + BitConverter.ToInt32(bytes, at + 4);
+    }
+
+    int count = BitConverter.ToInt32(bytes, at + 4) / 2 / channels;
+    var samples = new float[count];
+    for (int i = 0; i < count; i++)
+    {
+        float sum = 0;
+        for (int c = 0; c < channels; c++)
+        {
+            sum += BitConverter.ToInt16(bytes, at + 8 + (i * channels + c) * 2) / 32768f;
+        }
+
+        samples[i] = sum / channels;
+    }
+
+    return AudioBuffer.CopyOf(samples, rate);
 }
 
 static long ProcessMiB()

@@ -255,6 +255,42 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         _compiled.Clear();
     }
 
+    /// <summary>
+    /// The device memory a text-only request at the model's default size and frame count holds at its peak (#2469,
+    /// <see cref="MiniMaxH3VideoGeneratorFactory.EstimateFootprint"/>): the text encoder and the denoiser at
+    /// <see cref="MiniMaxH3Adapter.DefaultContextLength"/> text rows (prompts are not padded or bounded; 128 tokens hold a prompt of about 90
+    /// English words, and the rows weigh little against the video's), the video VAE's decoder at its tile size and the audio VAE's decoder.
+    /// All are kept between requests unless the model holds one stage at a time; then the largest stage counts. Keyframes and references add
+    /// the VAE encoders and the vision tower (released before the denoiser runs) and rows to the denoiser; not counted. Keep in step with
+    /// <see cref="GenerateStreamingAsync"/>.
+    /// </summary>
+    internal ModelFootprint EstimateFootprint()
+    {
+        var run = Plan(VideoGenerationOptions.Default);
+        int textRows = MiniMaxH3Adapter.DefaultContextLength;
+        var tags = Enumerable.Repeat(MiniMaxH3Layout.TextTag, textRows).ToArray();
+        var (sequence, _, _) = MiniMaxH3Layout.Build(tags, run.LatentFrames, run.LatentHeight, run.LatentWidth, run.AudioFrames, false, false, []);
+        List<(string Role, string Graph, IReadOnlyDictionary<string, long>? Dimensions)> stages =
+        [
+            (ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, new Dictionary<string, long> { [VideoDiffusionGraphs.ContextLengthDimension] = textRows }),
+            (ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, DenoiseDimensions(sequence)),
+            (ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeDecodeClip, TileDimensions(run.Width, run.Height)),
+            (ModelComponentRoles.AudioVae, MiniMaxH3AudioVaeGraphBuilder.DecodeGraph, null),
+        ];
+        var sum = new GraphFootprint(_model);
+        if (_holdOneStage)
+        {
+            return sum.Largest(stages.Select(stage => new[] { stage })).Total;
+        }
+
+        foreach (var (role, graph, dimensions) in stages)
+        {
+            sum.Hold(role, graph, dimensions);
+        }
+
+        return sum.Total;
+    }
+
     private void Validate(VideoGenerationRequest request)
     {
         string name = _model.Definition.Name;
@@ -614,18 +650,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         CancellationToken cancellationToken)
     {
         var sequence = conditioning.Sequence;
-        var dimensions = new Dictionary<string, long>
-        {
-            [VideoDiffusionGraphs.FramesDimension] = sequence.Frames,
-            [VideoDiffusionGraphs.Height] = sequence.LatentHeight * _vae.SpatialDownscale,
-            [VideoDiffusionGraphs.Width] = sequence.LatentWidth * _vae.SpatialDownscale,
-            [VideoDiffusionGraphs.ContextLengthDimension] = sequence.TextRows,
-            [VideoDiffusionGraphs.VisionRowsDimension] = sequence.VisionRows,
-            [VideoDiffusionGraphs.ConditionRowsDimension] = sequence.ConditionRows,
-            [VideoDiffusionGraphs.AudioRowsDimension] = sequence.AudioRows,
-            [VideoDiffusionGraphs.AudioConditionRowsDimension] = sequence.AudioConditionRows,
-        };
-        var transformer = Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, dimensions, cancellationToken);
+        var transformer = Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, DenoiseDimensions(sequence), cancellationToken);
         transformer.SetInput<float>(Input(transformer, VideoDiffusionGraphs.Latent), latents);
         transformer.SetInput<float>(Input(transformer, VideoDiffusionGraphs.AudioLatent), audioLatents);
         transformer.SetInput<float>(Input(transformer, VideoDiffusionGraphs.Context), conditioning.Context);
@@ -648,6 +673,19 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         transformer.GetOutput<float>(VideoDiffusionGraphs.AudioPrediction, audio);
         return (video, audio);
     }
+
+    /// <summary>The dimensions the denoiser is built with for a request's rows.</summary>
+    private Dictionary<string, long> DenoiseDimensions(MiniMaxH3Sequence sequence) => new()
+    {
+        [VideoDiffusionGraphs.FramesDimension] = sequence.Frames,
+        [VideoDiffusionGraphs.Height] = sequence.LatentHeight * _vae.SpatialDownscale,
+        [VideoDiffusionGraphs.Width] = sequence.LatentWidth * _vae.SpatialDownscale,
+        [VideoDiffusionGraphs.ContextLengthDimension] = sequence.TextRows,
+        [VideoDiffusionGraphs.VisionRowsDimension] = sequence.VisionRows,
+        [VideoDiffusionGraphs.ConditionRowsDimension] = sequence.ConditionRows,
+        [VideoDiffusionGraphs.AudioRowsDimension] = sequence.AudioRows,
+        [VideoDiffusionGraphs.AudioConditionRowsDimension] = sequence.AudioConditionRows,
+    };
 
     private List<RgbImage> DecodeVideo(MiniMaxH3Run run, float[] latents, CancellationToken cancellationToken)
     {
