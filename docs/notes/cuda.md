@@ -85,6 +85,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- Groups after a Q8_0 LM head (#2102, docs/benchmarks/2102.md; Gemma's logit soft cap `cap · tanh(logits / cap)`): folded for the
+  hand-written int8 GEMM's store (`NativeMmqEpilogueWeights`), they are also applied by the Slang int8 GEMM's store on CUDA (`MmqEpilogueSource`
+  for block-scaled products, the rows below the hand-written GEMM's: 33-127 on Blackwell; `SHARPLIGHT_MMQ_CUDA_EPILOGUE=0` off) and by
+  the skinny GEMM's store over int-dot weights (2-16 rows; `SHARPLIGHT_SKINNY_INTDOT_EPILOGUE=0` off; every provider). Same logits bit
+  for bit; the soft cap's own launch over [rows, 262144] was 62 µs at 64 rows on the RTX 5090. Rows no store serves keep the group's launch.
 - Narrow f16 decode products (#1960, docs/benchmarks/1960.md): f16 products whose decode-form tiles fill less than half the SMs
   (`UseNativeF16Decode` refuses them; Gemma 4's per-layer-input gate [2560 → 256] and projection [256 → 2560]) run at 9-64 rows on the
   decode form's K-split (`H_DKS`, `GraphLowerer.NativeF16Slices.cs`): 32-column tiles in slices of at least 4 K steps that fit one wave,

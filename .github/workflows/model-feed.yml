@@ -25,6 +25,8 @@
 #   MODEL_FEED_RUNNER_TOKEN is set, a runner with that label is online). Otherwise large entries are skipped with a warning and the small
 #   ones still publish. Both passes run model-feed-publish.yml in the studio-release environment, one after the other; unlistings run in the
 #   small pass.
+# - Watchdog (#2334): when no runner takes the large pass within MODEL_FEED_RUNNER_WAIT_MINUTES (default 30), the job `large-watchdog`
+#   cancels the run and fails, so an offline runner no longer holds the concurrency group (and cancels newer pending requests) for 24 hours.
 name: model-feed
 
 on:
@@ -211,3 +213,66 @@ jobs:
       validity: ${{ needs.plan.outputs.validity }}
       work-dir: ${{ vars.MODEL_FEED_WORK_DIR || '' }}
       timeout-minutes: 1440
+
+  # Watchdog for the large pass (#2334): a queued job holds the `model-feed` concurrency group, and GitHub keeps only one pending
+  # run per group, so a missing or offline self-hosted runner used to block the feed for 24 hours and silently cancel every newer
+  # publish request in between (#2080 / #2136). When the large job has not been picked up by a runner within
+  # MODEL_FEED_RUNNER_WAIT_MINUTES (default 30), this cancels the run (the large job never started, so no listing was touched; the
+  # small pass is already published) and fails with an error. Publish the large entries again once a runner is online (workflow
+  # dispatch, or push the request again).
+  large-watchdog:
+    needs: [plan, small]
+    if: >-
+      !cancelled() && needs.small.result == 'success' && needs.plan.outputs.large != '' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      WAIT_MINUTES: ${{ vars.MODEL_FEED_RUNNER_WAIT_MINUTES || '30' }}
+    steps:
+      - name: Wait for a runner to take the large pass
+        run: |
+          set -uo pipefail
+          state() {
+            # Status of the large pass's job ("large / publish"): queued, waiting, pending, in_progress, completed or empty (not created yet).
+            gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name | startswith("large /"))][0] | if . == null then "" else .status end' 2>/dev/null \
+              || echo unknown
+          }
+          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          while :; do
+            status=$(state)
+            case "$status" in
+              in_progress|completed)
+                echo "The large pass was picked up (status $status)."
+                exit 0
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              break
+            fi
+            sleep 30
+          done
+          # Check once more right before cancelling, so a job that just started is never cancelled halfway; never cancel while
+          # the API cannot tell the job's status.
+          for _ in 1 2 3 4 5; do
+            status=$(state)
+            [ "$status" != "unknown" ] && break
+            sleep 30
+          done
+          if [ "$status" = "unknown" ]; then
+            echo "::error::Cannot read the status of the large pass; not cancelling the run."
+            exit 1
+          fi
+          if [ "$status" = "in_progress" ] || [ "$status" = "completed" ]; then
+            echo "The large pass was picked up (status $status)."
+            exit 0
+          fi
+          echo "::error::No self-hosted runner labelled sharplight-feed took the large pass within $WAIT_MINUTES minutes (job status '${status:-not created}'). Cancelling this run so the queued job does not hold the model-feed concurrency group; the large entries are NOT published. Register or start the runner (docs/model-feed.md, 'Self-hosted feed runner'), then dispatch the workflow with those entries or push the publish request again."
+          gh api -X POST "repos/$REPOSITORY/actions/runs/$RUN_ID/cancel" > /dev/null
+          exit 1

@@ -918,8 +918,8 @@ model's kind:
   LibreOffice is installed (#2171): slide composition, tables, charts and columns carry meaning the extracted text loses. Studio runs
   `soffice --headless --convert-to pdf` on a copy of the file (one conversion at a time, a profile of its own with macros off, killed after 3
   minutes; hidden slides are kept, so slide *n* is page *n*, shown as *slide N*) and renders the PDF's pages; the passage text is the PDF's text
-  of the page. The PDFs are kept in `sharplight-studio-pages` in the temp folder (keyed by path, size and modification time, the least recently
-  used deleted beyond 2 GB), so thumbnails and *Ask* render pages again without a new conversion. ODT, ODP, DOC, PPT and RTF (up to 256 MB) are
+  of the page. The PDFs are kept in `studio/pages` in the cache folder of the storage layout ([storage.md](storage.md); keyed by path, size
+  and modification time, the least recently used deleted beyond 2 GB; *Settings > Storage* counts and clears them with the other caches), so thumbnails and *Ask* render pages again without a new conversion. ODT, ODP, DOC, PPT and RTF (up to 256 MB) are
   only indexed this way, since the text parser does not read them; a DOCX or PPTX that LibreOffice cannot convert keeps its text passages
   (the failure is remembered for that version of the file, so it is not converted again on every *Index*).
   Spreadsheets stay text (their pages are cut by the print layout). LibreOffice (MPL) is not shipped with Studio: it is found on the `PATH` and
