@@ -1,7 +1,4 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Sharplight.Graph;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -36,32 +33,7 @@ internal sealed class RtDetrAdapter : IModelAdapter
     {
         var src = sources.Primary;
         var graph = new Builder(src).Build();
-        var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
-        var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
-        var description = new ModelDescription
-        {
-            Kind = ModelKinds.ObjectDetection,
-            Config = ComponentConfig.Of(("scoring", "sigmoid")).Concat(new Dictionary<string, JsonElement> { ["labels"] = ComponentConfig.Element(labels) }).ToDictionary(),
-            Components =
-            [
-                new ModelComponent
-                {
-                    Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
-                },
-                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.DetectGraph], Config = ComponentConfig.Of(("imageSize", src.Arch<int>("image_size"))) },
-            ],
-        };
-        return new ModelDefinition
-        {
-            Architecture = src.Architecture,
-            Name = src.Get(CanonicalKeys.Name, src.Architecture),
-            Weights = src.Weights,
-            Graphs = new Dictionary<string, ComputeGraph> { [WellKnown.DetectGraph] = graph },
-            SourceMetadata = src.Metadata,
-            OwnedResources = src.OwnedResources,
-            Description = description,
-        };
+        return ObjectDetectorDefinition.Create(src, graph);
     }
 
     /// <summary>The graph builder; the PP-DocLayout builder derives from it and reuses the encoder and decoder blocks.</summary>
@@ -292,19 +264,7 @@ internal sealed class RtDetrAdapter : IModelAdapter
             return b.Linear(b.Reshape(a, qRows, d), p + "o.weight", p + "o.bias");
         }
 
-        protected Value Mlp(Value x, string p, int layers)
-        {
-            for (int i = 0; i < layers; i++)
-            {
-                x = _b.Linear(x, $"{p}{i}.weight", $"{p}{i}.bias");
-                if (i < layers - 1)
-                {
-                    x = _b.Unary("Relu", x);
-                }
-            }
-
-            return x;
-        }
+        protected Value Mlp(Value x, string p, int layers) => _b.Mlp(x, p, layers);
 
         protected Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, _eps);
 
@@ -354,6 +314,5 @@ internal sealed class RtDetrAdapter : IModelAdapter
 
             return ([.. anchors], [.. valid]);
         }
-
     }
 }

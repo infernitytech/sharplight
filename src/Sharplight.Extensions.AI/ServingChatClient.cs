@@ -317,7 +317,7 @@ public sealed class ServingChatClient : IChatClient
         return [ToTurn(message)];
     }
 
-    private static ChatTurn ToTurn(ChatMessage message)
+    internal static ChatTurn ToTurn(ChatMessage message)
     {
         string text = string.Concat(message.Contents.OfType<TextContent>().Select(content => content.Text));
         if (message.Role == ChatRole.Tool)
@@ -345,7 +345,7 @@ public sealed class ServingChatClient : IChatClient
         var parts = message.Contents
             .Select(content => content switch
             {
-                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data, data.MediaType, null)),
+                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data, data.MediaType, null) { Detail = DetailOf(data) }),
                 DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data, data.MediaType)),
                 TextContent t => ChatPart.FromText(t.Text),
                 _ => null,
@@ -354,6 +354,32 @@ public sealed class ServingChatClient : IChatClient
             .ToList();
         return new ChatTurn(role, Parts: parts);
     }
+
+    /// <summary>
+    /// An image's <see cref="ImageDetail"/> (#2115) from <c>AdditionalProperties["detail"]</c>, the key Microsoft.Extensions.AI's OpenAI client reads:
+    /// an <see cref="ImageDetail"/>, or <c>"low"</c> / <c>"high"</c> / <c>"auto"</c> as a string or JSON string (after a JSON round trip); anything else is
+    /// <see cref="ImageDetail.Auto"/>.
+    /// </summary>
+    internal static ImageDetail DetailOf(AIContent content)
+    {
+        object? value = null;
+        if (content.AdditionalProperties?.TryGetValue(ImageDetailProperty, out value) != true)
+        {
+            return ImageDetail.Auto;
+        }
+
+        string? text = value switch
+        {
+            ImageDetail detail => detail.ToString(),
+            string s => s,
+            JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(),
+            _ => null,
+        };
+        return Enum.TryParse<ImageDetail>(text, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed) ? parsed : ImageDetail.Auto;
+    }
+
+    /// <summary>The <see cref="AIContent.AdditionalProperties"/> key of an image's detail level (<see cref="ImageDetail"/>; #2115).</summary>
+    public const string ImageDetailProperty = "detail";
 
     private static string ResultText(object? result) => result switch
     {

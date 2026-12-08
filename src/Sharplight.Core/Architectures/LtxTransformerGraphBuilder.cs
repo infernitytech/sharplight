@@ -84,7 +84,7 @@ internal sealed class LtxTransformerGraphBuilder
         Value keyBias;
         using (_b.Group("conditioning"))
         {
-            embedded = Linear(_b.Silu(Linear(Sinusoids(timestep), P + "time_embed.emb.timestep_embedder.linear_1")), P + "time_embed.emb.timestep_embedder.linear_2");
+            embedded = Linear(_b.Silu(Linear(_b.Sinusoids(timestep, "time_frequencies", FrequencyChannels), P + "time_embed.emb.timestep_embedder.linear_1")), P + "time_embed.emb.timestep_embedder.linear_2");
             modulation = Linear(_b.Silu(embedded), P + "time_embed.linear");
             text = Linear(_b.Unary("GeluTanh", Linear(context, P + "caption_projection.linear_1")), P + "caption_projection.linear_2");
             // (mask − 1) · 10⁴: the pipeline's additive key mask, broadcast over heads and query rows.
@@ -216,19 +216,4 @@ internal sealed class LtxTransformerGraphBuilder
     private Value Chunk(Value modulation, int index) => _b.Slice(modulation, 1, (long)index * _hp.HiddenSize, _hp.HiddenSize);
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
-
-    /// <summary>The sinusoidal timestep embedding [1, 256], cosines first (diffusers' <c>Timesteps(256, True, 0)</c>).</summary>
-    private Value Sinusoids(Value timesteps)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(timesteps, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
 }

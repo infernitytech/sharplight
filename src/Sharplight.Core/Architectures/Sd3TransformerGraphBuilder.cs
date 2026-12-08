@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
@@ -140,7 +139,7 @@ internal sealed class Sd3TransformerGraphBuilder
         Value vector;
         using (_b.Group("conditioning"))
         {
-            vector = _b.Add(Mlp(Sinusoids(timestep, "time_frequencies"), P + "time_in"), Mlp(pooled, P + "vector_in"));
+            vector = _b.Add(Mlp(_b.Sinusoids(timestep, "time_frequencies", FrequencyChannels), P + "time_in"), Mlp(pooled, P + "vector_in"));
         }
 
         var modulationInput = _b.Silu(vector);
@@ -169,7 +168,7 @@ internal sealed class Sd3TransformerGraphBuilder
         {
             var final = Linear(modulationInput, P + "final.mod");
             var normed = Modulate(image, Chunk(final, 0, d), Chunk(final, 1, d));
-            _b.Output(DiffusionGraphs.Prediction, Unpatchify(Linear(normed, P + "final.linear")));
+            _b.Output(DiffusionGraphs.Prediction, _b.UnpatchifyChannelsLast(Linear(normed, P + "final.linear"), _hp.LatentChannels, _hp.PatchSize, _latentHeight, _latentWidth));
         }
 
         return _b.Build();
@@ -227,7 +226,7 @@ internal sealed class Sd3TransformerGraphBuilder
             _zeroPooled ??= _b.Constant("controlnet_zero_pooled", DataType.F32, new Shape(1, _hp.PooledDim), new byte[sizeof(float) * _hp.PooledDim]);
         }
 
-        var vector = _b.Add(Mlp(Sinusoids(timestep, tag + "time_frequencies"), c + "time_in"), Mlp(zeroPooled ? _zeroPooled! : pooled, c + "vector_in"));
+        var vector = _b.Add(Mlp(_b.Sinusoids(timestep, tag + "time_frequencies", FrequencyChannels), c + "time_in"), Mlp(zeroPooled ? _zeroPooled! : pooled, c + "vector_in"));
         var modulationInput = _b.Silu(vector);
         if (net.PositionGrid > 0)
         {
@@ -365,45 +364,7 @@ internal sealed class Sd3TransformerGraphBuilder
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
 
-    /// <summary>
-    /// The sinusoidal embedding of the timestep [1] into 256 channels, cosines first, frequencies 10000^(−i / 128) (diffusers'
-    /// <c>Timesteps(256, flip_sin_to_cos=True, downscale_freq_shift=0)</c>).
-    /// </summary>
-    private Value Sinusoids(Value values, string name)
-    {
-        int half = FrequencyChannels / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = (float)Math.Exp(-Math.Log(10000) * i / half);
-        }
-
-        var table = _b.Constant(name, DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
-        var arguments = _b.Mul(_b.Reshape(values, 1, 1), table);
-        return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
-    }
-
     /// <summary>Latents [1, C, h, w] → patch rows [h/p · w/p, C·p·p], features ordered (channel, row in patch, column in patch).</summary>
     private Value Patchify(Value latent, int channels = 0)
-    {
-        int p = _hp.PatchSize;
-        int c = channels > 0 ? channels : _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(latent, c, rows, p, columns, p);
-        var ordered = _b.Contiguous(_b.Permute(split, 1, 3, 0, 2, 4));
-        return _b.Reshape(ordered, rows * columns, (long)c * p * p);
-    }
-
-    /// <summary>Patch rows [h/p · w/p, p·p·C] (features ordered (row in patch, column in patch, channel)) → latents [1, C, h, w].</summary>
-    private Value Unpatchify(Value patches)
-    {
-        int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
-        long rows = _latentHeight / p;
-        long columns = _latentWidth / p;
-        var split = _b.Reshape(patches, rows, columns, p, p, c);
-        var ordered = _b.Contiguous(_b.Permute(split, 4, 0, 2, 1, 3));
-        return _b.Reshape(ordered, 1, c, _latentHeight, _latentWidth);
-    }
+        => _b.PatchifyChannelsFirst(latent, channels > 0 ? channels : _hp.LatentChannels, _hp.PatchSize, _latentHeight / _hp.PatchSize, _latentWidth / _hp.PatchSize);
 }

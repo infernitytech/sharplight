@@ -57,6 +57,6 @@ Gemma 4 E4B 4-bit pp4K: 2,756 (Q4_K_M) against mlx-lm's 2,907 on its 4-bit file,
   swaps only at tg16K. mlx-lm swaps most on Qwen3-8B-8bit (13.2 GB wired, 5.9 M pages). Runs that swapped are listed in the Memory
   table. Both causes above also show on Qwen3-1.7B 4-bit, where no engine swapped.
 - **PplBench at 2,048 logits rows overflows on Gemma's 262,144-token vocabulary** (#2282). The Gemma perplexities of Sharplight
-  come from 1,024-row steps.
+  come from 1,024-row steps (fixed by #2282: 2,048-row steps give the same NLL).
 - A single pass can be off by 10-15 % on this shared machine (Qwen3-1.7B Q8_0 tg16K: 36.3 and 31.7 tok/s in the two passes),
   which is why every cell is the faster pass.

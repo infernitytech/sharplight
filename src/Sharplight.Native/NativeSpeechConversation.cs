@@ -1,6 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Threading.Channels;
-using Sharplight.Audio;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Speech;
 
@@ -14,24 +12,19 @@ namespace Sharplight.Native;
 /// </summary>
 internal sealed class NativeSpeechConversation
 {
-    private readonly Channel<AudioBuffer> _input = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly CancellationTokenSource _stop;
-    private readonly CancellationToken _hostCancellation;
+    private readonly NativeRun _run;
     private readonly unsafe delegate* unmanaged[Cdecl]<void*, byte*, double, void> _onText;
     private readonly unsafe delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> _onAudio;
     private readonly unsafe void* _userData;
     private readonly NativeModel _model;
     private readonly ModelLease _lease;
-    private Exception? _abortReason;
-    private Task _run = Task.CompletedTask;
 
     private unsafe NativeSpeechConversation(NativeModel model, ModelLease lease, CancellationTokenSource stop, CancellationToken hostCancellation,
         delegate* unmanaged[Cdecl]<void*, byte*, double, void> onText, delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData)
     {
         _model = model;
         _lease = lease;
-        _stop = stop;
-        _hostCancellation = hostCancellation;
+        _run = new NativeRun(stop, hostCancellation, "The speech conversation has ended.");
         _onText = onText;
         _onAudio = onAudio;
         _userData = userData;
@@ -54,7 +47,7 @@ internal sealed class NativeSpeechConversation
                 "A speech conversation runs on this model already; finish it first (a model holds one conversation at a time).");
         }
 
-        conversation._run = Task.Run(() => conversation.RunAsync(client, options), CancellationToken.None);
+        conversation._run.Start(() => conversation.RunAsync(client, options));
         return conversation;
     }
 
@@ -62,22 +55,21 @@ internal sealed class NativeSpeechConversation
     {
         try
         {
-            await foreach (var update in client.RespondStreamingAsync(_input.Reader.ReadAllAsync(_stop.Token), options, _stop.Token).ConfigureAwait(false))
+            await foreach (var update in client.RespondStreamingAsync(_run.Input, options, _run.StopToken).ConfigureAwait(false))
             {
                 using var owned = update;
                 Send(update);
 
-                // sharplight_cancellation_cancel() reaches the linked _stop on another thread: nothing after the host's cancel returned.
-                _hostCancellation.ThrowIfCancellationRequested();
+                // sharplight_cancellation_cancel() reaches the linked stop source on another thread: nothing after the host's cancel returned.
+                _run.ThrowIfHostCancelled();
             }
 
             // Some clients end the enumeration quietly when cancelled.
-            _hostCancellation.ThrowIfCancellationRequested();
-            _stop.Token.ThrowIfCancellationRequested();
+            _run.ThrowIfCancelled();
         }
         finally
         {
-            _input.Writer.TryComplete();
+            _run.CompleteInput();
             _lease.Dispose();
             Interlocked.CompareExchange(ref _model.Conversation, null, this);
         }
@@ -116,93 +108,14 @@ internal sealed class NativeSpeechConversation
     }
 
     /// <summary>Queues audio (the caller's copy); refuses it once the run has ended, with the run's error.</summary>
-    public void Push(float[] samples, int sampleRate, int channels)
-    {
-        if (_run.IsCompleted)
-        {
-            ThrowEnded();
-        }
-
-        if (samples.Length == 0)
-        {
-            return;
-        }
-
-        if (!_input.Writer.TryWrite(new AudioBuffer(samples, sampleRate, channels)))
-        {
-            ThrowEnded();
-        }
-    }
-
-    private void ThrowEnded()
-    {
-        ThrowRunError();
-        throw new NativeApiException(NativeStatus.InvalidState, "The speech conversation has ended.");
-    }
-
-    /// <summary>Throws the run's error (the abort reason instead of the cancellation it caused); nothing when it succeeded.</summary>
-    private void ThrowRunError()
-    {
-        try
-        {
-            _run.GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException) when (Failure() is { } failure)
-        {
-            throw failure;
-        }
-    }
+    public void Push(float[] samples, int sampleRate, int channels) => _run.Push(samples, sampleRate, channels);
 
     /// <summary>Ends the input and waits until the model's reply (and its listening time) is delivered; throws the run's error.</summary>
-    public void Finish()
-    {
-        _input.Writer.TryComplete();
-        try
-        {
-            ThrowRunError();
-        }
-        finally
-        {
-            _stop.Dispose();
-        }
-    }
+    public void Finish() => _run.Finish();
 
     /// <summary>Stops the run soon (the host's model unload, the engine's end) and waits for it; <paramref name="reason"/> is what a later push / finish reports.</summary>
-    public void Abort(Exception reason)
-    {
-        Interlocked.CompareExchange(ref _abortReason, reason, null);
-        try
-        {
-            _stop.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // Finished meanwhile.
-        }
-
-        try
-        {
-            _run.GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            // Reported by Finish.
-        }
-    }
+    public void Abort(Exception reason) => _run.Abort(reason);
 
     /// <summary>Waits up to <paramref name="timeout"/> for the run to end by itself (a model unload's drain time).</summary>
-    public void WaitForEnd(TimeSpan timeout)
-    {
-        try
-        {
-            _run.Wait(timeout);
-        }
-        catch (Exception)
-        {
-            // Reported by Finish.
-        }
-    }
-
-    /// <summary>Why the run was stopped, when not by the host's cancellation.</summary>
-    private Exception? Failure() => _hostCancellation.IsCancellationRequested ? null : Volatile.Read(ref _abortReason);
+    public void WaitForEnd(TimeSpan timeout) => _run.WaitForEnd(timeout);
 }
