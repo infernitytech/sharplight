@@ -19,8 +19,8 @@
 #      quality gate only),
 #      MODELS_DIR (~/models/s2236), OUT_DIR (bench/results/s2236/<host>), DELETE_AFTER (1), QUALITY (1), LLAMA_DIR (folder with
 #      llama-bench / llama-perplexity; ~/src/llama.cpp-b12774/build/bin), MLX_VENV (~/.venvs/vllm-metal: mlx-lm), SHARPLIGHT_CLI,
-#      SL_BF16_LIMIT_GB (10: Sharplight decodes 8-bit MLX weights to BF16, twice the file; larger ones are recorded as n/a
-#      instead of being loaded on the 16 GB machine), WIKITEXT, DRY_RUN.
+#      WIKITEXT, DRY_RUN. (Until #2279 Sharplight decoded 8-bit MLX weights to BF16 and SL_BF16_LIMIT_GB skipped the files that
+#      did not fit as such; they load as q8_1_g64 at the file's size now.)
 # Output: OUT_DIR/pass<k>/ with sharplight-metal_<name>.txt (+ _<N>.err logs), llama-metal_<name>.jsonl / .log,
 # mlx-metal_<name>.json / .log, status.tsv, mem.tsv; OUT_DIR/quality.tsv, ppl_*.log, chat_*.txt, checkpoints.tsv.
 # Report: python3 bench/s2236/report.py
@@ -157,15 +157,10 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
     for eng in "${plan[@]}"; do for p in $(seq "$PASSES"); do mkdir -p "$OUT_DIR/pass$p"; record "$OUT_DIR/pass$p/status.tsv" "$name" "$eng" fail 0 "download of $repo failed"; done; done
     continue; }
   gb=$(du -skL "$mp" | awk '{ printf "%.1f", $1 / 1048576 }')
-  skip_sl=""
-  if [ "$format" = mlx ] && [ "$family" = 8bit ] && awk -v g="$gb" -v l="${SL_BF16_LIMIT_GB:-10}" 'BEGIN { exit !(2 * g > l) }'; then
-    skip_sl="8-bit MLX weights decode to BF16 in Sharplight: $(awk -v g="$gb" 'BEGIN { printf "%.1f", 2 * g }') GB does not fit 16 GB"
-  fi
   for p in $([ "$PASSES" -gt 0 ] && seq "$PASSES"); do
     dir=$OUT_DIR/pass$p; mkdir -p "$dir"
     for eng in "${plan[@]}"; do
       record "$OUT_DIR/checkpoints.tsv" "$name" "$eng" "$repo" "$file" "$gb"
-      if [ "$eng" = sharplight-metal ] && [ -n "$skip_sl" ]; then record "$dir/status.tsv" "$name" "$eng" n/a 0 "$skip_sl"; continue; fi
       echo "   pass $p $eng $name ($(date +%T))"
       set -- $(bench_engine "$eng" "$name" "$mp" "$dir" < /dev/null)
       n=$1; want=$2
@@ -177,7 +172,6 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
   done
   if [ "${QUALITY:-1}" = 1 ]; then
     for eng in "${plan[@]}"; do
-      if [ "$eng" = sharplight-metal ] && [ -n "$skip_sl" ]; then continue; fi
       quality "$eng" "$name" "$mp" < /dev/null
     done
   fi

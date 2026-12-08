@@ -151,6 +151,11 @@ internal sealed partial class GraphLowerer
             {
                 LowerRope(layer.QueryRope);
                 LowerRopeIntoCache(_absorbedRope[n.Inputs[1]], n);
+                if (_absorbedNorms.GetValueOrDefault(layer.ValueWrite.Inputs[1]) is { } valueNorm)
+                {
+                    LowerNorm(valueNorm, mode: 0);
+                }
+
                 LowerPlainCacheWrite(layer.ValueWrite);
             }
 

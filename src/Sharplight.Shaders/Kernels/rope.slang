@@ -200,7 +200,8 @@ void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Row
 // The q, k and v rows of one attention layer in one launch (one workgroup per QKV_RPW (t, head of q, k or v) rows): workgroups h < HQ rotate
 // query head h of xq (strides QS0, QS1; NORM_Q: RmsNorm with wq, EPS_Q, first) into yq [T, HQ, D]; HQ <= h < HQ + HK rotate key
 // head h - HQ of xk (KS0, KS1; NORM_K with wk, EPS_K) into the key cache kc; the last HK copy value head h - HQ - HK of xv (VS0, VS1)
-// into the value cache vc. Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16; CACHE_F8:
+// into the value cache vc (NORM_V, #2349: first divided by its RMS with EPS_V, a weight-less RmsNorm such as Gemma 4's v_norm).
+// Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16; CACHE_F8:
 // f8e4m3_b32 blocks as cache_write_q writes them, warp form only).
 // The rope macros (D, ROT, NEOX, ...) are those of rope_row, shared by q and k.
 struct QkvParams
@@ -262,6 +263,12 @@ void qkv_cache_store(uint8_t* cache, uint64_t di, float v)
 #endif
 #ifndef V16_MIN
 #define V16_MIN 0
+#endif
+#ifndef NORM_V
+#define NORM_V 0
+#endif
+#ifndef EPS_V
+#define EPS_V 0.0
 #endif
 
 // Element i of the row at element offset row of tensor xb: f32 (xr = xb + row), or the bf16 word row + i of xb's plane (b16).
@@ -560,12 +567,17 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
         uint64_t vrow = uint64_t(t) * VS0 + uint64_t(hv) * VS1;
         float* vr = p.xv + vrow;
         bool b16 = qkv_b16(p, V16_MIN);
+#if NORM_V
+        float vs = qkv_rms_scale_warp(vr, vrow, p.xv, b16, lane, EPS_V);
+#else
+        const float vs = 1.0;
+#endif
         for (uint i = lane; i < D; i += 32)
         {
 #if CACHE_F8
-            qkv_store_f8(p.vc, qkv_cache_index(p, t, hv, i - lane), qkv_x(vr, vrow, p.xv, i, b16), lane, QKV_VINV(p));
+            qkv_store_f8(p.vc, qkv_cache_index(p, t, hv, i - lane), qkv_x(vr, vrow, p.xv, i, b16) * vs, lane, QKV_VINV(p));
 #else
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16) * vs);
 #endif
         }
     }
@@ -598,9 +610,14 @@ void rope_qkv_row(QkvParams p, uint row, uint lt)
         uint64_t vrow = uint64_t(t) * VS0 + uint64_t(hv) * VS1;
         float* vr = p.xv + vrow;
         bool b16 = qkv_b16(p, V16_MIN);
+#if NORM_V
+        float vs = qkv_rms_scale(vr, vrow, p.xv, b16, lt, EPS_V);
+#else
+        const float vs = 1.0;
+#endif
         for (uint i = lt; i < D; i += 64)
         {
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16) * vs);
         }
     }
 }

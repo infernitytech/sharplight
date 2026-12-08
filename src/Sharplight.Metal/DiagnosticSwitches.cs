@@ -31,6 +31,9 @@ namespace Sharplight.Metal;
 /// (<see cref="MappedFileEarlyPrefault"/>, beside graph lowering and kernel loads); the first wrap of each mapping then reads it.</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
+/// <item><c>SHARPLIGHT_MTL_RESIDENT_UPLOAD=0</c> (#2283): do not make a segment's buffers resident before its weights are copied into them;
+/// the residency set is then committed at the first execution, and the upload writes unwired anonymous memory that the system may
+/// compress under memory pressure.</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
 /// create kernel libraries from stored ones at load; every library is then compiled from its MSL (<c>newLibraryWithSource</c>).</item>
 /// <item><c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> (#655): neither look pipelines up in the device's binary archive in the artifact store nor
@@ -54,6 +57,8 @@ internal static class DiagnosticSwitches
     public static bool ResidencySet { get; } = ReadBool("SHARPLIGHT_MTL_RESIDENCY_SET") is not false;
 
     public static bool PrefaultEarly { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_EARLY") is not false;
+
+    public static bool ResidentUpload { get; } = ReadBool("SHARPLIGHT_MTL_RESIDENT_UPLOAD") is not false;
 
     public static bool PrefaultLock { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_LOCK") is not false;
 

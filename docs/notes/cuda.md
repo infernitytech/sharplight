@@ -85,6 +85,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- E4M3 rows from the FP8 decode GEMMs (#2348, docs/benchmarks/2348.md, `bench/results/s2348`): the dual gate / up pair's decode forms store the
+  down projection's E4M3 rows beside their f32 rows (`F8D_QSTORE` / `F8N_QSTORE`, `GraphLowerer.Fp8DecodeStoreMaxRows`; launch label `e4m3 out
+  decode`), so the readers' quantize_fp8 launch goes. A 128-value scale group spans 2-8 decode tiles, so every block counts itself in a
+  per-group counter (`fp8_group_store.cu`, prepended to the kernel source; counters `const:fp8-qstore-arrivals`, reset by the completing
+  block) and the completing block reads the group's f32 rows back from L2 and quantizes them with quantize_fp8's arithmetic: bit for bit its
+  codes and scales (`Fp8DecodeStoreTests`, which compares against the same graph with gate · up as a segment output). Default only on
+  `gemm_fp8_decode.cu`'s rows (9-16): its many small blocks per SM hide each block's fence + counter round trip. `gemm_fp8_native.cu`'s
+  decode tiles and tail split (`SHARPLIGHT_FP8_DECODE_QSTORE=2`) run one or two blocks per SM in waves, and that round trip delays every
+  wave: slower than the separate launch on the RTX 4090. The completing block must issue all its row loads before quantizing any (a
+  per-row load loop cost the 64-row pair +6 µs).
 - Groups after a Q8_0 LM head (#2102, docs/benchmarks/2102.md; Gemma's logit soft cap `cap · tanh(logits / cap)`): folded for the
   hand-written int8 GEMM's store (`NativeMmqEpilogueWeights`), they are also applied by the Slang int8 GEMM's store on CUDA (`MmqEpilogueSource`
   for block-scaled products, the rows below the hand-written GEMM's: 33-127 on Blackwell; `SHARPLIGHT_MMQ_CUDA_EPILOGUE=0` off) and by
@@ -250,8 +260,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   the 64-row kernel still takes ~115 µs for [5120 → 17408] x 2 (vs ~80 at 16 rows): every 64-weight-row block re-reads all activation rows
   through L2 (544 blocks x 655 KB). Tried without gain (bench/s77_kq harness, which now generates Q4Z_G32 / Q4Z_G128 blocks): warps split
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
-  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
-  at 5-64 rows, not measured).
+  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada: the int8 GEMM from 49 rows since #2361
+  (`NativeQ4zG32PreferredMinRows`; 33-48 even, 49-64 22 % faster than the K-quant GEMM's 64-row tiles).
+- Q4Z_G32 on the int8 MMA GEMM's raw ring (#2361, docs/benchmarks/2361.md): a 128-value K step is 80 bytes per weight row, and windows
+  of 80 bytes per row and copy cut the 32-byte sectors (every odd step starts mid-sector): a copy-only model reads them at ~525 GB/s on
+  the RTX 4090 (160-byte windows ~806, 320-byte ~922; `bench/results/s2361/copy_model.cu`), which is where the 33-64-row GEMMs sat.
+  `MQN_WPAIR` 2 copies each step pair's 160 contiguous bytes at once (2 activation / 4 weight stages, `NativeMmqRawStages`): 64 rows gate / up
+  226 → 176 µs, down 118 → 87, in_proj 97 → 70, bit-identical. Think in copy windows per row, not stages: more stages of 80-byte windows
+  did not help. Also for the compact `q4z_g32c` (#2344; a pair = one 148-byte block, both steps' 6-chunk windows issued together; 64-row
+  tiles only, 128-row ones do not fit). Not in the MoE form (`MQN_MOE`) or for Q4Z_G128 / Q4_K / Q5_K (#2405).
 - K-quant decode GEMM tiles (#2191, docs/benchmarks/2191.md): `gemm_kq_native.cu` takes 64-, 128- or 256-row weight tiles (`KQ_FN` B
   fragments per warp, each A fragment from shared memory feeding 2-4 MMAs). `NativeKQuantTiling` picks the smallest K split, then the
   narrowest tile, whose grid fills half to all of the SMs in one round (else the 64-row rule before it); multi-output members must be
@@ -410,6 +427,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`LowerRopeIntoCache`) wherever the merged launch is not taken. The merged bytes equal `cache_write_q`'s: `FusionTests.Fp8CacheFromRopeQkvMatchesCacheWriteQ`
   compares the attention output bit for bit against a graph whose key rows have a second reader (which keeps the launches separate).
 
+- `rope_qkv` also takes a weight-less RmsNorm of the value rows (Gemma 4's `v_norm`, #2349, `NORM_V`, `SHARPLIGHT_ROPE_QKV_VNORM`).
 - CUDA device loss (#668, #690): sticky results (`CudaApi.LeavesContextUnusable`) throw `DeviceLostException`; on the RTX PRO 6000 (driver 610.57)
   they poison the GPU for the whole process (no retain / `cuCtxCreate` succeeds again, also after `cuDevicePrimaryCtxReset`), so `CudaDevice`'s
   reopen resets once and then fails with the loss ("restart the process"); devices opened before a reset (`CudaDevice.ContextReset`) throw the

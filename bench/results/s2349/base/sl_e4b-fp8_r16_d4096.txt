@@ -1,0 +1,48 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 262144, device sampling: True, KV paged 4352 x 16, window pool 592 blocks (35 per slot)
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | sampled |
+|---|---|---|---|---|
+| 16 | 20.6 | 799 / 0 | 10.50 / 10.52, 10.46; mean 10.55 ± 0.12 | 10.73 / 10.76, 10.69; mean 10.76 ± 0.02 |
+--- profile batch 16 (greedy)
+GPU time 218.81 ms
+    65.308 ms  29.8%    840x  min     72.5 us  matmul2 [2560→10240]x2 f8e4m3_b128g fused[GeluTanh,Mul] fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+    55.297 ms  25.3%    840x  min      8.6 us  attention attn_decode_native T=16,U=16,P=16,R=16,empty_runs=0|2,3
+    30.756 ms  14.1%    840x  min     32.2 us  matmul [10240→2560] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+    15.962 ms   7.3%     20x  min    792.4 us  matmul [2560→262144] q8_0r fused[Scale,Tanh,Scale] skinny gemm_sk T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     6.221 ms   2.8%    700x  min      7.6 us  matmul [2048→2560] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     5.236 ms   2.4%    840x  min      5.6 us  matmul [2560→256] f16 native 10 slices fused[GeluTanh,Mul] f16 copy gemm_f16_native T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     4.779 ms   2.2%    400x  min     10.7 us  matmul [2560→2048+512+512] f8e4m3_b128g native gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     3.537 ms   1.6%    840x  min      3.5 us  matmul [256→2560] f16 native 1 slices gemm_f16_native T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     2.550 ms   1.2%    840x  min      1.5 us  attention combine decode_combine T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     2.534 ms   1.2%    300x  min      7.6 us  matmul [2560→2048] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     2.092 ms   1.0%    840x  min      1.5 us  RmsNorm+fused[Add]+RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     2.066 ms   0.9%    820x  min      1.5 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.971 ms   0.9%    140x  min     13.1 us  matmul [4096→2560] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.742 ms   0.8%    440x  min      2.5 us  rope+qkv+cache_write rope_qkv T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.722 ms   0.8%     80x  min     20.2 us  matmul [2560→4096+1024+1024] f8e4m3_b128g native gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.699 ms   0.8%    840x  min      1.5 us  RmsNorm+fused[Add] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.660 ms   0.8%     20x  min     80.6 us  matmul [2560→10752] f16 fused[Scale] skinny gemm_sk T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.654 ms   0.8%    840x  min      1.5 us  matmul [10240→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.614 ms   0.7%    840x  min      1.5 us  matmul [2560→256] f16 x→ranged f16 to_f16_ranged T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.507 ms   0.7%    840x  min      0.4 us  matmul2 [2560→10240]x2 f8e4m3_b128g fused[GeluTanh,Mul] x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.280 ms   0.6%    840x  min      0.4 us  matmul [2560→256] f16 native 10 slices fused[GeluTanh,Mul] f16 copy f16 range f16_range_fixup T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.263 ms   0.6%    700x  min      0.8 us  matmul [2048→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.248 ms   0.6%    700x  min      0.4 us  matmul [2560→2048] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.140 ms   0.5%    400x  min      1.5 us  rope+norm rope_row T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     1.119 ms   0.5%    540x  min      1.5 us  RmsNorm main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.913 ms   0.4%     60x  min     14.1 us  matmul [2560→4096] f8e4m3_b128g fp8 gemm_fp8_decode T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.840 ms   0.4%     20x  min     41.7 us  sample sample T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.251 ms   0.1%    140x  min      0.8 us  matmul [2560→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.248 ms   0.1%    140x  min      0.8 us  matmul [4096→2560] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.215 ms   0.1%    100x  min      1.5 us  gather gather T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.134 ms   0.1%     40x  min      1.8 us  rope+norm+cache_write rope_row T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.064 ms   0.0%     40x  min      0.8 us  cache_write cache_write T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.043 ms   0.0%     20x  min      1.8 us  RmsNorm+fused[Add,Mul] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.041 ms   0.0%     20x  min      1.5 us  matmul [2560→262144] q8_0r x→ranged f16 to_f16_ranged T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.036 ms   0.0%     20x  min      1.8 us  matmul [2560→10752] f16 x→ranged f16 to_f16_ranged T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.035 ms   0.0%     20x  min      0.8 us  fused[Scale,Add,Scale] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+     0.031 ms   0.0%     20x  min      0.8 us  fused[Scale] main T=16,U=16,P=16,R=16,empty_runs=0|2,3
+
+profile scale: profiled 10.94 ms GPU per step (mean of 20; min 10.85); unprofiled before 10.46 min / 10.48 median (30 steps), after 10.52 min / 10.53 median (5 steps): profile / unprofiled 1.043 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

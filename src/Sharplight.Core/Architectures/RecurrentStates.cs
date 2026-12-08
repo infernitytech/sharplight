@@ -6,9 +6,12 @@ namespace Sharplight.Architectures;
 /// <summary>Factory for the recurrent state declarations shared by the convolution and state-space mixers (f32 unless stated).</summary>
 internal static class RecurrentStates
 {
-    /// <summary>Causal-convolution window state <c>{group}.conv_state</c> of shape [<paramref name="window"/>, <paramref name="channels"/>].</summary>
-    public static StateDefinition ConvWindow(string group, int window, int channels)
-        => Recurrent($"{group}.conv_state", group, new Shape(window, channels));
+    /// <summary>
+    /// Causal-convolution window state <c>{group}.conv_state</c> of shape [<paramref name="window"/>, <paramref name="channels"/>], of element type
+    /// <paramref name="type"/> (default f32; bf16 / f16 hold the inputs rounded to that type, #2313).
+    /// </summary>
+    public static StateDefinition ConvWindow(string group, int window, int channels, DataType? type = null)
+        => Recurrent($"{group}.conv_state", group, new Shape(window, channels), type);
 
     /// <summary>
     /// Causal-convolution window state <c>{group}.{name}</c> of shape [<paramref name="window"/>, <paramref name="channels"/>], for layers with

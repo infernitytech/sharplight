@@ -1183,9 +1183,7 @@ public sealed class LlmModel : IDisposable
         {
             var text = EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, false, windowSlots, singleSlotSession);
             var vision = EstimateVisionFootprint();
-            // The embedding rows of a step: [batch tokens, width] f32 (the multimodal graph's one extra activation of note).
-            long width = Definition.Graph(WellKnown.DecodeMultimodalGraph).Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
-            return new ModelFootprint(text.WeightBytes + vision.WeightBytes, text.StateBytes, text.ActivationBytes + vision.ActivationBytes + BatchTokens * width * sizeof(float));
+            return new ModelFootprint(text.WeightBytes + vision.WeightBytes, text.StateBytes, text.ActivationBytes + vision.ActivationBytes + MediaRowBytes);
         }
 
         if (IsDiffusion)
@@ -1300,6 +1298,26 @@ public sealed class LlmModel : IDisposable
     {
         long b = Serving.PagedKvLayout.DefaultBlockSize;
         return (tokens + b - 1) / b * b;
+    }
+
+    /// <summary>
+    /// The media embedding rows of a decoder step on the multimodal decode graph: [batch tokens, width] f32 (the multimodal graph's one extra
+    /// activation of note); 0 without one. What an engine factory adds per decoder taking media rows to the decoder's estimate without media
+    /// input (<see cref="EstimateFootprint(int, int?, long?, int, bool, int?, int?, bool, int?, bool)"/>), with the towers counted once
+    /// (<see cref="Serving.Hosting.ChatEngineBuilder.MediaFootprint"/>, #2333).
+    /// </summary>
+    public long MediaRowBytes
+    {
+        get
+        {
+            if (!Definition.Graphs.TryGetValue(WellKnown.DecodeMultimodalGraph, out var graph))
+            {
+                return 0;
+            }
+
+            long width = graph.Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
+            return BatchTokens * width * sizeof(float);
+        }
     }
 
     /// <summary>

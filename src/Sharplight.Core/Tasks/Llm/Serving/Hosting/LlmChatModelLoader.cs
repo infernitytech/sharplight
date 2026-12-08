@@ -104,6 +104,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         /// <summary>The footprint of the smallest engine the factory can load the model into on one device (a shrunk shared KV pool), or null.</summary>
         public long? ShrinkableTo => owner._chat.KvCacheTokens is null && reqs.Count == 1 ? smallest : null;
 
+        /// <summary>The reserve the load's compilations (decoders, draft heads, media towers) keep free: the load's, else its devices' default.</summary>
+        public long PlacementReserveBytes => owner.Load.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(owner.Load.Devices);
+
         public ModelFootprint Footprint => fp;
 
         /// <summary>The bytes of the own-voice models the primary device's requirement includes (0 without them).</summary>

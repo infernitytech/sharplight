@@ -1439,6 +1439,40 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public void ResidencySetIsKeptResidentWhileASegmentUploadsAndAWhileAfter()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOSVersionAtLeast(15), "Needs macOS 15 (MTLResidencySet).");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        using var device = (MetalDevice)provider.OpenDevice(provider.GetDevices()[0]);
+        Assert.SkipWhen(device.Residency is null, $"{device.Info.Name} has no residency set: {device.NoResidencySetReason}");
+        var set = device.Residency!;
+        var buffer = device.Allocate(1 << 20, "residency test");
+        set.CommitPending();
+        Assert.False(set.KeepsResident);
+        // Two uploads at once (#2283): the timer runs until the last one has ended and its linger has passed.
+        set.BeginKeepResident();
+        set.BeginKeepResident();
+        Assert.True(set.KeepsResident);
+        set.EndKeepResident(lingerMs: 0);
+        Thread.Sleep(600);
+        Assert.True(set.KeepsResident);
+        set.EndKeepResident(lingerMs: 1000);
+        Thread.Sleep(500);
+        Assert.True(set.KeepsResident);
+        var stopped = System.Diagnostics.Stopwatch.StartNew();
+        while (set.KeepsResident && stopped.ElapsedMilliseconds < 10_000)
+        {
+            Thread.Sleep(50);
+        }
+
+        Assert.False(set.KeepsResident);
+        // A buffer removed, and the device disposed, during an upload: the timer stops with the set.
+        set.BeginKeepResident();
+        device.Free(buffer);
+    }
+
+    [Fact]
     public async Task DeviceStageArchiveServesThePipelinesOfLaterLoads()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");

@@ -38,7 +38,8 @@ internal sealed partial class GraphLowerer
             var keyNorm = _absorbedNorms.GetValueOrDefault(keyRope.Inputs[0]);
             ropeReads[queryNorm ?? queryRope] = (queryNorm?.Inputs[0] ?? queryRope.Inputs[0], keyWrite);
             ropeReads[keyNorm ?? keyRope] = (keyNorm?.Inputs[0] ?? keyRope.Inputs[0], keyWrite);
-            ropeReads[valueWrite] = (valueWrite.Inputs[1], keyWrite);
+            var valueNorm = _absorbedNorms.GetValueOrDefault(valueWrite.Inputs[1]);
+            ropeReads[valueNorm ?? valueWrite] = (valueNorm?.Inputs[0] ?? valueWrite.Inputs[1], keyWrite);
         }
 
         var readers = new HashSet<Node>();

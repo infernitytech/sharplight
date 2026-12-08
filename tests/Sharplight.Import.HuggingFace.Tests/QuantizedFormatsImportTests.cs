@@ -17,7 +17,7 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-mlx-2bit-g64", "q4_1_g64" },
         { "tiny/tiny-llama-mlx-3bit-g64", "q4_1_g64" },
         { "tiny/tiny-llama-mlx-5bit-g64", "q5_1" },
-        { "tiny/tiny-llama-mlx-6bit-g64", "bf16" },
+        { "tiny/tiny-llama-mlx-6bit-g64", "q6_1_g64" },
         { "tiny/tiny-llama-mlx-mxfp4", "mxfp4" },
         { "tiny/tiny-llama-mlx-nvfp4", "nvfp4" },
         { "tiny/tiny-llama-mlx-mxfp8", "f8e4m3_b32" },

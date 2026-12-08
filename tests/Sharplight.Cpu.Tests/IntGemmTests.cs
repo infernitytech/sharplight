@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Sharplight.Tensors;
 
@@ -81,6 +82,59 @@ public unsafe class IntGemmTests
             model.Run(p);
             var y = Kit.Out(model, "y", p);
             Compare(format, weights, rowBytes, N, k, x, m, y, $"{label} M={m}");
+        }
+    }
+
+    /// <summary>
+    /// The MLX group-64 forms with a free offset per block (#2409): q8_1_g64 / q8_1b_g64 (codes up to 255, so the signed tiers center
+    /// them by 128 and must keep the offsets, unlike Q8_0's) and q6_1_g64, through the single-row integer dot (M = 1) and the integer
+    /// GEMM, against the scalar row dots. Random codes under realistic scales and offsets (mlx-lm: offset = min of the group).
+    /// </summary>
+    [Theory]
+    [InlineData("q8_1_g64")]
+    [InlineData("q8_1b_g64")]
+    [InlineData("q6_1_g64")]
+    public void MlxGroupFormatsMatchRowDots(string type)
+    {
+        var dt = DataType.Get(type);
+        var format = Quant.FormatOf(dt)!.Value;
+        const int N = 70;
+        const int K = 1152;
+        long rowBytes = dt.ByteSize(K);
+        var weights = new byte[N * rowBytes];
+        var rng = new Random(2409);
+        rng.NextBytes(weights);
+        for (long o = 0; o < weights.Length; o += dt.BlockBytes)
+        {
+            float d = (float)(rng.NextDouble() * 0.002 + 1e-4);
+            float m = -d * rng.Next(dt == DataType.Q6_1_G64 ? 64 : 256) * 0.5f;
+            var head = weights.AsSpan((int)o, 4);
+            if (dt == DataType.Q8_1B_G64)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(head, BFloat16.FromFloat(d));
+                BinaryPrimitives.WriteUInt16LittleEndian(head[2..], BFloat16.FromFloat(m));
+            }
+            else
+            {
+                BinaryPrimitives.WriteHalfLittleEndian(head, (Half)d);
+                BinaryPrimitives.WriteHalfLittleEndian(head[2..], (Half)m);
+            }
+        }
+
+        var ms = IntGemm.Enabled ? new[] { 1, MatMulOp.IntGemmMinRows, 37 } : new[] { 1 };
+        foreach (int m in ms)
+        {
+            var tg = new TestGraph();
+            var w = tg.W("w", dt, new Shape(N, K), weights, zeroCopy: false);
+            var xin = tg.InF("x", TestGraph.T, K);
+            tg.B.Output("y", tg.B.MatMul(xin, w));
+            using var model = Kit.Compile(tg.B.Build(), maxTokens: 128, intDot: true);
+            var x = Kit.Rand(m * K, 47 + m, 2f);
+            Kit.Set(model, xin, x);
+            var p = Kit.P(m);
+            model.Run(p);
+            var y = Kit.Out(model, "y", p);
+            Compare(format, weights, rowBytes, N, K, x, m, y, $"{type} M={m}");
         }
     }
 

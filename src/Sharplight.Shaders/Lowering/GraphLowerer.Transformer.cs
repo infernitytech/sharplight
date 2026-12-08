@@ -140,7 +140,8 @@ internal sealed partial class GraphLowerer
         var keyNorm = _absorbedNorms.GetValueOrDefault(keyRope.Inputs[0]);
         var xq = Ref(queryNorm?.Inputs[0] ?? queryRope.Inputs[0]);
         var xk = Ref(keyNorm?.Inputs[0] ?? keyRope.Inputs[0]);
-        var xv = Ref(valueWrite.Inputs[1]);
+        var valueNorm = _absorbedNorms.GetValueOrDefault(valueWrite.Inputs[1]);
+        var xv = Ref(valueNorm?.Inputs[0] ?? valueWrite.Inputs[1]);
         var kc = Ref(keyWrite.Inputs[0]);
         var vc = Ref(valueWrite.Inputs[0]);
         var pos = Ref(queryRope.Inputs[1]);
@@ -197,6 +198,7 @@ internal sealed partial class GraphLowerer
             ("VS0", xv.Strides[0]), ("VS1", xv.Strides[1]),
             ("NORM_Q", queryNorm is not null), ("EPS_Q", queryNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("NORM_K", keyNorm is not null), ("EPS_K", keyNorm?.Attributes.Get<float>("eps") ?? 0f),
+            ("NORM_V", valueNorm is not null), ("EPS_V", valueNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("CACHE_F16", kc.Type == DataType.F16),
             ("CACHE_F8", !f8 ? 0 : kc.Type == DataType.F8E4M3 ? 2 : 1),
             ("RT_N_PAST", seq is not null ? 0 : Slot(keyWrite)),
@@ -205,11 +207,11 @@ internal sealed partial class GraphLowerer
             .. PageMacros(keyWrite, pages),
             .. RopeQkvBf16Macro("Q16_MIN", queryNorm?.Inputs[0] ?? queryRope.Inputs[0], xq, keyWrite),
             .. RopeQkvBf16Macro("K16_MIN", keyNorm?.Inputs[0] ?? keyRope.Inputs[0], xk, keyWrite),
-            .. RopeQkvBf16Macro("V16_MIN", valueWrite.Inputs[1], xv, keyWrite),
+            .. RopeQkvBf16Macro("V16_MIN", valueNorm?.Inputs[0] ?? valueWrite.Inputs[1], xv, keyWrite),
         ];
         // Rows with a q / k norm keep one row per workgroup: their reduction's barriers make the rows of a workgroup wait on each other.
         // The warp form (one 32-lane warp per row, four per workgroup) has no barriers, so normed rows also share a workgroup.
-        bool normed = queryNorm is not null || keyNorm is not null;
+        bool normed = queryNorm is not null || keyNorm is not null || valueNorm is not null;
         int warpRows = DiagnosticSwitches.RopeQkvWarpRows ?? RopeQkvWarpRowsDefault;
         bool warp = RopeQkvWarp;
         int shortRows = warp ? warpRows : normed ? 1 : RopeQkvShortRowsPerGroup;
@@ -220,7 +222,7 @@ internal sealed partial class GraphLowerer
         var yq = Produce(queryRope.Output);
         var tx = xq;
         long heads = hq + 2 * hk;
-        Node[] nodes = [.. new[] { queryNorm, queryRope, keyNorm, keyRope }.OfType<Node>(), keyWrite, valueWrite];
+        Node[] nodes = [.. new[] { queryNorm, queryRope, keyNorm, keyRope, valueNorm }.OfType<Node>(), keyWrite, valueWrite];
         List<KernelVariant> variants =
         [
             new KernelVariant(b => Rows(b, tx) * heads >= RopeQkvLongRows, longKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, longRows * groupRows))),
