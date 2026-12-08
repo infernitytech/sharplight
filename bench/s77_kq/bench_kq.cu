@@ -1,7 +1,10 @@
 // Harness of the hand-written K-quant decode GEMM (src/Sharplight.Shaders/Kernels/gemm_kq_native.cu, the file in KFILE): random f16
 // activations [T, K] and random Q4_K / Q5_K / Q6_K / Q4Z_G32 / Q4Z_G128 blocks (KQ_FMT 4 / 5 / 6 / 61 / 62) for [N, K] weights, checked against an f32 GEMM on the
 // blocks dequantized on the host, timed with events: best of ITERS after an L2 flush ("isolated"), and LAYERS weight copies back to back,
-// PASSES times ("sustained", µs per launch: the weights stream from memory as in a decode step).
+// PASSES times as one CUDA graph ("sustained", µs per launch: the weights stream from memory as in a decode step; a graph since #2191,
+// as the decode step replays one). KQ_FN 2 / 4 (#2191): 128- / 256-row weight tiles. The RTX PRO 6000 Max-Q runs at its 300 W cap here:
+// the same binary varies by several % between runs while other processes use the GPU, so compare variants interleaved
+// (bench/results/s2191/cmp.sh).
 // ENERGY=seconds: also a sustained window of that length (LAYERS weight copies back to back, repeated) with NVML's energy counter and
 // SM clock read around it (docs/benchmarks.md section 99: is the launch held at the power cap's clock, as split sectors did in §97).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=4096 -DN=12288 -DKQ_FMT=4 -DKQ_BM=32 -DKQ_STAGES=3 -DKQ_SPLIT=1 \
@@ -218,6 +221,11 @@ int main(int argc, char** argv)
     const int smem = KQ_STAGES * KQ_XBYTES + KQ_WST * KQ_WBYTES;
     CK(cudaFuncSetAttribute(gemm_kq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
     dim3 grid((T + KQ_BM - 1) / KQ_BM, (KQ_PN + KQ_BN - 1) / KQ_BN, KQ_SPLIT);
+        long long units = (long long)grid.x * grid.y * (K / 256);
+        grid = dim3((unsigned)(blocks < units ? blocks : units), 1, 1);
+        printf("stream-K: %d SMs x %d blocks, grid %u, units %lld\n", sms, perSm, grid.x, units);
+    }
+#endif
     gemm_kq_native<<<grid, KQ_THREADS, smem>>>(params(0));
     CK(cudaDeviceSynchronize());
     reference<<<dim3((N + 127) / 128, T), 128>>>(x, wd, yr, T, N, K);
@@ -263,14 +271,25 @@ int main(int argc, char** argv)
         best = fminf(best, ms);
     }
     float sustained = 1e9f;
+    // The sustained launches as one CUDA graph (#2191): as in a decode step, without the host's launch gaps.
+    cudaStream_t stream;
+    CK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    cudaGraph_t graph;
+    cudaGraphExec_t graphExec;
+    CK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
+    for (int i = 0; i < PASSES * LAYERS; i++)
+    {
+        gemm_kq_native<<<grid, KQ_THREADS, smem, stream>>>(params(i % LAYERS));
+    }
+    CK(cudaStreamEndCapture(stream, &graph));
+    CK(cudaGraphInstantiate(&graphExec, graph, 0));
+    CK(cudaGraphLaunch(graphExec, stream));
+    CK(cudaStreamSynchronize(stream));
     for (int pass = 0; pass < 3; pass++)
     {
-        cudaEventRecord(e0);
-        for (int i = 0; i < PASSES * LAYERS; i++)
-        {
-            gemm_kq_native<<<grid, KQ_THREADS, smem>>>(params(i % LAYERS));
-        }
-        cudaEventRecord(e1);
+        cudaEventRecord(e0, stream);
+        CK(cudaGraphLaunch(graphExec, stream));
+        cudaEventRecord(e1, stream);
         cudaEventSynchronize(e1);
         float ms;
         cudaEventElapsedTime(&ms, e0, e1);

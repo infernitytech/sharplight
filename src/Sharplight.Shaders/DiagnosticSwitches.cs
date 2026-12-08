@@ -2239,6 +2239,12 @@ internal static class DiagnosticSwitches
     public static int? NativeKQuantSplit { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_SPLIT");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_KQ_COLUMNS=64|128|256</c>: weight rows per block of the hand-written K-quant decode GEMM (CUDA C++), or null for the
+    /// default (<c>=64</c>: the tiles before #2191; chosen per matrix and batch with the K split, <c>NativeKQuantTiling</c>).
+    /// </summary>
+    public static int? NativeKQuantColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_COLUMNS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: small batches of the hand-written FP8 GEMM's decode form (single matmuls, dual
     /// gate / up pairs and q / k / v multi-output groups) run on the register-streaming <c>gemm_fp8_decode.cu</c> / on
     /// <c>gemm_fp8_native.cu</c>'s 32-row token tiles; null for the default (on).

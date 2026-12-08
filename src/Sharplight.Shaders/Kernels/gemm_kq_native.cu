@@ -4,9 +4,9 @@
 // Q4Z_G128: 61 / 62, below), f32
 // accumulation and output. Compiled by NVRTC from this file.
 //
-// A block covers KQ_BM (16, 32, 48 or 64) token rows and 64 weight rows; each of its eight warps takes 8 weight rows and every token row,
-// so each weight value is dequantized once. A K step is one 256-value superblock: cp.async copies the step's activation rows (four
-// 64-value sub-tiles of 128-byte rows, XOR swizzle, read by ldmatrix) and the raw blocks of the 64 weight rows (each row's 16-byte-aligned window around its block) into a ring of KQ_STAGES
+// A block covers KQ_BM (16, 32, 48 or 64) token rows and KQ_BN (64, 128 or 256) weight rows; each of its eight warps takes 8 KQ_FN weight
+// rows and every token row, so each weight value is dequantized once. A K step is one 256-value superblock: cp.async copies the step's activation rows (four
+// 64-value sub-tiles of 128-byte rows, XOR swizzle, read by ldmatrix) and the raw blocks of the KQ_BN weight rows (each row's 16-byte-aligned window around its block) into a ring of KQ_STAGES
 // stages in dynamic shared memory. Each thread dequantizes the weight values of its mma.sync.m16n8k16 B fragments straight from the
 // raw blocks into f16 pairs (exact integer codes times the f16 sub-block scale, minus the f16 sub-block minimum for Q4_K / Q5_K), so
 // the weights are read from memory once and never written back as f16.
@@ -18,7 +18,7 @@
 //
 // MULTI (2 or 3): the multi-output form over the concatenated rows of two or three matrices of one format and K (q / k / v), each with
 // its own output (dense rows of its width) and, with H_BIAS, its own bias: rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2)
-// w_1's into y_1, the rest w_2's into y_2 (MULTI_O1, MULTI_O2 multiples of 64, so a block's weight tile lies in one matrix).
+// w_1's into y_1, the rest w_2's into y_2 (MULTI_O1, MULTI_O2 multiples of KQ_BN, so a block's weight tile lies in one matrix).
 //
 // H_BIAS: the store adds bias[n]. H_XRS: x is a row-ranged f16 copy whose scale words start at byte H_XRS of x (common.slang,
 // f16_range_scale); the store multiplies each row's sums by the inverse of its scale (before the bias).
@@ -33,8 +33,8 @@
 // of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
 //
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
-// or 64), KQ_STAGES, KQ_SPLIT, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
-// y = weight tiles (64 rows), z = K splits.
+// or 64), KQ_STAGES, KQ_SPLIT, KQ_WM, KQ_FN, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
+// y = weight tiles (KQ_BN rows), z = K splits.
 #ifndef H_BIAS
 #define H_BIAS 0
 #endif
@@ -75,14 +75,23 @@
 #else
 #error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
 #endif
-#define KQ_BN 64
 #define KQ_THREADS 256
 // KQ_WM: warps along the token rows (1 or 2). With 2, each warp takes half the token rows and 16 weight rows (two B fragments per
 // A fragment): half the activation reads from shared memory, each weight value dequantized by two warps.
 #ifndef KQ_WM
 #define KQ_WM 1
 #endif
+// KQ_FN: B fragments (8 weight rows each) per warp, all multiplied with each A fragment read from shared memory: KQ_WM by default
+// (64-row weight tiles); 2 or 4 per token-row warp make 128- or 256-row tiles (#2191: fewer, longer-streaming blocks; the lowering's
+// NativeKQuantTiling).
+#ifndef KQ_FN
 #define KQ_FN KQ_WM
+#endif
+#if KQ_FN < KQ_WM || KQ_FN % KQ_WM != 0
+#error "gemm_kq_native: KQ_FN a multiple of KQ_WM"
+#endif
+// Weight rows of a block's tile: 64 KQ_FN / KQ_WM.
+#define KQ_BN (64 * KQ_FN / KQ_WM)
 #define KQ_TM (KQ_BM / KQ_WM)
 #if KQ_TM < 16 || KQ_TM % 16 != 0
 #error "gemm_kq_native: KQ_WM 2 needs tiles of 32 or 64 rows"
