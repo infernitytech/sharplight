@@ -100,3 +100,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The graph's row order differs from diffusers' packed order on purpose (positions are an input, attention has no mask): compare through the
   `text_indices` / `video_indices` / `audio_indices` of `reference/index.json`. The released GGUFs carry no metadata: hyper-parameters come from
   shapes, rotary frequencies from the length of `rope.inv_freq`, the variant from the file name.
+- MiniMax H3 audio VAE (#2337, docs/model-support/2337.md): a companion file (role `audio-vae`, `MiniMaxH3CompanionAdapter`), mono graphs —
+  stereo is two runs. Tiny VAE + references from `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-audio-vae.py` (own tool and test class
+  `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`
+  writes references of the released fp32 file. Loading the released file in diffusers needs its folded weights split back into `weight_g` = ‖w‖ /
+  `weight_v` = w (the tool does it). The decode graph's `edges` and the encode graph's `spans` are inputs the caller fills.

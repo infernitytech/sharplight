@@ -72,7 +72,7 @@ public class Qwen25OmniToken2WavTests
             Assert.True(MathF.Abs(times[i] - expected[i]) <= 1e-7f, $"time point {i}: {times[i]} vs {expected[i]}");
         }
 
-        var taps = Qwen25OmniToken2WavGraphs.KaiserSinc(0.25, 0.3, 12);
+        var taps = BigVganBlocks.KaiserSinc(0.25, 0.3, 12);
         var expectedTaps = meta.GetProperty("kaiser12").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         for (int i = 0; i < taps.Length; i++)
         {

@@ -1,3 +1,4 @@
+using Sharplight.Audio;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
@@ -9,8 +10,8 @@ namespace Sharplight.Architectures;
 /// <see cref="ModelKinds.VideoGeneration"/> model. So far it builds the denoiser of both released checkpoints — the first / last frame
 /// one (<c>fl2va</c>: text and zero, one or two keyframes) and the reference one (<c>ref2va</c>: text and reference pictures, videos
 /// and audio), which differ only in their weights — as <see cref="VideoDiffusionGraphs.Denoise"/>
-/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>). The video VAE, the audio VAE and the Qwen3-VL text encoder are not built yet, so
-/// no video generator serves the model.
+/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>), and with the audio VAE file as a companion (<see cref="MiniMaxH3CompanionAdapter"/>) its
+/// <see cref="ModelComponentRoles.AudioVae"/> component (<see cref="MiniMaxH3AudioVaeGraphBuilder"/>). No video generator serves the model yet.
 /// </summary>
 /// <remarks>
 /// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:
@@ -40,9 +41,18 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
     /// <summary>Scheduler config key: the shift of the audio stream's sigma schedule.</summary>
     public const string AudioShiftKey = "audioShift";
 
+    /// <summary>
+    /// Audio VAE config key: the decoder's upsampling rates, comma-separated (the decode graph's edge indices are <see cref="BigVganBlocks.Edges"/> of them).
+    /// </summary>
+    public const string AudioVaeRatesKey = "rates";
+
     private const string Prefix = Architecture + ".";
     private const string TransformerPrefix = "transformer.";
     private const int DefaultContextLength = 128;
+    private const string AudioVaePrefix = Prefix + "audio_vae.";
+
+    // Stereo: the mono audio VAE codes each channel on its own.
+    private const int AudioChannels = 2;
 
     /// <inheritdoc/>
     public string Name => "MiniMax H3 (packed audio-video DiT)";
@@ -87,6 +97,13 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
         {
             [VideoDiffusionGraphs.Denoise] = MiniMaxH3TransformerGraphBuilder.Build(src.Weight, transformer, sequence),
         };
+        var audioVae = HasAudioVae(src) ? MiniMaxH3AudioVaeParameters.Read(src, AudioVaePrefix) : null;
+        if (audioVae is not null)
+        {
+            graphs[MiniMaxH3AudioVaeGraphBuilder.DecodeGraph] = MiniMaxH3AudioVaeGraphBuilder.BuildDecoder(src.Weight, audioVae);
+            graphs[MiniMaxH3AudioVaeGraphBuilder.EncodeGraph] = MiniMaxH3AudioVaeGraphBuilder.BuildEncoder(src.Weight, audioVae);
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,
@@ -95,11 +112,14 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
-            Description = Describe(src, transformer, multiple, defaultFrames),
+            Description = Describe(src, transformer, multiple, defaultFrames, audioVae),
         };
     }
 
-    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, int multiple, int defaultFrames)
+    // The audio VAE (a companion file, MiniMaxH3CompanionAdapter) is there.
+    private static bool HasAudioVae(ModelSource src) => src.Weights.ContainsKey(MiniMaxH3AudioVaeGraphBuilder.WeightPrefix + "dec_in_proj.weight");
+
+    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, int multiple, int defaultFrames, MiniMaxH3AudioVaeParameters? audioVae)
     {
         string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
         var scheduler = new ComponentConfigBuilder()
@@ -119,6 +139,20 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             .Add(DiffusionConfigKeys.GuidanceScale, 1.0)
             .Add(VideoConfigKeys.FirstFrameConditioning, variant == FirstLastFrameVariant)
             .Add(VideoConfigKeys.LastFrameConditioning, variant == FirstLastFrameVariant);
+        List<ModelComponent> components = [];
+        if (audioVae is not null)
+        {
+            components.Add(new ModelComponent
+            {
+                Role = ModelComponentRoles.AudioVae,
+                Graphs = [MiniMaxH3AudioVaeGraphBuilder.DecodeGraph, MiniMaxH3AudioVaeGraphBuilder.EncodeGraph],
+                WeightPrefixes = [MiniMaxH3AudioVaeGraphBuilder.WeightPrefix],
+                Config = ComponentConfig.Of((AudioGenerationGraphs.SampleRateKey, audioVae.SampleRate), (AudioGenerationGraphs.ChannelsKey, AudioChannels),
+                    (AudioGenerationGraphs.SamplesPerFrameKey, audioVae.Hop), (DiffusionConfigKeys.LatentChannels, audioVae.LatentChannels),
+                    (AudioVaeRatesKey, string.Join(',', audioVae.DecoderRates))),
+            });
+        }
+
         return new ModelDescription
         {
             Kind = ModelKinds.VideoGeneration,
@@ -136,6 +170,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                         .Build(),
                 },
                 new ModelComponent { Role = ModelComponentRoles.Scheduler, Config = scheduler.Build() },
+                .. components,
             ],
             Config = model.Build(),
         };

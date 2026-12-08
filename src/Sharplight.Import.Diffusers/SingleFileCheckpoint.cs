@@ -80,7 +80,7 @@ internal static partial class SingleFileCheckpoint
                 return WanConfig.Architecture;
             }
 
-            if (MiniMaxH3Checkpoint.TransformerPrefix(names) is not null)
+            if (MiniMaxH3Checkpoint.TransformerPrefix(names) is not null || MiniMaxH3AudioVaeCheckpoint.IsAudioVae(names))
             {
                 return MiniMaxH3Config.Architecture;
             }
