@@ -8,7 +8,8 @@
 //   nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DDUAL=1 -DK=2048 -DN=768 -DTT=2048 bench_moe_int8.cu -o b && ./b
 //   nvcc ... -DDUAL=0 -DK=768 -DN=2048 ...   (the down projection: x per item)
 // -DTILE=64 (routing tile rows = MQN_BM = NM_BM), -DE=128 -DS=8; -DY8=1 (dual): the q8_1 rows per item too, checked byte for byte against
-// quantize_q8_1's arithmetic on the f32 rows; -DY8=2: the q8_1 rows only (timing).
+// quantize_q8_1's arithmetic on the f32 rows; -DY8=2: the q8_1 rows only (timing). -DMQN_WPAIR=2 -DMQN_RWN=4: the step-pair weight
+// copies (#2405; "int8 hash" must equal the ring's without them).
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -352,6 +353,15 @@ int main()
     }
     printf("max |error| / max |y|: int8 vs q8_1 reference %.2e, int8 vs f32 reference %.2e, f16 form vs f32 reference %.2e (max |y| %.3g)\n",
            maxQ / scale, maxF / scale, maxF16 / scale, scale);
+    // Bitwise fingerprint of the int8 form's output (#2405: the step-pair copies, MQN_WPAIR, must not change it).
+    unsigned long long hash = 1469598103934665603ull;
+    for (size_t i = 0; i < ySize; i++)
+    {
+        unsigned u;
+        memcpy(&u, &y[i], 4);
+        hash = (hash ^ u) * 1099511628211ull;
+    }
+    printf("int8 hash %016llx\n", hash);
     bool ok = maxQ / scale < 1e-4;
     printf(ok ? "OK\n" : "FAIL\n");
     return ok ? 0 : 1;

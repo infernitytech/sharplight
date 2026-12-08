@@ -1,0 +1,20 @@
+# bench/s1455_moe/bench_moe_int8.cu, Q4Z_G128 experts E 128 S 8, TILE 128 (and 64 at 2048 tokens), RTX 4090; m/t<T>_<pair>_<dual>:
+# pair 0 = ring 2 / 3, 1 = -DMQN_WPAIR=2 -DMQN_RWN=4; dual 1 = gate / up [2048 -> 768] x 2 (x per token), 0 = down [768 -> 2048] (x per item)
+# 2048 tokens, TILE 128 / 64 (two passes)
+m_0_1_128 559.9 / 549.9 us  hash 43b6c96915da53f7
+m_1_1_128 541.0 / 541.7 us  hash 43b6c96915da53f7
+m_0_0_128 354.3 / 354.3 us  hash d77e793577291543
+m_1_0_128 362.4 / 373.4 us  hash d77e793577291543
+m_0_1_64  621.9 / 622.6 us  hash 43b6c96915da53f7
+m_1_1_64  607.2 / 608.3 us  hash 43b6c96915da53f7
+m_0_0_64  400.4 / 399.4 us  hash d77e793577291543
+m_1_0_64  404.4 / 402.8 us  hash d77e793577291543
+# 128 / 512 tokens, TILE 128 (two passes)
+t128_0_1 340.0 / 343.4 us  hash 5d2303ea5ece0f13
+t128_1_1 322.6 / 321.5 us  hash 5d2303ea5ece0f13
+t128_0_0 183.3 / 183.3 us  hash 01fc52c39c246266
+t128_1_0 186.4 / 186.4 us  hash 01fc52c39c246266
+t512_0_1 354.3 / 353.0 us  hash ed9a101163b2e12d
+t512_1_1 334.8 / 336.7 us  hash ed9a101163b2e12d
+t512_0_0 203.6 / 203.1 us  hash d3a408b3e8e06f1c
+t512_1_0 207.1 / 207.9 us  hash d3a408b3e8e06f1c

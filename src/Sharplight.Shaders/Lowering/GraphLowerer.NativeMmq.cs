@@ -115,15 +115,23 @@ internal sealed partial class GraphLowerer
     /// copy schedule changes). Q4Z_G32C (#2344's compact blocks) the same where it fits (64-row tiles 84 KiB; 128-row ones would take
     /// 104 KiB): 64 rows dual gate / up 232 → 178 µs. <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=2,MQN_RWN=3</c> (or 3 / 4; with <c>MQN_WPAIR=0</c> for Q4Z_G32) forces
     /// the stages; with the pair form <c>MQN_RXN=3</c> and <c>MQN_RWN</c> of 4-6 (the weights lead by <c>MQN_RWN</c> - 2 steps).
-    /// <paramref name="allowPairs"/> false: the ring without the pair form (the expert-grouped form, MQN_MOE, which does not take it).
+    /// Q4_K / Q5_K / Q4Z_G128 the same since #2405 (docs/benchmarks/2405.md; a pair: one superblock's 144 / 176 contiguous bytes, two
+    /// 68-byte Q4Z_G128 blocks), on 2 and 4 stages wherever they fit (128-row tiles: 88 KiB, Q5_K 96 KiB with its two high-bit slots, which
+    /// limit it to 4 weight stages). RTX 4090, Qwen3-8B shapes (dual gate / up [4096 → 12288] x 2, down [12288 → 4096] split 4 as the
+    /// lowering takes it), sustained µs: Q4_K at 80 rows 107 → 100 / 69 → 60, 128 rows 136 → 132 / 76 → 74; Q5_K at 80 rows 138 → 124 / 78 → 71,
+    /// 128 rows 162 → 157 / 85 → 81; Q4Z_G128 at 64 rows (against its 3 / 4 ring) 110 → 88 / 62 → 50 (split 3), 128 rows 127 → 120 /
+    /// 74 → 75. Prompt sizes: see the benchmark. Bit-identical.
+    /// <paramref name="allowPairs"/> false: the ring without the pair form (the expert-grouped form's single, down form: its short reductions,
+    /// 6 K steps, lost 2-5 %; its dual form takes pairs, Q4Z_G128 experts at 128 / 512 / 2,048 tokens −5 / −5 / −2 %).
     /// </summary>
     private (int Activation, int Weight, bool Pairs) NativeMmqRawStages(int tileRows, bool raw, DataType type, bool allowPairs = true)
     {
         var extra = DiagnosticSwitches.NativeMmqExtraMacros;
-        if (allowPairs && raw && IsQ4zG32(type) && !(extra.TryGetValue("MQN_WPAIR", out var pair) && pair == "0"))
+        if (allowPairs && raw && NativeMmqPairFormat(type) && !(extra.TryGetValue("MQN_WPAIR", out var pair) && pair == "0"))
         {
             int pairActivation = extra.TryGetValue("MQN_RXN", out var prxn) && prxn == "3" ? 3 : 2;
-            int pairWeight = extra.TryGetValue("MQN_RWN", out var prwn) && prwn is "5" or "6" ? int.Parse(prwn, CultureInfo.InvariantCulture) : 4;
+            // Q5_K's high-bit slots: 4 weight stages only (the weights lead by 2 steps at most).
+            int pairWeight = type != DataType.Q5_K && extra.TryGetValue("MQN_RWN", out var prwn) && prwn is "5" or "6" ? int.Parse(prwn, CultureInfo.InvariantCulture) : 4;
             if (NativeMmqSharedBytes(tileRows, raw, type, pairActivation, pairWeight) <= _opt.MaxSharedMemory)
             {
                 return (pairActivation, pairWeight, true);
@@ -137,12 +145,19 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// True for the raw-ring formats that take the step-pair weight copies (<c>MQN_WPAIR</c>, <see cref="NativeMmqRawStages"/>): Q4Z_G32
+    /// (#2361), Q4_K, Q5_K and Q4Z_G128 (#2405); not Q6_K, whose ring is its own.
+    /// </summary>
+    private static bool NativeMmqPairFormat(DataType type)
+        => IsQ4zG32(type) || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q4Z_G128;
+
+    /// <summary>
     /// Adds the raw ring's stage macros (<see cref="NativeMmqRawStages"/>) of a launch variant to <paramref name="macros"/> where they
     /// differ from the kernel's defaults.
     /// </summary>
-    private void AddNativeMmqRawStages(Dictionary<string, string> macros, int tileRows, bool raw, DataType type)
+    private void AddNativeMmqRawStages(Dictionary<string, string> macros, int tileRows, bool raw, DataType type, bool allowPairs = true)
     {
-        var (activationStages, weightStages, pairs) = NativeMmqRawStages(tileRows, raw, type);
+        var (activationStages, weightStages, pairs) = NativeMmqRawStages(tileRows, raw, type, allowPairs);
         macros.Remove("MQN_WPAIR");
         macros.Remove("MQN_RXN");
         macros.Remove("MQN_RWN");
@@ -544,7 +559,9 @@ internal sealed partial class GraphLowerer
 
         macros["MQN_RAW"] = "1";
         long columns = Grid.Div(dual ? 2 * outputs : outputs, NativeMmqColumns);
-        var (moeActivationStages, moeWeightStages, _) = NativeMmqRawStages(NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: false);
+        // The step-pair copies for the dual form only (#2405, NativeMmqRawStages).
+        AddNativeMmqRawStages(macros, NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: dual);
+        var (moeActivationStages, moeWeightStages, _) = NativeMmqRawStages(NativeMmqMoeTileRows, raw: true, w.Type, allowPairs: dual);
         int moeSharedBytes = NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type, moeActivationStages, moeWeightStages);
         KernelVariant Variant(int y8, Func<Bindings, bool> pick)
         {
