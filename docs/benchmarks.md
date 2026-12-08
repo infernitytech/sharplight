@@ -31381,8 +31381,8 @@ Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with tem
 | | single matmuls | gate / up pairs |
 |---|---|---|
 | Blackwell (`block_scaled_fp8`), > 128 SMs, FP8 | 2 rows | 2 rows for K ≤ 4096 |
-| Blackwell, ≤ 128 SMs, FP8 and f16 / bf16 (since #609) | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 5120 (#609; 4096 before), else none |
-| f16 / bf16 above 128 SMs, others, Vulkan, Metal | unchanged | unchanged |
+| Blackwell, ≤ 128 SMs, FP8; f16 / bf16 on any SM count (≤ 128 since #609, above since #619, [benchmarks/619.md](benchmarks/619.md)) | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 5120 (#609; 4096 before), else none |
+| others, Vulkan (FP8 on Blackwell: #617), Metal | unchanged | unchanged |
 
 * The ≤ 128 SM row was first derived from §238.3's row-invariant steps; #609 measured it in plain compiles on the RTX PRO 4500 (§280.4).
 * RTX 4090 (Ada): unmeasured, unchanged. Vulkan keeps `WaveActiveSum` and the skinny GEMM (§216), not measured again: the kernels it compiles did not change.
@@ -31442,9 +31442,9 @@ Final rule against the skinny GEMM (`confirm-*.txt`, rounds 1 / 2):
   down projection at 4 rows), unlike the RTX PRO 6000's 27B (§280.1). On ≤ 128 SMs pairs now move up to K = 5120 (the largest measured), 4 rows:
   the 14B gains -5 / -3 / -2 % instead of #509's -2 / -0.8 / -0.3 %.
 * **bf16 wins on both models at 2-4 rows**, pairs included (`h44` better than `h40` on both); single matmuls and pairs take the FP8 rule's rows and
-  K bounds on Blackwell with ≤ 128 SMs. Above 128 SMs 16-bit weights stay on the skinny GEMM: §280.1 has one model there (Llama-3.1-8B, 2 rows -3 %, pairs
-  lose at 3-4 rows), so that is still open. K bounds for bf16 pairs above K = 4096 and singles above 12288 are not measured (no 14B bf16 fits next to
-  its cache here); they follow FP8's. Matmuls with a bias (Qwen2.5's q / k / v) keep the skinny GEMM as before.
+  K bounds on Blackwell with ≤ 128 SMs. Above 128 SMs 16-bit weights stayed on the skinny GEMM (§280.1: one model, Llama-3.1-8B, 2 rows -3 %, pairs
+  lose at 3-4 rows); #619 measured the RTX PRO 6000 and moved them too ([benchmarks/619.md](benchmarks/619.md): 1.5B -6 to -7 %, 8B -3 to -5 %, 14B 2 rows -3 %). K bounds for bf16 pairs above K = 4096 and singles above 12288 are not measured (no 14B bf16 fits next to
+  its cache here); they follow FP8's (on 188 SMs #619 found them right for the 14B bf16). Matmuls with a bias (Qwen2.5's q / k / v) keep the skinny GEMM as before.
 * Correctness (CUDA, RTX PRO 4500, new defaults): `DualGemmTests`, `Fp8GemmTests`, `MatvecStepKernelCodeTests`, `PlainMatvecRowsTests` (with bf16
   and K = 5120 / 6144 pair cases), `RowInvarianceTests`, `SkinnyGemmTests`, `SplitHalfGemmTests`, `SplitKVariantTests`, `F16RangeTests`: 664 / 0 failed;
   `*MultiGemm*` + `*SharedInput*` methods: 55 / 0 failed.

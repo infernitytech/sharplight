@@ -8,8 +8,8 @@ namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
 /// Which small batches of block-scaled FP8 and bf16 matmuls plain CUDA compiles serve on the f32 matvec instead of the skinny GEMM (#509, #609):
-/// FP8 2 rows on a large Blackwell GPU, up to 4 on a small one (bf16 there only), bounded by K; none without the block-scaled FP8 MMA (Ada) nor
-/// for matmuls with a bias. Plain SPIR-V compiles on NVIDIA Blackwell (transposed subgroup sums, aligned skinny loads): FP8 up to 3 rows at any K (#617).
+/// FP8 2 rows on a large Blackwell GPU, up to 4 on a small one, bf16 up to 4 on both (#619), bounded by K; none without the block-scaled FP8 MMA
+/// (Ada) nor for matmuls with a bias. Plain SPIR-V compiles on NVIDIA Blackwell (transposed subgroup sums, aligned skinny loads): FP8 up to 3 rows at any K (#617).
 /// Lowers for the compute units of several GPUs without a device (NVRTC / Slang only).
 /// </summary>
 public sealed class PlainMatvecRowsTests
@@ -27,7 +27,13 @@ public sealed class PlainMatvecRowsTests
     [InlineData(82, true, 6144, true, false, 1)]
     [InlineData(82, true, 4096, false, true, 1)]
     [InlineData(128, false, 4096, false, false, 1)]
-    [InlineData(188, true, 4096, false, false, 1, true)]
+    [InlineData(188, true, 4096, false, false, 4, true)]
+    [InlineData(188, true, 12288, false, false, 4, true)]
+    [InlineData(188, true, 17408, false, false, 2, true)]
+    [InlineData(188, true, 4096, true, false, 4, true)]
+    [InlineData(188, true, 5120, true, false, 4, true)]
+    [InlineData(188, true, 6144, true, false, 1, true)]
+    [InlineData(188, true, 4096, false, true, 1, true)]
     [InlineData(82, true, 4096, false, false, 4, true)]
     [InlineData(82, true, 12288, false, false, 4, true)]
     [InlineData(82, true, 17408, false, false, 2, true)]

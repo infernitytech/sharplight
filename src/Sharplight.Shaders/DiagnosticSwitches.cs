@@ -947,8 +947,8 @@ internal static class DiagnosticSwitches
     public static long[]? Fp8MatvecRows { get; } = Read("SHARPLIGHT_FP8_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>
-    /// <c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: the same for f16 / bf16 weights, or null for the default (Blackwell with at most
-    /// 128 SMs only).
+    /// <c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: the same for f16 / bf16 weights, or null for the default (Blackwell: the FP8
+    /// rows of at most 128 SMs on any SM count, #619).
     /// </summary>
     public static long[]? HalfMatvecRows { get; } = Read("SHARPLIGHT_HALF_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 

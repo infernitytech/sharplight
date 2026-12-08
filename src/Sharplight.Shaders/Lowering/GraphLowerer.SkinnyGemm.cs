@@ -30,9 +30,11 @@ internal sealed partial class GraphLowerer
     /// matmuls moved, so 2 rows there; the gate / up pairs of Qwen3.8 27B (K = 5120) lose 1-2 % at 2 rows, its single matmuls are level,
     /// hence the bound for pairs. RTX PRO 4500 (82 SMs, section 280.4): Qwen3-8B-FP8 2 / 3 / 4 rows -8 / -6 / -4 %; Qwen3-14B-FP8 single
     /// matmuls at K = 5120 gain, its down projection (K = 17408) loses 0.5 / 2 % at 3 / 4 rows, and its gate / up pairs (K = 5120) gain
-    /// (2 rows -3 % more), so up to 4 rows for K ≤ 12288 and pairs up to K = 5120 there. 16-bit weights take the same rows on ≤ 128 SMs
-    /// only (Qwen2.5-1.5B and Qwen3-8B bf16 at 2-4 rows -2 to -4 % / -1 to -2 % there; one 8B model above 128 SMs, -3 % at 2 rows,
-    /// not enough to change it). The bounds depend on K alone so that matmuls sharing x keep sharing its f16 copy.
+    /// (2 rows -3 % more), so up to 4 rows for K ≤ 12288 and pairs up to K = 5120 there. 16-bit weights take those rows on every
+    /// Blackwell GPU: on 82 SMs (#609) Qwen2.5-1.5B and Qwen3-8B bf16 at 2-4 rows -4 / -2 %; on the RTX PRO 6000 (188 SMs, #619,
+    /// benchmarks/619.md) Qwen2.5-1.5B -7 / -7 / -6 % at 2 / 3 / 4 rows, Qwen3-8B -4 / -3 / -3 %, Qwen3-14B (pairs at K = 5120, down
+    /// projection K = 17408) -3 % at 2 rows, 3-4 rows level to -1 %. The bounds depend on K alone so that matmuls sharing x keep sharing
+    /// its f16 copy.
     /// <c>SHARPLIGHT_FP8_MATVEC_ROWS</c>, <c>SHARPLIGHT_HALF_MATVEC_ROWS</c> (benchmarks.md section 280).
     /// </summary>
     private long PlainMatvecRows(DataType type, long k, bool dual)
@@ -59,7 +61,7 @@ internal sealed partial class GraphLowerer
             return 0;
         }
 
-        if (_opt.ComputeUnits is > 0 and <= PlainMatvecSmallUnits)
+        if (!fp8 || _opt.ComputeUnits is > 0 and <= PlainMatvecSmallUnits)
         {
             return dual ? (k <= PlainMatvecSmallDualMaxK ? 4 : 0) : (k <= PlainMatvecSingleMaxK ? 4 : 2);
         }
@@ -78,13 +80,13 @@ internal sealed partial class GraphLowerer
     /// <summary>Largest K of a gate / up pair whose 2-row batches leave the skinny GEMM above <see cref="PlainMatvecSmallUnits"/> (<see cref="PlainMatvecRows"/>).</summary>
     private const long PlainMatvecDualMaxK = 4096;
 
-    /// <summary>Largest K of a gate / up pair whose batches of up to 4 rows leave the skinny GEMM on at most <see cref="PlainMatvecSmallUnits"/> compute units.</summary>
+    /// <summary>Largest K of a gate / up pair whose batches of up to 4 rows leave the skinny GEMM on at most <see cref="PlainMatvecSmallUnits"/> compute units (16-bit weights: on any).</summary>
     private const long PlainMatvecSmallDualMaxK = 5120;
 
-    /// <summary>Largest K for which batches of 3-4 rows leave the skinny GEMM too, on at most <see cref="PlainMatvecSmallUnits"/> compute units.</summary>
+    /// <summary>Largest K for which batches of 3-4 rows leave the skinny GEMM too, on at most <see cref="PlainMatvecSmallUnits"/> compute units (16-bit weights: on any).</summary>
     private const long PlainMatvecSingleMaxK = 12288;
 
-    /// <summary>Compute units up to which batches of 3-4 rows (and 16-bit weights) leave the skinny GEMM too (<see cref="PlainMatvecRows"/>).</summary>
+    /// <summary>Compute units up to which FP8 batches of 3-4 rows leave the skinny GEMM too (<see cref="PlainMatvecRows"/>; 16-bit weights on any count, #619).</summary>
     private const int PlainMatvecSmallUnits = 128;
 
     /// <summary>
