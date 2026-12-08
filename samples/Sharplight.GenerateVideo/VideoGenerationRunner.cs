@@ -19,9 +19,10 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
     /// <summary>Formats tried, in order, when the requested one has no encoder on this machine.</summary>
     private static readonly string[] s_fallbacks = [".webm", ".mp4", ".apng", ".gif"];
 
-    /// <summary>The extensions only the bundled FFmpeg encoders write (GIF and APNG have managed encoders as well).</summary>
+    /// <summary>The extensions of --reference files read as pictures.</summary>
     private static readonly string[] s_imageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
 
+    /// <summary>The extensions only the bundled FFmpeg encoders write (GIF and APNG have managed encoders as well).</summary>
     private static readonly string[] s_bundledExtensions = [".mp4", ".m4v", ".webm", ".mov", ".mkv"];
 
     public async Task<int> RunAsync(CancellationToken cancellationToken)
