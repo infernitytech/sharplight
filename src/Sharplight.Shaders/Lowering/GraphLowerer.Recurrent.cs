@@ -164,8 +164,16 @@ internal sealed partial class GraphLowerer
         var plainMacros = qkPlanes is { } withPlanes ? WithoutQkPlanes(tokenMacros, withPlanes.Macros) : tokenMacros;
         Grid PlainGrid(Bindings b) => new(Grid.Div(C, 128), Grid.Div(Rows(b, x), tok), 1);
         TensorRef[] stateWrites = arrivals is null ? [] : [st, arrivals];
-        KernelVariant[] tokenVariants = [.. ConvTokenForms(qkPlanes is null ? tokenMacros : macros).Select(form => new KernelVariant(
-            b => planesWritten(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid)),
+        // The q / k planes form on CUDA: conv_tokens_native.cu where it applies (#2312).
+        KernelVariant TokenVariant((long From, long To, Dictionary<string, string> Macros) form)
+        {
+            Func<Bindings, bool> when = b => planesWritten(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To;
+            return qkPlanes is not null && ConvTokensNative(form.Macros, x, w, st, y, cb, C, KS, extraRows) is { } native
+                ? new KernelVariant(when, native.Kernel, b => native.Grid(Rows(b, x)))
+                : new KernelVariant(when, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid);
+        }
+
+        KernelVariant[] tokenVariants = [.. ConvTokenForms(qkPlanes is null ? tokenMacros : macros).Select(TokenVariant),
             .. qkPlanes is null ? [] : ConvTokenForms(plainMacros).Select(form => new KernelVariant(
                 b => parallel(b) && !chunkable(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros),
                 PlainGrid))];

@@ -277,7 +277,13 @@ internal sealed partial class GraphLowerer
                 prepMacros[key] = value;
             }
 
-            var kernel = Lib("chunked.slang", "delta_chunk_prep", prepMacros);
+            // CUDA, gated delta rule in one part: delta_chunk_prep_native.cu (#2312), same parameters and grid in 128-thread blocks.
+            bool native = DiagnosticSwitches.DeltaChunkPrepNative && ssd is null && valueHeads == 0 && prepGroup == 1 && plan.Parts == 1
+                          && (dk == 64 || dk == 128) && hv % hk == 0 && !macros.ContainsKey("NO_DELTA") && _compiler.CompilesCuda(_opt.Target);
+            var kernel = native
+                ? _compiler.CompileCuda("delta_chunk_prep_native.cu", "", "delta_chunk_prep_native", 128, 0, _opt.Target, prepMacros, _opt.Cache, null,
+                    _opt.Compile.CancellationToken)
+                : Lib("chunked.slang", "delta_chunk_prep", prepMacros);
             Func<Bindings, bool> selected = headOptions.Length == 1 ? when : b => when(b) && PrepHeads(b) == heads;
             return new KernelVariant(selected, kernel, b => new Grid((uint)(hv / heads / prepGroup), PrepChunks(b), Runs(b)));
         }).ToArray();
