@@ -411,7 +411,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
 
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; #390 §223 had 96 above 128 SMs until #612's tail skip made 65 win there too, #610 benchmarks/610.md; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down

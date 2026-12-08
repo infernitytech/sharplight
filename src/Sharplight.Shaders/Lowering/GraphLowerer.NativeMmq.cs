@@ -67,7 +67,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the hand-written int8 MMA GEMM is preferred over the f16 GEMMs for all its formats from 65 rows
     /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, GeForce Ada; or forced with <c>SHARPLIGHT_NATIVE_MMQ=1</c>). Elsewhere
-    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows (96 above 128 SMs), Q8_0 from 128 for the matmuls Q8_0 takes the int8 GEMMs for anyway
+    /// (Blackwell) it serves Q4_K / Q5_K from 65 rows, Q8_0 from 128 for the matmuls Q8_0 takes the int8 GEMMs for anyway
     /// (<see cref="MmqLargeOnlyFormats"/>) and Q6_K from 1024 (see <see cref="NativeMmqMinRowsFor"/>) for weights of at least 4096 rows
     /// (<see cref="NativeMmqMinColumnsFor"/>).
     /// </summary>
@@ -161,8 +161,9 @@ internal sealed partial class GraphLowerer
     /// K-quant decode GEMM: Q4_K [4096 → 12288] 94 / 72 / 63 vs 62 / 52 / 66, Q6_K [12288 → 4096] 107 / 108 / 109 vs 70 / 66 / 74; at 128
     /// rows 86 vs 156 (gemm_cm2) and 140 vs 166). Where it is not preferred (Blackwell) Q4_K / Q5_K too, since the raw ring (benchmarks
     /// §198, RTX PRO 4500: MatMulPrefill 0.56-0.87x of the f16 GEMMs at 80-192 rows, Qwen3-8B Q4_K_M prefill +22-26 % at 96 / 128 / 192
-    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone) — from <see cref="NativeMmqWideMinRows"/> above <see cref="NativeMmqWideUnits"/> SMs
-    /// (§223) —, but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
+    /// tokens; the staged form's 256, RTX PRO 6000 §155, is gone) on every SM count: §223's 96 rows above 128 SMs (65 lost 3-18 % of prefill
+    /// at 66-80 tokens on the RTX PRO 6000) predates the tail skip (#612), after which 65 rows wins there too (#610, benchmarks/610.md, RTX PRO 6000,
+    /// Qwen3-8B / Mistral-7B Q4_K_M prefill against 96 rows: +45 / +48 % at 66 tokens, +43 / +49 % at 80, +39 / +45 % at 88; equal from 96), but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
     /// and Q6_K from 1024 (§198: Qwen3-8B Q4_K_M prefill with Q6_K on it from 65 rows −1..−2 % up to 512 tokens, +0.4..+1.1 % from 1024;
     /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
     /// Where it is preferred (Ada), Q8_0R takes it from the generated int8 GEMM's first row (<see cref="MmqMinRows"/>, 33; Q8_0 has no
@@ -174,7 +175,7 @@ internal sealed partial class GraphLowerer
     private long NativeMmqMinRowsFor(DataType type)
         => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? Math.Min(MmqMinRows, NativeQ8DecodeMinRows) : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
             : (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && DiagnosticSwitches.NativeKQuantQ4z ? NativeQ4zMinRows
-            : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
+            : 65);
 
     /// <summary>
     /// First rows of Q4Z_G32 and Q4Z_G128 weights (AWQ / GPTQ / compressed-tensors int4, groups of 32 and 128) on the hand-written int8 MMA GEMM where it is not preferred
@@ -184,23 +185,9 @@ internal sealed partial class GraphLowerer
     /// 36 28.6-31.0 vs 30.2-30.6, 40 31.8-32.5 vs 31.6-31.9, 48 35.1 vs 34.3, 64 43.8 vs 40.6 (split-K gemm_cm2 before: 56.1).
     /// Q4Z_G128 (AWQ / GPTQ group 128) the same since #1943: its K-quant GEMM's 64-row tiles lost alike (RTX 5090, Qwen3-8B-AWQ decode step
     /// wall ms, K-quant GEMM against int8 GEMM: 40 rows 12.93 vs 12.72, 64 rows 18.76 vs 17.55; benchmarks/1943.md).
-    /// <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> restores the old rows (96 above 128 SMs, else 65).
+    /// <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> restores the old rows (65).
     /// </summary>
     private const long NativeQ4zMinRows = 33;
-
-    /// <summary>
-    /// SMs above which Blackwell's Q4_K / Q5_K batches take the hand-written int8 MMA GEMM from <see cref="NativeMmqWideMinRows"/> rows
-    /// only. Likely cause (not profiled): its 128-row tiles make few blocks at common widths (4096 columns: 32, at most 128 with the K split), so
-    /// extra SMs stay idle and a half-empty tile costs a full one. Only 82 SMs (§198 from 96 tokens; §282: 65 wins from 66 tokens too,
-    /// Qwen3-8B / Mistral-7B Q4_K_M prefill +17 / +17 % at 66, +32 / +33 % at 96) and 188 SMs (§223: 65 loses below about 96 tokens) are measured.
-    /// </summary>
-    private const int NativeMmqWideUnits = 128;
-
-    /// <summary>
-    /// First Q4_K / Q5_K rows above <see cref="NativeMmqWideUnits"/> SMs (benchmarks §223, RTX PRO 6000, prefill from 65 rows against the
-    /// f16 GEMMs, Qwen3-8B / Mistral-7B Q4_K_M: 66 tokens −11 / −18 %, 80 −3 / −8 %, 88 +1 / −2 %, 96 +3 / −1 %, 112 +9 / +9 %, 128 +9 / +11 %).
-    /// </summary>
-    private const int NativeMmqWideMinRows = 96;
 
     /// <summary>
     /// Output columns (weight rows N) from which the int8 GEMMs serve a matmul with weights of <paramref name="type"/> because the
@@ -225,6 +212,8 @@ internal sealed partial class GraphLowerer
     /// batch (<c>MQN_SKIP</c>, #612), so a part-filled 128-row tile costs less than a full one: 129-192 rows no longer take three 64-row
     /// tiles (#461's rule; benchmarks §298, RTX PRO 4500, Qwen3-8B / Mistral-7B Q4_K_M prefill against that rule +4 / +4 %, +5 / +6 %,
     /// +7 / +8 %, +9 / +9 % at 144 / 160 / 176 / 192 tokens; against main before #612 +15 % at 144, +4-5 % at 224, +23-33 % at 66-80).
+    /// The 188-SM RTX PRO 6000 agrees (#610, benchmarks/610.md): 64-row tiles everywhere against this rule, Qwen3-8B / Mistral-7B Q4_K_M
+    /// prefill best of 3: −7 / −7 % at 66 tokens, −3 / −9 % at 88, −3 / −4 % at 144, −3 / −2 % at 192, −7 / −8 % at 224.
     /// </summary>
     private int NativeMmqTileRows(long rows, long columns, long steps, bool integer = false)
     {

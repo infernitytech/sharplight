@@ -18,6 +18,9 @@ public sealed class NemotronAsrGgufParityTests
 {
     private const string Reference = "nemotron-3.5-asr-streaming-0.6b";
 
+    // Chunk rows of the release's streaming lookahead (3).
+    private const int StreamingChunkRows = 4;
+
     /// <summary>The GGUF files and recordings.</summary>
     public static TheoryData<string, string> Cases()
     {
@@ -52,6 +55,14 @@ public sealed class NemotronAsrGgufParityTests
             const string Prefix = "conformer_asr.";
             var expected = hf.Metadata.Where(e => e.Key.StartsWith(Prefix, StringComparison.Ordinal)).ToDictionary(e => e.Key, e => Text(e.Key, e.Value));
             var actual = gguf.Metadata.Where(e => e.Key.StartsWith(Prefix, StringComparison.Ordinal)).ToDictionary(e => e.Key, e => Text(e.Key, e.Value));
+            // NVIDIA's file names one lookahead (train_right_ctx = offline_right_ctx = 3); transcribe.cpp's and the checkpoint all four (#2252).
+            const string Lookaheads = Prefix + "encoder.attention.lookaheads";
+            Assert.Equal("0,3,6,13", expected[Lookaheads]);
+            if (!actual.ContainsKey(Lookaheads))
+            {
+                expected.Remove(Lookaheads);
+            }
+
             Assert.Equal(expected.OrderBy(e => e.Key, StringComparer.Ordinal), actual.OrderBy(e => e.Key, StringComparer.Ordinal));
             // transcribe.cpp stores the LSTM's two biases as one sum (the input bias); NVIDIA's file keeps both.
             bool folded = !gguf.Weights.ContainsKey("decoder.lstm.0.hidden.bias");
@@ -114,14 +125,19 @@ public sealed class NemotronAsrGgufParityTests
         var ct = TestContext.Current.CancellationToken;
         var audio = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1);
         string expected;
+        // Both files at the 0.32 s streaming chunk, which NVIDIA's file has only and the live transcription below takes.
         await using (var provider = Recognizer(reference))
         {
-            expected = (await provider.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(audio, null, ct)).Text;
+            var f32 = provider.GetRequiredService<ISpeechRecognizer>();
+            ((FrameSpeechRecognizer)f32.GetService(typeof(FrameSpeechRecognizer))!).FileChunkRows = StreamingChunkRows;
+            expected = (await f32.TranscribeAsync(audio, null, ct)).Text;
         }
 
         await using var gguf = Recognizer(path);
         var recognizer = gguf.GetRequiredService<ISpeechRecognizer>();
-        Assert.True(recognizer.GetService(typeof(FrameSpeechRecognizer)) is FrameSpeechRecognizer { StreamsNatively: true });
+        var frame = Assert.IsType<FrameSpeechRecognizer>(recognizer.GetService(typeof(FrameSpeechRecognizer)));
+        Assert.True(frame.StreamsNatively);
+        frame.FileChunkRows = StreamingChunkRows;
         var offline = await recognizer.TranscribeAsync(audio, null, ct);
         var live = new System.Text.StringBuilder();
         var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(320) } };
@@ -154,6 +170,7 @@ public sealed class NemotronAsrGgufParityTests
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var encoder = new SpeechEncoder(model, WellKnown.HiddenOutput);
         encoder.SelectLanguage(null);
+        encoder.ChunkRows = StreamingChunkRows;
         encoder.Encode(features.Values, features.Frames);
         rows = encoder.Rows;
         return encoder.Output.ToArray();

@@ -1467,10 +1467,9 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 96 rows on every SM count (from 65 up to 128 SMs; 129-192 rows in 64-row
-        // tiles there, #461).
+        // Blackwell serves Q4_K / Q5_K / IQ4_NL / IQ4_XS / Q4Z from 65 rows on every SM count (96 above 128 SMs before #610).
         bool blackwellServes = info.Features.Contains(DeviceFeatures.NativeGemmInt8) && format is ("q4_k" or "q5_k" or "iq4_nl" or "iq4_xs" or "q4z_g32" or "q4z_g128")
-            && rows >= 96;
+            && rows >= 65;
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) || blackwellServes,
             "The GPU does not take the int8 MMA GEMM for this format and row count (GeForce Ada: all; Blackwell: Q4_K / Q5_K / IQ4 / Q4Z).");
         var type = DataType.Get(format);

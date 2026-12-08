@@ -940,8 +940,9 @@ internal static class DiagnosticSwitches
     public static bool? MatvecTransposedSum { get; } = ReadBool("SHARPLIGHT_MV_XSUM");
 
     /// <summary>
-    /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA compiles run block-scaled FP8 matmuls (and gate / up pairs)
-    /// on the f32 split-K matvec instead of the skinny GEMM (0: none), or null for the default (GraphLowerer.PlainMatvecRows).
+    /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA (and SPIR-V) compiles run block-scaled FP8 matmuls (and gate / up pairs)
+    /// on the f32 split-K matvec instead of the skinny GEMM (0: none), or null for the default (GraphLowerer.PlainMatvecRows). SPIR-V
+    /// compiles take it where the transposed subgroup sums are on (#617).
     /// </summary>
     public static long[]? Fp8MatvecRows { get; } = Read("SHARPLIGHT_FP8_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
@@ -2218,7 +2219,7 @@ internal static class DiagnosticSwitches
     /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
     /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before. Also
     /// Q4Z_G32's (AWQ / compressed-tensors int4, #1652): its 5-8 rows go back to the int-dot matvec, 9-32 to the skinny GEMM / split-K gemm_cm2,
-    /// and Blackwell's int8 MMA GEMM starts at 96 (above 128 SMs) or 65 rows again instead of 33.
+    /// and Blackwell's int8 MMA GEMM starts at 65 rows again instead of 33.
     /// </summary>
     public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 

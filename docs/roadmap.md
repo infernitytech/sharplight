@@ -289,7 +289,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   FP8 k = 3 lost to the skinny GEMM (§28.1): on CUDA the f32 matvec's subgroup sums as one transposed butterfly make the 4-row
   verification step 12 % faster (FP8) and faster than the skinny GEMM on Qwen3-8B / RTX PRO 4500 (§238, bit-identical; a skinny GEMM for
   single rows cost 10 % at k = 0). On the 27B / RTX PRO 6000 (§277) MTP k = 3 gained 6.9 % (FP8) and 6.6 % (Q8_0), but the FP8 4-row
-  step was still 11 % behind the skinny GEMM; with 4 output rows per workgroup (#604, §321) it is level and k = 3 gained another 11-12 % (89 → 99.5 tok/s). The SPIR-V form is done (#510), FP8 2-row plain steps on the matvec (#509); 3-row plain steps on the 188-SM GPU: #924.
+  step was still 11 % behind the skinny GEMM; with 4 output rows per workgroup (#604, §321) it is level and k = 3 gained another 11-12 % (89 → 99.5 tok/s). The SPIR-V form is done (#510), FP8 2-row plain steps on the matvec (#509; Vulkan on Blackwell up to 3 rows, #617); 3-row plain steps on the 188-SM GPU: #924.
 - **MTP follow-ups**: the shared embedding / LM head, device-side verification (greedy and sampled), the footprint of the
   records and the head, the DeepSeek-V3 / GLM-4.5 NextN heads and the chunked delta rule in rollback-form graphs are done
   (§17.4). Left: acceptance of the NextN heads on real DeepSeek-V3 / GLM-4.5 checkpoints (only tiny models were run).

@@ -267,6 +267,7 @@ Read the note of every area your change touches before you start:
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
+| [bashkit.md](docs/notes/bashkit.md) | bashkit (sandboxed in-process bash for agent tools) from C#: C ABI v1, binding spike `samples/Sharplight.Bashkit`, its gaps |
 
 Open-core split (#1946, #1947): the batching engine (continuous batching, step pricing, wave hold, micro-batches, the paged KV block /
 prefix cache, speculative decoding) is a Sharplight Server feature in the private sharplight-server repository; its scheduler notes, tests
