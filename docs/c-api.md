@@ -685,9 +685,13 @@ Sampling fields, `stop`, `max_tokens` and `on_text` are ignored (`tools` count: 
 With several `slots` each slot is a session with its own context: a request runs on the idle session that holds most of its prompt, so
 the request after a warm-up finds the prefix whichever slot computed it, as long as that session is idle and no other request has replaced
 its context since (a session holds one context; a second conversation with another prefix on the same session replaces it). A repeated
-warm-up of a prefix a session still holds computes nothing (`cached_tokens` = `prompt_tokens`, #2320). Sessions only append: a request
-whose prompt continues a session's whole context (the next turn, with the answer rendered as it was generated) skips that part, any other
-prompt, the same one again included, is computed from its start (a prefix cache shared by requests is part of Sharplight Server's engine).
+warm-up of a prefix a session still holds computes nothing (`cached_tokens` = `prompt_tokens`, #2320). A session keeps the
+start of its context that the new prompt shares and drops the rest (#2345): the next turn skips everything before it, the same prompt
+again (regenerate) everything but its last token, and another conversation with the same system message that message, also when the
+session holds another conversation's answer. Models with recurrent state (Mamba, RWKV, gated delta nets) cannot drop rows: there the
+prompt must continue the session's whole context, else it is computed from its start. Models with sliding-window layers (Gemma) keep
+window-sized caches, so dropping more than about one pass of rows (`batch_tokens`) starts over too (docs/kv-cache.md section 1). A
+prefix cache shared by requests is part of Sharplight Server's engine.
 
 A chat request or warm-up that fails because the device was lost (or that is submitted after the loss) returns
 `SHARPLIGHT_ERROR_DEVICE_LOST` (#691; .NET: `DeviceLostException`); other generation failures return `SHARPLIGHT_ERROR_INTERNAL` with
