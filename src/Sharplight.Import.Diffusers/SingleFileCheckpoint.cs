@@ -80,7 +80,7 @@ internal static partial class SingleFileCheckpoint
                 return WanConfig.Architecture;
             }
 
-            if (MiniMaxH3Checkpoint.TransformerPrefix(names) is not null || MiniMaxH3AudioVaeCheckpoint.IsAudioVae(names))
+            if (MiniMaxH3Checkpoint.TransformerPrefix(names) is not null || MiniMaxH3VideoVaeCheckpoint.IsVideoVae(names) || MiniMaxH3AudioVaeCheckpoint.IsAudioVae(names))
             {
                 return MiniMaxH3Config.Architecture;
             }
@@ -108,6 +108,11 @@ internal static partial class SingleFileCheckpoint
             if (QwenImage21Checkpoint.TransformerPrefix(names) is not null)
             {
                 return QwenImage21Config.Architecture;
+            }
+
+            if (MiniMaxH3TextEncoderCheckpoint.Matches(path, names))
+            {
+                return MiniMaxH3TextEncoderCheckpoint.Kind;
             }
 
             if (names.Any(n => n.StartsWith(UNetPrefix, StringComparison.Ordinal)))

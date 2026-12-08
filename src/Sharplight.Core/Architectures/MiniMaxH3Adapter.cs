@@ -10,12 +10,18 @@ namespace Sharplight.Architectures;
 /// <see cref="ModelKinds.VideoGeneration"/> model. So far it builds the denoiser of both released checkpoints — the first / last frame
 /// one (<c>fl2va</c>: text and zero, one or two keyframes) and the reference one (<c>ref2va</c>: text and reference pictures, videos
 /// and audio), which differ only in their weights — as <see cref="VideoDiffusionGraphs.Denoise"/>
-/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>), and with the audio VAE file as a companion (<see cref="MiniMaxH3CompanionAdapter"/>) its
+/// (<see cref="MiniMaxH3TransformerGraphBuilder"/>); with its text encoder (Qwen3-VL-32B's language model, a companion file,
+/// <see cref="MiniMaxH3CompanionAdapter"/>) the text-only <see cref="VideoDiffusionGraphs.TextEncode"/> graph (the hidden state after
+/// layer 50, <c>context</c> of the denoiser); and with the video VAE companion (weights <c>vae.*</c>, metadata <c>minimax_h3.vae.*</c>,
+/// <see cref="MiniMaxH3VideoVaeHyperParameters"/>) its per-tile encoder and decoder graphs <see cref="VideoDiffusionGraphs.VaeEncodeFrame"/>,
+/// <see cref="VideoDiffusionGraphs.VaeEncodeClip"/> and <see cref="VideoDiffusionGraphs.VaeDecodeClip"/> (<see cref="MiniMaxH3VideoVaeGraphBuilder"/>;
+/// the host side is <see cref="MiniMaxH3VideoVae"/>). With the audio VAE companion its
 /// <see cref="ModelComponentRoles.AudioVae"/> component (<see cref="MiniMaxH3AudioVaeGraphBuilder"/>). No video generator serves the model yet.
 /// </summary>
 /// <remarks>
 /// Canonical vocabulary: the transformer as documented on <see cref="MiniMaxH3TransformerGraphBuilder"/>. Metadata:
-/// <c>minimax_h3.transformer.*</c> (<see cref="MiniMaxH3HyperParameters"/>), <c>minimax_h3.variant</c> (<c>fl2va</c> or <c>ref2va</c>),
+/// <c>minimax_h3.transformer.*</c> (<see cref="MiniMaxH3HyperParameters"/>), <c>minimax_h3.text_encoder_source.*</c> (the text encoder's own
+/// canonical metadata, weights under <c>text_encoder.</c>) and <c>minimax_h3.text_encoder.layer</c>, <c>minimax_h3.variant</c> (<c>fl2va</c> or <c>ref2va</c>),
 /// <c>minimax_h3.scheduler.shift</c> and <c>audio_shift</c>, <c>minimax_h3.vae.spatial_downscale</c>, and the defaults
 /// <c>minimax_h3.default_width</c>, <c>default_height</c>, <c>default_frames</c>, <c>default_steps</c>. The denoiser is rebuilt per
 /// row layout with the dimensions <see cref="VideoDiffusionGraphs.FramesDimension"/>, <see cref="VideoDiffusionGraphs.Height"/>,
@@ -46,8 +52,18 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
     /// </summary>
     public const string AudioVaeRatesKey = "rates";
 
+    /// <summary>The canonical weight prefix of the text encoder (a decoder language model).</summary>
+    public const string TextEncoderPrefix = "text_encoder.";
+
+    /// <summary>The metadata prefix of the text encoder's own canonical metadata.</summary>
+    public const string TextEncoderSourcePrefix = Prefix + "text_encoder_source.";
+
+    /// <summary>The decoder layer whose output conditions the transformer (diffusers' <c>text_encoder_layer</c>: Qwen3-VL-32B's <c>hidden_states[50]</c>).</summary>
+    public const int DefaultTextEncoderLayer = 50;
+
     private const string Prefix = Architecture + ".";
     private const string TransformerPrefix = "transformer.";
+    private const string VaePrefix = "vae.";
     private const int DefaultContextLength = 128;
     private const string AudioVaePrefix = Prefix + "audio_vae.";
 
@@ -104,6 +120,24 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             graphs[MiniMaxH3AudioVaeGraphBuilder.EncodeGraph] = MiniMaxH3AudioVaeGraphBuilder.BuildEncoder(src.Weight, audioVae);
         }
 
+        var vae = MiniMaxH3VideoVaeHyperParameters.Present(src, Prefix) ? MiniMaxH3VideoVaeHyperParameters.Read(src, Prefix) : null;
+        if (vae is not null)
+        {
+            // One spatial tile per graph: the frame up to the tile size (the host tiles larger frames, MiniMaxH3VideoVae).
+            int tileHeight = MiniMaxH3VideoVae.TileLength(vae, (int)height);
+            int tileWidth = MiniMaxH3VideoVae.TileLength(vae, (int)width);
+            graphs[VideoDiffusionGraphs.VaeEncodeFrame] = MiniMaxH3VideoVaeGraphBuilder.BuildEncoder(src.Weight, vae, 1, tileHeight, tileWidth);
+            graphs[VideoDiffusionGraphs.VaeEncodeClip] = MiniMaxH3VideoVaeGraphBuilder.BuildEncoder(src.Weight, vae, vae.ClipLength, tileHeight, tileWidth);
+            graphs[VideoDiffusionGraphs.VaeDecodeClip] = MiniMaxH3VideoVaeGraphBuilder.BuildDecoder(src.Weight, vae, MiniMaxH3VideoVae.DecodeLatentFrames(vae),
+                tileHeight / vae.SpatialDownscale, tileWidth / vae.SpatialDownscale);
+        }
+
+        bool hasTextEncoder = src.Has(TextEncoderSourcePrefix + "architecture");
+        if (hasTextEncoder)
+        {
+            graphs[VideoDiffusionGraphs.TextEncode] = BuildTextEncoder(src, transformer, sequence.TextRows);
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,
@@ -112,14 +146,43 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
-            Description = Describe(src, transformer, multiple, defaultFrames, audioVae),
+            Description = Describe(src, transformer, vae, multiple, defaultFrames, hasTextEncoder, audioVae),
         };
+    }
+
+    /// <summary>
+    /// The text-encoder graph over one prompt of <paramref name="rows"/> tokens (the prompt verbatim, no template, no padding): the residual
+    /// stream after decoder layer <c>minimax_h3.text_encoder.layer</c> (default <see cref="DefaultTextEncoderLayer"/>), before any final
+    /// norm. A stack cut for its hidden states (no <c>output_norm.weight</c>: the released text-encoder files hold Qwen3-VL-32B's first 50
+    /// layers) gives the output of its last layer.
+    /// </summary>
+    private static Graph.ComputeGraph BuildTextEncoder(ModelSource src, MiniMaxH3HyperParameters transformer, int rows)
+    {
+        var textSource = DecoderTextEncoder.Source(src, TextEncoderSourcePrefix, TextEncoderPrefix);
+        var decoder = DecoderHyperParameters.Read(textSource);
+        if (decoder.NEmbd != transformer.TextDim)
+        {
+            throw new InvalidDataException($"The MiniMax H3 transformer takes text states of width {transformer.TextDim}; the text encoder's are {decoder.NEmbd} wide "
+                + "(it needs Qwen3-VL-32B's language model).");
+        }
+
+        int layer = src.Get(Prefix + "text_encoder.layer", DefaultTextEncoderLayer);
+        if (decoder.LogicalLayers < layer)
+        {
+            layer = textSource.Weights.ContainsKey("output_norm.weight")
+                ? throw new InvalidDataException($"MiniMax H3 conditions on the hidden state after text-encoder layer {layer}; the text encoder has {decoder.LogicalLayers} layers.")
+                : decoder.LogicalLayers;
+        }
+
+        return new DecoderGraphBuilder(textSource, new AdapterOptions { IncludeAuxiliaryGraphs = false }, decoder)
+            .BuildLayerHiddenStates(VideoDiffusionGraphs.TextEncode, VideoDiffusionGraphs.Tokens, VideoDiffusionGraphs.Hidden, rows, layer);
     }
 
     // The audio VAE (a companion file, MiniMaxH3CompanionAdapter) is there.
     private static bool HasAudioVae(ModelSource src) => src.Weights.ContainsKey(MiniMaxH3AudioVaeGraphBuilder.WeightPrefix + "dec_in_proj.weight");
 
-    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, int multiple, int defaultFrames, MiniMaxH3AudioVaeParameters? audioVae)
+    private static ModelDescription Describe(ModelSource src, MiniMaxH3HyperParameters transformer, MiniMaxH3VideoVaeHyperParameters? vae, int multiple, int defaultFrames,
+        bool hasTextEncoder, MiniMaxH3AudioVaeParameters? audioVae)
     {
         string variant = src.Get(Prefix + "variant", FirstLastFrameVariant);
         var scheduler = new ComponentConfigBuilder()
@@ -139,10 +202,24 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             .Add(DiffusionConfigKeys.GuidanceScale, 1.0)
             .Add(VideoConfigKeys.FirstFrameConditioning, variant == FirstLastFrameVariant)
             .Add(VideoConfigKeys.LastFrameConditioning, variant == FirstLastFrameVariant);
-        List<ModelComponent> components = [];
+        var components = new List<ModelComponent>();
+        if (hasTextEncoder)
+        {
+            // The prompt goes in verbatim at its own length (no template, no special tokens, no padding): the graph is rebuilt per
+            // length (dimension VideoDiffusionGraphs.ContextLengthDimension), as the denoiser.
+            components.Add(new ModelComponent
+            {
+                Role = ModelComponentRoles.TextEncoder,
+                Graphs = [VideoDiffusionGraphs.TextEncode],
+                WeightPrefixes = [TextEncoderPrefix],
+            });
+            components.Add(new ModelComponent { Role = ModelComponentRoles.Tokenizer });
+        }
+
+        List<ModelComponent> audioComponents = [];
         if (audioVae is not null)
         {
-            components.Add(new ModelComponent
+            audioComponents.Add(new ModelComponent
             {
                 Role = ModelComponentRoles.AudioVae,
                 Graphs = [MiniMaxH3AudioVaeGraphBuilder.DecodeGraph, MiniMaxH3AudioVaeGraphBuilder.EncodeGraph],
@@ -158,6 +235,7 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
             Kind = ModelKinds.VideoGeneration,
             Components =
             [
+                .. components,
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.Transformer,
@@ -169,8 +247,24 @@ internal sealed class MiniMaxH3Adapter : IModelAdapter
                         .Add(DiffusionConfigKeys.Downscale, multiple / transformer.PatchSize)
                         .Build(),
                 },
+                .. (vae is not null
+                    ?
+                    [
+                        new ModelComponent
+                        {
+                            Role = ModelComponentRoles.Vae,
+                            Graphs = [VideoDiffusionGraphs.VaeEncodeFrame, VideoDiffusionGraphs.VaeEncodeClip, VideoDiffusionGraphs.VaeDecodeClip],
+                            WeightPrefixes = [VaePrefix],
+                            Config = new ComponentConfigBuilder()
+                                .Add(DiffusionConfigKeys.LatentChannels, vae.LatentChannels)
+                                .Add(DiffusionConfigKeys.Downscale, vae.SpatialDownscale)
+                                .Add(VideoConfigKeys.TemporalDownscale, vae.TemporalDownscale)
+                                .Build(),
+                        },
+                    ]
+                    : Array.Empty<ModelComponent>()),
                 new ModelComponent { Role = ModelComponentRoles.Scheduler, Config = scheduler.Build() },
-                .. components,
+                .. audioComponents,
             ],
             Config = model.Build(),
         };

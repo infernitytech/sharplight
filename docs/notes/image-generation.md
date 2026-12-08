@@ -100,6 +100,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The graph's row order differs from diffusers' packed order on purpose (positions are an input, attention has no mask): compare through the
   `text_indices` / `video_indices` / `audio_indices` of `reference/index.json`. The released GGUFs carry no metadata: hyper-parameters come from
   shapes, rotary frequencies from the length of `rope.inv_freq`, the variant from the file name.
+  Text encoder (#2338, docs/model-support/2338.md): the released Qwen3-VL-32B files are cut to 50 layers in transformers' names (also the GGUF,
+  no metadata) and load through `MiniMaxH3TextEncoderCheckpoint` with the embedded Qwen3-VL tokenizer; tiny model and transformers references
+  from `~/venvs/diffusers-cuda/bin/python tools/make-tiny-minimax-h3-text-encoder.py` into `~/models/video/tiny-random-minimax-h3-te`
+  (`Env.TinyMiniMaxH3TextEncoder`; artifact `models/tiny-random-minimax-h3-te-issue-2338.tar.gz`; the tokenizer comes from
+  `~/models/hf/Qwen3-VL-32B-Instruct-tokenizer`). gguf-py cannot quantize K-quants: the tool writes random valid blocks and gives the reference
+  their dequantized values.
+- MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
+  `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
+  artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's
+  references). With
+  `--real <MiniMaxAI vae folder>` it writes references of the released VAE into `~/models/video/minimax-h3-vae/reference`, which
+  `ReleasedVaeMatchesDiffusers` compares with Comfy-Org's f16 file there (CPU, minutes). The graphs are per spatial tile and temporal chunk;
+  tiling / chunking / blends live in `MiniMaxH3VideoVae` (host), so the generator compiles the three graphs once per tile size. Tiling changes
+  the output (the decoder attends over the whole tile), so it is on by default, as in the release.
 - MiniMax H3 audio VAE (#2337, docs/model-support/2337.md): a companion file (role `audio-vae`, `MiniMaxH3CompanionAdapter`), mono graphs —
   stereo is two runs. Tiny VAE + references from `~/venvs/diffusers/bin/python tools/make-tiny-minimax-h3-audio-vae.py` (own tool and test class
   `TinyMiniMaxH3AudioVaeTests`, so the parallel VAE / text-encoder issues don't touch the same lines) into `tiny-random-minimax-h3/audio-vae`; `--real`

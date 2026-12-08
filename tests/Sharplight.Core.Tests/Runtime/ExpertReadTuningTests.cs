@@ -52,8 +52,9 @@ public sealed unsafe class ExpertReadTuningTests
     [Fact]
     public void ADriveWithALatencyPerReadGetsADeeperQueueAndEveryRank()
     {
-        // 20 ms per read: a loaded host's scheduling delays (a few ms) do not hide that the reads overlap.
-        Tune(() => new ThreadPoolExpertReader(2, latencySeconds: 0.02), (reader, store, log) =>
+        // 20 ms per read: a loaded host's scheduling delays (a few ms) do not hide that the reads overlap. Through the page cache: a real drive
+        // that serializes direct reads (~10 ms each on a container's disk, issue #2177) adds to the emulated latency and caps the overlap.
+        Tune(() => new ThreadPoolExpertReader(2, latencySeconds: 0.02, direct: false), (reader, store, log) =>
         {
             Assert.True(reader.Depth >= 16, string.Join('\n', log));
             Assert.True(store.PredictsAllRanks, string.Join('\n', log));
@@ -66,7 +67,8 @@ public sealed unsafe class ExpertReadTuningTests
     [Fact]
     public void AnIoUringWithALatencyPerReadGetsADeeperQueueAndEveryRank()
     {
-        using (var probe = ExpertReaders.TryCreateIoUring(2, out string? reason, latencySeconds: 0.02))
+        IoUringExpertReader.TryCreate(2, out var probe, out string? reason, latencySeconds: 0.02, direct: false);
+        using (probe)
         {
             if (probe is null)
             {
@@ -74,7 +76,7 @@ public sealed unsafe class ExpertReadTuningTests
             }
         }
 
-        Tune(() => ExpertReaders.TryCreateIoUring(2, out _, latencySeconds: 0.02)!, (reader, store, log) =>
+        Tune(() => IoUringExpertReader.TryCreate(2, out var ring, out _, latencySeconds: 0.02, direct: false) ? ring! : throw new InvalidOperationException("io_uring"), (reader, store, log) =>
         {
             Assert.True(reader.Depth >= 16, string.Join('\n', log));
             Assert.True(store.PredictsAllRanks, string.Join('\n', log));
@@ -86,7 +88,7 @@ public sealed unsafe class ExpertReadTuningTests
     public void ABandwidthBoundDriveKeepsTheDefaults()
     {
         // 12 kB per read at 20 MB/s: 0.6 ms per read, one at a time or many.
-        Tune(() => new ThreadPoolExpertReader(2, bytesPerSecond: 20e6), (reader, store, log) =>
+        Tune(() => new ThreadPoolExpertReader(2, bytesPerSecond: 20e6, direct: false), (reader, store, log) =>
         {
             Assert.True(reader.Depth <= 4, string.Join('\n', log));
             Assert.False(store.PredictsAllRanks, string.Join('\n', log));
