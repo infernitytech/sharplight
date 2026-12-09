@@ -21,7 +21,6 @@ namespace Sharplight.Runtime;
 /// </summary>
 internal static class ActivationLiveness
 {
-
     /// <summary>
     /// The lowering keeps graph order when the level order's peak exceeds graph order's by this factor and by
     /// <see cref="LevelOrderSlack"/> (<c>GraphLowerer.ScheduleMemoryRatio</c>, #1273).
