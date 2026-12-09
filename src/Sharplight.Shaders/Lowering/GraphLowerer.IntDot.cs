@@ -225,7 +225,10 @@ internal sealed partial class GraphLowerer
     /// quantizing x itself (<see cref="IntDotSharedX"/>; RTX 4090: SmolLM2-135M 773 vs 755 µs, Qwen3-0.6B 1,333 vs 1,279 µs; #2481). Since the
     /// dual gate / up matvec writes the down projection's q8_1 row on WGSL (<c>MQ_Y8L</c>, #2538) Qwen3-0.6B is level (1,286-1,307 vs
     /// 1,282-1,286 µs, decode level) and 8 % faster barrier-free, but SmolLM2-135M (gate / up K = 576: f32 matvec, only the down projection
-    /// on int-dot) stays 2 % slower with barriers (772 vs 756 µs, decode 2-3 % lower), so they stay exact.
+    /// on int-dot) stays 2 % slower with barriers (772 vs 756 µs, decode 2-3 % lower), so they stay exact. Neither fix of #2631 gets SmolLM2
+    /// there (docs/benchmarks/2631.md): Q8_0R on int-dot from K % 64 put every projection on it at 777 µs (no faster barrier-free either), and
+    /// the f32 dual matvec cannot write the q8_1 row cheaply, because every 32-row workgroup layout it would need costs at least +16 µs per step
+    /// against the ≤ 5 µs the down projection would save.
     /// </summary>
     private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
 
