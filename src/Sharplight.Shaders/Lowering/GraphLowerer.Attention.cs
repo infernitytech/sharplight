@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -484,6 +485,8 @@ internal sealed partial class GraphLowerer
             if (slice == 0 && split)
             {
                 long splitRows = SplitRowsOf(plan);
+                // `main` with SPLITS keeps its rows on grid y unfolded (z = the key ranges): only few rows take it (#2472).
+                Debug.Assert(splitRows <= Grid.RowFold, "SPLITS rows past the grid's y limit");
                 variants.Add(new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "main", splitMacros),
                     b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
             }
@@ -1176,7 +1179,7 @@ internal sealed partial class GraphLowerer
         {
             long sequenceRows = plan.SequenceRows;
             return new KernelVariant(FlashWhen(plan), kernel,
-                b => new Grid((uint)plan.HQ, Grid.Div(sequenceRows, blockRows), (uint)(Rows(b, q) / sequenceRows * keySplits)));
+                b => Grid.Sequences(plan.HQ, Grid.Div(sequenceRows, blockRows), Rows(b, q) / sequenceRows * keySplits));
         }
 
         if (runs is null)
@@ -1915,7 +1918,7 @@ internal sealed partial class GraphLowerer
         {
             long sequenceRows = plan.SequenceRows;
             return new KernelVariant(FlashWhen(plan), kernel,
-                b => new Grid((uint)plan.HQ, Grid.Div(sequenceRows, 64), (uint)(Rows(b, q) / sequenceRows * keySplits)));
+                b => Grid.Sequences(plan.HQ, Grid.Div(sequenceRows, 64), Rows(b, q) / sequenceRows * keySplits));
         }
 
         return new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 64), (uint)keySplits));
@@ -2628,7 +2631,7 @@ internal sealed partial class GraphLowerer
         var kernel = Lib("attention.slang", "fa", macros);
         long sequenceRows = plan.SequenceRows;
         var flash = sequenceRows > 0
-            ? new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(sequenceRows, 32), (uint)(Rows(b, q) / sequenceRows)))   // grid z: the sequences
+            ? new KernelVariant(FlashWhen(plan), kernel, b => Grid.Sequences(plan.HQ, Grid.Div(sequenceRows, 32), Rows(b, q) / sequenceRows))   // grid z: the sequences
             : new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
         EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
     }

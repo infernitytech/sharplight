@@ -119,7 +119,7 @@ public sealed class LlmModel : IDisposable
             Devices = [.. load.Devices],
             Fallback = load.Fallback,
             DeviceReserveBytes = load.DeviceReserveBytes,
-            ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
+            ContextLength = ViewContextLength(model),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
             MatrixPrecision = load.MatrixPrecision,
@@ -238,6 +238,22 @@ public sealed class LlmModel : IDisposable
         }
 
         return CreateSession(layout, graph, maxTokens: rows, wrapCachePositions: true);
+    }
+
+    /// <summary>
+    /// Device memory of the session <see cref="CreateSession(string, long?, int)"/> compiles over <paramref name="graph"/> (this view's context, passes of
+    /// <see cref="BatchTokens"/> rows, the window-sized caches where it uses them), for clients that hold one (#2469).
+    /// </summary>
+    /// <remarks>
+    /// A view of a model loaded without devices (a host sizing it before the load) cannot know the rows the automatic choice will take on the devices,
+    /// so it counts the most the choice takes (<c>AutomaticMaxBatchTokens</c>) rather than the device-less floor.
+    /// </remarks>
+    /// <param name="graph">The decoder graph.</param>
+    internal ModelFootprint EstimateSession(string graph)
+    {
+        var definition = Definition.Graph(graph);
+        int rows = _options.Devices.Count == 0 && _options.MaxBatchTokens <= 0 ? Math.Max(AutomaticMaxBatchTokens, PrefixPassRows) : BatchTokens;
+        return SessionFootprint(definition, _options.ContextLength, rows, SessionLayout(definition, _options.ContextLength, rows));
     }
 
     /// <summary>
@@ -946,6 +962,15 @@ public sealed class LlmModel : IDisposable
     /// small models (fewer launches, larger GEMM grids, one attention pass over the prompt).
     /// </remarks>
     public int BatchTokens => _batchTokens ??= ResolveBatchTokens();
+
+    /// <summary>
+    /// The context of a view's sessions over <paramref name="model"/> when it was loaded with <see cref="TaskLoadOptions"/> rather than
+    /// <see cref="LlmLoadOptions"/>: its <see cref="TaskLoadOptions.ContextLength"/>, or the model's own context up to 8,192 positions.
+    /// </summary>
+    /// <param name="model">The model the view is over.</param>
+    internal static int ViewContextLength(TaskModel model)
+        => model.Options is LlmLoadOptions llm ? llm.ContextLength
+            : model.Options.ContextLength > 0 ? model.Options.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192));
 
     private int ResolveBatchTokens()
     {

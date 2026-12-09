@@ -220,9 +220,43 @@ internal sealed partial class GraphLowerer
     /// Whether single rows stay on the f32 matvec (<see cref="Runtime.CompileOptions.ExactSingleRowActivations"/>): those of Q8_0 weights,
     /// on Metal those of every format (<see cref="IntDotMinRows"/>). By default only SPIR-V compiles take the int-dot matvec for them (#157:
     /// NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant verification rows slowly, while on CUDA it is the faster
-    /// single-row kernel; benchmarks §158).
+    /// single-row kernel; benchmarks §158). WGSL keeps them on the f32 matvec too: with wgpu's barrier before every dispatch, Q8_0 single
+    /// rows on the int-dot matvec cost 2-4 % more GPU time per decode step than the f32 split-K matvec, even with the int-dot matvec
+    /// quantizing x itself (<see cref="IntDotSharedX"/>; RTX 4090: SmolLM2-135M 773 vs 755 µs, Qwen3-0.6B 1,333 vs 1,279 µs; #2481).
     /// </summary>
     private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
+
+    /// <summary>
+    /// True when the single-row int-dot matvec may quantize its activation row into shared memory itself (<c>MQ_XS</c> in mmvq.slang, #2481)
+    /// instead of reading the q8_1 row of a quantize_q8_1 launch: WGSL compiles (<c>SHARPLIGHT_MMVQ_SHARED_X=0</c> turns it off). On WebGPU
+    /// every launch is a barrier-separated dispatch: Qwen3-0.6B Q4_K_M decode runs 55 dispatches fewer per step at the same GPU time, and
+    /// Q8_0 single rows on the int-dot matvec (<c>--exact-q8 false</c>) 1,429 → ~1,333 µs of GPU time per step.
+    /// </summary>
+    private bool IntDotSharedX => _opt.Target == ShaderTarget.Wgsl && DiagnosticSwitches.IntDotSharedX;
+
+    /// <summary>
+    /// True when the single-row variant of an int-dot matvec over x (<paramref name="source"/>'s rows of <paramref name="k"/> values) quantizes
+    /// x into shared memory itself (<see cref="IntDotSharedX"/>): one activation row per row of x, f32 rows, single rows served
+    /// (<paramref name="minRows"/> 1) and larger ones too (they keep the quantize_q8_1 launch, from 2 rows on), the q8_1 row and the
+    /// matvec's partial sums fitting the workgroup memory, and no producer writing the q8_1 rows of single steps (a row norm's copy,
+    /// <see cref="NormQ8Copy"/>, costs the reader nothing). Not in compiles with row-invariant rows: their 2-4-row steps read the q8_1
+    /// rows in the single-row layout and must round as the single row does, which WGSL (no <c>precise</c> through naga) does not promise
+    /// across two different kernels.
+    /// </summary>
+    private bool QuantizesSingleRowInMatvec(Value source, TensorRef x, long xStride, long rowsPerLead, long k, long n, long minRows, long maxRows)
+    {
+        if (!IntDotSharedX || rowsPerLead != 1 || minRows != 1 || maxRows < 2 || x.Type != DataType.F32 || k % 32 != 0
+            || k + k / 4 + 1024 > _opt.MaxSharedMemory || InvariantRows > 0 || n > IntDotSharedXMaxOutputs)
+        {
+            return false;
+        }
+
+        var root = RootOf(source);
+        bool shareable = x.Buffer == _arena && (ReferenceEquals(x, Ref(source)) || FlattenedRowsOf(x, Ref(source))) && !_concatSliceRoots.Contains(root)
+                         && _refs.TryGetValue(root, out var rootRef) && rootRef.Buffer == _arena;
+        return !(shareable && (NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } norm && norm.Written(1)
+                               || ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced && produced.Written(1)));
+    }
 
     /// <summary>
     /// Emits the activation quantization and the integer-dot matvec launches of a matmul (or of a dual matmul when
@@ -237,15 +271,18 @@ internal sealed partial class GraphLowerer
         Value? output = null)
     {
         epilogueArgs ??= [];
-        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && TryGetMatvecGroup(member, out var g)
-            ? g : null;
-        var buckets = new Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)>();
         var w = weights[0];
         long minRows = IntDotFirstRow(w.Type);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         long maxRows = IntDotMaxRows(w.Type, k, n);
         bool InRange(Bindings b) => rows(b) >= minRows && rows(b) <= maxRows;
-        var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, maxRows);
+        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && TryGetMatvecGroup(member, out var g)
+            ? g : null;
+        // The single-row variant quantizes x itself (#2481; the quantize_q8_1 launch runs from 2 rows on), unless the matmul belongs to a
+        // multi-output group: one quantize launch and one merged matvec are fewer launches than a self-quantizing matvec per member.
+        bool sharedX = group is null && QuantizesSingleRowInMatvec(source, x, xStride, rowsPerLead, k, n, minRows, maxRows);
+        var buckets = new Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)>();
+        var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, sharedX ? 2 : minRows, maxRows);
 
         int format = WeightFormat(w.Type)!.Value;
         long chunks = k / IntDotChunkValues(w.Type);
@@ -260,7 +297,8 @@ internal sealed partial class GraphLowerer
             }
 
             // Buckets with row-invariant rows keep the single-row layout (same K split per row).
-            var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
+            var layout = sharedX && columns == 1 ? SharedXLayout(n, chunks, w.Type, weights.Length > 1)
+                : IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
             var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", yStride ?? n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
                 ("DUAL", weights.Length - 1), ("KERNEL_MMVQ", 1));
@@ -283,6 +321,12 @@ internal sealed partial class GraphLowerer
                 {
                     AddCrossWorkgroupMacros(macros);
                 }
+            }
+
+            if (sharedX)
+            {
+                // The single-row variant quantizes x itself; the others take the same parameters.
+                macros[columns == 1 ? "MQ_XS" : "MQ_XS_ARG"] = "1";
             }
 
             AlignIntDotLoads(macros);
@@ -312,11 +356,13 @@ internal sealed partial class GraphLowerer
             variants = [.. variants.Select(v => v with { When = b => v.When(b) && !(group.IntDotServes?.Invoke(b) ?? false) })];
         }
 
+        PointerArg[] xArgs = sharedX ? [Pointer(quantized), Pointer(x)] : [Pointer(quantized)];
+        TensorRef[] xInputs = sharedX ? [quantized, x] : [quantized];
         Emit($"{label} int-dot", nodes, variants,
             y8 is null
-                ? [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
-                : [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals!), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
-            [quantized, .. weights, .. epilogueArgs], y8 is null ? [y] : [y, y8, y8Arrivals!]);
+                ? [.. xArgs, .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
+                : [.. xArgs, .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals!), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
+            [.. xInputs, .. weights, .. epilogueArgs], y8 is null ? [y] : [y, y8, y8Arrivals!]);
     }
 
     /// <summary>
@@ -877,6 +923,29 @@ internal sealed partial class GraphLowerer
         }
 
         return (rowsPerGroup, subgroups, _opt.SubgroupSize);
+    }
+
+    /// <summary>
+    /// Most outputs of a single-row int-dot matvec that quantizes x itself (<see cref="QuantizesSingleRowInMatvec"/>): every workgroup reads
+    /// the f32 row, so a vocabulary-wide head (Qwen3-0.6B: 151,936 outputs, ~19,000 workgroups) reads it more often than one quantize
+    /// launch costs it.
+    /// </summary>
+    private const long IntDotSharedXMaxOutputs = 16384;
+
+    /// <summary>
+    /// Layout of the single-row int-dot matvec that quantizes x itself (<c>MQ_XS</c>, #2481): 8 weight rows per workgroup of 4 subgroups,
+    /// each row on half a subgroup, so that a workgroup's quantization of x serves 8 outputs (one row per workgroup re-reads x 8x as
+    /// often; Qwen3-0.6B Q8_0 decode on the RTX 4090, GPU busy per step with wgpu's barriers ~1,495 → ~1,330 µs).
+    /// <c>SHARPLIGHT_MMVQ_SHARED_X_LAYOUT</c> forces another one.
+    /// </summary>
+    private (int Rows, int Subgroups, int LanesPerRow) SharedXLayout(long n, long chunks, DataType type, bool dual)
+    {
+        if (DiagnosticSwitches.IntDotSharedXLayout is { } forced)
+        {
+            return (forced[0], forced[1], forced.Length > 2 ? Math.Min(forced[2], _opt.SubgroupSize) : _opt.SubgroupSize);
+        }
+
+        return _opt.SubgroupSize >= 16 ? (1, 4, _opt.SubgroupSize / 2) : IntDotLayout(1, n, chunks, type, dual);
     }
 
     /// <summary>The launch-condition guard that keeps the f32 matvec/GEMM launches off the int-dot row range.</summary>

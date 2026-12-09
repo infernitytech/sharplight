@@ -1,0 +1,6 @@
+model /home/bglueck/scratch/2469/tiny-random-minimax-h3-pipeline/diffusion_models/minimax_h3_fl2va_tiny.safetensors (video-generation)
+baseline: process 386 MiB
+estimate 1450 MiB (TaskModelLoader.Prepare)
+loaded + prepared (247 ms): process 386 MiB (+0), UsedByUs +0 MiB (peak +0), tracked 0 MiB (peak 0), resident 1450 MiB
+video 124 frames 1376x768, 2 steps (12864 ms): process 842 MiB (+456), UsedByUs +427 MiB (peak +427), tracked 421 MiB (peak 421), resident 1450 MiB
+peak: UsedByUs +427 MiB, compilations 421 MiB; estimate 1450 MiB (at or above the peak)

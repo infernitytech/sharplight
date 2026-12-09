@@ -1057,7 +1057,9 @@ public static class PlacementPlanner
     /// at 512 and 2048 rows it measured 1.21-1.33 times the live peak on the Android Adreno Vulkan profile, 1.21-1.37 on Apple family 10 and
     /// 1.41-1.43 on the RTX 4090 CUDA profile (#1153; the earlier bound of four largest outputs counted 4-30 times the arena), so 1.5 times
     /// covers them. Routed experts add sorted expert rows: 2.5-2.8 times on CUDA (<see cref="ArenaPerLiveBytesTenths"/>), so such graphs count
-    /// three times. Two largest intermediate values are the floor for graphs with one dominant node (a node's input and output plus a dense copy).
+    /// three times. Two largest intermediate values are the floor for graphs with one dominant node (a node's input and output plus a dense copy),
+    /// and so are the values alive at a node plus a scratch matrix the lowering allocates for it that can outweigh them (a Conv1d's im2col
+    /// columns, <see cref="ActivationLiveness.NodeScratchBytes"/>: Kokoro's acoustic decoder, 3,680 MiB of CUDA arena against 1,757 MiB live, #2469).
     /// Mask2Former / OneFormer (Swin tiny / large, DiNAT large) at their built sizes: 1.22-1.57 times the level-order peak on the RTX 4090
     /// CUDA profile (1.57: OneFormer dinat-large, whose placement alternatives grow the first lowering's 1.43), 1.18-1.43 on the Adreno
     /// Vulkan profile (#2468). Not in this arena: the split-K partials of devices that do not order every launch, three rotating buffers of
@@ -1082,9 +1084,9 @@ public static class PlacementPlanner
             }
         }
 
-        long live = ActivationLiveness.PeakBytes(graph, options);
+        var (live, withScratch) = ActivationLiveness.Peaks(graph, options);
         long tenths = graph.Nodes.Any(IsRoutedExpertProduct) ? ArenaPerLiveBytesTenthsWithExperts : ArenaPerLiveBytesTenthsDense;
-        return Math.Max(live * tenths / 10, 2 * maxOut);
+        return Math.Max(Math.Max(live * tenths / 10, withScratch), 2 * maxOut);
     }
 
     /// <summary>Lowered arena per live byte of a graph without routed experts, in tenths (<see cref="EstimateArena"/>).</summary>

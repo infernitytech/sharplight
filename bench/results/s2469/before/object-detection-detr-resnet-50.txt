@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/detr-resnet-50 (object-detection)
+baseline: process 386 MiB
+estimate 455 MiB (TaskModelLoader.Prepare)
+loaded + prepared (8161 ms): process 688 MiB (+302), UsedByUs +273 MiB (peak +273), tracked 273 MiB (peak 273), resident 273 MiB
+object-detection 1024x768 (15 ms): process 692 MiB (+306), UsedByUs +278 MiB (peak +278), tracked 273 MiB (peak 273), resident 273 MiB
+object-detection 640x480 (6 ms): process 692 MiB (+306), UsedByUs +278 MiB (peak +278), tracked 273 MiB (peak 273), resident 273 MiB
+peak: UsedByUs +278 MiB, compilations 273 MiB; estimate 455 MiB (at or above the peak)

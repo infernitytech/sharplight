@@ -87,6 +87,33 @@ public sealed class WebGpuInteropTests
     }
 
     [Fact]
+    public void CopiesSubmittedWithTheWorkAreReadWithoutAnotherSubmission()
+    {
+        // #2475: a segment copies the ranges it will read into a read-back buffer in its last piece and maps that buffer afterwards.
+        using WebGpuContext context = CreateContextOrSkip();
+        nint source = context.CreateBuffer(16, WgpuBufferUsage.CopyDst | WgpuBufferUsage.CopySrc);
+        nint readBack = context.CreateBuffer(512, WgpuBufferUsage.MapRead | WgpuBufferUsage.CopyDst);
+        context.WriteBuffer(source, 0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        context.CopyBuffer(source, 0, readBack, 0, 8);
+        context.CopyBuffer(source, 8, readBack, 256, 8);
+        long epoch = context.WorkEpoch;
+        context.Flush();
+
+        byte[] first = new byte[8], second = new byte[8], again = new byte[16];
+        context.ReadMapped(readBack, 256, second);
+        context.ReadMapped(readBack, 0, first);
+        context.ReadBuffer(source, 0, again);
+
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, first);
+        Assert.Equal(new byte[] { 9, 10, 11, 12, 13, 14, 15, 16 }, second);
+        Assert.Equal(epoch, context.WorkEpoch);
+        context.ClearBuffer(source, 0, 4);
+        Assert.True(context.WorkEpoch > epoch, "a clear changes a buffer: copies made before it are stale");
+        context.ReleaseBuffer(source);
+        context.ReleaseBuffer(readBack);
+    }
+
+    [Fact]
     public void BrokenShaderReportsCompilerMessage()
     {
         using WebGpuContext context = CreateContextOrSkip();

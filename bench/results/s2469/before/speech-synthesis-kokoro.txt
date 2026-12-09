@@ -1,0 +1,6 @@
+model /home/bglueck/models/tts/kokoro (speech-synthesis)
+baseline: process 386 MiB
+estimate 694 MiB (TaskModelLoader.Prepare)
+loaded + prepared (43402 ms): process 4726 MiB (+4340), UsedByUs +4262 MiB (peak +4262), tracked 4261 MiB (peak 4261), resident 4262 MiB
+synthesize 169 chars (206 ms): process 4726 MiB (+4340), UsedByUs +4262 MiB (peak +4262), tracked 4261 MiB (peak 4261), resident 4262 MiB
+peak: UsedByUs +4262 MiB, compilations 4261 MiB; estimate 694 MiB (BELOW the peak)

@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Vision;
@@ -20,4 +21,8 @@ internal sealed class TextRecognizerFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new TextRecognizerClient(model);
+
+    /// <summary>The encoder and the decoder at their built sizes, both compiled at load and kept (#2469).</summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+        => new GraphFootprint(model).Hold(ModelComponentRoles.Encoder, WellKnown.EncodeGraph).Hold(ModelComponentRoles.Decoder, WellKnown.DecodeGraph).Total;
 }

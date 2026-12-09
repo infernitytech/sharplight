@@ -1,0 +1,6 @@
+model /home/bglueck/models/tts/Qwen3-TTS-12Hz-0.6B-Base (speech-synthesis)
+baseline: process 386 MiB
+estimate 6926 MiB (TaskModelLoader.Prepare)
+loaded + prepared (538 ms): process 386 MiB (+0), UsedByUs +0 MiB (peak +0), tracked 0 MiB (peak 0), resident 6926 MiB
+synthesize 169 chars (7469 ms): process 6872 MiB (+6486), UsedByUs +6360 MiB (peak +6360), tracked 4486 MiB (peak 4486), resident 6926 MiB
+peak: UsedByUs +6360 MiB, compilations 4486 MiB; estimate 6926 MiB (at or above the peak)

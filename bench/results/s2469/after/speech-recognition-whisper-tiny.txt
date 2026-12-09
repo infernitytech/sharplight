@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/whisper-tiny (speech-recognition)
+baseline: process 386 MiB
+estimate 740 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1522 ms): process 770 MiB (+384), UsedByUs +332 MiB (peak +332), tracked 327 MiB (peak 327), resident 332 MiB
+transcribe obama-45s.wav (45.0 s, 666 chars, 140 ms): process 770 MiB (+384), UsedByUs +333 MiB (peak +333), tracked 327 MiB (peak 327), resident 332 MiB
+peak: UsedByUs +333 MiB, compilations 327 MiB; estimate 740 MiB (at or above the peak)

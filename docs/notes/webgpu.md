@@ -93,7 +93,11 @@ so the GPU starts while the rest is recorded: 32 launches first (`SHARPLIGHT_WEB
 submission costs the GPU ~19 µs on an RTX 4090 (wgpu-core adds a "Transit" command buffer per submitted buffer and a pre-pass one per
 compute pass, and the driver idles between submissions), while the host records a launch in ~1.4 µs against ~2 µs of GPU time, so
 growing pieces keep the GPU fed with fewer submissions; growth 2 lets the GPU wait for the host ([benchmarks/2461.md](../benchmarks/2461.md)). WebGPU has no compute bundles,
-so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
+so the recording itself is not reused. Read-back (#2475): the ranges a caller read after the last execution (outputs, produced symbols)
+are copied into the segment's own `MapRead` buffer in the execution's last piece, so `GetOutput` maps it without a submission of its own;
+the copy is used only while the context's `WorkEpoch` (bumped by every dispatch, copy, clear and queue write) is unchanged since, and a
+range not read after an execution is no longer copied (first reads and reads after other work fall back to `ReadBuffer`;
+`SHARPLIGHT_WEBGPU_READBACK_IN_RUN=0` always does). Matmul input statistics (imatrix collection) work as on Vulkan.
 Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
 (`IDeviceForwardingSegment`: the host still reads a value back and writes it into the same place).
 
@@ -191,9 +195,16 @@ off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproduci
   wgpu-native v29's `wgpuInstanceHasWGSLLanguageFeature` aborts the process, "not implemented"). K-quants gain (Qwen3-0.6B Q4_K_M decode
   ~435 → ~610 tok/s with the slot fix). Single rows of Q8_0 stay on the f32 matvec (`ExactSingleRowActivations`, as on every non-SPIR-V target): the
   int-dot path's separate `quantize_q8_1` launch adds a barrier-separated dispatch per input, which costs more than the matvec saves
-  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free; #2481). Norms write the
+  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free). Norms write the
   q8_1 rows of their int-dot readers only from the readers' first int-dot row count on (`Q8ReaderRow`). The 2-8-row int-dot launches
   still cost Q8_0-only models 3-5 % of decode in per-step variant selection on the host (#2484).
+- **Self-quantizing single-row int-dot matvec** (#2481, [benchmarks/2481.md](../benchmarks/2481.md)): on WGSL the single-row mmvq quantizes
+  x into workgroup memory itself (`MQ_XS`; `SHARPLIGHT_MMVQ_SHARED_X=0` off, `SHARPLIGHT_MMVQ_SHARED_X_LAYOUT` forces its layout) where no norm
+  wrote the q8_1 row, up to 16,384 outputs, without row-invariant rows. It needs several output rows per workgroup (8: 4 subgroups, 16
+  lanes per row; one row per workgroup re-reads x N times) and its first weight loads issued before the quantization's barrier; then it
+  costs about what the separate launch did, with one dispatch less. q / k / v run as one `mmvq_multi` launch on WGSL compiles without
+  row-invariant rows or batch invariance. Q8_0 single rows still stay on the f32 matvec: on int-dot they cost 2-4 % more GPU time per
+  step with wgpu's barriers (SmolLM2 772 vs 756 µs), the rest being the norms' q8_1 copies and the down projection.
 
 The rest of the barrier-free gap (SmolLM2 ~251 vs 178 µs) is codegen in the same kernels (dual gate / up matvec, mmvq; #2483).
 
