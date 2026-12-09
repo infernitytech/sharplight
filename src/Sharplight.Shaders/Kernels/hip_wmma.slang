@@ -2,7 +2,7 @@
 // CUDA C++, compiled by hiprtc). The fragments keep the registers of the CUDA forms (the mma.sync layout of cuda_mma.slang,
 // DeviceFeatures.MatrixMmaLayout), so every kernel and lowering rule written against that layout holds; a product exchanges the
 // operands and the accumulator between that layout and the one of RDNA's WMMA instructions with ds_bpermute (wave32 only: RDNA 3
-// gfx11, RDNA 4 gfx12; CDNA has MFMA instead and lists no matrix feature).
+// gfx11, RDNA 4 gfx12; CDNA has MFMA instead: hip_mfma.slang).
 //
 // WMMA 16x16x16 layouts (wave32): A lane l holds row l % 16, B lane l column l % 16; gfx11 the whole K of the line (lanes 16-31
 // repeat 0-15), gfx12 half of it per lane half. Which K a slot holds does not matter as long as A and B agree, so both are filled
@@ -15,10 +15,13 @@
 // register 4 (C >> 3) + (C & 1) + 2 (R >> 3) of (t0, t1). Each exchange runs in rounds in which every lane reads one 32-bit value of
 // another lane and all lanes reading the same source want the same value (so the source picks it from its own lane id): 8 rounds
 // per accumulator direction, 8 (gfx11) / 4 (gfx12) per operand.
+//
+// CDNA (gfx9, wave64) takes the MFMA forms of hip_mfma.slang instead (#2392); both preludes define sl_hip_mma, which the products below call.
 #pragma once
+#include "hip_mfma.slang"
 
 #define HIP_WMMA_PRELUDE R"(
-#ifndef SL_WMMA_PRELUDE
+#if !defined(__GFX9__) && !defined(SL_WMMA_PRELUDE)
 #define SL_WMMA_PRELUDE
 typedef _Float16 sl_wh16 __attribute__((ext_vector_type(16)));
 typedef _Float16 sl_wh8 __attribute__((ext_vector_type(8)));
@@ -218,22 +221,26 @@ template<int Op, class T> __device__ __forceinline__ Matrix<T, 2, 4> sl_wmma(uin
     sl_wacc_out(cw, m);
     return sl_wacc_matrix<T>(m);
 }
+template<int Op, class T> __device__ __forceinline__ Matrix<T, 2, 4> sl_hip_mma(uint4 a, uint4 b, Vector<T, 4> c0, Vector<T, 4> c1)
+{
+    return sl_wmma<Op, T>(a, b, c0, c1);
+}
 #endif
 )"
 
 float2x4 hip_wmma_f16(uint4 a, uint4 b, float4 c0, float4 c1)
 {
-    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __intrinsic_asm "sl_wmma<0, float>($0, $1, $2, $3)"; }
+    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __requirePrelude(HIP_MFMA_PRELUDE); __intrinsic_asm "sl_hip_mma<0, float>($0, $1, $2, $3)"; }
 }
 float2x4 hip_wmma_bf16(uint4 a, uint4 b, float4 c0, float4 c1)
 {
-    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __intrinsic_asm "sl_wmma<1, float>($0, $1, $2, $3)"; }
+    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __requirePrelude(HIP_MFMA_PRELUDE); __intrinsic_asm "sl_hip_mma<1, float>($0, $1, $2, $3)"; }
 }
 int2x4 hip_wmma_s8(uint4 a, uint4 b, int4 c0, int4 c1)
 {
-    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __intrinsic_asm "sl_wmma<2, int>($0, $1, $2, $3)"; }
+    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __requirePrelude(HIP_MFMA_PRELUDE); __intrinsic_asm "sl_hip_mma<2, int>($0, $1, $2, $3)"; }
 }
 float2x4 hip_wmma_e4m3(uint4 a, uint4 b, float4 c0, float4 c1)
 {
-    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __intrinsic_asm "sl_wmma<3, float>($0, $1, $2, $3)"; }
+    __target_switch { case cuda: __requirePrelude(HIP_WMMA_PRELUDE); __requirePrelude(HIP_MFMA_PRELUDE); __intrinsic_asm "sl_hip_mma<3, float>($0, $1, $2, $3)"; }
 }

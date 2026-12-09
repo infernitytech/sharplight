@@ -71,21 +71,28 @@ public sealed class HipProviderTests
         Assert.Equal(profile.Features, copy.Features);
     }
 
-    /// <summary>The WMMA forms of the cooperative-matrix kernels (#2076): RDNA 3 / 3.5 / 4 list the matrix features, RDNA 2 and CDNA do not.</summary>
+    /// <summary>
+    /// The matrix forms of the cooperative-matrix kernels: WMMA on RDNA 3 / 3.5 / 4 (#2076), MFMA on CDNA (#2392) list the matrix features,
+    /// RDNA 2 does not.
+    /// </summary>
     [Theory]
-    [InlineData("gfx1100", true)]
-    [InlineData("gfx1151", true)]
-    [InlineData("gfx1201", true)]
-    [InlineData("gfx1030", false)]
-    [InlineData("gfx942", false)]
-    public void MatrixFeaturesFollowWmma(string architecture, bool wmma)
+    [InlineData("gfx1100", true, false)]
+    [InlineData("gfx1151", true, false)]
+    [InlineData("gfx1201", true, false)]
+    [InlineData("gfx1030", false, false)]
+    [InlineData("gfx908", false, true)]
+    [InlineData("gfx90a", false, true)]
+    [InlineData("gfx942", false, true)]
+    [InlineData("gfx950", false, true)]
+    public void MatrixFeaturesFollowTheMatrixCores(string architecture, bool wmma, bool mfma)
     {
         var features = HipDeviceProperties.Features(architecture);
 
         Assert.Equal(wmma, HipDeviceProperties.HasWmma(architecture));
+        Assert.Equal(mfma, HipDeviceProperties.HasMfma(architecture));
         foreach (var feature in new[] { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixBF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout })
         {
-            Assert.Equal(wmma, features.Contains(feature));
+            Assert.Equal(wmma || mfma, features.Contains(feature));
         }
 
         Assert.DoesNotContain(DeviceFeatures.MatrixFp8, features);
