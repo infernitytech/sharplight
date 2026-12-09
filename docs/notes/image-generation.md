@@ -139,3 +139,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (tiny canvases) are internal members of the generator. `VideoGenerationOptions.Steps` = sigma grid points (evaluations + 1). The tiny text
   encoder must have a 24- or 27-block tower (head count and DeepStack layers are not in the file); a stale `tiny-random-minimax-h3-te` from
   before #2357 fails `TinyMiniMaxH3TextEncoderTests` with "vision tower has 2 blocks" — rerun its tool.
+- MiniMax H3 released weights (#2341, docs/model-support/2341.md): files in a ComfyUI tree `~/models/video/MiniMax-H3`
+  (`diffusion_models/`, `text_encoders/`, `vae/`; MiniMaxAI's repo in `diffusers/` for configs). References:
+  `~/venvs/diffusers/bin/python tools/minimax-h3-released-reference.py --quant Q4_K|Q8_0 [--cases t2va,fl2va,ref2va] [--offload]` into
+  `reference-<quant>/` (Q4_K all resident ~40 GiB, the Qwen3-VL reference encoder alone ~53 GiB first; Q8_0 needs `--offload`); then
+  `SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_MINIMAX_H3_QUANT=<quant>` `MiniMaxH3ReleasedTests` (`SHARPLIGHT_MINIMAX_H3_DUMP=<dir>` writes frames
+  and arrays). The generator's internal `Inspect` hook hands the test every intermediate (context, predictions, latents). The published
+  files are stacked `[q; k; v]` — `--layout-check` compares diffusers' `stacked` / `interleaved` converters if that is ever in doubt.

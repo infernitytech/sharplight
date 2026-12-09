@@ -147,6 +147,14 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
     /// </summary>
     internal Func<string, int, float[]?>? Noise { get; set; }
 
+    /// <summary>
+    /// Tests: the intermediate tensors of a run as they are made — <c>context</c> (the text encoder's states [rows, D] in the presentation's
+    /// order), <c>condition_rows</c> / <c>audio_condition_rows</c> (the
+    /// conditioning rows as the denoiser takes them), <c>prediction:i</c> / <c>audio_prediction:i</c> (evaluation i, noise − data) and <c>latent</c> / <c>audio_latent</c> (the
+    /// denoised latents before decoding). The arrays are the run's own; copy what is kept.
+    /// </summary>
+    internal Action<string, float[]>? Inspect { get; set; }
+
     // The smallest decodable video: one chunk plus the leading frames (7 latent frames).
     private static int MinFrames => MiniMaxH3Layout.FramesPerChunk + MiniMaxH3Layout.LatentsPerChunk;
 
@@ -208,10 +216,14 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
             int step = index;
             var (prediction, audioPrediction) = await Task.Run(() => Denoise(conditioning, stepper.Timesteps(step), latents, audioLatents, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
+            Inspect?.Invoke($"prediction:{step}", prediction);
+            Inspect?.Invoke($"audio_prediction:{step}", audioPrediction);
             stepper.Step(index, prediction, latents, audioPrediction, audioLatents);
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Denoising, index + 1, evaluations);
         }
 
+        Inspect?.Invoke("latent", latents);
+        Inspect?.Invoke("audio_latent", audioLatents);
         if (_holdOneStage)
         {
             Release(VideoDiffusionGraphs.Denoise);
@@ -420,6 +432,7 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
 
         // 2. The text encoder's states of the presentation: the pictures, videos and sound labels, then the prompt.
         var (hidden, tags) = EncodeText(request.Prompt, presented, cancellationToken);
+        Inspect?.Invoke("context", hidden);
         int textWidth = hidden.Length / tags.Length;
 
         // 3. The conditioning rows, in the layout's order: keyframes, then the references in request order.
@@ -480,7 +493,10 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
             hidden.AsSpan(textOrder[row] * textWidth, textWidth).CopyTo(context.AsSpan(row * textWidth));
         }
 
-        return new MiniMaxH3Conditioning(sequence, positions, context, [.. conditionRows], [.. audioRows]);
+        var conditioning = new MiniMaxH3Conditioning(sequence, positions, context, [.. conditionRows], [.. audioRows]);
+        Inspect?.Invoke("condition_rows", conditioning.ConditionRows);
+        Inspect?.Invoke("audio_condition_rows", conditioning.AudioConditionRows);
+        return conditioning;
     }
 
     private static MiniMaxH3PresentedReference Presented((byte[] Rgb, int Width, int Height) picture)
@@ -510,7 +526,8 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         {
             // The tower runs once per request and makes room for the language model afterwards.
             using var tower = MiniMaxH3Presentation.CreateEncoder(_model.Definition,
-                _model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, cancellationToken: cancellationToken));
+                _model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, MiniMaxH3Presentation.TowerBounds(_model.Definition, presented),
+                    cancellationToken: cancellationToken));
             rows = MiniMaxH3Presentation.Build(_model.Definition, _tokenizer, prompt, presented, tower);
         }
         else

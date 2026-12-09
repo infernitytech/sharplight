@@ -50,6 +50,46 @@ internal static class MiniMaxH3Presentation
         return VisionEncoder.FromCompiled(model, tower, maxTokens, new Qwen35Multimodal());
     }
 
+    /// <summary>
+    /// The symbol bounds to compile the vision tower with for a request's keyframes, reference pictures and video frames (#2341: GPU
+    /// providers size the tower's activations by them; without bounds the compile fails): the merged tokens of the largest picture or
+    /// frame, from its size in units of the merged patch (<c>patch · merge</c> pixels per side, plus one unit for the processor's rounding),
+    /// at least 4× the processor's smallest image (small pictures are enlarged to it) and at most its largest image.
+    /// </summary>
+    /// <param name="model">The built model (its <c>vision.*</c> properties describe the tower).</param>
+    /// <param name="references">The keyframes / references of the request.</param>
+    /// <exception cref="NotSupportedException">The model's text encoder has no vision tower.</exception>
+    public static Dictionary<string, long> TowerBounds(ModelDefinition model, IEnumerable<MiniMaxH3PresentedReference> references)
+    {
+        ArgumentNullException.ThrowIfNull(references);
+        var vision = VisionParameters.Of(model) ?? throw new NotSupportedException("MiniMax H3's text encoder has no vision tower: pictures cannot be presented.");
+        long side = (long)vision.PatchSize * vision.SpatialMergeSize;
+        long maxTokens = Math.Max(1, vision.MaxPixels / (side * side));
+        long tokens = 4 * Math.Max(1, vision.MinPixels / (side * side));
+        foreach (var reference in references)
+        {
+            var (width, height) = reference.Picture is { } picture ? (picture.Width, picture.Height)
+                : reference.Video is { } video ? (video.Width, video.Height)
+                : (0, 0);
+            if (width > 0)
+            {
+                tokens = Math.Max(tokens, ((width + side - 1) / side + 1) * ((height + side - 1) / side + 1));
+            }
+        }
+
+        tokens = vision.PaddedTokenBound((int)Math.Min(tokens, maxTokens));
+        long patches = tokens * vision.MergeUnit;
+        // As VisionEncoder bounds a compiled tower: patches, merged tokens, output rows with separators, class rows, ViT windows.
+        return new Dictionary<string, long>
+        {
+            [VisionParameters.PatchSymbol] = patches,
+            [VisionParameters.MergedSymbol] = tokens,
+            [VisionParameters.OutputSymbol] = 2 * tokens + 2,
+            [VisionParameters.TrunkSymbol] = patches + tokens,
+            [VisionParameters.VitMergedSymbol] = patches / 4,
+        };
+    }
+
     /// <summary>The rows of a presentation (see the class remarks).</summary>
     /// <param name="model">The built model (its <c>vision.*</c> properties describe the tower).</param>
     /// <param name="tokenizer">The model's tokenizer (the embedded Qwen3-VL vocabulary).</param>

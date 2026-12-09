@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "docSections": [
     {
       "id": "1.1",
@@ -34860,6 +34860,324 @@
           "cells": {
             "repositories": "city96/HunyuanVideo-gguf (hunyuan-video-t2v-720p-Q4_K_M)",
             "formats": "GGUF \u002B hunyuanvideo-community/HunyuanVideo (without its transformer) as companion (\u0060--companions\u0060)",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-fl2va-gguf",
+      "name": "MiniMax H3 FL2VA GGUF",
+      "kind": "video-generation",
+      "family": "MiniMax H3",
+      "architecture": "minimax_h3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "MiniMax",
+        "countryOfOrigin": "CN",
+        "url": "https://www.minimax.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q4-k-gguf",
+          "label": "Q4_K GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K",
+          "recommended": true,
+          "memoryBytes": 41172214250,
+          "companions": [
+            "text-encoder",
+            "vae",
+            "audio-vae"
+          ],
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "minimax_h3_fl2va_pruned-Q4_K.gguf"
+          ],
+          "primary": "minimax_h3_fl2va_pruned-Q4_K.gguf",
+          "files": [
+            {
+              "path": "minimax_h3_fl2va_pruned-Q4_K.gguf",
+              "size": 11420663904,
+              "sha256": "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10"
+            }
+          ]
+        },
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": false,
+          "memoryBytes": 52691904900,
+          "companions": [
+            "text-encoder",
+            "vae",
+            "audio-vae"
+          ],
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "minimax_h3_fl2va_pruned-Q8_0.gguf"
+          ],
+          "primary": "minimax_h3_fl2va_pruned-Q8_0.gguf",
+          "files": [
+            {
+              "path": "minimax_h3_fl2va_pruned-Q8_0.gguf",
+              "size": 21437786208,
+              "sha256": "1c77759fd30e4b41dd4fb341d684518177f544428c6186fd9f5fd96f8ebf55d4"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "text-encoder",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Text encoder (Qwen3-VL 32B cut at layer 50, Q4_K_M GGUF)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "qwen3vl_32b_minimax_h3-Q4_K_M.gguf"
+          ],
+          "primary": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+              "size": 18218065024,
+              "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Video VAE (fp16)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "vae/minimax_h3_video_vae_fp16.safetensors"
+          ],
+          "primary": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "files": [
+            {
+              "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+              "size": 5207808496,
+              "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+            }
+          ]
+        },
+        {
+          "id": "audio-vae",
+          "role": "audio-vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Audio VAE (fp32)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "vae/minimax_h3_audio_vae_fp32.safetensors"
+          ],
+          "primary": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "files": [
+            {
+              "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+              "size": 605254808,
+              "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "against diffusers 0.43 on the same GGUF files (7 distilled steps): first evaluation 6e-3 relative RMS, text-to-video 35.3 dB, first \u002B last frame 51.9 dB per frame (Q4_K; Q8_0 24.0 / 52.3 dB)",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-09",
+        "tests": [
+          "MiniMaxH3ReleasedTests",
+          "TinyMiniMaxH3PipelineTests"
+        ]
+      },
+      "notes": "video with sound from text or a first and a last frame; 640\u00D7384\u00D722 frames in 22 s (Q4_K, 35 GB peak, all stages resident), 0.85-1.7 s per step at 640\u00D7384-448",
+      "licenseNotice": "MiniMax H3 Community License: not valid in the European Union, the United Kingdom, the Republic of Korea and the United States; commercial products above 20 million US dollars yearly revenue need MiniMax\u0027s written authorization, and commercial products must show \u201CMiniMax H3\u201D in their user interface. Read it (https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) before you use the model.",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "unsloth/MiniMax-H3-GGUF (minimax_h3_fl2va_pruned-Q4_K / -Q8_0, qwen3vl_32b_minimax_h3-Q4_K_M, vae/)",
+            "formats": "pruned transformer GGUF \u002B Qwen3-VL text encoder GGUF and the video / audio VAEs (companions)",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-ref2va-gguf",
+      "name": "MiniMax H3 Ref2VA GGUF",
+      "kind": "video-generation",
+      "family": "MiniMax H3",
+      "architecture": "minimax_h3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "MiniMax",
+        "countryOfOrigin": "CN",
+        "url": "https://www.minimax.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q4-k-gguf",
+          "label": "Q4_K GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K",
+          "recommended": true,
+          "memoryBytes": 41126711786,
+          "companions": [
+            "text-encoder",
+            "vae",
+            "audio-vae"
+          ],
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "minimax_h3_ref2va_pruned-Q4_K.gguf"
+          ],
+          "primary": "minimax_h3_ref2va_pruned-Q4_K.gguf",
+          "files": [
+            {
+              "path": "minimax_h3_ref2va_pruned-Q4_K.gguf",
+              "size": 11381096544,
+              "sha256": "2fa5840021cf6967843eaeefde9aaa277e540de02986d5ee3d5b0e6a7a8c9dec"
+            }
+          ]
+        },
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": false,
+          "memoryBytes": 52664553962,
+          "companions": [
+            "text-encoder",
+            "vae",
+            "audio-vae"
+          ],
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "minimax_h3_ref2va_pruned-Q8_0.gguf"
+          ],
+          "primary": "minimax_h3_ref2va_pruned-Q8_0.gguf",
+          "files": [
+            {
+              "path": "minimax_h3_ref2va_pruned-Q8_0.gguf",
+              "size": 21414002784,
+              "sha256": "60f8a47434ec9a925f0aea41d9e0db9cb78ebc46791b7488d621dbd6905e5d89"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "text-encoder",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Text encoder (Qwen3-VL 32B cut at layer 50, Q4_K_M GGUF)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "qwen3vl_32b_minimax_h3-Q4_K_M.gguf"
+          ],
+          "primary": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+              "size": 18218065024,
+              "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Video VAE (fp16)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "vae/minimax_h3_video_vae_fp16.safetensors"
+          ],
+          "primary": "vae/minimax_h3_video_vae_fp16.safetensors",
+          "files": [
+            {
+              "path": "vae/minimax_h3_video_vae_fp16.safetensors",
+              "size": 5207808496,
+              "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+            }
+          ]
+        },
+        {
+          "id": "audio-vae",
+          "role": "audio-vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Audio VAE (fp32)",
+          "repository": "unsloth/MiniMax-H3-GGUF",
+          "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+          "include": [
+            "vae/minimax_h3_audio_vae_fp32.safetensors"
+          ],
+          "primary": "vae/minimax_h3_audio_vae_fp32.safetensors",
+          "files": [
+            {
+              "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+              "size": 605254808,
+              "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "against diffusers 0.43 on the same GGUF files (7 distilled steps): reference picture \u002B sound 18.6 dB per frame (21.5 dB with the reference\u0027s text states; the vision tower\u0027s rows of a 2048\u00B2 picture differ 1 % median), same scene and person",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-09",
+        "tests": [
+          "MiniMaxH3ReleasedTests",
+          "TinyMiniMaxH3PipelineTests"
+        ]
+      },
+      "notes": "video with sound from text and reference pictures / sounds; 7.7 s per step with a 2048\u00B2 reference picture (4,134 context rows)",
+      "licenseNotice": "MiniMax H3 Community License: not valid in the European Union, the United Kingdom, the Republic of Korea and the United States; commercial products above 20 million US dollars yearly revenue need MiniMax\u0027s written authorization, and commercial products must show \u201CMiniMax H3\u201D in their user interface. Read it (https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) before you use the model.",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "unsloth/MiniMax-H3-GGUF (minimax_h3_ref2va_pruned-Q4_K / -Q8_0, qwen3vl_32b_minimax_h3-Q4_K_M, vae/)",
+            "formats": "pruned transformer GGUF \u002B Qwen3-VL text encoder GGUF and the video / audio VAEs (companions)",
             "providers": ""
           }
         }
