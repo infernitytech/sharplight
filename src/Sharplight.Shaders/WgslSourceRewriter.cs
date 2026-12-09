@@ -16,7 +16,7 @@ namespace Sharplight.Shaders;
 internal static partial class WgslSourceRewriter
 {
     /// <summary>Version of the rewrite, part of every WGSL cache key and of the rewritten library's folder.</summary>
-    public const string Version = "wgsl-rewrite-10";
+    public const string Version = "wgsl-rewrite-11";
 
     /// <summary>The library file every rewritten source includes first.</summary>
     public const string PreludeFile = "wgsl_ptr.slang";
@@ -66,6 +66,9 @@ internal static partial class WgslSourceRewriter
         s = Nullptr().Replace(s, "SlNull()");
         s = RewriteAtomics(s);
         s = RewriteEntryParameters(s);
+        // `uint64_t(x)` (#2482): an SlAddr when x is a pointer or an address (its slot stays a constant through integer arithmetic),
+        // the 32-bit value of a number otherwise (wgsl_ptr.slang's sl_u64 overloads).
+        s = U64Conversion().Replace(s, "sl_u64(");
         s = WideInts().Replace(s, m => m.Value.StartsWith('u') ? "uint" : "int");
         s = RewriteLiterals(s);
         s = FirstLane().Replace(s, "sl_wave_is_first_lane()");
@@ -606,6 +609,9 @@ internal static partial class WgslSourceRewriter
 
     [GeneratedRegex(@"\bnullptr\b")]
     private static partial Regex Nullptr();
+
+    [GeneratedRegex(@"\buint64_t\s*\(")]
+    private static partial Regex U64Conversion();
 
     [GeneratedRegex(@"\b(?:uint64_t|int64_t|uint8_t|int8_t|uint16_t|int16_t)\b")]
     private static partial Regex WideInts();

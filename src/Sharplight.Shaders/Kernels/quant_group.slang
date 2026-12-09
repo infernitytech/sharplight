@@ -68,7 +68,7 @@ uint q4zc_codes_offset(uint i)
 }
 
 // The integer zero point of group i of the q4z_g32c block at blk.
-uint q4zc_zero(uint64_t blk, uint i)
+uint q4zc_zero(addr_t blk, uint i)
 {
     return (uint(*(uint8_t*)(blk + 80 + (i >> 1))) >> (4 * (i & 1))) & 0xFu;
 }
@@ -76,7 +76,7 @@ uint q4zc_zero(uint64_t blk, uint i)
 void load8_q4zc(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v[8])
 {
     uint i = (g >> 2) & 7, sub = g & 3;
-    uint64_t blk = uint64_t(base) + rowBytes * row + uint64_t(g >> 5) * 148;
+    addr_t blk = uint64_t(base) + rowBytes * row + uint64_t(g >> 5) * 148;
     float d = f16tof32(uint(*(uint16_t*)(blk + 64 + 2 * i)));
     float z = float(q4zc_zero(blk, i));
     uint2 q = load8_bytes((uint8_t*)(blk + q4zc_codes_offset(i) + (sub & 1) * 8));

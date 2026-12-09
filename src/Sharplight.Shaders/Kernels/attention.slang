@@ -4684,7 +4684,7 @@ void fe(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
                     gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
                 }
                 if (t >= qT) continue;
-                uint64_t row = uint64_t(p.ys) + uint64_t(qRow0 + t) * FE_YS_ROW_BYTES;
+                addr_t row = uint64_t(p.ys) + uint64_t(qRow0 + t) * FE_YS_ROW_BYTES;
                 uint nb = h * DV + i * 16;
                 [ForceUnroll]
                 for (uint f = 0; f < 2; f++)

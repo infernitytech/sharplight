@@ -236,6 +236,16 @@ float erf_approx(float x)
 }
 float gelu_erf(float x) { return 0.5 * x * (1.0 + erf_approx(x * 0.7071067811865476)); }
 
+// An integer address held in a variable, parameter or return value (#2482): uint64_t, on WGSL wgsl_ptr.slang's SlAddr (slot and offset
+// apart, so `(T*)(a + n)` keeps a constant slot; a uint64_t would hold slot << SL_WG_OFFSET_BITS | offset and lose it). Write
+// `addr_t a = uint64_t(ptr) + ...` where code computes addresses on integers; numbers (strides, byte counts) stay uint64_t. Only
+// `+` / `-` with an integer keep the SlAddr; masks and `%` see the one-word form (`a - (uint(a) & 3)`, not `a & ~3`).
+#if SL_TARGET_WGSL
+typealias addr_t = SlAddr;
+#else
+typealias addr_t = uint64_t;
+#endif
+
 // Address `bytes` past `base`, computed on integers: NVIDIA's driver truncates a 64-bit OpPtrAccessChain index to 32 bits, so
 // element or byte offsets into a tensor of 4 GiB or more (large KV caches, embedding tables) must not go through pointer indexing.
 // WGSL (#2462): pointer arithmetic. Offsets there are 32 bits anyway, and an integer address (slot << SL_WG_OFFSET_BITS | offset,
@@ -812,10 +822,11 @@ void load8_trellis2(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint k, 
 
 // 16 bytes at any byte address: 4 or 5 aligned words, funnel-shifted (the fifth word is read only when the address is not
 // word aligned, as the bytes may end the buffer).
-uint4 load16_any(uint64_t at)
+uint4 load16_any(addr_t at)
 {
-    uint* wp = (uint*)(at & ~uint64_t(3));
-    uint sh = uint(at & 3) * 8;
+    uint lo = uint(at & 3);
+    uint* wp = (uint*)(at - lo);
+    uint sh = lo * 8;
     uint4 q = uint4(wp[0], wp[1], wp[2], wp[3]);
     if (sh != 0)
     {
@@ -828,7 +839,7 @@ uint4 load16_any(uint64_t at)
 // scales], rowBytes = 17 K / 32 as in MXFP4. Block b of row `row` has its 16 code bytes (16-byte aligned) at
 // mxfp4r_codes(..) + 16 b and its scale at mxfp4r_scale(.., b): the scales of one block of a row group are 16 adjacent bytes,
 // so the rows of a tile read their scales from a few sectors. `table` is the start of the matrix (a multiple of 16 rows).
-uint64_t mxfp4r_codes(uint8_t* table, uint64_t rowBytes, uint row)
+addr_t mxfp4r_codes(uint8_t* table, uint64_t rowBytes, uint row)
 {
     return uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + uint64_t(row & 15) * (rowBytes / 17 * 16);
 }
@@ -848,7 +859,7 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 #else
 #define NVFP4P_BLOCK 36
 #endif
-uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
+addr_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
 {
 #if WFMT == FMT_NVFP4P_GS
     return uint64_t(table) + uint64_t(row >> 7) * 128 * (rowBytes / NVFP4P_BLOCK * 36 + 4);
@@ -858,13 +869,13 @@ uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
 }
 
 // The row's code bytes (16-byte aligned).
-uint64_t nvfp4p_codes(uint8_t* table, uint64_t rowBytes, uint row)
+addr_t nvfp4p_codes(uint8_t* table, uint64_t rowBytes, uint row)
 {
     return nvfp4p_group(table, rowBytes, row) + uint64_t(row & 127) * (rowBytes / NVFP4P_BLOCK * 32);
 }
 
 // The address of the scale of 16-value sub-block j of the row.
-uint64_t nvfp4p_scale_at(uint8_t* table, uint64_t rowBytes, uint row, uint j)
+addr_t nvfp4p_scale_at(uint8_t* table, uint64_t rowBytes, uint row, uint j)
 {
     return nvfp4p_group(table, rowBytes, row) + 128 * (rowBytes / NVFP4P_BLOCK * 32) + uint64_t(j >> 3) * 1024 + (row & 127) * 8 + (j & 7);
 }
@@ -1104,8 +1115,8 @@ uint codes_h2(uint u, bool hi, half offset, half2 scale, half2 add)
 // shifts, instead of eight halfword loads. The address is computed on integers (pointer minus integer miscompiles).
 uint4 load16_u16(uint8_t* p)
 {
-    uint64_t a = uint64_t(p);
-    uint* w = (uint*)(a & ~3ull);
+    addr_t a = uint64_t(p);
+    uint* w = (uint*)(a - (uint(a) & 3));
     if ((a & 2) == 0)
     {
         return uint4(w[0], w[1], w[2], w[3]);

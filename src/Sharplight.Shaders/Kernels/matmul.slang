@@ -2457,15 +2457,15 @@ uint fp4_h2(uint u, bool hi, half2 s1, half2 s2)
 void nvfp4_load16h(uint8_t* w, uint64_t rowBytes, uint row, uint g16, out uint4 lo, out uint4 hi)
 {
 #if WFMT == FMT_NVFP4
-    uint64_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 36;
+    addr_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 36;
     float sc = ue4m3_half(uint(*(uint8_t*)(at + (g16 & 3)))) * 32768.0;
-    uint64_t codes = at + 4 + 8 * (g16 & 3);
+    addr_t codes = at + 4 + 8 * (g16 & 3);
 #elif WFMT == FMT_NVFP4_GS
-    uint64_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 40;
+    addr_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 40;
     float sc = ue4m3_half(uint(*(uint8_t*)(at + 4 + (g16 & 3)))) * asfloat(*(uint*)at) * 32768.0;
-    uint64_t codes = at + 8 + 8 * (g16 & 3);
+    addr_t codes = at + 8 + 8 * (g16 & 3);
 #else
-    uint64_t codes = nvfp4p_codes(w, rowBytes, row) + uint64_t(g16) * 8;
+    addr_t codes = nvfp4p_codes(w, rowBytes, row) + uint64_t(g16) * 8;
     float sc = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(w, rowBytes, row, g16))) * nvfp4p_g(w, rowBytes, row) * 32768.0;
 #endif
     // Doubled E2M1 codes through half bits as MXFP4 (load16h), the block scale split in two factors when it leaves half's range.
@@ -3026,7 +3026,7 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
         uint4 hi = 0, lo = 0;
         if (N % SBN == 0 || n0 + rr < N)
         {
-            uint64_t a = uint64_t(p.w) + (uint64_t(n0 + rr) * (SG_SPLIT_WLO + 1) * K + k0 + qq * 8) * 2;
+            addr_t a = uint64_t(p.w) + (uint64_t(n0 + rr) * (SG_SPLIT_WLO + 1) * K + k0 + qq * 8) * 2;
             hi = *(uint4*)a;
 #if SG_SPLIT_WLO
             lo = *(uint4*)(a + 2 * uint64_t(K));
@@ -3786,7 +3786,7 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     hi = uint4(codes_h2(q.z, false, 1056.0h, s, z), codes_h2(q.z, true, 1056.0h, s, z), codes_h2(q.w, false, 1056.0h, s, z), codes_h2(q.w, true, 1056.0h, s, z));
 #elif WFMT == FMT_Q8_0
     // 34-byte blocks { f16 d; i8 qs[32] }, 2-byte aligned: word loads, then the int8 -> half trick of Q8_0R.
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 34;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 34;
     half2 d = bit_cast<half2>(uint(*(uint16_t*)at) * 0x10001u);
     uint4 q = load16_any(at + (2 + 16 * (g16 & 1)));
     lo = uint4(q8x4_h2(q.x, d, false), q8x4_h2(q.x, d, true), q8x4_h2(q.y, d, false), q8x4_h2(q.y, d, true));
@@ -3795,11 +3795,11 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     // Q4_0 { f16 d; u8 qs[16] } (18 bytes), Q5_0 { f16 d; u32 qh; u8 qs[16] } (22 bytes): values 0..15 are the low nibbles
     // of qs, 16..31 the high ones (Q5_0: bit 4 of value i is bit i of qh). (1024 + q) - offset is exact, * d rounds once.
 #if WFMT == FMT_Q4_0
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 18;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 18;
     uint4 q = (load16_any(at + 2) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
     half offset = 1032.0h;
 #else
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 22;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 22;
     uint4 q = (load16_any(at + 6) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
     uint qh = uint(*(uint16_t*)(at + (2 + 2 * (g16 & 1))));
     // Bit j of each nibble group goes to bit 4 of byte j (the four shifted copies of the nibble do not overlap).
@@ -3812,7 +3812,7 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     hi = uint4(codes_h2(q.z, false, offset, d, z), codes_h2(q.z, true, offset, d, z), codes_h2(q.w, false, offset, d, z), codes_h2(q.w, true, offset, d, z));
 #elif WFMT == FMT_Q4Z_G32C
     // Q4Z_G32 in the compact 148-byte blocks (quant_group.slang): the same codes, d and 1024 + z, so the same values bit for bit.
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 4) * 148;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 4) * 148;
     uint i = (g16 >> 1) & 7;
     uint4 q = (load16_any(at + q4zc_codes_offset(i)) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
     half2 d = bit_cast<half2>(uint(*(uint16_t*)(at + 64 + 2 * i)) * 0x10001u);
@@ -3824,10 +3824,10 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     // { f16 d; f16 z; u8 qs[16 * runs] } (quant_group.slang), each 32-value run laid out like Q4_0. The zero point is an
     // integer, so 1024 + z is exact in half and (1024 + q) - (1024 + z) = q - z is exact: one rounding, at * d.
 #if WFMT == FMT_Q4Z_G32
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 20;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 20;
     uint4 q = (load16_any(at + 4) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
 #else
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 3) * 68;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 3) * 68;
     uint4 q = (load16_any(at + 4 + ((g16 >> 1) & 3) * 16) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
 #endif
     uint dz = *(uint*)at;
@@ -3850,7 +3850,7 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     // 16 E2M1 codes (the low or high nibbles of one 17-byte block). A code's
     // 3 magnitude bits at half bits 9..11 and its sign at bit 15 make the half code * 2^-14 (subnormals included), so
     // one multiply by 2^14 * the block scale (a power of two, split in two factors when it exceeds half's range) rounds once.
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 17;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 1) * 17;
     uint4 q = (load16_any(at + 1) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;
     float s = e8m0_half(uint(*(uint8_t*)at)) * 32768.0;   // e8m0_half pairs with the doubled codes 0..12
     half2 s1 = half2(half(min(s, 32768.0)));
@@ -3910,7 +3910,7 @@ uint4 bf16x8_h(uint4 u)
 // during the MMAs instead of stalling the warp at the decode. The row's base addresses are computed once (WRow). The decode
 // is the arithmetic of load16h, so the staged halves are identical. Formats without a raw unit decode at fetch (load16h):
 // for the K-quants and Q8_0 the raw units (9-13 registers per 16 values) measured no faster than decoding at fetch.
-struct WRow { uint64_t a; uint64_t b; };
+struct WRow { addr_t a; addr_t b; };
 #if GW_UNIT == 32
 // MXFP4R: one block per unit, [16 code bytes][scale byte].
 #define GW_RAW 5
@@ -4144,7 +4144,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #else
     #define SPLIT_ROW_BYTES (2 * SPLIT_HALVES * uint64_t(K) + 16)
 #endif
-    uint64_t xrb[GA_PER_T];
+    addr_t xrb[GA_PER_T];
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)
     {
         uint t = t0 + (tid + it * GTHREADS) / GQ;
@@ -4193,19 +4193,19 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #elif X_F16 && !MOE && GTHREADS % GQ == 0
     // Dense rows: item it of a thread reads row t0 + tid / GQ + it * (GTHREADS / GQ), so one base address and constant
     // offsets serve every item (rows past the tile are not loaded, so their addresses need no clamp).
-    uint64_t xrb0 = uint64_t(p.x) + (uint64_t(t0 + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
+    addr_t xrb0 = uint64_t(p.x) + (uint64_t(t0 + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
         { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
 #elif X_F16 && MOE && X_SORTED && GTHREADS % GQ == 0 && !defined(X_ITEM_ADDR)
     // Expert-sorted rows are the tile's rows in sequence (row rowOff + t): as for dense rows, one base address and constant
     // offsets serve every item (rows past the tile's live rows are not loaded). The per-item 64-bit addresses cost registers
     // the 128-row tile (at the 255 limit, spilling) needs: dual MXFP4 gate / up at 2048 rows 1505 → 1435 us (#66).
-    uint64_t xrb0 = uint64_t(p.x) + (uint64_t(rowOff + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
+    addr_t xrb0 = uint64_t(p.x) + (uint64_t(rowOff + tid / GQ) * X_STRIDE + (tid % GQ) * 8) * 2;
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
         { dst = 0; if ((t) < ROWS_LIVE) dst = GX_LOAD16(xrb0 + (uint64_t(it) * (GTHREADS / GQ) * X_STRIDE + (k)) * 2); }
 #elif X_F16
     // Per-item row addresses are loop invariant (the row is clamped; rows past the tile load zeros).
-    uint64_t xrb[GA_PER_T];
+    addr_t xrb[GA_PER_T];
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)
     {
         uint t = t0 + (tid + it * GTHREADS) / GQ;
@@ -4285,7 +4285,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     // 16k apart, so one base address serves all items (dual bf16 [4096 → 12288] x2 at 2048 rows 130 → 143 TFLOPS with the above).
     uint dualTr0 = tid / (GBK / 16);
     uint dualRow0 = n0 + (dualTr0 >> 5) * 16 + (dualTr0 & 15);
-    uint64_t dualBase = uint64_t(rowStart(((dualTr0 >> 4) & 1) != 0 ? wbase2 : wbase, ROW_BYTES, min(dualRow0, uint(N) - 1)));
+    addr_t dualBase = uint64_t(rowStart(((dualTr0 >> 4) & 1) != 0 ? wbase2 : wbase, ROW_BYTES, min(dualRow0, uint(N) - 1)));
     #define WLOAD(set, it, row, g)                                                                      \
         { uint wrow = dualRow0 + it * (GTHREADS / (GBK / 16)) / 2;                                      \
           ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
@@ -4301,7 +4301,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #elif GEMM_W_BASE && GTHREADS % (GBK / 16) == 0
     // Item it of a thread reads row n0 + tid / (GBK / 16) + it * (GTHREADS / (GBK / 16)): one base address serves all items.
-    uint64_t wb0 = uint64_t(rowStart(wbase, ROW_BYTES, n0 + tid / (GBK / 16)));
+    addr_t wb0 = uint64_t(rowStart(wbase, ROW_BYTES, n0 + tid / (GBK / 16)));
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
           if (N % GBN == 0 || (row) < N)                                                                \
@@ -4888,7 +4888,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                     gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
                 }
                 if (!live) continue;
-                uint64_t row = uint64_t(p.ys) + uint64_t(t) * Y_SPLIT_ROW_BYTES(N);
+                addr_t row = uint64_t(p.ys) + uint64_t(t) * Y_SPLIT_ROW_BYTES(N);
                 [ForceUnroll]
                 for (uint f = 0; f < 2; f++)
                 {
@@ -5656,7 +5656,7 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     float sc = split_scale(m);
     uint lo0, lo1;
     uint hi0 = split_h2(v[0] * sc, v[1] * sc, lo0), hi1 = split_h2(v[2] * sc, v[3] * sc, lo1);
-    uint64_t row = uint64_t(p.ys) + t * Y_SPLIT_ROW_BYTES(N);
+    addr_t row = uint64_t(p.ys) + t * Y_SPLIT_ROW_BYTES(N);
     *(uint2*)(row + n * 2) = uint2(hi0, hi1);
 #if Y_SPLIT_HALVES == 2
     *(uint2*)(row + (uint64_t(N) + n) * 2) = uint2(lo0, lo1);

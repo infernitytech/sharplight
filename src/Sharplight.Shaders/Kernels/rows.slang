@@ -186,7 +186,7 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #else
     float sc = 1.0;
 #endif
-    uint64_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * uint64_t(D));
+    addr_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * uint64_t(D));
     [ForceUnroll]
     for (uint k = 0; k < LN_PER; k++)
     {
@@ -201,7 +201,7 @@ void layernorm_wg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 #endif
 #elif LN_SPLIT
     float sc = split_scale(ln_block_max(m, tid));
-    uint64_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * LN_HALVES * uint64_t(D) + 16);
+    addr_t ysr = uint64_t(p.ys) + uint64_t(row) * (2 * LN_HALVES * uint64_t(D) + 16);
     [ForceUnroll]
     for (uint k = 0; k < LN_PER; k++)
     {
@@ -280,7 +280,7 @@ groupshared float lncTile[32][33];
         if (orow < rows && (c) < D) \
         { \
             LNC_STORE_F32(orow, c, v); \
-            uint64_t ysr = uint64_t(p.ys) + uint64_t(orow) * (2 * LN_HALVES * uint64_t(D) + 16); \
+            addr_t ysr = uint64_t(p.ys) + uint64_t(orow) * (2 * LN_HALVES * uint64_t(D) + 16); \
             if ((lane & 1u) == 0) *(uint*)(ysr + uint64_t(c) * 2) = uint(hi) | (hiOther << 16); \
             else if (LN_HALVES == 2) *(uint*)(ysr + (uint64_t(D) + (c) - 1) * 2) = loOther | (uint(lo) << 16); \
         } \

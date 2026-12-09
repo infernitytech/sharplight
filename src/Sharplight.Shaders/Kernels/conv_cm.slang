@@ -355,7 +355,7 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint 
         am[it] = 0;
         if (mBase + r < OG && kk < kEnd)
         {
-            uint64_t row = uint64_t(p.w) + uint64_t(g * OG + mBase + r) * W_BYTES_PER_K * uint64_t(KTOT);
+            addr_t row = uint64_t(p.w) + uint64_t(g * OG + mBase + r) * W_BYTES_PER_K * uint64_t(KTOT);
 #if A_VEC
             ah[it] = *(uint4*)(row + uint64_t(kk) * 2);
 #if !HI_ONLY
