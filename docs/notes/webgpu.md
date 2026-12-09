@@ -235,6 +235,12 @@ The #2188 view of the same gap (#2188, [benchmarks/2188.md](../benchmarks/2188.m
 the CLI's `--bench` prints the per-launch table, and `SHARPLIGHT_SEGMENT_TIMING=1` the host time per run. Numbers:
 [benchmarks/2132.md](../benchmarks/2132.md).
 
+**Variant selection per run** (#2484, [benchmarks/2484.md](../benchmarks/2484.md)): `WebGpuSegment.Order` memoizes the selected variants
+and barrier order per launch list, reorder flag and bound symbol values (variant conditions read only `Bindings`; the Vulkan / CUDA /
+Metal providers reuse whole recordings on the same grounds). Without it every step scanned every launch's conditions (1,237 launches
+for Qwen3-0.6B Q8_0 with `int_dot`) and hashed a launch-set key: ~0.2 ms of host time per decode step. The host time of
+`SHARPLIGHT_SEGMENT_TIMING` includes the selection.
+
 ## Browser (#2130)
 
 A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workload, as in #2092) imports
