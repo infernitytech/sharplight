@@ -19,8 +19,8 @@
 # - Published versions are immutable: existing package objects are never overwritten or deleted; only the listings (package indexes,
 #   catalog pages, index.json and its signature) are rewritten, after the package objects.
 # - Runners (docs/model-feed.md, "Self-hosted feed runner"): the `plan` job splits the requested entries by size from the catalog.
-#   Small ones build and publish on ubuntu-latest (about 14 GB free disk); large ones (sources above MODEL_FEED_LARGE_BYTES, default
-#   6 GB, or listed in MODEL_FEED_LARGE_ENTRIES) afterwards on the self-hosted runner labelled `sharplight-feed`, only for a push or a
+#   Small ones build and publish on ubuntu-latest (about 14 GB free disk, about 40 GB after the pass removes the image's unused
+#   toolchains, #2738); large ones (sources above MODEL_FEED_LARGE_BYTES, default 10 GB, or listed in MODEL_FEED_LARGE_ENTRIES) afterwards on the self-hosted runner labelled `sharplight-feed`, only for a push or a
 #   dispatch on main, and only when the repository variable MODEL_FEED_SELF_HOSTED is 'true' (and, when the secret
 #   MODEL_FEED_RUNNER_TOKEN is set, a runner with that label is online). Otherwise large entries are skipped with a warning and the small
 #   ones still publish. Both passes run model-feed-publish.yml in the studio-release environment, one after the other; unlistings run in the
@@ -176,7 +176,7 @@ jobs:
         env:
           ENTRIES: ${{ steps.request.outputs.entries }}
           PROMOTE: ${{ steps.request.outputs.promote }}
-          THRESHOLD: ${{ vars.MODEL_FEED_LARGE_BYTES || '6000000000' }}
+          THRESHOLD: ${{ vars.MODEL_FEED_LARGE_BYTES || '10000000000' }}
           LARGE: ${{ vars.MODEL_FEED_LARGE_ENTRIES }}
           AVAILABLE: ${{ steps.runner.outputs.available }}
         run: |

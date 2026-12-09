@@ -628,7 +628,10 @@ A run has three jobs, one publication at a time (concurrency group `model-feed`,
 
 1. **plan** (ubuntu-latest, no secrets): reads the request, and `tools/model-feed/split-request.py` splits the entries by the size of
    their source's pinned files in the catalog (variant plus companions; a model is expanded to its variants): above the repository variable `MODEL_FEED_LARGE_BYTES` (default
-   6 GB: the hosted runner has about 14 GB free and a build needs the sources plus the package, about twice that) or listed in
+   10 GB: the hosted runner has about 14 GB free, about 40 GB after the pass's step "Free disk space on the hosted runner" removed the image's
+   unused toolchains (Android SDK, Haskell, CodeQL, Swift, Boost, container images; #2738), and a build needs the sources plus the package, about
+   twice the sources, three times for a quantized variant; the default was 6 GB before #2738, which sent Qwen3 Embedding / Reranker 4B,
+   8.1 GB each, to the large pass) or listed in
    `MODEL_FEED_LARGE_ENTRIES` (entry, entry:variant or package ids), an entry is large. Promotions of packages that the large pass
    builds go with it.
 2. **small** (ubuntu-latest) and then **large** (the self-hosted runner, see "Self-hosted feed runner"), both
@@ -705,7 +708,7 @@ root (set the repository variable `MODEL_FEED_ROOT_PUBLIC_KEY` to the root's pub
 
 ## Self-hosted feed runner
 
-Packages above about 6 GB (the large catalog variants are 18 to 111 GB) do not fit the disk of a GitHub-hosted runner, so the
+Packages with sources above about 10 GB (the large catalog variants are 18 to 111 GB) do not fit the disk of a GitHub-hosted runner, so the
 workflow's large pass runs on a self-hosted runner with the labels `self-hosted` and `sharplight-feed` (registered with
 `self-hosted, linux, x64, sharplight-feed`).
 

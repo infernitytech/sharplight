@@ -82,6 +82,18 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
+      # A GitHub-hosted runner has about 14 GB free; a build needs the sources plus the package (twice the source size, three times
+      # for a quantized variant). Removing toolchains of the image that the feed build never uses (Android SDK, Haskell, CodeQL,
+      # Swift, Boost, the preloaded container images) frees about 25 GB more, enough for sources up to model-feed.yml's
+      # MODEL_FEED_LARGE_BYTES default of 10 GB (#2738: Qwen3 Embedding / Reranker 4B, 8.1 GB each). Never on a self-hosted runner.
+      - name: Free disk space on the hosted runner
+        if: steps.secrets.outputs.skip == 'false' && runner.environment == 'github-hosted'
+        run: |
+          df -h / | tail -1 | awk '{print "free before: " $4}'
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost || true
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
+          df -h / | tail -1 | awk '{print "free after: " $4}'
+
       - name: Prepare the work directory
         if: steps.secrets.outputs.skip == 'false'
         run: |
