@@ -1,0 +1,13 @@
+graph encoder/audio_encode: weights 363 MiB, state 0 MiB, activations 824 MiB; compiled 758 MiB
+graph decoder/classify: InvalidOperationException
+graph decoder/decode: InvalidOperationException
+graph decoder/decode_embeddings: InvalidOperationException
+graph decoder/decode_multimodal: InvalidOperationException
+graph decoder/embed: InvalidOperationException
+factory estimate on the device: 3433 MiB (weights 1501, state 896, activations ~1036)
+model ~/models/hf/Qwen3-ASR-0.6B (speech-recognition)
+baseline: process 392 MiB
+estimate 3432 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6828 ms): process 3444 MiB (+3052), UsedByUs +2938 MiB (peak +2938), tracked 767 MiB (peak 767), resident 2938 MiB
+transcribe obama-45s.wav (45.0 s, 666 chars, 652 ms): process 3444 MiB (+3052), UsedByUs +2938 MiB (peak +2938), tracked 767 MiB (peak 767), resident 2938 MiB
+peak: UsedByUs +2938 MiB, compilations 767 MiB; estimate 3432 MiB (at or above the peak)

@@ -1,0 +1,11 @@
+graph vision-encoder/segment_semantic: weights 890 MiB, state 0 MiB, activations 866 MiB; compiled 1550 MiB
+graph vision-encoder/segment_queries: weights 890 MiB, state 0 MiB, activations 876 MiB; compiled 1559 MiB
+factory estimate on the device: 2474 MiB (weights 890, state 0, activations ~1584)
+model ~/models/vision/oneformer-ade20k-swin-large (image-segmentation-semantic)
+baseline: process 402 MiB
+estimate 2473 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2186 ms): process 2070 MiB (+1668), UsedByUs +1550 MiB (peak +1550), tracked 1550 MiB (peak 1550), resident 1550 MiB
+semantic 512x512 (82 ms): process 2082 MiB (+1680), UsedByUs +1559 MiB (peak +1559), tracked 1550 MiB (peak 1550), resident 1550 MiB
+panoptic 512x512 (265 ms): process 2818 MiB (+2416), UsedByUs +2284 MiB (peak +2284), tracked 2274 MiB (peak 2274), resident 1550 MiB
+instance 512x512 (71 ms): process 2828 MiB (+2426), UsedByUs +2291 MiB (peak +2291), tracked 2274 MiB (peak 2274), resident 1550 MiB
+peak: UsedByUs +2291 MiB, compilations 2274 MiB; estimate 2473 MiB (at or above the peak)

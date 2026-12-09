@@ -1,0 +1,11 @@
+graph text-encoder/text_encode: weights 15 MiB, state 0 MiB, activations 257 MiB; compiled 16 MiB
+graph text-encoder-2/text_encode_2: weights 3 MiB, state 0 MiB, activations 256 MiB; compiled 3 MiB
+graph transformer/denoise: weights 2 MiB, state 0 MiB, activations 511 MiB; compiled 326 MiB
+graph vae/vae_decode: DeviceOutOfMemoryException
+factory estimate on the device: 3262 MiB (weights 21, state 0, activations ~3240)
+model ~/models/video/tiny-random-hunyuan-video/diffusers (video-generation)
+baseline: process 398 MiB
+estimate 3261 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2492 ms): process 750 MiB (+352), UsedByUs +346 MiB (peak +346), tracked 345 MiB (peak 345), resident 346 MiB
+video 129 frames 1280x720, 2 steps (30364 ms): process 2968 MiB (+2570), UsedByUs +2531 MiB (peak +2531), tracked 2511 MiB (peak 2511), resident 346 MiB
+peak: UsedByUs +2531 MiB, compilations 2511 MiB; estimate 3261 MiB (at or above the peak)

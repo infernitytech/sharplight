@@ -314,11 +314,15 @@ public sealed class TaskModel : IDisposable
 
     /// <summary><see cref="EstimateComponent"/> of a graph from <see cref="ResolveComponent"/>.</summary>
     internal ModelFootprint EstimateResolved(string role, ComputeGraph resolved)
+        => PlacementPlanner.Estimate(resolved, EstimateOptions(role, resolved), Options.Devices);
+
+    /// <summary>The compile options <see cref="EstimateResolved"/> sizes <paramref name="resolved"/> with.</summary>
+    internal CompileOptions EstimateOptions(string role, ComputeGraph resolved)
     {
         var bounds = new Dictionary<string, long>(Description.Component(role).SymbolBounds, StringComparer.Ordinal);
         long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
         long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;
-        var options = new CompileOptions
+        return new CompileOptions
         {
             MaxTokens = maxTokens ?? Options.MaxBatchTokens,
             ContextLength = contextLength ?? Options.ContextLength,
@@ -328,7 +332,6 @@ public sealed class TaskModel : IDisposable
             Performance = Options.Performance,
             ActivationPrecision = ActivationPrecisionOf(resolved.Name),
         };
-        return PlacementPlanner.Estimate(resolved, options, Options.Devices);
     }
 
     /// <summary>
@@ -336,8 +339,12 @@ public sealed class TaskModel : IDisposable
     /// <see cref="EstimateResolved"/> for a component graph; #2469: clients that compile a graph of their own).
     /// </summary>
     internal ModelFootprint EstimateGraph(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength)
+        => PlacementPlanner.Estimate(graph, GraphEstimateOptions(graph, symbolBounds, maxTokens, contextLength), Options.Devices);
+
+    /// <summary>The compile options <see cref="EstimateGraph"/> sizes <paramref name="graph"/> with.</summary>
+    internal CompileOptions GraphEstimateOptions(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength)
     {
-        var options = new CompileOptions
+        return new CompileOptions
         {
             MaxTokens = maxTokens ?? Options.MaxBatchTokens,
             ContextLength = contextLength ?? Options.ContextLength,
@@ -347,7 +354,6 @@ public sealed class TaskModel : IDisposable
             Performance = Options.Performance,
             ActivationPrecision = ActivationPrecisionOf(graph.Name),
         };
-        return PlacementPlanner.Estimate(graph, options, Options.Devices);
     }
 
     /// <summary>

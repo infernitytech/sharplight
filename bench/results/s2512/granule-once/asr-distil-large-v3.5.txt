@@ -1,0 +1,10 @@
+graph encoder/encode: weights 2429 MiB, state 0 MiB, activations 460 MiB; compiled 2641 MiB
+graph decoder/decode: weights 455 MiB, state 19 MiB, activations 342 MiB; compiled 599 MiB
+graph decoder/align: weights 393 MiB, state 0 MiB, activations 418 MiB; compiled 576 MiB
+factory estimate on the device: 3452 MiB (weights 2885, state 19, activations ~548)
+model ~/models/hf/distil-large-v3.5 (speech-recognition)
+baseline: process 394 MiB
+estimate 3452 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2817 ms): process 3988 MiB (+3594), UsedByUs +3255 MiB (peak +3255), tracked 3250 MiB (peak 3250), resident 3255 MiB
+transcribe obama-45s.wav (45.0 s, 680 chars, 315 ms): process 3992 MiB (+3598), UsedByUs +3257 MiB (peak +3257), tracked 3250 MiB (peak 3250), resident 3255 MiB
+peak: UsedByUs +3257 MiB, compilations 3250 MiB; estimate 3452 MiB (at or above the peak)

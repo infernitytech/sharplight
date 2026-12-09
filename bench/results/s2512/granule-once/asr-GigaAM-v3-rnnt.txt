@@ -1,0 +1,10 @@
+graph encoder/encode: weights 428 MiB, state 0 MiB, activations 306 MiB; compiled 526 MiB
+graph decoder/predict: weights 3 MiB, state 0 MiB, activations 256 MiB; compiled 3 MiB
+graph decoder/joint: weights 0 MiB, state 0 MiB, activations 256 MiB; compiled 0 MiB
+factory estimate on the device: 739 MiB (weights 432, state 0, activations ~307)
+model ~/models/hf/GigaAM-v3-rnnt (speech-recognition)
+baseline: process 392 MiB
+estimate 739 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2682 ms): process 1134 MiB (+742), UsedByUs +544 MiB (peak +544), tracked 539 MiB (peak 539), resident 544 MiB
+transcribe obama-45s.wav (45.0 s, 26 chars, 276 ms): process 1134 MiB (+742), UsedByUs +544 MiB (peak +544), tracked 539 MiB (peak 539), resident 544 MiB
+peak: UsedByUs +544 MiB, compilations 539 MiB; estimate 739 MiB (at or above the peak)

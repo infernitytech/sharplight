@@ -1,0 +1,16 @@
+graph text-model/classify: InvalidOperationException
+graph text-model/decode: InvalidOperationException
+graph text-model/decode_embeddings: InvalidOperationException
+graph text-model/decode_multimodal: InvalidOperationException
+graph text-model/embed: InvalidOperationException
+graph code-predictor/code_predictor.decode_multimodal: InvalidOperationException
+graph codec-decoder/audio_decode: weights 434 MiB, state 0 MiB, activations 2560 MiB; compiled 3184 MiB
+graph speaker-encoder/speaker_encoder: weights 33 MiB, state 0 MiB, activations 556 MiB; compiled 369 MiB
+graph codec-encoder/audio_encode: weights 181 MiB, state 0 MiB, activations 909 MiB; compiled 931 MiB
+factory estimate on the device: 5902 MiB (weights 1660, state 594, activations ~3648)
+model ~/models/tts/Qwen3-TTS-12Hz-0.6B-Base (speech-synthesis)
+baseline: process 418 MiB
+estimate 5902 MiB (TaskModelLoader.Prepare)
+loaded + prepared (837 ms): process 418 MiB (+0), UsedByUs +0 MiB (peak +0), tracked 0 MiB (peak 0), resident 5902 MiB
+synthesize 169 chars (14370 ms): process 5940 MiB (+5522), UsedByUs +5428 MiB (peak +5428), tracked 3554 MiB (peak 3554), resident 5902 MiB
+peak: UsedByUs +5428 MiB, compilations 3554 MiB; estimate 5902 MiB (at or above the peak)

@@ -1,0 +1,10 @@
+graph encoder/encode: weights 2325 MiB, state 0 MiB, activations 634 MiB; compiled 2592 MiB
+graph decoder/predict: weights 46 MiB, state 0 MiB, activations 257 MiB; compiled 46 MiB
+graph decoder/joint: weights 20 MiB, state 0 MiB, activations 256 MiB; compiled 20 MiB
+factory estimate on the device: 3029 MiB (weights 2392, state 0, activations ~637)
+model ~/models/hf/parakeet-tdt-0.6b-v3 (speech-recognition)
+baseline: process 398 MiB
+estimate 3028 MiB (TaskModelLoader.Prepare)
+loaded + prepared (3828 ms): process 3088 MiB (+2690), UsedByUs +2675 MiB (peak +2675), tracked 2670 MiB (peak 2670), resident 2675 MiB
+transcribe obama-45s.wav (45.0 s, 675 chars, 155 ms): process 3088 MiB (+2690), UsedByUs +2675 MiB (peak +2675), tracked 2670 MiB (peak 2670), resident 2675 MiB
+peak: UsedByUs +2675 MiB, compilations 2670 MiB; estimate 3028 MiB (at or above the peak)

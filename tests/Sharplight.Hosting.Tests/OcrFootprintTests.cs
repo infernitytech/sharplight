@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Architectures;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Hosting.Tests;
@@ -29,7 +30,8 @@ public sealed class OcrFootprintTests
         using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
         var detector = model.EstimateComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph);
         var recognizer = model.EstimateComponent(PpOcrAdapter.RecognizerRole, PpOcrAdapter.RecognizeGraph);
-        Assert.True(hosted.Value.ActivationBytes >= detector.ActivationBytes + recognizer.ActivationBytes, hosted.Value.ToString());
+        // Both graphs' activations (their granules counted once and their split partials each: at least the activations less one granule, #2512).
+        Assert.True(hosted.Value.ActivationBytes >= detector.ActivationBytes + recognizer.ActivationBytes - PlacementPlanner.GranuleBytes, hosted.Value.ToString());
         Assert.True(hosted.Value.Total > FileFootprint.Estimate(PpOcr, []), $"{hosted.Value} is not above the file rule");
     }
 }

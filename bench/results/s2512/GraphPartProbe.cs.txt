@@ -1,0 +1,55 @@
+using System.Globalization;
+using Sharplight.Cuda;
+using Sharplight.Runtime;
+using Sharplight.Shaders.Lowering;
+using Sharplight.Tasks;
+
+namespace Sharplight.Families.Tests;
+
+/// <summary>Scratch probe (#2512), not committed.</summary>
+public sealed class ZzArenaProbeTests
+{
+    [Fact]
+    public void Probe()
+    {
+        string spec = Environment.GetEnvironmentVariable("ZZ_PROBE") ?? "";
+        using var cuda = new CudaProvider();
+        using var device = new CudaProfileDevice(cuda.CreateKnownProfile("rtx-4090"), new DeviceOptions());
+        foreach (string item in spec.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = item.Split('|');
+            var options = TaskLoadOptions.ForKind(parts[0]);
+            options.ModelPath = parts[1];
+            options.Devices = [new DeviceSlot { Device = device }];
+            options.DeviceReserveBytes = 0;
+            using var model = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
+            foreach (var component in model.Description.Components)
+            {
+                foreach (string graphName in component.Graphs)
+                {
+                    string role = component.Role;
+                    try
+                    {
+                        var est = model.EstimateComponent(role, graphName);
+                        var resolved = model.ResolveComponent(role, graphName, null);
+                        var co = model.EstimateOptions(role, resolved);
+                        long arenaEst = PlacementPlanner.EstimateArena(resolved, co);
+                        long splitEst = PlacementPlanner.SplitPartialBytes(resolved, co);
+                        using var compiled = model.CompileComponent(role, graphName, cancellationToken: TestContext.Current.CancellationToken);
+                        var buffers = compiled.Segments.OfType<CompileOnlySegment>().SelectMany(s => s.Buffers).ToList();
+                        long arena = buffers.Where(b => b.Kind == BufferKind.Activations && b.Name == "activations").Sum(b => b.Bytes);
+                        long split = buffers.Where(b => b.Kind == BufferKind.Activations && b.Name != "activations").Sum(b => b.Bytes);
+                        long nonWeight = buffers.Where(b => b.Kind != BufferKind.Weight).Sum(b => b.Bytes);
+                        long part = est.StateBytes + est.ActivationBytes - PlacementPlanner.GranuleBytes + splitEst;
+                        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                            $"ZZ {Path.GetFileName(parts[1].TrimEnd('/'))} {role}/{graphName}: arena {arena >> 20} est {arenaEst >> 20}; split {split >> 20} est {splitEst >> 20}; nonweight {nonWeight >> 20} part {part >> 20}{(part < nonWeight || splitEst < split ? " UNDER" : "")}"));
+                    }
+                    catch (Exception e)
+                    {
+                        Console.WriteLine($"ZZ {parts[1]} {role}/{graphName}: {e.GetType().Name}");
+                    }
+                }
+            }
+        }
+    }
+}

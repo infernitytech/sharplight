@@ -1,0 +1,10 @@
+graph text-detector/detect_text: weights 4 MiB, state 0 MiB, activations 379 MiB; compiled 118 MiB
+graph text-recognizer/recognize_text: weights 15 MiB, state 0 MiB, activations 265 MiB; compiled 28 MiB
+factory estimate on the device: 408 MiB (weights 20, state 0, activations ~388)
+model ~/models/vision/PP-OCRv5_mobile_det_safetensors (ocr)
+baseline: process 396 MiB
+estimate 408 MiB (TaskModelLoader.Prepare)
+loaded + prepared (702 ms): process 430 MiB (+34), UsedByUs +29 MiB (peak +29), tracked 28 MiB (peak 28), resident 29 MiB
+ocr 1024x768 (733 ms): process 540 MiB (+144), UsedByUs +132 MiB (peak +132), tracked 130 MiB (peak 130), resident 29 MiB
+ocr 640x480 (865 ms): process 580 MiB (+184), UsedByUs +170 MiB (peak +170), tracked 168 MiB (peak 168), resident 29 MiB
+peak: UsedByUs +170 MiB, compilations 168 MiB; estimate 408 MiB (at or above the peak)
