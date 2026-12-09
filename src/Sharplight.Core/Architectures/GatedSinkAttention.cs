@@ -75,7 +75,9 @@ internal sealed class GatedSinkAttention
     /// <param name="pass">The pass: 0 names the states after the layer (<c>{group}.k_cache</c>), later passes <c>{group}.pass{n}.k_cache</c>.</param>
     /// <param name="il">The layer index.</param>
     /// <param name="cacheType">The KV cache element type.</param>
-    public IReadOnlyList<StateDefinition> DefineStates(ModelSource src, string group, int pass, int il, DataType cacheType)
+    /// <param name="stateType">The element type of the convolution windows (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>;
+    /// a 16-bit window holds its inputs rounded, #2455).</param>
+    public IReadOnlyList<StateDefinition> DefineStates(ModelSource src, string group, int pass, int il, DataType cacheType, DataType stateType)
     {
         string prefix = PassPrefix(group, pass);
         var shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), KvHeadsOf(il), _headDim);
@@ -85,8 +87,8 @@ internal sealed class GatedSinkAttention
         [
             new StateDefinition { Name = $"{prefix}.k_cache", Type = type, Shape = shape, Kind = StateKind.KeyCache, Group = group },
             new StateDefinition { Name = $"{prefix}.v_cache", Type = type, Shape = shape, Kind = StateKind.ValueCache, Group = group },
-            ConvState(src, group, pass, p + "attention.k_conv"),
-            ConvState(src, group, pass, p + "attention.v_conv"),
+            ConvState(src, group, pass, p + "attention.k_conv", stateType),
+            ConvState(src, group, pass, p + "attention.v_conv", stateType),
         ];
     }
 
@@ -94,14 +96,14 @@ internal sealed class GatedSinkAttention
     public static string PassPrefix(string group, int pass) => pass == 0 ? group : $"{group}.pass{pass}";
 
     // The window of a key / value convolution: K − 1 rows of C channels (static taps) or of (K − 1)·C (the lag rows of per-token taps).
-    private static StateDefinition ConvState(ModelSource src, string group, int pass, string conv)
+    private static StateDefinition ConvState(ModelSource src, string group, int pass, string conv, DataType stateType)
     {
         var w = src.Weight(conv + ".weight") ?? throw new InvalidDataException($"block_residual_decoder: missing {conv}.weight.");
         int channels = (int)w.Shape[0].Fixed;
         int taps = (int)w.Shape[1].Fixed;
         bool perToken = src.Weight(conv + ".taps.weight") is not null;
         string name = conv[(conv.LastIndexOf('.') + 1)..] + "_state";
-        return RecurrentStates.ConvWindow(group, pass == 0 ? name : $"pass{pass}.{name}", taps - 1, perToken ? (taps - 1) * channels : channels);
+        return RecurrentStates.ConvWindow(group, pass == 0 ? name : $"pass{pass}.{name}", taps - 1, perToken ? (taps - 1) * channels : channels, stateType);
     }
 
     /// <summary>Emits the mixer of layer <paramref name="il"/>.</summary>

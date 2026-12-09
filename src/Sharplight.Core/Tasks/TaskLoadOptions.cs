@@ -97,7 +97,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Element type of 16-bit-capable recurrent states (the state matrices of the gated delta rule, the selective scan and the RWKV
-    /// recurrences, and the causal-convolution windows of gated delta rule, Mamba-1 / Mamba-2 / PLaMo-2 and short-convolution layers, which then
+    /// recurrences, and the causal-convolution windows of gated delta rule, Mamba-1 / Mamba-2 / PLaMo-2, short-convolution and block-residual decoder layers, which then
     /// hold their inputs rounded to the type; <see cref="AdapterOptions.RecurrentStateType"/> has the list): f32, bf16 or f16. Null (default): bf16 when <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Reduced"/>,
     /// otherwise f32. The environment variable <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides it. A package keeps the type it was
     /// built with unless its graphs are rebuilt (<see cref="AdapterOptions.PackageGraphs"/> = <see cref="PackageGraphs.Rebuild"/> uses the

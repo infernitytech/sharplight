@@ -109,9 +109,9 @@ internal sealed class BlockResidualDecoderAdapter : IModelAdapter
                 string names = pass == 0 ? "" : $"pass{pass}.";
                 IReadOnlyList<StateDefinition> layer =
                 [
-                    .. attention.DefineStates(src, group, pass, il, options.KvCacheType),
-                    OutputConvState(src, group, names + "mixer_conv_state", $"layers.{il}.post_mixer_conv.weight"),
-                    OutputConvState(src, group, names + "ffn_conv_state", $"layers.{il}.mlp.out_conv.weight"),
+                    .. attention.DefineStates(src, group, pass, il, options.KvCacheType, options.RecurrentStateType),
+                    OutputConvState(src, group, names + "mixer_conv_state", $"layers.{il}.post_mixer_conv.weight", options.RecurrentStateType),
+                    OutputConvState(src, group, names + "ffn_conv_state", $"layers.{il}.mlp.out_conv.weight", options.RecurrentStateType),
                 ];
                 layerStates[il, pass] = layer;
                 states.AddRange(layer);
@@ -396,10 +396,10 @@ internal sealed class BlockResidualDecoderAdapter : IModelAdapter
             return b.Add(b.Sub(x, b.Mul(forget, x)), b.Mul(gain, message), $"{g}out");
         }
 
-        static StateDefinition OutputConvState(ModelSource src, string group, string name, string weightName)
+        static StateDefinition OutputConvState(ModelSource src, string group, string name, string weightName, DataType stateType)
         {
             var w = src.Weight(weightName) ?? throw new InvalidDataException($"block_residual_decoder: missing {weightName}.");
-            return RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed);
+            return RecurrentStates.ConvWindow(group, name, (int)w.Shape[1].Fixed - 1, (int)w.Shape[0].Fixed, stateType);
         }
     }
 }
