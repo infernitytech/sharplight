@@ -89,6 +89,29 @@ public sealed class TaskClientProvider
         return Find(clientType, model)?.EstimateFootprint(model);
     }
 
+    /// <summary>
+    /// The device memory <paramref name="clients"/> prepared clients implementing <paramref name="clientType"/> hold for <paramref name="model"/>:
+    /// the weights once, each client's state and activations, but the pool granule a client's estimate carries
+    /// (<see cref="Runtime.PlacementPlanner.GranuleBytes"/>, counted once per client by <see cref="GraphFootprint"/>) once, since the pool is the
+    /// device's (#2552). Null as <see cref="EstimateFootprint(Type, TaskModel)"/>.
+    /// </summary>
+    /// <param name="clientType">The client interface, e.g. <c>typeof(IImageGenerator)</c>.</param>
+    /// <param name="model">The loaded model, with or without devices.</param>
+    /// <param name="clients">The clients over the model (at least one is counted).</param>
+    public Runtime.ModelFootprint? EstimateFootprint(Type clientType, TaskModel model, int clients)
+        => EstimateFootprint(clientType, model) is { } one ? ForClients(one, clients) : null;
+
+    /// <summary>
+    /// <paramref name="one"/> client's footprint scaled to <paramref name="clients"/>: state and activations per client, the weights and the
+    /// granule within the activations once (an estimate below the granule carries none and scales whole).
+    /// </summary>
+    internal static Runtime.ModelFootprint ForClients(Runtime.ModelFootprint one, int clients)
+    {
+        int count = Math.Max(1, clients);
+        long granule = one.ActivationBytes >= Runtime.PlacementPlanner.GranuleBytes ? Runtime.PlacementPlanner.GranuleBytes : 0;
+        return new Runtime.ModelFootprint(one.WeightBytes, count * one.StateBytes, count * (one.ActivationBytes - granule) + granule);
+    }
+
     /// <summary>Creates a client implementing <paramref name="clientType"/> for <paramref name="model"/>; the client does not own the model.</summary>
     /// <param name="clientType">The client interface, e.g. <c>typeof(ISpeechRecognizer)</c>; it derives from <see cref="ITaskClient"/>.</param>
     /// <param name="model">The loaded model.</param>
