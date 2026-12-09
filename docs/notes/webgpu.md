@@ -206,7 +206,17 @@ off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproduci
   row-invariant rows or batch invariance. Q8_0 single rows still stay on the f32 matvec: on int-dot they cost 2-4 % more GPU time per
   step with wgpu's barriers (SmolLM2 772 vs 756 µs), the rest being the norms' q8_1 copies and the down projection.
 
-The rest of the barrier-free gap (SmolLM2 ~251 vs 178 µs) is codegen in the same kernels (dual gate / up matvec, mmvq; #2483).
+**Not codegen** (#2483, [benchmarks/2483.md](../benchmarks/2483.md)): timed alone (`bench/s2292/kbench`, one SPIR-V module over fresh
+weight copies), naga's SPIR-V of the dual gate / up matvec streams at the same DRAM bandwidth as Slang's (1.936 vs 1.933 µs per launch,
+~970 GB/s) and the int-dot mmvq is within 3 %, despite 1.25-1.3x larger binaries. 16-byte loads, naga's loop bounding, `Unroll`,
+`spirv-opt`, robustness, read-only bindings and buffer placement move the barrier-free step by nothing. Per-kernel knockouts (`BL_SKIP`)
+inside a barrier-free step measure what the step loses without the launch, not the launch's own time, so they overstate bandwidth-bound
+kernels differently per provider. The rest of SmolLM2's barrier-free difference: Q8_0 single rows on the f32 matvec (248 µs; 200 µs
+with `--exact-q8 false`, the Vulkan provider's int-dot choice) and the comparison itself — the layer's timeline cannot measure the
+Vulkan provider (replayed command buffers overwrite its queries), whose 178 µs is its own `GPU ms/step`. Decode attention stays two
+launches on WGSL: the merged combine needs cross-workgroup fences. To look at a kernel's final WGSL, `SHARPLIGHT_WEBGPU_DUMP_PIPELINES=<dir>`
+writes every pipeline's WGSL after the per-launch passes (`<kernel>-<entry>-<shape hash>.wgsl`, the same name in every process) and
+compiles `<name>.subst` instead where one exists.
 
 The #2188 view of the same gap (#2188, [benchmarks/2188.md](../benchmarks/2188.md)), SmolLM2-135M on an RTX 4090:
 

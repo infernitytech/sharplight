@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -23,6 +24,10 @@ internal sealed class WebGpuDevice : IComputeDevice
 
     // SHARPLIGHT_WEBGPU_SWITCH_CHAINS=0 keeps the WGSL switches (the slot dispatch) instead of if / else chains (#2147; A/B).
     private static readonly bool s_switchChains = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_SWITCH_CHAINS") ?? true;
+
+    // SHARPLIGHT_WEBGPU_DUMP_PIPELINES=<dir> writes the WGSL of every pipeline as it is handed to the WebGPU implementation, after the
+    // per-launch passes, and compiles <name>.subst instead where one exists (#2483; a diagnostic, beside SHARPLIGHT_DUMP_KERNELS' output).
+    private static readonly string? s_dumpPipelines = FeatureToggles.Read("SHARPLIGHT_WEBGPU_DUMP_PIPELINES") is { Length: > 0 } d ? d : null;
 
     private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string Shape), WebGpuPipeline> _pipelines = [];
     private readonly Dictionary<int, WebGpuPipeline> _transitionPipelines = [];
@@ -244,6 +249,11 @@ internal sealed class WebGpuDevice : IComputeDevice
                 immediateBytes = bytes;
             }
 
+            if (s_dumpPipelines is { } dumpDir)
+            {
+                code = DumpPipeline(dumpDir, kernel, applied, slots, code);
+            }
+
             try
             {
                 var (pipeline, layout) = Context.CreateComputePipeline(code, source.EntryPoint, storageBindings, applied, immediateBytes);
@@ -256,6 +266,25 @@ internal sealed class WebGpuDevice : IComputeDevice
                 throw new WebGpuException($"{kernel.Name}:{kernel.EntryPoint}: {e.Message}");
             }
         }
+    }
+
+    // SHARPLIGHT_WEBGPU_DUMP_PIPELINES: writes the pipeline's final WGSL to <dir>/<kernel>-<entry>-<hash of the launch shape>.wgsl (the
+    // name is the same in every process) and returns the text of <name>.subst beside it instead, if present, to time hand-edited WGSL.
+    private static string DumpPipeline(string dumpDir, CompiledKernel kernel, uint readOnlySlots, string shape, string code)
+    {
+        Directory.CreateDirectory(dumpDir);
+        string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Create(CultureInfo.InvariantCulture, $"{kernel.CacheKey}|{readOnlySlots}|{shape}"))), 0, 4);
+        string name = $"{kernel.Name}-{kernel.EntryPoint}-{hash}.wgsl";
+        File.WriteAllText(Path.Combine(dumpDir, name), code);
+        string substitute = Path.Combine(dumpDir, name + ".subst");
+        if (!File.Exists(substitute))
+        {
+            return code;
+        }
+
+        Console.Error.WriteLine($"[webgpu] {name}: compiling {name}.subst instead");
+        return File.ReadAllText(substitute);
     }
 
     /// <summary>
