@@ -14,7 +14,7 @@ namespace Sharplight.AspNetCore;
 /// <summary>
 /// OpenAI Responses API (<c>POST /v1/responses</c>, #1007) over the chat engine of <c>/v1/chat/completions</c>: <c>input</c> as a string
 /// or an item list (messages, <c>reasoning</c>, <c>function_call</c>, <c>function_call_output</c>), <c>instructions</c>, function
-/// <c>tools</c>, <c>tool_choice</c>, <c>text.format</c>, <c>max_output_tokens</c>, <c>reasoning.effort</c>, non-streaming and SSE
+/// <c>tools</c>, <c>tool_choice</c>, <c>text.format</c>, <c>max_output_tokens</c>, <c>reasoning.effort</c> / <c>reasoning.max_tokens</c>, non-streaming and SSE
 /// streaming. Stateless: nothing is stored, so <c>previous_response_id</c> and <c>conversation</c> are refused and <c>store</c> is
 /// answered as false (clients such as Codex CLI send the full history with <c>store: false</c>).
 /// </summary>
@@ -323,12 +323,20 @@ internal static class ResponsesApi
         var tools = ParseTools(b);
         SharplightServerContext.CheckTools(http, tools.Select(tool => tool.Name));
         string? effort = b.Obj("reasoning")?.Str("effort");
+        // reasoning.max_tokens (OpenRouter's extension, #2642): a reasoning budget; max_output_tokens then counts the answer.
+        int? budget = b.Obj("reasoning")?.Int("max_tokens");
+        if (budget < 0)
+        {
+            throw ApiException.BadRequest("reasoning.max_tokens must be 0 or more.", "reasoning.max_tokens");
+        }
+
+        var reasoning = effort is { Length: > 0 } ? ChatReasoning.WithEffort(effort) : budget is not null ? ChatReasoning.On : null;
         return new ChatRequest
         {
             Messages = SharplightServerContext.WithSystemPrompt(http, ParseInput(b)), Tools = tools, ToolChoice = ParseToolChoice(b),
             Sampling = OpenAiApi.ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_output_tokens"), 0),
-            Timeout = ctx.RequestTimeout(http), Reasoning = effort is { Length: > 0 } ? ChatReasoning.WithEffort(effort) : null,
+            Timeout = ctx.RequestTimeout(http), Reasoning = budget is not null ? reasoning?.WithMaxTokens(budget) : reasoning,
             ResponseFormat = ParseFormat(b)?.WithPromptHint(ctx.ResponseFormatHint(http, b.Bool("response_format_hint"))),
             Tenant = SharplightServerContext.TenantOf(http, b.Str("safety_identifier") ?? b.Str("user")),
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),

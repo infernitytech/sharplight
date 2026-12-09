@@ -545,9 +545,10 @@ public sealed class ModelService
         var prompt = BuildPrompt(r);
         bool useTools = r.Tools.Count > 0 && r.ToolChoice.Mode != ToolChoiceMode.None;
         var names = r.Tools.Select(t => t.Name).ToList();
-        var template = EngineRequest(r, prompt.Tokens, r.MaxTokens) with
+        var (constraint, maxTokens) = WithReasoningBudget(r, prompt, BuildConstraint(r, prompt), useTools);
+        var template = EngineRequest(r, prompt.Tokens, maxTokens) with
         {
-            Constraint = BuildConstraint(r, prompt),
+            Constraint = constraint,
             ReasoningEffort = ReasoningEffort(r),
             KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
         };
@@ -579,6 +580,38 @@ public sealed class ModelService
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
+
+    /// <summary>
+    /// Applies <see cref="ChatReasoning.MaxTokens"/> (#2642): wraps the request's constraint in a <see cref="ReasoningBudgetConstraint"/> that
+    /// forces the reasoning end marker at the budget, and raises the engine's token limit to budget + markers + answer limit, so the answer keeps
+    /// <see cref="ChatRequest.MaxTokens"/> (or <see cref="ModelServiceOptions.DefaultMaxTokens"/>). Without a budget, or for a model without
+    /// reasoning markers (no reasoning block in the template, Harmony), both stay as they are.
+    /// </summary>
+    private (IOutputConstraint? Constraint, int MaxTokens) WithReasoningBudget(ChatRequest r, ChatPrompt prompt, IOutputConstraint? constraint, bool useTools)
+    {
+        if (r.Reasoning is not { Enabled: true, MaxTokens: int budget } || _harmony || !(_reasoningTemplate || prompt.StartsInReasoning)
+            || r.ContinueFinalMessage && !prompt.StartsInReasoning)
+        {
+            return (constraint, r.MaxTokens);
+        }
+
+        var endTokens = MarkerTokens(_reasoning.End);
+        if (endTokens.Length == 0)
+        {
+            return (constraint, r.MaxTokens);
+        }
+
+        IReadOnlyList<string> otherEnds = useTools && _reasoning.EndsAtToolCall ? [.. _formats.Select(f => f.StartMarker).OfType<string>()] : [];
+        var wrapped = new ReasoningBudgetConstraint(Tokenizer, _reasoning, endTokens, budget, prompt.StartsInReasoning, otherEnds, constraint);
+        int answer = r.MaxTokens > 0 ? r.MaxTokens : Options.DefaultMaxTokens;
+        // The markers the model writes itself count too: the start marker unless the prompt opened the block.
+        int markers = endTokens.Length + (prompt.StartsInReasoning ? 0 : MarkerTokens(_reasoning.Start).Length);
+        return (wrapped, (int)Math.Min(int.MaxValue, (long)budget + markers + answer));
+    }
+
+    /// <summary>The tokens of a reasoning marker: its control token when it is one, else its encoding.</summary>
+    private int[] MarkerTokens(string marker)
+        => Tokenizer.TokenId(marker) is int id && Tokenizer.IsSpecial(id) ? [id] : Tokenizer.Encode(marker, addSpecial: false, parseSpecial: true);
 
     /// <summary>
     /// The reasoning effort a chat request steers by: its own, else <c>none</c> when its prompt turns thinking off (as the remote code and vLLM

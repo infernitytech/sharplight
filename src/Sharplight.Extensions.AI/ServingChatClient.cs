@@ -49,6 +49,14 @@ public sealed class ServingChatClient : IChatClient
     public const string ReasoningModelDefaultProperty = "sharplight.reasoning_model_default";
 
     /// <summary>
+    /// <see cref="ChatOptions.AdditionalProperties"/> key (an int ≥ 0): the reasoning token budget of one call (<see cref="ChatReasoning.MaxTokens"/>,
+    /// #2642). After that many reasoning tokens the engine closes the reasoning block so the answer starts, and
+    /// <see cref="ChatOptions.MaxOutputTokens"/> then counts the answer only. Turns thinking on when nothing else sets it; ignored when thinking is
+    /// off. <see cref="SharplightChatClient"/> does not apply it (it has no reasoning budget).
+    /// </summary>
+    public const string ReasoningMaxTokensProperty = "sharplight.reasoning_max_tokens";
+
+    /// <summary>
     /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool) choosing for one call whether a JSON <see cref="ChatOptions.ResponseFormat"/>
     /// appends its instruction (<see cref="OutputFormat.PromptHint"/>) to the system prompt (see <see cref="OutputFormat.AddsPromptHint"/>).
     /// Also read by <see cref="SharplightChatClient"/>.
@@ -226,7 +234,36 @@ public sealed class ServingChatClient : IChatClient
     /// others only see thinking on or off; <see cref="ReasoningModelDefaultProperty"/> turns thinking on and leaves the effort to the model;
     /// null = the model's default. Internal for tests; <see cref="SharplightChatClient"/> reads a call's reasoning the same way.
     /// </summary>
-    internal static ChatReasoning? Reasoning(ChatOptions? options)
+    internal static ChatReasoning? Reasoning(ChatOptions? options) => Reasoning(options, null);
+
+    /// <summary>
+    /// The engine's reasoning option of a call (<see cref="Reasoning(ChatOptions?)"/>, else <paramref name="fallback"/>) with the call's
+    /// <see cref="ReasoningMaxTokensProperty"/> budget.
+    /// </summary>
+    internal static ChatReasoning? Reasoning(ChatOptions? options, ChatReasoning? fallback)
+    {
+        var reasoning = Effort(options) ?? fallback;
+        if (options?.AdditionalProperties?.TryGetValue(ReasoningMaxTokensProperty, out var value) != true || value is null)
+        {
+            return reasoning;
+        }
+
+        int budget = value switch
+        {
+            int i => i,
+            long l when l is >= 0 and <= int.MaxValue => (int)l,
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } j when j.TryGetInt32(out int n) => n,
+            _ => throw new ArgumentException($"The {ReasoningMaxTokensProperty} property must be an int.", nameof(options)),
+        };
+        if (budget < 0)
+        {
+            throw new ArgumentException($"The {ReasoningMaxTokensProperty} property must be 0 or more.", nameof(options));
+        }
+
+        return (reasoning ?? ChatReasoning.On).WithMaxTokens(budget);
+    }
+
+    private static ChatReasoning? Effort(ChatOptions? options)
     {
         var effort = options?.Reasoning?.Effort;
         if (effort is null or ReasoningEffort.Medium
@@ -293,7 +330,7 @@ public sealed class ServingChatClient : IChatClient
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,
             Priority = options?.AdditionalProperties?.TryGetValue(PriorityProperty, out var priority) == true && priority is int value ? value : _options.Priority,
             Timeout = _options.Timeout,
-            Reasoning = Reasoning(options) ?? _options.DefaultReasoning,
+            Reasoning = Reasoning(options, _options.DefaultReasoning),
             ContinueFinalMessage = ContinuesFinalMessage(options),
         };
     }

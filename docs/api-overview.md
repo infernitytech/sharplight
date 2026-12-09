@@ -1066,11 +1066,26 @@ distribution as it is, `SamplingOptions.Greedy` is arg-max), `StopStrings`, `Sto
 `MinTokens`, `SkipSpecialTokens` (true everywhere, also on `TextGenerationOptions`), `Priority`, `Tenant`, `CachePartition`, `CacheSalt`,
 `Timeout`, `QueueTimeout`, `Logprobs` / `TopLogprobs` and `TextDiffusion`. Chat controls: `ToolChoice` (`ToolChoice.Auto` / `None` /
 `Required` / `Function("name")`), `Reasoning` (`ChatReasoning.On` / `Off` / `WithEffort("high")`: the template's `enable_thinking` and the
-effort of models that steer by it; null = the model's default) and `ResponseFormat` (`OutputFormat.JsonObject` is JSON mode;
+effort of models that steer by it; null = the model's default; `.WithMaxTokens(n)` a reasoning budget, see below) and `ResponseFormat` (`OutputFormat.JsonObject` is JSON mode;
 `WithPromptHint(false)` keeps its instruction out of the prompt). Results: one `FinishReason` (with `ToolCalls` for chat), `Text` for
 generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatChoice`, `Failure` (the exception) for errors, and
 `TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `IGenerationEngine.Submit` / `ModelService.Submit` return handles,
 `engine.GenerateStreamingAsync` streams.
+
+Reasoning budget (#2642): `ChatReasoning.MaxTokens` (`ChatReasoning.On.WithMaxTokens(512)`) caps the reasoning block. When the model has
+written that many tokens inside it, the engine writes the template's end marker (`</think>`, Gemma 4's `<channel|>`) in its place, so the
+answer starts; the model's own end marker before the budget ends the block as usual. With a budget, `ChatRequest.MaxTokens` (or
+`ModelServiceOptions.DefaultMaxTokens`) counts the answer: the engine's limit is budget + marker tokens + answer limit, so finish reason
+`Length` means the answer limit ended it (a block that ends early leaves its unused budget to the answer). Usage still counts reasoning and
+answer together in `CompletionTokens`. It is enforced as an output constraint (`ReasoningBudgetConstraint`, wrapping a response format's or
+strict tools' grammar), so it works on any engine that honours `GenerationRequest.Constraint`, but such a request samples on the CPU like
+other constrained requests. Templates with reasoning markers only (`ReasoningMarkers`, also models that steer by effort, Raon-1); Harmony
+models (gpt-oss) and templates without a reasoning block ignore it. HTTP: chat completions `reasoning: {"max_tokens": n}` (OpenRouter's shape,
+also `reasoning.effort` / `reasoning.enabled`; `max_tokens` / `max_completion_tokens` then count the answer), Responses `reasoning.max_tokens`
+(`max_output_tokens` counts the answer), Anthropic messages `thinking: {"type": "enabled", "budget_tokens": n}` (Anthropic's `max_tokens`
+bounds both and must exceed the budget; the answer gets the rest). `Sharplight.Extensions.AI`: the `ServingChatClient.ReasoningMaxTokensProperty`
+(`"sharplight.reasoning_max_tokens"`) additional property of `ChatOptions` (`MaxOutputTokens` then counts the answer; `SharplightChatClient`
+does not apply it).
 
 ### Scheduling
 
@@ -1230,7 +1245,7 @@ PaliGemma, Idefics3, InternVL, MiniCPM-V, LFM2-VL, Llama 4, DeepSeek-OCR views) 
   `instructions` and the system / developer messages before the conversation form one system message.
 - `tools` (function tools; hosted tools such as `web_search` are left out), `tool_choice` (`auto` / `none` / `required` / `{"type": "function", "name"}`),
   `max_output_tokens`, `temperature`, `top_p` (and the sampling extensions of the chat endpoint), `text.format` (`text`, `json_object`, `json_schema`),
-  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the tenant).
+  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `reasoning.max_tokens` (a reasoning budget, #2642), `safety_identifier` / `user` (the tenant).
 - The answer is a `response` object whose `output` holds a `reasoning` item (the raw reasoning as `reasoning_text`; no summary, no encrypted
   content), a `message` item (`output_text`) and `function_call` items (`call_id` is the chat API's tool-call id). The token limit ends it as
   `status: "incomplete"` with `incomplete_details.reason = "max_output_tokens"`; a failed generation answers with the chat endpoint's error status.
