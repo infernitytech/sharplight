@@ -77,6 +77,12 @@ model.chat([{"role": "user", "content": [{"type": "text", "text": "What is in th
 model.chat("Think first: 17 * 23?", thinking=True).reasoning
 ```
 
+An image part takes a token budget: `"detail"` (`"auto"`, the default; `"low"`, a quick look of 256 tokens; `"high"`, the model's bound)
+or `"max_tokens"` (the most tokens the image becomes; larger images are scaled down; wins over `detail`), e.g.
+`{"type": "image", "path": "page.png", "max_tokens": 512}`. `load_model(..., image_tokens=2048)` raises the bound a vision model's
+encoder is compiled for (the model's own budget, at most 1,024, by default) and `default_image_tokens=` sets the budget of images
+without either key.
+
 `model.stream(...)` takes the same arguments and yields the text pieces as they are generated; `stream.result` is the whole
 `ChatResult` afterwards. Leaving the loop early cancels the request. Any number of threads may call `chat` at once (the GIL is released
 while the engine works); `slots` of them run at a time (one independent session each, one slot by default), the rest wait in order.

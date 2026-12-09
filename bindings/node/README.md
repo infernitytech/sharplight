@@ -99,9 +99,13 @@ await model.warmUp([{ role: 'system', content: longSystemPrompt }]); // prefill 
 ```
 
 A plain string is one user message, and so is a string in the message list. Message content is a string or a list of parts: text,
-`{ type: 'image', data | path, format? }`, `{ type: 'audio', data | path | samples, sampleRate, channels }` (vision and omni models) and
+`{ type: 'image', data | path, format?, detail?, maxTokens? }`, `{ type: 'audio', data | path | samples, sampleRate, channels }` (vision and omni models) and
 `{ type: 'video', frames, fps, audio?, noAudio? }`: decoded frames (images, see "Images and vision") sampled the way the model expects them
 (Qwen2.5-VL / Omni: 2 per second), optionally with the audio track; the package does not decode video files.
+An image's token budget is its `detail` (`'auto'`, the default; `'low'`, a quick look of 256 tokens; `'high'`, the model's bound) or
+`maxTokens` (the most tokens it becomes; larger images are scaled down; wins over `detail`). The model option `imageTokens` raises the
+bound a vision model's encoder is compiled for (by default the model's own budget, at most 1,024), `defaultImageTokens` sets the budget
+of images without either.
 Replay tool calls with `{ role: 'assistant', toolCalls: [{ id, name, arguments }] }` and `{ role: 'tool', toolCallId, content }`. Other
 options: `topK`, `minP`, `repetitionPenalty`, `presencePenalty`, `frequencyPenalty`, `logitBias` (`{ tokenId: bias }`), `timeoutMs`,
 `jsonObject`, `schemaHint: false`, `toolChoice` (`'auto'`, `'none'`, `'required'`, `{ name }`), `onAudio` / `voice` (a spoken answer from

@@ -24,14 +24,30 @@ pub struct ToolCall {
     pub arguments: String,
 }
 
+/// An image part's token budget level (OpenAI's `image_url.detail`; `SHARPLIGHT_IMAGE_DETAIL_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ImageDetail {
+    /// The model's default budget ([`crate::ModelOptions::default_image_tokens`], else its bound).
+    #[default]
+    Auto,
+    /// A small budget for a quick look (256 tokens).
+    Low,
+    /// The bound the model's vision encoder is compiled for ([`crate::ModelOptions::image_tokens`]).
+    High,
+}
+
 /// One part of a message's content.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Text(String),
-    /// An encoded picture (PNG, JPEG, WebP, ...) for a vision model; `format` a MIME type, `None` = detected.
+    /// An encoded picture (PNG, JPEG, WebP, ...) for a vision model; `format` a MIME type, `None` = detected. Its token budget is
+    /// `max_tokens` (the most tokens it becomes: larger images are scaled down, capped by the model's bound; 1 ..= `i32::MAX`), else its
+    /// `detail` level.
     Image {
         data: Vec<u8>,
         format: Option<String>,
+        detail: ImageDetail,
+        max_tokens: Option<u32>,
     },
     /// An encoded recording (WAV) for an audio model; `format` e.g. "wav", `None` = detected.
     Audio {
@@ -60,9 +76,30 @@ impl Part {
         Part::Text(text.into())
     }
 
+    /// An image part of an encoded picture's bytes (the format is detected), with the model's default token budget.
+    pub fn image(data: impl Into<Vec<u8>>) -> Part {
+        Part::Image { data: data.into(), format: None, detail: ImageDetail::Auto, max_tokens: None }
+    }
+
     /// An image part from a file (its bytes; the format is detected).
     pub fn image_file(path: impl AsRef<Path>) -> std::io::Result<Part> {
-        Ok(Part::Image { data: std::fs::read(path)?, format: None })
+        Ok(Part::image(std::fs::read(path)?))
+    }
+
+    /// This image part with a token budget level; other parts stay as they are.
+    pub fn detail(mut self, level: ImageDetail) -> Part {
+        if let Part::Image { detail, .. } = &mut self {
+            *detail = level;
+        }
+        self
+    }
+
+    /// This image part scaled down to `tokens` tokens at most (wins over its detail level); other parts stay as they are.
+    pub fn max_tokens(mut self, tokens: u32) -> Part {
+        if let Part::Image { max_tokens, .. } = &mut self {
+            *max_tokens = Some(tokens);
+        }
+        self
     }
 
     /// An audio part from a WAV file.
@@ -478,6 +515,19 @@ struct Marshalled {
     _bias: Vec<sys::sharplight_logit_bias>,
 }
 
+/// `sharplight_chat_part.image_tokens` of an image part: its `max_tokens`, else its detail level.
+fn image_budget(detail: ImageDetail, max_tokens: Option<u32>) -> Result<u32> {
+    match (max_tokens, detail) {
+        (Some(tokens), _) if tokens == 0 || tokens > i32::MAX as u32 => {
+            Err(Error::new(Status::InvalidArgument, format!("an image part's max_tokens is a positive token count, not {tokens}")))
+        }
+        (Some(tokens), _) => Ok(tokens),
+        (None, ImageDetail::Auto) => Ok(0),
+        (None, ImageDetail::Low) => Ok(sys::SHARPLIGHT_IMAGE_DETAIL_LOW),
+        (None, ImageDetail::High) => Ok(sys::SHARPLIGHT_IMAGE_DETAIL_HIGH),
+    }
+}
+
 fn marshal(request: &ChatRequest) -> Result<Marshalled> {
     let mut arena = Arena::default();
     let mut parts_store = Vec::new();
@@ -505,7 +555,8 @@ fn marshal(request: &ChatRequest) -> Result<Marshalled> {
                     raw.type_ = sys::SHARPLIGHT_PART_TEXT;
                     raw.text = arena.str(text)?;
                 }
-                Part::Image { data, format } => {
+                Part::Image { data, format, detail, max_tokens } => {
+                    raw.image_tokens = image_budget(*detail, *max_tokens)?;
                     raw.type_ = sys::SHARPLIGHT_PART_IMAGE;
                     raw.data = data.as_ptr().cast();
                     raw.data_size = data.len();
@@ -841,6 +892,37 @@ impl Drop for ChatStream {
         }
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_parts_carry_their_token_budget() {
+        let png = || Part::image(vec![1u8, 2, 3]);
+        let parts = [
+            png(),
+            png().detail(ImageDetail::Low),
+            png().detail(ImageDetail::High),
+            png().max_tokens(300),
+            png().detail(ImageDetail::Low).max_tokens(300), // max_tokens wins
+            Part::text("no image").detail(ImageDetail::Low).max_tokens(300),
+        ];
+        let request = ChatRequest::new([Message::with_parts("user", parts)]);
+        let marshalled = marshal(&request).unwrap();
+        let budgets: Vec<u32> = marshalled._parts[0].iter().map(|p| p.image_tokens).collect();
+        assert_eq!(budgets, [0, sys::SHARPLIGHT_IMAGE_DETAIL_LOW, sys::SHARPLIGHT_IMAGE_DETAIL_HIGH, 300, 300, 0]);
+        assert_eq!((sys::SHARPLIGHT_IMAGE_DETAIL_LOW, sys::SHARPLIGHT_IMAGE_DETAIL_HIGH), (0xFFFF_FFFE, 0xFFFF_FFFF));
+    }
+
+    #[test]
+    fn an_image_budget_outside_the_token_counts_is_refused() {
+        for tokens in [0, i32::MAX as u32 + 1, sys::SHARPLIGHT_IMAGE_DETAIL_HIGH] {
+            let request = ChatRequest::new([Message::with_parts("user", [Part::image(vec![1u8]).max_tokens(tokens)])]);
+            assert_eq!(marshal(&request).err().map(|e| e.status()), Some(Status::InvalidArgument));
         }
     }
 }

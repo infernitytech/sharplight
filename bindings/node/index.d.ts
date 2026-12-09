@@ -106,6 +106,13 @@ export interface ModelOptions {
   slots?: number;
   /** Prompt tokens per step; 0 = automatic. */
   batchTokens?: number;
+  /**
+   * Vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (fixed at load); 0 = the model's
+   * own budget (at most 1,024).
+   */
+  imageTokens?: number;
+  /** Vision chat models: the budget of image parts without `detail` / `maxTokens`, within the bound; 0 = the bound. */
+  defaultImageTokens?: number;
   /** Layers that do not fit the device run on the CPU. */
   cpuOffload?: boolean;
 }
@@ -230,7 +237,18 @@ export interface Audio {
 export type Part =
   | string
   | { type: 'text'; text: string }
-  | { type: 'image'; data?: Uint8Array | ArrayBuffer | string; path?: string; format?: string }
+  /**
+   * `detail`: the image's token budget level ('auto', the default: the model's; 'low': a quick look, 256 tokens; 'high': the model's
+   * bound). `maxTokens`: the most tokens the image becomes (larger images are scaled down); wins over `detail`.
+   */
+  | {
+      type: 'image';
+      data?: Uint8Array | ArrayBuffer | string;
+      path?: string;
+      format?: string;
+      detail?: 'auto' | 'low' | 'high';
+      maxTokens?: number;
+    }
   | { type: 'audio'; data?: Uint8Array | ArrayBuffer | string; path?: string; format?: string }
   | { type: 'audio'; samples: Float32Array | number[]; sampleRate: number; channels?: number }
   /**

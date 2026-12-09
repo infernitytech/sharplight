@@ -39,6 +39,7 @@ page); this page is the maintainer's view.
 | `signal` (an `AbortSignal`) on loads, precompile, chat, tasks and sessions | `sharplight_cancellation_*` |
 | `transcribeLive` → `LiveTranscription` (`push`, `finish`, `cancel`, `onUpdate` / async iteration) | `sharplight_live_transcription_start` / `_push` / `_finish` |
 | `converse` → `SpeechConversation` (`onText`, `onAudio` / async iteration) | `sharplight_speech_conversation_start` / `_push` / `_finish` |
+| image parts `{ type: 'image', data \| path, format, detail, maxTokens }` (`imageBudget`, #2704); model options `imageTokens` / `defaultImageTokens` | `sharplight_chat_part.image_tokens`, `SHARPLIGHT_IMAGE_DETAIL_*`; `sharplight_model_options.image_tokens` / `default_image_tokens` |
 | video parts `{ type: 'video', frames, fps, audio, noAudio }` | `SHARPLIGHT_PART_VIDEO`, `sharplight_chat_video`, `sharplight_image` |
 | `embedMultiVector`, `embedSparse` | `sharplight_model_embed_multi_vector`, `_embed_sparse` |
 | `classifyZeroShot`, `classifyTokens`, `extractEntities` | `sharplight_model_classify_zero_shot`, `_classify_tokens`, `_extract_entities` |

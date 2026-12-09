@@ -24,6 +24,8 @@ pub struct ModelOptions {
     context_length: i32,
     slots: i32,
     batch_tokens: i32,
+    image_tokens: i32,
+    default_image_tokens: i32,
     cpu_offload: bool,
 }
 
@@ -82,6 +84,19 @@ impl ModelOptions {
         self
     }
 
+    /// Vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (fixed at load); 0 = the model's
+    /// own budget (at most 1,024).
+    pub fn image_tokens(mut self, tokens: i32) -> Self {
+        self.image_tokens = tokens;
+        self
+    }
+
+    /// Vision chat models: the budget of image parts without a detail level or `max_tokens`, within the bound; 0 = the bound.
+    pub fn default_image_tokens(mut self, tokens: i32) -> Self {
+        self.default_image_tokens = tokens;
+        self
+    }
+
     /// Layers that do not fit the device run on the CPU.
     pub fn cpu_offload(mut self, on: bool) -> Self {
         self.cpu_offload = on;
@@ -111,6 +126,8 @@ impl ModelOptions {
             context_length: self.context_length,
             slots: self.slots,
             batch_tokens: self.batch_tokens,
+            image_tokens: self.image_tokens,
+            default_image_tokens: self.default_image_tokens,
             reserved: 0,
         })
     }
@@ -457,4 +474,18 @@ pub struct TaskInfo {
     pub translates: bool,
     /// Span scoring: prompts may have images.
     pub scores_images: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_options_carry_the_image_budgets() {
+        let mut arena = Arena::default();
+        let plain = ModelOptions::new("model.gguf").raw(&mut arena).unwrap();
+        assert_eq!((plain.image_tokens, plain.default_image_tokens), (0, 0));
+        let raw = ModelOptions::new("model.gguf").image_tokens(2048).default_image_tokens(512).raw(&mut arena).unwrap();
+        assert_eq!((raw.struct_size, raw.image_tokens, raw.default_image_tokens), (80, 2048, 512));
+    }
 }

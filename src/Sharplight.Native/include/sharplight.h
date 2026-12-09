@@ -278,11 +278,16 @@ typedef struct sharplight_model_options {
     int32_t context_length; /* tokens per sequence; 0 = 4096 */
     int32_t slots;          /* concurrent requests (independent sessions, the rest queued); fixed at load; 0 = 1 */
     int32_t batch_tokens;   /* prompt tokens per step; 0 = automatic */
+    int32_t image_tokens;   /* vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (#2704;
+                               fixed at load, the upper limit of sharplight_chat_part.image_tokens); 0 = the model's own budget (at most
+                               1,024). Was `reserved` (0): same offset and size */
+    int32_t default_image_tokens; /* vision chat models: the budget of image parts with image_tokens 0 ("auto"), within the compiled
+                                     bound (#2704); 0 = the compiled bound */
     uint32_t reserved;      /* 0 */
 } sharplight_model_options;
 
 #define SHARPLIGHT_MODEL_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_model_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0 }
+    { (uint32_t)sizeof(sharplight_model_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0, 0 }
 
 typedef int32_t sharplight_fit_verdict;
 enum {

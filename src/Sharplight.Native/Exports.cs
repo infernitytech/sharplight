@@ -776,7 +776,7 @@ internal static unsafe partial class Exports
         => options == null ? default : ReadSized<NativeCallOptions>(options, *(uint*)options, name);
 
     /// <summary>Reads <c>sharplight_model_options</c> into hosting options; every value is checked here.</summary>
-    private static Hosting.HostedModelOptions ReadModelOptions(void* options)
+    internal static Hosting.HostedModelOptions ReadModelOptions(void* options)
     {
         if (options == null)
         {
@@ -798,6 +798,11 @@ internal static unsafe partial class Exports
         if (read.ContextLength < 0 || read.Slots < 0 || read.KvTokens < 0 || read.BatchTokens < 0)
         {
             throw NativeApiException.InvalidArgument("options.context_length, slots, kv_tokens and batch_tokens must not be negative.");
+        }
+
+        if (read.ImageTokens < 0 || read.DefaultImageTokens < 0)
+        {
+            throw NativeApiException.InvalidArgument("options.image_tokens and default_image_tokens must not be negative.");
         }
 
         if ((read.Flags & ~ModelCpuOffload) != 0)
@@ -836,6 +841,9 @@ internal static unsafe partial class Exports
             BatchTokens = read.BatchTokens > 0 ? read.BatchTokens : null,
             CpuOffload = (read.Flags & ModelCpuOffload) != 0,
             Projector = Utf8.Read(read.Projector, "options.projector"),
+            // The image budgets of a vision chat model (#2704), as the hosting JSON's imageTokens / defaultImageTokens (#2383).
+            ImageTokens = read.ImageTokens > 0 ? read.ImageTokens : null,
+            DefaultImageTokens = read.DefaultImageTokens > 0 ? read.DefaultImageTokens : null,
         };
     }
 

@@ -62,6 +62,16 @@ enum class PartType : uint32_t {
     video = SHARPLIGHT_PART_VIDEO,
 };
 
+/// An image part's token budget level (OpenAI's image_url.detail; SHARPLIGHT_IMAGE_DETAIL_*).
+enum class ImageDetail : uint32_t {
+    /// The model's default budget (ModelOptions::default_image_tokens, else its bound).
+    automatic = 0,
+    /// A small budget for a quick look (256 tokens).
+    low = SHARPLIGHT_IMAGE_DETAIL_LOW,
+    /// The bound the model's vision encoder is compiled for (ModelOptions::image_tokens).
+    high = SHARPLIGHT_IMAGE_DETAIL_HIGH,
+};
+
 /// One part of a message's content: text, an encoded image, audio (an encoded recording or samples) or a video (decoded frames, optionally
 /// with its audio track) (sharplight_chat_part).
 struct ChatPart {
@@ -80,6 +90,10 @@ struct ChatPart {
     double frames_per_second = 0;
     /// Video: do not let the model hear `audio_samples`.
     bool no_audio = false;
+    /// Image: its token budget level; `max_tokens` wins when set.
+    ImageDetail detail = ImageDetail::automatic;
+    /// Image: the most tokens it becomes (larger images are scaled down; capped by the model's bound); 0 = `detail` decides.
+    int32_t max_tokens = 0;
 
     static ChatPart from_text(std::string text) {
         ChatPart part;
@@ -99,6 +113,18 @@ struct ChatPart {
 
     /// A picture file.
     static ChatPart image_file(const std::string &path) { return image(read_file(path)); }
+
+    /// This image part with a token budget level.
+    ChatPart with_detail(ImageDetail level) && {
+        detail = level;
+        return std::move(*this);
+    }
+
+    /// This image part scaled down to `tokens` tokens at most (> 0).
+    ChatPart with_max_tokens(int32_t tokens) && {
+        max_tokens = tokens;
+        return std::move(*this);
+    }
 
     /// An encoded recording (WAV); needs an audio model.
     static ChatPart audio(std::vector<uint8_t> bytes, std::optional<std::string> format = std::string("wav")) {
@@ -394,6 +420,11 @@ private:
             raw.text = arg(p.text, "text part");
             break;
         case PartType::image:
+            if (p.max_tokens < 0) {
+                throw Error(Status::invalid_argument, "an image part's max_tokens must not be negative");
+            }
+            raw.image_tokens = p.max_tokens > 0 ? static_cast<uint32_t>(p.max_tokens) : static_cast<uint32_t>(p.detail);
+            [[fallthrough]];
         case PartType::audio:
             if (!p.data.empty()) {
                 raw.data = p.data.data();
