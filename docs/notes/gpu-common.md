@@ -601,3 +601,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   their z (sequences × key ranges) onto y (`Grid.Sequences`, unfolded by `SEQ_UNFOLD` at the kernel's start: blocks per sequence are
   a compile-time constant). Still on y unfolded: `main` with SPLITS (few rows, asserted) and `decode` (its rows are bounded by the decode
   row limit or the step's rows; the hand-written CUDA decode kernels have their own grids).
+- Sparse attention (a selection input: Qwen4 QSA, `IndexerTopK`; #2659, docs/benchmarks/2659.md): `EmitSelectedAttention`. Passes up to
+  `SelectedSplitRows` (at least `SplitRowsOf`, more while the partials fit 16 MB, at most 64) run `main` with SPLITS over the selection's
+  entries (whole 128-entry chunks per split, at most 32) and `combine`; longer passes run `fsel` (`SparseFlash`: f16 / quantized caches, or f32
+  under reduced precision, CUDA and Vulkan with 16x16 f16 fragments, at most 16 query heads per KV head, no compressed cache / score biases /
+  masks / per-row sinks): one workgroup per (row, KV head), the group's heads as fragment rows (padded to 16), 16 gathered keys per tile,
+  one pass that rescales the accumulator rows in registers (`FSL_ONEPASS`, CUDA and `MatrixMmaLayout` Vulkan; else a max / sum pass first).
+  Each form computes a row independently of the pass's other rows, but the two forms round differently: batch-invariant compiles take `fsel`
+  (else unsplit `main`) for every row count. Compressed attention and the score-bias / per-row-sink plans stay on unsplit `main`.

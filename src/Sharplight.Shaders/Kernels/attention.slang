@@ -2318,11 +2318,14 @@ void fa(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
 
 #ifdef KERNEL_FSEL
 // ---------------------------------------------------------------------------------------------
-// Sparse attention on tensor cores (#2659; SELECTED without COMP_ATTN, passes of more rows than the split decode form takes): one
+// Sparse attention on tensor cores (#2659; SELECTED without COMP_ATTN; passes of more rows than the split decode form takes, every pass in
+// batch-invariant compiles): one
 // workgroup per (query row, KV head) whose FSL_G = HQ / HKV query heads (at most 16, the rows of one 16x16 fragment; the rest zero) all
-// attend the row's selected key positions, gathered FSL_BC at a time into shared memory as f16. Two passes over the selection: the
-// first takes each head's maximum and sum of the softmax, the second recomputes the scores and adds exp(s - m) · V with the tensor cores,
-// so the accumulators never need rescaling and stay in fragments (warp sg owns the output dims [sg · FSL_DVP / 4, +FSL_DVP / 4)).
+// attend the row's selected key positions, gathered FSL_BC at a time into shared memory as f16 (16 on the RTX PRO 6000: 64 kept fewer
+// workgroups resident, 2.7 -> 3.7 ms for a 2,048-row pass of Qwen4-35B-A3B). FSL_ONEPASS (CUDA, Vulkan with the mma accumulator order): one
+// pass with the online maximum, the accumulator rows rescaled in registers before each tile's P · V. Otherwise two passes: the first takes
+// each head's maximum and sum, the second recomputes the scores and adds exp(s - m) · V, so the accumulators never need rescaling. The
+// accumulators stay in fragments (warp sg owns the output dims [sg · FSL_DVP / 4, +FSL_DVP / 4)).
 // Entries below 0 or past the row's position are skipped, as in `main`; tiles without a valid entry are skipped as a whole. HAS_SOFTCAP
 // and HAS_SINKS ([HQ]) apply; other score biases, masks and per-row sinks stay on `main`. Requires 32-wide subgroups with quad operations.
 using namespace linalg;

@@ -2786,8 +2786,10 @@ internal sealed partial class GraphLowerer
         }
 
         var kernel = Lib("attention.slang", "main", plan.Macros);
-        int splits = SelectedSplits(plan);
-        long splitRows = Math.Min(maxRows, SplitRowsOf(plan));
+        // Batch-invariant compiles keep one form for every row count (a row's result must not depend on the step's other rows): fsel where
+        // it applies, else `main` without splits, as before #2659.
+        int splits = _opt.Compile.BatchInvariant ? 1 : SelectedSplits(plan);
+        long splitRows = splits > 1 ? SelectedSplitRows(plan, splits, maxRows) : 0;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
         var part = splits > 1 ? AttentionScratch(splits * splitRows * plan.HQ * (plan.DV + 2) * 4) : plan.Output;
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
@@ -2811,7 +2813,7 @@ internal sealed partial class GraphLowerer
                     // One pass with the online maximum where the accumulators' element order is known (rows rescaled in registers).
                     ["FSL_ONEPASS"] = DiagnosticSwitches.AttentionSparseFlashOnePass && (_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout)) ? "1" : "0",
                 };
-                variants.Add(new KernelVariant(b => Rows(b, q) > first, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
+                variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
             }
             else
             {
@@ -2862,8 +2864,11 @@ internal sealed partial class GraphLowerer
                      && !plan.Full && !plan.Cross && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 63) / 64 * 64;
-        long paddedKV = Math.Max(paddedD, paddedDV);
-        long sharedBytes = 16 * (paddedD + 8) * 2 + 64 * (paddedKV + 8) * 2 + 16 * 64 * 4 + 16 * 72 * 2 + 64 * 4 + 2 * 4 + 16 * 4;
+        long keys = DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys;
+        long scoreStride = Math.Max(keys, paddedDV / 4);
+        // fsel's tiles: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags and the two row factors.
+        long sharedBytes = 16 * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + 16 * scoreStride * 4 + 16 * (keys + 8) * 2
+                           + keys * 4 + 16 + 2 * 16 * 4;
         bool typeAllowed = (plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type) || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts)))
                            && plan.V.Type == plan.K.Type;
         bool target = _opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx or ShaderTarget.SpirV;
@@ -2872,6 +2877,25 @@ internal sealed partial class GraphLowerer
                && plan.HQ % plan.HKV == 0 && plan.HQ / plan.HKV <= 16 && plan.HKV % selectionHeads == 0
                && plan.D % 8 == 0 && plan.DV % 8 == 0 && paddedD <= 256 && paddedDV <= 256 && sharedBytes <= _opt.MaxSharedMemory;
     }
+
+    /// <summary>
+    /// Rows up to which sparse attention takes the split form (<see cref="SelectedSplits"/>): at least <see cref="SplitRowsOf"/> (row-invariant
+    /// rows stay on the single rows' kernel), beyond that the decode rows of multi-sequence steps and verification passes while their partials
+    /// fit <see cref="SelectedSplitScratchBytes"/> (Qwen4-35B-A3B: 57 rows), at most <see cref="SelectedSplitMaxRows"/>. Each row's result does
+    /// not depend on the other rows of the pass.
+    /// </summary>
+    private long SelectedSplitRows(AttentionPlan plan, int splits, long maxRows)
+    {
+        long perRow = splits * plan.HQ * (plan.DV + 2) * 4;
+        long rows = Math.Clamp(SelectedSplitScratchBytes / perRow, SplitRowsOf(plan), SelectedSplitMaxRows);
+        return Math.Min(maxRows, rows);
+    }
+
+    /// <summary>Scratch that the split form of sparse attention may take for rows beyond <see cref="SplitRowsOf"/> (see <see cref="SelectedSplitRows"/>).</summary>
+    private const long SelectedSplitScratchBytes = 16L << 20;
+
+    /// <summary>Most rows of the split form of sparse attention (see <see cref="SelectedSplitRows"/>).</summary>
+    private const long SelectedSplitMaxRows = 64;
 
     /// <summary>Merges the selection splits' partials of <see cref="EmitSelectedAttention"/> (passes of up to <paramref name="splitRows"/> rows).</summary>
     private void EmitSelectedCombine(AttentionPlan plan, TensorRef part, Dictionary<string, string> splitMacros, long splitRows)

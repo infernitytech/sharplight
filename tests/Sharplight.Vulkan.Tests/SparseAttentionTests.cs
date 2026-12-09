@@ -455,4 +455,69 @@ public sealed class SparseAttentionTests
         var (atol, rtol) = cacheType == "f32" ? (3e-4, 3e-3) : (1.5e-3, 1e-2);
         Diff.Check("CachedAttention.selection", tg.B.Build(), steps, atol: atol, rtol: rtol, maxTokens: chunks.Max(), ctx: total + 8, what: $"{cacheType} D={D} Hq={Hq} Hkv={Hkv} per_head={perHead} width={width}");
     }
+
+    /// <summary>
+    /// Batch-invariant compiles (#2659): a row of sparse attention comes out bit for bit the same whether its pass has one row (the split
+    /// decode form in other compiles), a few or many (fsel), so the step's other rows never change it.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 300)]
+    [InlineData("f32", 300)]
+    public void SelectionRowsAreBatchInvariant(string cacheType, int width)
+    {
+        Gpu.Require();
+        const int D = 64, Hq = 8, Hkv = 2;
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var si = tg.In("sel", DataType.I32, T, width);
+        var ct = DataType.Get(cacheType);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.RuntimeScalar("n_past");
+        var attributes = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past"), ("selection", true));
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [qi, kc, vc, si], attributes));
+        var g = tg.B.Build();
+
+        const int total = 80;
+        var q = Rnd.F(total * Hq * D, 1);
+        var k = Rnd.F(total * Hkv * D, 2);
+        var v = Rnd.F(total * Hkv * D, 3);
+        var random = new Random(5);
+        var selection = new int[total * width];
+        for (int i = 0; i < selection.Length; i++)
+        {
+            int t = i / width;
+            selection[i] = random.Next(8) == 0 ? -1 : random.Next(t + 1);
+        }
+
+        List<Step> Steps(int[] chunks)
+        {
+            var steps = new List<Step>();
+            int past = 0;
+            foreach (int c in chunks)
+            {
+                steps.Add(new Step(c, past, (qi, q[(past * Hq * D)..((past + c) * Hq * D)]), (ki, k[(past * Hkv * D)..((past + c) * Hkv * D)]),
+                    (vi, v[(past * Hkv * D)..((past + c) * Hkv * D)]), (si, selection[(past * width)..((past + c) * width)])));
+                past += c;
+            }
+
+            return steps;
+        }
+
+        // The same rows in passes of 1, 3 and 70 rows (past the split form's 64), and as single rows.
+        int[] mixed = [1, 3, 70, 1, 1, 1, 1, 1, 1];
+        int[] single = [.. Enumerable.Repeat(1, total)];
+        var a = Diff.RunVulkan(g, Steps(mixed), maxTokens: 70, ctx: total + 8, batchInvariant: true).SelectMany(x => x).ToArray();
+        var b = Diff.RunVulkan(g, Steps(single), maxTokens: 70, ctx: total + 8, batchInvariant: true).SelectMany(x => x).ToArray();
+        Assert.Equal(b.Length, a.Length);
+        for (int i = 0; i < a.Length; i++)
+        {
+            Assert.True(BitConverter.SingleToInt32Bits(a[i]) == BitConverter.SingleToInt32Bits(b[i]), $"{cacheType}: output {i} (row {i / (Hq * D)}): {a[i]} vs {b[i]}");
+        }
+    }
 }
