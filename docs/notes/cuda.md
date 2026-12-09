@@ -791,6 +791,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   epilogue loads interleaved with the stores each waited for the previous store (up + GELU 70.5 → 63.2 µs, DINOv2-L o + layer scale + residual
   36.2 → 32.7). `MQN_YSPLIT` (column members of a sliced product, each with its own output and `MQN_EPIS`) runs one store loop per member
   (a generic lambda over `mq_member<M>`), so each loop holds only its member's epilogue (46.1 → 43.9 µs before the pre-store pass).
+  #2429: `MQN_YSPLIT_H` (member bit mask) also stores the K / V members as the f16 copies encoder attention reads (`SlicedMemberKvHalfCopy`,
+  `yh_0` .. `yh_2` after `y_1` / `y_2`, `cvt.rn.f16.f32` as `fe`'s own conversion), `MQN_YSPLIT_HO` skips their f32 rows (a second variant per
+  configuration, picked once `KvHalfCopy.HalfOnly` settled) — as the Slang GEMM's `MM_EPI_YSPLIT_H` / `_HO` (#1940). Replaces #2401's two
+  "→f16 k/v rows" launches per layer; `SHARPLIGHT_NATIVE_MMQ_KV_F16=0` restores them.
   #1740: never write a layer's constants into a generated kernel's source. The QDQ scales (and `div_rc`'s rounded reciprocal) were
   `asfloat` literals, so every layer compiled its own ~2,000-line `gemm_mmq_native` (52 of ViT-B/16 QDQ b1's 175 PTX kernels, 136
   of DINOv2-L b8's 275; docs/benchmarks/1740.md); `EpilogueScalars` now passes them as `FloatArg`s (a slot per constant value, in order of use, so the source depends only on

@@ -717,6 +717,13 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_KV_F16=0</c>: the sliced store of the dense int8 MMA GEMM (<c>MQN_YSPLIT</c>) writes only the f32 rows of a
+    /// QDQ encoder's K / V members, and an elementwise launch per member converts them to the f16 copies attention reads (#2401) instead
+    /// of the store writing the copies (<c>MQN_YSPLIT_H</c>, #2429).
+    /// </summary>
+    public static bool NativeMmqKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_KV_F16");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8=0</c>: convolutions of static int8 QDQ files (the <c>int8_codes</c> attribute, #1709) keep the float
     /// convolution kernels instead of the int8 implicit-GEMM convolution (CUDA <c>conv_int8.cu</c>, Vulkan <c>conv_int8.slang</c> #1723).
     /// </summary>

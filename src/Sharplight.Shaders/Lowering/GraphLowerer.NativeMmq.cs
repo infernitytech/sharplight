@@ -393,16 +393,22 @@ internal sealed partial class GraphLowerer
     private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax, NativeMmqEpilogueCode? epilogue = null)
     {
         var tileRows = NativeMmqTileRowsOf(NativeMmqGridColumns(p.Node, p.N), p.K, IntegerProductMmq(p.Node, p));
+        // MQN_YSPLIT_H (#2429): with f16 K / V copies of column members, a form beside it that skips their f32 rows once every reader took
+        // the copies (MQN_YSPLIT_HO).
+        var halfOnly = epilogue is { HalfCopies.Length: > 0 }
+            ? (epilogue.Source + string.Create(CultureInfo.InvariantCulture, $"#define MQN_YSPLIT_HO {epilogue.HalfMask}\n"), (Func<bool>)(() => epilogue.HalfOnly))
+            : ((string, Func<bool>)?)null;
         var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
-            y8From: long.MaxValue, NativeMmqIntegerZero(p.W), tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax));
+            y8From: long.MaxValue, NativeMmqIntegerZero(p.W), tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax),
+            halfOnly);
         if (epilogue is not null)
         {
-            // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output.
-            TensorRef[] outputs = epilogue.Members ?? [epilogue.Output];
+            // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output, then their f16 copies (yh_0 .. yh_2, #2429).
+            TensorRef[] writes = epilogue.Writes;
             Emit($"{MatMulLabel(p)}{epilogue.Label} native mmq", [p.Node, .. epilogue.Group], variants,
-                [Pointer(quantized), Pointer(p.W), .. outputs.Select(o => Pointer(o)), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
+                [Pointer(quantized), Pointer(p.W), .. writes.Select(o => Pointer(o)), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
                     TokenArg(p.X, p.RowsPerLead), .. epilogue.Scalars],
-                [quantized, p.W, .. epilogue.Args], [.. outputs, scratch, arrivals]);
+                [quantized, p.W, .. epilogue.Args], [.. writes, scratch, arrivals]);
             return;
         }
 
@@ -699,11 +705,13 @@ internal sealed partial class GraphLowerer
     /// <paramref name="zint"/> the weights are read as signed codes q - z (<c>MQN_ZINT</c>, <see cref="NativeMmqIntegerZero"/>).
     /// <paramref name="tileRowsOf"/> gives the token tile rows of a row count (<see cref="NativeMmqTileRowsOf"/>), <paramref name="splitOf"/>
     /// its K split (<see cref="NativeMmqSplitOf"/>). <paramref name="rowCounts"/> are the row counts in that range a batch can have
-    /// (<see cref="ReachableRowCounts(TensorRef, long, long, long)"/>): configurations no batch selects are not compiled.
+    /// (<see cref="ReachableRowCounts(TensorRef, long, long, long)"/>): configurations no batch selects are not compiled. With
+    /// <paramref name="halfOnly"/> each configuration also compiles with its source instead of <paramref name="prefix"/> (the sliced store that
+    /// skips the f32 rows of the members with f16 copies, <c>MQN_YSPLIT_HO</c>, #2429), taken while its condition holds.
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
         Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, bool zint, Func<long, int> tileRowsOf, Func<long, int> splitOf,
-        IEnumerable<long> rowCounts)
+        IEnumerable<long> rowCounts, (string Prefix, Func<bool> When)? halfOnly = null)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
@@ -740,7 +748,8 @@ internal sealed partial class GraphLowerer
         _splitScratchNext--;
         int[] y8Modes = q8Only is null ? [0] : y8From > minRows ? [0, 1, 2] : [1, 2];
         bool raw = NativeMmqRaw(type);
-        var variants = configs.SelectMany(c => y8Modes.Select(y8 =>
+        bool[] halfOnlyForms = halfOnly is null ? [false] : [false, true];
+        var variants = configs.SelectMany(c => y8Modes.SelectMany(y8 => halfOnlyForms.Select(ho =>
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
                 ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0), ("MQN_Y8", y8), ("MQN_SKIP", NativeMmqSkip(c.Full)));
@@ -766,13 +775,14 @@ internal sealed partial class GraphLowerer
 
             macros["MQN_RAW"] = raw ? "1" : "0";
             AddNativeMmqRawStages(macros, c.TileRows, raw, type);
-            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
-                _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", ho ? halfOnly!.Value.Prefix : prefix, "gemm_mmq_native", NativeMmqThreads,
+                NativeMmqSharedBytes(c.TileRows, raw, type), _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && tileRowsOf(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
                                              && rowsOf(b) % c.TileRows == 0 == c.Full && StreamK(rowsOf(b)) == c.StreamK
-                                             && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)));
+                                             && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)))
+                                             && (halfOnly is null || halfOnly.Value.When() == ho);
             return new KernelVariant(pick, kernel, c.StreamK ? _ => new Grid(1, (uint)sms, 1) : b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
-        })).ToArray();
+        }))).ToArray();
         return (variants, scratch, arrivals);
     }
 

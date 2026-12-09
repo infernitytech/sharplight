@@ -72,9 +72,13 @@
 // multiples of 128, so a block's column tile lies in one member), each through MQN_EPIS(member, m, n, t) over the member's own column n
 // (a QDQ encoder's merged q / k / v product, sliced into its members: the product's scales, then each member's output quantize /
 // dequantize and bias). The product is summed exactly as by the single form.
+// MQN_YSPLIT_H (#2429, as mm_epi.slang's MM_EPI_YSPLIT_H, #1940): bit m set = member m's values are also stored as f16 (cvt.rn, as
+// attention's own conversion of f32 K / V tiles) into yh_<m> (dense rows of the member's width in halves; parameters after y_1 / y_2):
+// the K / V members that encoder attention reads as an f16 cache. MQN_YSPLIT_HO: those of them whose f32 rows are not stored (every
+// reader takes the copy).
 //
 // Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
-// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_YSPLIT, YSPLIT_O1, YSPLIT_O2; MQN_MOE, MQN_X_DIV, S,
+// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_YSPLIT, YSPLIT_O1, YSPLIT_O2, MQN_YSPLIT_H, MQN_YSPLIT_HO; MQN_MOE, MQN_X_DIV, S,
 // MAXTILES, EXPERT_BYTES.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks; IQ4_XS: 136-byte
@@ -109,6 +113,15 @@
 #endif
 #ifndef MQN_YSPLIT
 #define MQN_YSPLIT 0
+#endif
+#ifndef MQN_YSPLIT_H
+#define MQN_YSPLIT_H 0
+#endif
+#ifndef MQN_YSPLIT_HO
+#define MQN_YSPLIT_HO 0
+#endif
+#if (MQN_YSPLIT_H && !MQN_YSPLIT) || (MQN_YSPLIT_HO & ~MQN_YSPLIT_H) || MQN_YSPLIT_H >= (1 << MQN_YSPLIT)
+#error "gemm_mmq_native: MQN_YSPLIT_H with MQN_YSPLIT, one bit per member; MQN_YSPLIT_HO a subset of it"
 #endif
 #if MQN_YSPLIT && (MQN_DUAL || MQN_Y8 || MQN_Y8_ARG || MQN_MULTI || MQN_MOE || MQN_YSPLIT > 3 || !defined(MQN_EPIS) || YSPLIT_O1 % 128 != 0 || (MQN_YSPLIT > 2 && YSPLIT_O2 % 128 != 0))
 #error "gemm_mmq_native: MQN_YSPLIT 2 or 3 in the dense single form, with MQN_EPIS and member offsets at multiples of 128"
@@ -373,6 +386,23 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 typedef unsigned int mq_u32;
 typedef unsigned long long mq_u64;
 
+// The f16 copy of each member (MQN_YSPLIT_H bit set), else a null pointer the store never writes through.
+#if MQN_YSPLIT_H & 1
+#define MQN_YH0 p.yh_0
+#else
+#define MQN_YH0 ((unsigned short*)nullptr)
+#endif
+#if MQN_YSPLIT_H & 2
+#define MQN_YH1 p.yh_1
+#else
+#define MQN_YH1 ((unsigned short*)nullptr)
+#endif
+#if MQN_YSPLIT_H & 4
+#define MQN_YH2 p.yh_2
+#else
+#define MQN_YH2 ((unsigned short*)nullptr)
+#endif
+
 // A compile-time member index (MQN_YSPLIT's per-member store loops).
 template <unsigned int M>
 struct mq_member
@@ -423,6 +453,15 @@ struct MqnParams
     float* y_2;
 #endif
 #endif
+#if MQN_YSPLIT_H & 1
+    unsigned short* yh_0;   // MQN_YSPLIT_H (#2429): the f16 copies of the members of its bits
+#endif
+#if MQN_YSPLIT_H & 2
+    unsigned short* yh_1;
+#endif
+#if MQN_YSPLIT_H & 4
+    unsigned short* yh_2;
+#endif
 #if MQN_Y8 || MQN_Y8_ARG
     unsigned char* y8;  // the q8_1 rows of y
 #endif
@@ -452,6 +491,23 @@ static __device__ __forceinline__ void mq_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((mq_u32)live) : "memory");
 }
 
+#if MQN_YSPLIT_H
+// Predicated f16 stores (round to nearest even, as attention's f32tof16 of f32 K / V tiles; MQN_YSPLIT_H, #2429): sth2 two halves as one
+// 4-byte aligned word, sth1 one half.
+static __device__ __forceinline__ void mq_sth2(unsigned short* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h0, h1;\n .reg .b32 w;\n setp.ne.u32 q, %3, 0;\n cvt.rn.f16.f32 h0, %1;\n cvt.rn.f16.f32 h1, %2;\n"
+                 " mov.b32 w, {h0, h1};\n @q st.global.b32 [%0], w;\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((mq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void mq_sth1(unsigned short* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.rn.f16.f32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "f"(v), "r"((mq_u32)live) : "memory");
+}
+
+#endif
 // One 32-bit word; st2 / st1 through the L2 only (__stcg) for the split's partial sums.
 static __device__ __forceinline__ void mq_stw1(void* a, mq_u32 w, bool live)
 {
@@ -2394,6 +2450,12 @@ MQN_UNROLL(MQN_KB_UNROLL)
             float* yr = yp + (mq_u64)item * Y_STRIDE;
 #elif MQN_MULTI || MQN_YSPLIT
             float* yr = yp + (mq_u64)t * ny;
+#if MQN_YSPLIT_H
+            // The member's f16 copy (MQN_YSPLIT_H bit set) and whether its f32 rows are stored (MQN_YSPLIT_HO bit clear).
+            constexpr bool half = ((MQN_YSPLIT_H >> member_c) & 1) != 0;
+            constexpr bool full = ((MQN_YSPLIT_HO >> member_c) & 1) == 0;
+            unsigned short* const yhr = (member_c == 0 ? MQN_YH0 : member_c == 1 ? MQN_YH1 : MQN_YH2) + (mq_u64)t * ny;
+#endif
 #else
             float* yr = yp + (mq_u64)t * Y_STRIDE;
 #endif
@@ -2414,10 +2476,24 @@ MQN_UNROLL(MQN_KB_UNROLL)
                 v1 = NM_EPI1(v1, expert, min(n + 1, ny - 1), item / S, item % S);
 #endif
                 // The pair as one store, or (last odd column, a row that is not 8-byte aligned: odd Y_STRIDE / output offset) as two.
+#if MQN_YSPLIT_H
+                if (full)
+                {
+#endif
                 const bool pair = n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0;
                 mq_st2(yr + n, v0, v1, live && pair);
                 mq_st1(yr + n, v0, live && !pair && n < ny);
                 mq_st1(yr + n + 1, v1, live && !pair && n + 1 < ny);
+#if MQN_YSPLIT_H
+                }
+                if (half)
+                {
+                    const bool hpair = n + 1 < ny && ((mq_u64)(yhr + n) & 3) == 0;
+                    mq_sth2(yhr + n, v0, v1, live && hpair);
+                    mq_sth1(yhr + n, v0, live && !hpair && n < ny);
+                    mq_sth1(yhr + n + 1, v1, live && !hpair && n + 1 < ny);
+                }
+#endif
 #endif
             }
         }

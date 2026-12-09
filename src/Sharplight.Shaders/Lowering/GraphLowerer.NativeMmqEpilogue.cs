@@ -12,10 +12,30 @@ internal sealed partial class GraphLowerer
     /// the fused group and its label. With <paramref name="Members"/> (#1710, <see cref="NativeMmqSlicedEpilogueSource"/>): the outputs of
     /// the column members (<paramref name="Output"/> the first), each written through its own group (<c>MQN_YSPLIT</c>), and the member
     /// units the GEMM serves. <paramref name="Scalars"/>: the epilogue's one-element constants (<see cref="EpilogueScalars"/>, #1740),
-    /// launch arguments after the GEMM's own scalars.
+    /// launch arguments after the GEMM's own scalars. <paramref name="MemberCopies"/>: the f16 K / V copies of the members the store writes
+    /// too (<c>MQN_YSPLIT_H</c>, #2429; <see cref="SlicedMemberKvHalfCopy"/>), in member order.
     /// </summary>
     private sealed record NativeMmqEpilogueCode(string Source, TensorRef[] Args, KernelArg[] Scalars, TensorRef Output, List<Node> Group, string Label,
-        TensorRef[]? Members = null, LoweringUnit[]? MemberUnits = null);
+        TensorRef[]? Members = null, LoweringUnit[]? MemberUnits = null, KvHalfCopy?[]? MemberCopies = null)
+    {
+        /// <summary>The members' outputs, or the group's output.</summary>
+        public TensorRef[] Outputs => Members ?? [Output];
+
+        /// <summary>The f16 copies of the members that attention reads as an f16 K / V cache, in member order.</summary>
+        public KvHalfCopy[] HalfCopies => [.. (MemberCopies ?? []).OfType<KvHalfCopy>()];
+
+        /// <summary>The tensors the store writes, in the order of its pointer arguments: <see cref="Outputs"/>, then the f16 copies (<c>yh_0</c> .. <c>yh_2</c>).</summary>
+        public TensorRef[] Writes => [.. Outputs, .. HalfCopies.Select(c => c.Copy)];
+
+        /// <summary>The members with an f16 copy as a bit mask (<c>MQN_YSPLIT_H</c>).</summary>
+        public int HalfMask => (MemberCopies ?? []).Select((c, m) => c is null ? 0 : 1 << m).Sum();
+
+        /// <summary>
+        /// True once every member copy's readers took it (<see cref="KvHalfCopy.HalfOnly"/>, settled after the segment is lowered): the store
+        /// then skips the f32 rows of those members (<c>MQN_YSPLIT_HO</c>).
+        /// </summary>
+        public bool HalfOnly => HalfCopies is { Length: > 0 } copies && copies.All(c => c.HalfOnly);
+    }
 
     /// <summary>The device helpers of the generated store epilogues (<see cref="NativeMmqEpilogueSource"/>).</summary>
     private const string NativeMmqEpilogueHelpers =
