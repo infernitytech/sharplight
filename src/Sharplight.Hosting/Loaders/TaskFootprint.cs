@@ -32,7 +32,7 @@ internal static class TaskFootprint
 
     /// <summary>
     /// The footprint of <paramref name="clients"/> clients of task kind <paramref name="task"/> over the model of <paramref name="options"/>
-    /// (activations and state once per client, the weights once), from the definition loaded without devices; null when the kind is not sized
+    /// (activations and state once per client, the weights and the pool granule once), from the definition loaded without devices; null when the kind is not sized
     /// from graphs, the factory has no estimate or the definition does not load (the load itself then reports why).
     /// </summary>
     /// <param name="task">The task kind, or null (detected after the load: not sized here).</param>
@@ -68,13 +68,8 @@ internal static class TaskFootprint
         try
         {
             using var model = sources is null ? TaskModel.Load(loader, sizing, cancellationToken) : TaskModel.Load(loader, sources, sizing, cancellationToken);
-            if (provider.EstimateFootprint(clientType, model) is not { } one)
-            {
-                return null;
-            }
-
-            int count = Math.Max(1, clients);
-            return new ModelFootprint(one.WeightBytes, count * one.StateBytes, count * one.ActivationBytes);
+            // The pool granule each client's estimate carries counts once: the pool is the device's (#2552).
+            return provider.EstimateFootprint(clientType, model, clients);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

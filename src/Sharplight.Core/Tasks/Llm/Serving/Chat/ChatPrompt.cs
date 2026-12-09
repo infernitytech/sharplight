@@ -9,6 +9,12 @@ internal sealed record ChatPrompt(string Text, int[] Tokens, bool StartsInReason
     /// <summary>The prompt ends with the text of an unfinished answer that the output continues (#2281, <see cref="ChatRequest.ContinueFinalMessage"/>).</summary>
     public bool ContinuesText { get; init; }
 
+    /// <summary>
+    /// Whether a <see cref="ChatReasoning.Default"/> budget applies (#2652): the prompt opens the reasoning block, or the template renders the
+    /// same prompt with thinking turned on (it thinks by default). False when the request has no such budget.
+    /// </summary>
+    public bool DefaultThinks { get; init; }
+
     /// <summary>The images of the prompt's placeholders, in order (empty for a text prompt).</summary>
     public IReadOnlyList<RgbImage> Images { get; init; } = [];
 

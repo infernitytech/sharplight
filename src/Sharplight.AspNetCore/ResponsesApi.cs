@@ -323,14 +323,15 @@ internal static class ResponsesApi
         var tools = ParseTools(b);
         SharplightServerContext.CheckTools(http, tools.Select(tool => tool.Name));
         string? effort = b.Obj("reasoning")?.Str("effort");
-        // reasoning.max_tokens (OpenRouter's extension, #2642): a reasoning budget; max_output_tokens then counts the answer.
+        // reasoning.max_tokens (OpenRouter's extension, #2642): a reasoning budget; max_output_tokens then counts the answer. Without an effort it
+        // keeps the template's default thinking (ChatReasoning.Default, #2652).
         int? budget = b.Obj("reasoning")?.Int("max_tokens");
         if (budget < 0)
         {
             throw ApiException.BadRequest("reasoning.max_tokens must be 0 or more.", "reasoning.max_tokens");
         }
 
-        var reasoning = effort is { Length: > 0 } ? ChatReasoning.WithEffort(effort) : budget is not null ? ChatReasoning.On : null;
+        var reasoning = effort is { Length: > 0 } ? ChatReasoning.WithEffort(effort) : budget is not null ? ChatReasoning.Default : null;
         return new ChatRequest
         {
             Messages = SharplightServerContext.WithSystemPrompt(http, ParseInput(b)), Tools = tools, ToolChoice = ParseToolChoice(b),

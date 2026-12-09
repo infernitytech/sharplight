@@ -30,18 +30,18 @@ internal sealed class LatentDiffusionGeneratorFactory : ITaskClientFactory
 
     /// <summary>
     /// The graphs <see cref="LatentDiffusionGenerator.PrepareAsync"/> compiles (text encoders, denoiser, VAE decoder at the native size), each
-    /// estimated by <see cref="TaskModel.EstimateComponent"/> and added up: each compilation keeps its own arena (#2446).
+    /// with its own arena (#2446), added up by <see cref="GraphFootprint"/>: the weights once by name and the pool granule once rather than per
+    /// graph (#2552: a 3-4 graph generator carried 768-1024 MiB of granule).
     /// </summary>
     public ModelFootprint? EstimateFootprint(TaskModel model)
     {
-        var total = default(ModelFootprint);
+        var total = new GraphFootprint(model);
         foreach (var (role, graph) in LatentDiffusionGenerator.PreparedGraphs(model.Description))
         {
-            var part = model.EstimateComponent(role, graph);
-            total = new ModelFootprint(total.WeightBytes + part.WeightBytes, total.StateBytes + part.StateBytes, total.ActivationBytes + part.ActivationBytes);
+            total.Hold(role, graph);
         }
 
-        return total;
+        return total.Total;
     }
 
     private static bool Has(ModelDescription description, string role, string graph)

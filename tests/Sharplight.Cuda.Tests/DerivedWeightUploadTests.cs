@@ -7,13 +7,15 @@ namespace Sharplight.Cuda.Tests;
 public sealed class DerivedWeightUploadTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DerivedWeightsAreProducedOnceAndReleasedAfterTheUpload(bool f16)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void DerivedWeightsAreProducedOnceAndReleasedAfterTheUpload(bool f16, bool produceAfterUpload)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
-        DerivedWeightUploadCheck.Run(device, f16 ? DataType.F16 : DataType.F32);
+        DerivedWeightUploadCheck.Run(device, f16 ? DataType.F16 : DataType.F32, produceAfterUpload);
     }
 }

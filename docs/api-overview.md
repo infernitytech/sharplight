@@ -1089,12 +1089,25 @@ bounds both and must exceed the budget; the answer gets the rest). `Sharplight.E
 (`"sharplight.reasoning_max_tokens"`) additional property of `ChatOptions` (`MaxOutputTokens` then counts the answer; `SharplightChatClient`
 does not apply it).
 
+A budget that keeps the template's default thinking (#2652): `ChatReasoning.Default` (`Enabled` null: `enable_thinking` is not set, the model's
+default effort) with `.WithMaxTokens(n)` caps the reasoning of a template that thinks by default and turns thinking on for none. The engine
+applies it when the prompt opens the reasoning block or when rendering it with `enable_thinking` on gives the same prompt (Qwen3, which opens
+`<think>` itself; a template that does not read the flag): the constraint then counts from the model's own start marker. A template that adds
+a thinking switch only when asked (Gemma 4's `<|think|>`) keeps thinking off, no marker is forced and the request's `MaxTokens` stays the
+whole limit. This is what a budget alone means on every API: chat completions `reasoning: {"max_tokens": n}` without `effort` / `enabled` /
+`enable_thinking`, Responses `reasoning.max_tokens` without an effort, and `ReasoningMaxTokensProperty` without `ChatOptions.Reasoning` or a
+`DefaultReasoning` (before #2652 these turned thinking on). Explicit thinking (`ChatReasoning.On`, an effort, `reasoning.enabled: true`) still
+applies the budget whatever the default.
+
 ### Scheduling
 
 The sequential engine takes queued requests in arrival order (`Priority` and `Tenant` fair share are Sharplight Server features) and
 feeds a prompt in chunks of the decoder's batch size. A cancelled request (token or client disconnect) frees its session at the next
 step boundary, a queued one leaves the queue. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
+A chat request whose last message is a tool result (and is not continued) gets `MinTokens` of at least 1 (#2639): the answer after a tool
+result never ends before its first token. End-of-generation tokens are the declared EOS ids plus llama.cpp's well-known end names
+(`<eos>`, `<turn|>`, `<|im_end|>`, ...) also when a GGUF types them normal, except a normal `</s>` (HTML text in Gemma 4's vocabulary).
 
 ### Structured outputs
 

@@ -74,6 +74,7 @@ public sealed class SpeechRecognitionFootprintTests
         Assert.Equal(estimate, one);
         Assert.Equal(one!.Value.WeightBytes, two!.Value.WeightBytes);
         Assert.Equal(2 * one.Value.StateBytes, two.Value.StateBytes);
+        Assert.Equal(2 * one.Value.ActivationBytes - Runtime.PlacementPlanner.GranuleBytes, two.Value.ActivationBytes);
     }
 
     private static TaskModel Load(IServiceProvider services, string path)

@@ -210,9 +210,10 @@ public sealed class ModelService
         }
 
         // Thinking is one option (#1082): ChatRequest.Reasoning wins over an enable_thinking in the template context.
-        if (r.Reasoning is { } reasoning)
+        // ChatReasoning.Default (#2652) leaves enable_thinking as the template context has it.
+        if (r.Reasoning is { Enabled: bool enabled })
         {
-            (ctx ??= [])["enable_thinking"] = reasoning.Enabled;
+            (ctx ??= [])["enable_thinking"] = enabled;
         }
 
         // The request's effort also reaches templates that read a reasoning_effort variable (Qwen4, gpt-oss, Qwen3.8, DeepSeek-V4, #1394), unless
@@ -249,20 +250,44 @@ public sealed class ModelService
                 text = Render(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools);
             }
         }
+        bool startsInReasoning = ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start);
+        bool defaultThinks = r.Reasoning is { Enabled: null, MaxTokens: not null } && chatTemplate is not null
+            && (startsInReasoning || _reasoningTemplate && ThinksByDefault(chatTemplate, msgs, r.ContinueFinalMessage, ctx, tools, text));
         if (images.Count > 0)
         {
             // Templates that write plain placeholder text for an image (Kimi K3) get the tower's image token in its place (#167).
             text = _images!.Encoder.Parameters.WithImageTokens(text);
         }
 
-        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start))
+        return new ChatPrompt(text, Encode(text), startsInReasoning)
         {
+            DefaultThinks = defaultThinks,
             ContinuesText = r.ContinueFinalMessage,
             Images = [.. images.Select(p => DecodeImage(p.Image))],
             ImageTokens = [.. images.Select(p => ImageTokensFor(p.Image))],
             Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
             Videos = [.. videos.Select(p => DecodeVideo(p.Video))],
         };
+    }
+
+    /// <summary>
+    /// Whether a template thinks by default (#2652): the prompt rendered with <c>enable_thinking</c> on is <paramref name="prompt"/> (Qwen3, or a
+    /// template that does not read the flag and lets the model decide). A template that adds a thinking switch only when asked (Gemma 4's
+    /// <c>&lt;|think|&gt;</c>) does not; neither does one that rejects the flag.
+    /// </summary>
+    private static bool ThinksByDefault(ChatTemplate template, List<Templating.ChatMessage> msgs, bool continueFinal, Dictionary<string, object?>? ctx,
+        IReadOnlyList<ToolDefinition>? tools, string prompt)
+    {
+        var on = ctx is null ? new Dictionary<string, object?>() : new Dictionary<string, object?>(ctx);
+        on["enable_thinking"] = true;
+        try
+        {
+            return Render(template, msgs, continueFinal, on, tools) == prompt;
+        }
+        catch (Exception e) when (e is TemplateRaisedException or EngineException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -551,6 +576,7 @@ public sealed class ModelService
             Constraint = constraint,
             ReasoningEffort = ReasoningEffort(r),
             KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
+            MinTokens = AnswersToolResults(r) ? Math.Max(1, r.MinTokens) : r.MinTokens,
         };
         template = WithAudio(WithImages(template, prompt), prompt);
         if (r.Speech is { } speech)
@@ -582,14 +608,23 @@ public sealed class ModelService
     }
 
     /// <summary>
+    /// Whether the answer follows tool results (the last message is a tool turn and is not continued): such an answer does not end before its first
+    /// token (#2639). Right after a tool result Gemma 4 E4B with thinking off puts up to ~30 % of its first token on end tokens (<c>&lt;|tool_response&gt;</c>,
+    /// <c>&lt;turn|&gt;</c>, <c>&lt;eos&gt;</c>; llama.cpp's logits agree), which left an empty answer under the tool card in ~8 % of the
+    /// answers at its recommended sampling. An answer of no tokens after a tool result is never the one asked for.
+    /// </summary>
+    private static bool AnswersToolResults(ChatRequest r) => !r.ContinueFinalMessage && r.Messages.Count > 0 && r.Messages[^1].Role == "tool";
+
+    /// <summary>
     /// Applies <see cref="ChatReasoning.MaxTokens"/> (#2642): wraps the request's constraint in a <see cref="ReasoningBudgetConstraint"/> that
     /// forces the reasoning end marker at the budget, and raises the engine's token limit to budget + markers + answer limit, so the answer keeps
-    /// <see cref="ChatRequest.MaxTokens"/> (or <see cref="ModelServiceOptions.DefaultMaxTokens"/>). Without a budget, or for a model without
-    /// reasoning markers (no reasoning block in the template, Harmony), both stay as they are.
+    /// <see cref="ChatRequest.MaxTokens"/> (or <see cref="ModelServiceOptions.DefaultMaxTokens"/>). Without a budget, with a
+    /// <see cref="ChatReasoning.Default"/> budget on a template that does not think by default (<see cref="ChatPrompt.DefaultThinks"/>, #2652), or
+    /// for a model without reasoning markers (no reasoning block in the template, Harmony), both stay as they are.
     /// </summary>
     private (IOutputConstraint? Constraint, int MaxTokens) WithReasoningBudget(ChatRequest r, ChatPrompt prompt, IOutputConstraint? constraint, bool useTools)
     {
-        if (r.Reasoning is not { Enabled: true, MaxTokens: int budget } || _harmony || !(_reasoningTemplate || prompt.StartsInReasoning)
+        if (r.Reasoning is not { MaxTokens: int budget } reasoning || reasoning.Enabled is null && !prompt.DefaultThinks || _harmony || !(_reasoningTemplate || prompt.StartsInReasoning)
             || r.ContinueFinalMessage && !prompt.StartsInReasoning)
         {
             return (constraint, r.MaxTokens);
@@ -619,12 +654,12 @@ public sealed class ModelService
     /// </summary>
     private static string? ReasoningEffort(ChatRequest r)
     {
-        if (r.Reasoning is { } reasoning)
+        if (r.Reasoning is { Enabled: bool enabled } reasoning)
         {
-            return reasoning.Enabled ? reasoning.Effort : ReasoningEffortSteering.None;
+            return enabled ? reasoning.Effort : ReasoningEffortSteering.None;
         }
 
-        // Without Reasoning, a template context that turns thinking off steers like ChatReasoning.Off.
+        // Without Reasoning (or with ChatReasoning.Default), a template context that turns thinking off steers like ChatReasoning.Off.
         return r.TemplateContext?.TryGetValue("enable_thinking", out var et) == true && et is false ? ReasoningEffortSteering.None : null;
     }
 
