@@ -40,7 +40,6 @@ internal sealed class HipProfileDevice : IComputeDevice
             ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
             Capabilities = profile.Properties,
         };
-        EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
         int subgroupSize = options.SubgroupSize ?? profile.SubgroupSize;
         if (!HipCodeGenerator.SupportsSubgroupSize(architecture, subgroupSize))
         {
@@ -48,6 +47,8 @@ internal sealed class HipProfileDevice : IComputeDevice
                 options.SubgroupSize is null ? nameof(profile) : nameof(options));
         }
 
+        // 64-lane subgroups leave the matrix features out (32-lane fragments, HipCodeGenerator.FeaturesFor).
+        EnabledFeatures = HipCodeGenerator.FeaturesFor(DeviceFeatures.Effective(Info.Features, options.DisabledFeatures), subgroupSize);
         _code = new HipCodeGenerator(architecture, profile.MaxSharedMemory, EnabledFeatures, options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), HipCodeGenerator.ComputeUnitsOf(profile.Properties), subgroupSize, options.Storage);
         Profile = subgroupSize == profile.SubgroupSize ? profile : new DeviceProfile
