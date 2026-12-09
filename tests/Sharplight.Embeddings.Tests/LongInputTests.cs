@@ -95,7 +95,7 @@ public sealed class LongInputTests
     }
 
     /// <summary>
-    /// Qwen3-Embedding-0.6B (causal, last-token pooling) with 64 batch tokens and a 512-token input limit embeds a ~300-token text as a load whose batch
+    /// Qwen3-Embedding-0.6B (causal, last-token pooling) with 64 batch tokens and a 1,024-token input limit embeds a ~300-token text as a load whose batch
     /// holds it; without a limit it reads its 32,768-token context.
     /// </summary>
     [Fact]
