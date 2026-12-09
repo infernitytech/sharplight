@@ -64,7 +64,7 @@
         <TextBlock Text="Verified models" />
       </StackPanel>
     </Button>
-    <Button x:Name="FeedMode" Classes="small" Classes.accent="{Binding IsFeedMode}" Classes.ghost="{Binding !IsFeedMode}" Command="{Binding ShowFeedCommand}"
+    <Button x:Name="FeedMode" IsVisible="{Binding IsFeedAvailable}" Classes="small" Classes.accent="{Binding IsFeedMode}" Classes.ghost="{Binding !IsFeedMode}" Command="{Binding ShowFeedCommand}"
             ToolTip.Tip="Signed, preconverted .slm packages from the Sharplight model feed: install and load, no conversion">
       <StackPanel Orientation="Horizontal" Spacing="6">
         <Path Classes="icon" Data="{StaticResource IconDownload}" Width="12" Height="12" />

@@ -100,6 +100,8 @@ public sealed class SmokeRunnerTests
     {
         public bool FailInstall { get; init; }
 
+        public bool Enabled => true;
+
         public string Url => FeedOptions.DefaultUrl;
 
         public string Channel => FeedOptions.Stable;

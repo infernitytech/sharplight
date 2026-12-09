@@ -28,6 +28,15 @@ internal sealed record FeedOptions
         return FeedPublicKey.Parse(reader.ReadToEnd());
     }
 
+    /// <summary>The environment variable that turns the feed on (<c>1</c> or <c>true</c>); the feed is off without it for now (#2603).</summary>
+    public const string EnableVariable = "SHARPLIGHT_STUDIO_FEED";
+
+    /// <summary>Whether <see cref="EnableVariable"/> turns the feed on.</summary>
+    public static bool EnabledByEnvironment() => System.Environment.GetEnvironmentVariable(EnableVariable)?.Trim() is "1" or "true" or "TRUE" or "True";
+
+    /// <summary>Whether the feed is offered (<see cref="IFeedService.Enabled"/>); off unless set.</summary>
+    public bool Enabled { get; init; }
+
     /// <summary>The root keys that sign the feed's key set.</summary>
     public required IReadOnlyList<FeedPublicKey> TrustedRoots { get; init; }
 

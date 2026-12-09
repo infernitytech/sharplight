@@ -42,6 +42,9 @@ internal sealed class FeedService : IFeedService, IDisposable
     public static string RepositoryOf(string id) => $"{RepositoryOwner}/{id}";
 
     /// <inheritdoc/>
+    public bool Enabled => _options.Enabled;
+
+    /// <inheritdoc/>
     public string Url => string.IsNullOrWhiteSpace(_settings.Current.FeedUrl) ? FeedOptions.DefaultUrl : _settings.Current.FeedUrl.Trim();
 
     /// <inheritdoc/>

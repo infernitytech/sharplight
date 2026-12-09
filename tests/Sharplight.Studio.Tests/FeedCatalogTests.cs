@@ -28,6 +28,7 @@ public sealed class FeedCatalogTests
             Services = new TestServices(settings);
             Service = new FeedService(Services.Settings, new FeedOptions
             {
+                Enabled = true,
                 TrustedRoots = [Feed.RootKey.PublicKey],
                 StateFile = Path.Combine(Services.Directory, "feed-state.json"),
                 CacheDirectory = Path.Combine(Services.Directory, "feed-cache"),
@@ -248,6 +249,7 @@ public sealed class FeedCatalogTests
         using var stranger = new TestFeed();
         var untrusted = new FeedService(rig.Services.Settings, new FeedOptions
         {
+            Enabled = true,
             TrustedRoots = [stranger.RootKey.PublicKey],
             StateFile = Path.Combine(rig.Services.Directory, "other-state.json"),
             CacheDirectory = Path.Combine(rig.Services.Directory, "other-cache"),
