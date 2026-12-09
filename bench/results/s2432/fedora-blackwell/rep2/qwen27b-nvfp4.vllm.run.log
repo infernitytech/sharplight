@@ -1,0 +1,7 @@
+ready=1 after 60 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 44.82750978099648, "agg_tok_s": 1096.4695616627089, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 21.04101077068483, "ttft_p50_ms": 2548.585655487841, "t
+== poisson c64 rate 2.9982/s
+{"concurrency": 64, "requests": 256, "errors": 0, "wall_s": 95.5745081580244, "agg_tok_s": 685.7058567504396, "out_tokens": 65536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.015625, "shared_prefix_words": 0, "per_stream_tok_s": 34.08597250903361, "ttft_p50_ms": 184.96702291304246, "ttft_p95_
+done qwen27b-nvfp4.vllm
+rc=0
