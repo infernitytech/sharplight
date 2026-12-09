@@ -168,6 +168,49 @@ public sealed class ModelSetTests
     }
 
     [Fact]
+    public void Selector_OffersTheLargeRagSetFrom48GbOfGpuMemory_WithItsPublishedFigures()
+    {
+        // rag-gpu-large as stable/catalog/sets.json listed it on 2026-12-09 (#2745): 43.8 GiB required, the largest model 15.8 GiB. Its name
+        // ("GPU, 48 GB and more", tools/model-feed/feed-sets.json) is the class these figures fit.
+        FeedSetComponent Listed(string role, string package, long memory) => new() { Role = role, Model = package, Package = package, Size = 1, Memory = memory };
+        var large = FeedSetListing.WithTotals(Set("rag-gpu-large", FeedSetDevices.Gpu,
+            Listed(FeedSetRoles.Embedding, "qwen3-embedding-4b.bf16", 16_841_471_426),
+            Listed(FeedSetRoles.Reranker, "qwen3-reranker-4b.bf16", 16_994_180_341),
+            Listed(FeedSetRoles.DocumentParser, "glm-ocr.bf16", 4_000_000_000),
+            Listed(FeedSetRoles.Captioner, "gemma4-e4b.qat-q4-0", 7_471_120_750),
+            Listed(FeedSetRoles.SpeechRecognition, "whisper-large-v3-turbo.q8-0", 1_687_931_410),
+            Listed(FeedSetRoles.Generation, "gemma4-e4b.qat-q4-0", 7_471_120_750) with { Optional = true }));
+        Assert.Equal(46_994_703_927, large.RequiredMemory);
+        Assert.Equal(large.RequiredMemory, large.Memory);
+
+        static SetHardware Gpus(int count, long gib) => new() { GpuMemoryBytes = count * gib * GiB, LargestGpuMemoryBytes = gib * GiB };
+        var on32 = FeedSetSelector.Evaluate(large, Gpus(1, 32));
+        Assert.False(on32.Fits);
+        Assert.Contains(on32.Reasons, reason => reason.Contains("43.8 GiB of GPU memory", StringComparison.Ordinal));
+        Assert.True(FeedSetSelector.Evaluate(large, Gpus(1, 48)).Fits);
+        Assert.True(FeedSetSelector.Evaluate(large, Gpus(2, 24)).Fits);
+        Assert.False(FeedSetSelector.Evaluate(large, Gpus(3, 12)).Fits);
+
+        var name = System.Text.Json.JsonDocument.Parse(File.ReadAllText(FeedSetsPath()), new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip })
+            .RootElement.GetProperty("sets").EnumerateArray().First(set => set.GetProperty("id").GetString() == "rag-gpu-large").GetProperty("name").GetString();
+        Assert.Contains("48 GB", name, StringComparison.Ordinal);
+    }
+
+    private static string FeedSetsPath()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            var path = Path.Combine(folder.FullName, "tools", "model-feed", "feed-sets.json");
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        throw new FileNotFoundException("tools/model-feed/feed-sets.json");
+    }
+
+    [Fact]
     public async Task Selector_SkipsSetsWithPackagesTheHostCannotInstall()
     {
         using var feed = new TestFeed();

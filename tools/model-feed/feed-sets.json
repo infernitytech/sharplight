@@ -8,14 +8,16 @@
   // A captioner must be a vision chat model whose package carries the vision tower (manifest capability "vision"; Sharplight Server's
   // role check). Of the Gemma 4 feed packages only the QAT Q4_0 ones carry it (Google's mmproj companion, #2080); those built from
   // safetensors have none (the HF importer drops Gemma 4's tower), so their manifests do not list "vision".
+  // The memory class in a set's name follows its published requiredMemory (catalog/sets.json), which is what FeedSetSelector compares with the
+  // host's GPU memory: rag-gpu-large needs 43.8 GiB (#2745; Qwen3 Embedding / Reranker 4B count a pass of their longest input, 15.7 / 15.8 GiB).
   "schemaVersion": 1,
   "sets": [
     {
       "id": "rag-gpu-large",
-      "name": "RAG, large (GPU, 32 GB and more)",
+      "name": "RAG, large (GPU, 48 GB and more)",
       "purpose": "rag",
       "device": "gpu",
-      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0 with its vision tower) for pictures and answers. For a 32 GB GPU or several GPUs and nodes.",
+      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0 with its vision tower) for pictures and answers. For a 48 GB GPU, or several GPUs and nodes with 48 GB together (the embedding model and the reranker take about 16 GiB each).",
       "components": [
         { "role": "embedding", "model": "qwen3-embedding-4b", "note": "Multilingual dense embeddings, 32K context." },
         { "role": "reranker", "model": "qwen3-reranker-4b", "note": "Re-scores the search hits." },

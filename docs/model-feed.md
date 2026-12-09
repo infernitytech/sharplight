@@ -446,11 +446,18 @@ The official sets (`feed-sets.json`, #2041), most capable first:
 
 | Set | Device | Embedding | Reranker | Document parser | Captioner | Speech | Answers (optional) |
 |---|---|---|---|---|---|---|---|
-| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B (the captioner) |
+| `rag-gpu-large` | GPU, 48 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B (the captioner) |
 | `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Ministral 3 3B | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
 | `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
 | `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
 | `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
+
+The memory class in a set's name is its published `requiredMemory`, the figure `FeedSetSelector` compares with the host. `rag-gpu-large`
+needs 43.8 GiB (#2745, `stable/catalog/sets.json` of 2026-12-09): Qwen3 Embedding 4B 15.7 GiB and Qwen3 Reranker 4B 15.8 GiB (8.0 GB of
+weights each plus the activations of a pass of their longest input, 40,960 tokens, #2722), GLM-OCR 3.7 GiB, Gemma 4 E4B QAT 7.0 GiB and
+Whisper large-v3 turbo 1.6 GiB. So it is offered from one 48 GB GPU or 2 x 24 GB on (the largest model fits a 24 GB GPU), and a 32 GB
+GPU gets `rag-gpu-medium` (14.7 GiB required). Counting the two Qwen3 models at a batch pass (8,192 tokens, the least
+`MemoryRequirement.OverheadFor` gives) would still need 32.1 GiB, more than a 32 GB GPU offers (#2747: a set for 24-32 GB GPUs).
 
 Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
 captioner check reads). The manifest takes `vision` from the catalog entry's tag only when the built package has the tower (a
