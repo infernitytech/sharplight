@@ -1,0 +1,11 @@
+graph vision-encoder/segment_semantic: weights 832 MiB, state 0 MiB, activations 703 MiB; compiled 1206 MiB
+graph vision-encoder/segment_queries: weights 832 MiB, state 0 MiB, activations 501 MiB; compiled 1073 MiB
+factory estimate on the device: 1878 MiB (weights 832, state 0, activations ~1045)
+model ~/models/vision/mask2former-swin-large-coco-panoptic (image-segmentation-semantic)
+baseline: process 402 MiB
+estimate 1877 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2523 ms): process 1720 MiB (+1318), UsedByUs +1206 MiB (peak +1206), tracked 1206 MiB (peak 1206), resident 1206 MiB
+semantic 512x512 (80 ms): process 1730 MiB (+1328), UsedByUs +1215 MiB (peak +1215), tracked 1206 MiB (peak 1206), resident 1206 MiB
+panoptic 512x512 (214 ms): process 1990 MiB (+1588), UsedByUs +1465 MiB (peak +1465), tracked 1456 MiB (peak 1456), resident 1206 MiB
+instance 512x512 (44 ms): process 2000 MiB (+1598), UsedByUs +1472 MiB (peak +1472), tracked 1456 MiB (peak 1456), resident 1206 MiB
+peak: UsedByUs +1472 MiB, compilations 1456 MiB; estimate 1877 MiB (at or above the peak)

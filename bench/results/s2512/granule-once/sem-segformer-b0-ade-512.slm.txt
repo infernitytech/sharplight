@@ -1,0 +1,8 @@
+graph vision-encoder/segment_semantic: weights 14 MiB, state 0 MiB, activations 460 MiB; compiled 147 MiB
+factory estimate on the device: 475 MiB (weights 14, state 0, activations ~461)
+model ~/models/vision/slm/segformer-b0-ade-512.slm (image-segmentation-semantic)
+baseline: process 394 MiB
+estimate 475 MiB (TaskModelLoader.Prepare)
+loaded + prepared (592 ms): process 548 MiB (+154), UsedByUs +147 MiB (peak +147), tracked 147 MiB (peak 147), resident 147 MiB
+semantic 512x512 (70 ms): process 548 MiB (+154), UsedByUs +151 MiB (peak +151), tracked 147 MiB (peak 147), resident 147 MiB
+peak: UsedByUs +151 MiB, compilations 147 MiB; estimate 475 MiB (at or above the peak)

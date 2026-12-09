@@ -129,8 +129,8 @@ public sealed class TaskModelFootprintTests
         // The union of their weights: the backbone once, the few weights only one graph reads on top.
         Assert.InRange(hosted.Value.WeightBytes, Math.Max(semantic.WeightBytes, queries.WeightBytes), Math.Max(semantic.WeightBytes, queries.WeightBytes) + (1 << 20));
         // Their activations each with their split partials, the pool granule of their estimates once (#2512).
-        long activations = GraphFootprintParts.Activations(model, ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph)
-            + GraphFootprintParts.Activations(model, ModelComponentRoles.VisionEncoder, WellKnown.SegmentQueriesGraph) + PlacementPlanner.GranuleBytes;
+        long activations = GraphFootprintParts.ActivationBytes(model, (ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph),
+            (ModelComponentRoles.VisionEncoder, WellKnown.SegmentQueriesGraph));
         Assert.Equal(activations, hosted.Value.ActivationBytes);
     }
 
@@ -145,8 +145,8 @@ public sealed class TaskModelFootprintTests
         var hosted = TaskFootprint.FromGraphs(ModelKinds.ImageSegmentation, options, null, services, 1, token);
         Assert.NotNull(hosted);
         using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
-        long expected = GraphFootprintParts.Total(model, ModelComponentRoles.VisionEncoder, WellKnown.SegmentEncodeGraph)
-            + GraphFootprintParts.Total(model, ModelComponentRoles.MaskDecoder, WellKnown.SegmentDecodeGraph) + PlacementPlanner.GranuleBytes;
+        long expected = GraphFootprintParts.Total(model, (ModelComponentRoles.VisionEncoder, WellKnown.SegmentEncodeGraph),
+            (ModelComponentRoles.MaskDecoder, WellKnown.SegmentDecodeGraph));
         Assert.Equal(expected, hosted.Value.Total);
     }
 

@@ -1,0 +1,10 @@
+graph text-model/pocket_step: weights 144 MiB, state 48 MiB, activations 303 MiB; compiled 313 MiB
+graph flow-network/pocket_flow: weights 17 MiB, state 0 MiB, activations 256 MiB; compiled 17 MiB
+graph codec-decoder/audio_decode: weights 39 MiB, state 0 MiB, activations 1007 MiB; compiled 865 MiB
+factory estimate on the device: 1304 MiB (weights 201, state 48, activations ~1055)
+model ~/models/tts/pocket-tts (speech-synthesis)
+baseline: process 402 MiB
+estimate 1303 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1176 ms): process 1610 MiB (+1208), UsedByUs +1201 MiB (peak +1201), tracked 1195 MiB (peak 1195), resident 1201 MiB
+synthesize 169 chars (184 ms): process 1610 MiB (+1208), UsedByUs +1200 MiB (peak +1201), tracked 1195 MiB (peak 1195), resident 1201 MiB
+peak: UsedByUs +1201 MiB, compilations 1195 MiB; estimate 1303 MiB (at or above the peak)

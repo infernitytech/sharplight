@@ -1,0 +1,19 @@
+graph text-model/classify: InvalidOperationException
+graph text-model/decode: InvalidOperationException
+graph text-model/decode_embeddings: InvalidOperationException
+graph text-model/decode_multimodal: InvalidOperationException
+graph text-model/embed: InvalidOperationException
+graph condition/t3_condition: weights 65 MiB, state 0 MiB, activations 261 MiB; compiled 80 MiB
+graph flow-encoder/s3gen_encode: weights 157 MiB, state 0 MiB, activations 420 MiB; compiled 392 MiB
+graph flow-estimator/s3gen_estimate: weights 271 MiB, state 0 MiB, activations 315 MiB; compiled 409 MiB
+graph vocoder/hift: weights 79 MiB, state 0 MiB, activations 1479 MiB; compiled 1531 MiB
+graph voice-encoder/voice_encoder: weights 5 MiB, state 0 MiB, activations 258 MiB; compiled 12 MiB
+graph speech-tokenizer/s3_tokenizer: weights 471 MiB, state 0 MiB, activations 325 MiB; compiled 605 MiB
+graph speaker-encoder/campplus: weights 26 MiB, state 0 MiB, activations 345 MiB; compiled 156 MiB
+factory estimate on the device: 7142 MiB (weights 3030, state 1920, activations ~2193)
+model ~/models/tts/chatterbox (speech-synthesis)
+baseline: process 442 MiB
+estimate 7142 MiB (TaskModelLoader.Prepare)
+loaded + prepared (15134 ms): process 6964 MiB (+6522), UsedByUs +6452 MiB (peak +6452), tracked 2414 MiB (peak 2414), resident 6452 MiB
+synthesize 169 chars (11849 ms): process 7810 MiB (+7368), UsedByUs +7234 MiB (peak +7246), tracked 3188 MiB (peak 3188), resident 6452 MiB
+peak: UsedByUs +7246 MiB, compilations 3188 MiB; estimate 7142 MiB (BELOW the peak)

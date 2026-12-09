@@ -1,0 +1,9 @@
+graph encoder/encode: weights 3093 MiB, state 0 MiB, activations 663 MiB; compiled 3336 MiB
+graph decoder/decode: weights 644 MiB, state 43 MiB, activations 347 MiB; compiled 851 MiB
+factory estimate on the device: 4634 MiB (weights 3738, state 44, activations ~852)
+model ~/models/hf/canary-1b-v2 (speech-recognition)
+baseline: process 394 MiB
+estimate 4633 MiB (TaskModelLoader.Prepare)
+loaded + prepared (7082 ms): process 4608 MiB (+4214), UsedByUs +4204 MiB (peak +4204), tracked 4199 MiB (peak 4199), resident 4204 MiB
+transcribe obama-45s.wav (45.0 s, 677 chars, 411 ms): process 4610 MiB (+4216), UsedByUs +4205 MiB (peak +4205), tracked 4199 MiB (peak 4199), resident 4204 MiB
+peak: UsedByUs +4205 MiB, compilations 4199 MiB; estimate 4633 MiB (at or above the peak)

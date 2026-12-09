@@ -164,3 +164,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   segment (#1886) and the GPU segments' upload (`WeightMaterialization`, #1895: after the last buffer of the segment that reads the source; the
   background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A later read
   produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).
+- Task-client footprints (`ITaskClientFactory.EstimateFootprint`) go through `GraphFootprint` (Core/Tasks, #2449 / #2469 / #2512): weights once
+  by name, per graph its estimate less the 256 MiB pool granule plus its split partial buffers (`PlacementPlanner.SplitPartialBytes`), the
+  granule once. Check a new client with `bench/s2449/TaskFootprintProbe` (`PROBE_GRAPHS=1 PROBE_COMPILE=1`); per-graph buffers without a GPU
+  through `CompileOnlySegment.Buffers` of the `rtx-4090` CUDA profile (`GraphFootprintPartTests`). docs/benchmarks/2512.md.

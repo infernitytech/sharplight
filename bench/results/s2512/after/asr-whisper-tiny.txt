@@ -1,0 +1,10 @@
+graph encoder/encode: weights 31 MiB, state 0 MiB, activations 290 MiB; compiled 129 MiB
+graph decoder/decode: weights 112 MiB, state 11 MiB, activations 294 MiB; compiled 188 MiB
+graph decoder/align: weights 107 MiB, state 0 MiB, activations 305 MiB; compiled 187 MiB
+factory estimate on the device: 547 MiB (weights 144, state 11, activations ~392)
+model ~/models/hf/whisper-tiny (speech-recognition)
+baseline: process 390 MiB
+estimate 547 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1598 ms): process 772 MiB (+382), UsedByUs +332 MiB (peak +332), tracked 327 MiB (peak 327), resident 332 MiB
+transcribe obama-45s.wav (45.0 s, 666 chars, 242 ms): process 772 MiB (+382), UsedByUs +333 MiB (peak +333), tracked 327 MiB (peak 327), resident 332 MiB
+peak: UsedByUs +333 MiB, compilations 327 MiB; estimate 547 MiB (at or above the peak)

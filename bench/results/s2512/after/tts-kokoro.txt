@@ -1,0 +1,9 @@
+graph text-encoder/kokoro_text: weights 74 MiB, state 0 MiB, activations 287 MiB; compiled 166 MiB
+graph acoustic-decoder/kokoro_audio: weights 235 MiB, state 0 MiB, activations 4991 MiB; compiled 4094 MiB
+factory estimate on the device: 5428 MiB (weights 309, state 0, activations ~5119)
+model ~/models/tts/kokoro (speech-synthesis)
+baseline: process 410 MiB
+estimate 5428 MiB (TaskModelLoader.Prepare)
+loaded + prepared (3045 ms): process 4726 MiB (+4316), UsedByUs +4262 MiB (peak +4262), tracked 4261 MiB (peak 4261), resident 4262 MiB
+synthesize 169 chars (336 ms): process 4726 MiB (+4316), UsedByUs +4262 MiB (peak +4262), tracked 4261 MiB (peak 4261), resident 4262 MiB
+peak: UsedByUs +4262 MiB, compilations 4261 MiB; estimate 5428 MiB (at or above the peak)

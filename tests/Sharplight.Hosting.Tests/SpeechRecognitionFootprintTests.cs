@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Models;
-using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 
@@ -29,9 +28,9 @@ public sealed class SpeechRecognitionFootprintTests
         Assert.True(decoder.StateBytes > 0, "the decoder's KV cache");
 
         // #2512: each graph with its split partials, the pool granule once.
-        long expected = GraphFootprintParts.Total(model, ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0])
-            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, model.Description.Component(ModelComponentRoles.Decoder).Graphs[0])
-            + PlacementPlanner.GranuleBytes;
+        long expected = GraphFootprintParts.Total(model, (ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0]),
+            (ModelComponentRoles.Decoder, model.Description.Component(ModelComponentRoles.Decoder).Graphs[0]));
+        Assert.True(expected < model.EstimateComponent(ModelComponentRoles.Encoder).Total + decoder.Total, "the granule counts once");
         Assert.Equal(expected, estimate.Value.Total);
     }
 
@@ -45,10 +44,8 @@ public sealed class SpeechRecognitionFootprintTests
         var provider = services.GetRequiredService<TaskClientProvider>();
         var estimate = provider.EstimateFootprint(typeof(ISpeechRecognizer), model);
         Assert.NotNull(estimate);
-        long expected = GraphFootprintParts.Total(model, ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0])
-            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, WellKnown.TransducerPredictGraph)
-            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, WellKnown.TransducerJointGraph)
-            + PlacementPlanner.GranuleBytes;
+        long expected = GraphFootprintParts.Total(model, (ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0]),
+            (ModelComponentRoles.Decoder, WellKnown.TransducerPredictGraph), (ModelComponentRoles.Decoder, WellKnown.TransducerJointGraph));
         Assert.Equal(expected, estimate.Value.Total);
     }
 

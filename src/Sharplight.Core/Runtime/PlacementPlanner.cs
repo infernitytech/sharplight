@@ -1056,7 +1056,7 @@ public static class PlacementPlanner
     /// of the device, so the partials are bounded both by a multiple of the GEMM's output and by the device's size:
     /// <see cref="SplitPartialOutputs"/> times the largest f32 product of a node that reads a matrix weight (other than an implicit-GEMM
     /// convolution) or attends, at most <see cref="SplitPartialCapBytes"/>.
-    /// RTX 4090 CUDA profile, 77 graphs of speech, OCR, segmentation and video models: 0-95 MiB per graph (whisper-tiny's decoder 33 MiB at a
+    /// RTX 4090 CUDA profile, 76 graphs of speech, OCR, segmentation and video models: 0-95 MiB per graph (whisper-tiny's decoder 33 MiB at a
     /// 2.6 MiB largest product, Kokoro's text encoder 66 at 4.5, OneFormer swin-large 95, the tiny video transformers and VAEs 0-6), each
     /// within this bound. <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/>'s granule covers them
     /// for one graph; footprints of several graphs count them per graph and the granule once (<see cref="Tasks.GraphFootprint"/>).
