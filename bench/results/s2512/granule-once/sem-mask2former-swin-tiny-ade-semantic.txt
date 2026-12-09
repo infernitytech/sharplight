@@ -1,0 +1,11 @@
+graph vision-encoder/segment_semantic: weights 186 MiB, state 0 MiB, activations 560 MiB; compiled 509 MiB
+graph vision-encoder/segment_queries: weights 186 MiB, state 0 MiB, activations 399 MiB; compiled 334 MiB
+factory estimate on the device: 891 MiB (weights 187, state 0, activations ~704)
+model ~/models/vision/mask2former-swin-tiny-ade-semantic (image-segmentation-semantic)
+baseline: process 402 MiB
+estimate 890 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2900 ms): process 952 MiB (+550), UsedByUs +510 MiB (peak +510), tracked 509 MiB (peak 509), resident 510 MiB
+semantic 512x512 (314 ms): process 962 MiB (+560), UsedByUs +518 MiB (peak +518), tracked 509 MiB (peak 509), resident 510 MiB
+panoptic 512x512 (809 ms): process 1120 MiB (+718), UsedByUs +672 MiB (peak +672), tracked 663 MiB (peak 663), resident 510 MiB
+instance 512x512 (121 ms): process 1128 MiB (+726), UsedByUs +677 MiB (peak +677), tracked 663 MiB (peak 663), resident 510 MiB
+peak: UsedByUs +677 MiB, compilations 663 MiB; estimate 890 MiB (at or above the peak)

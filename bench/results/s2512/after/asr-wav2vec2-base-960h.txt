@@ -1,0 +1,8 @@
+graph encoder/encode: weights 360 MiB, state 0 MiB, activations 1036 MiB; compiled 1023 MiB
+factory estimate on the device: 1396 MiB (weights 360, state 0, activations ~1036)
+model ~/models/hf/wav2vec2-base-960h (speech-recognition)
+baseline: process 394 MiB
+estimate 1396 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1115 ms): process 1490 MiB (+1096), UsedByUs +1024 MiB (peak +1024), tracked 1023 MiB (peak 1023), resident 1024 MiB
+transcribe obama-45s.wav (45.0 s, 641 chars, 233 ms): process 1490 MiB (+1096), UsedByUs +1024 MiB (peak +1024), tracked 1023 MiB (peak 1023), resident 1024 MiB
+peak: UsedByUs +1024 MiB, compilations 1023 MiB; estimate 1396 MiB (at or above the peak)

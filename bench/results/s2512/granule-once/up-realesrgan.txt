@@ -1,0 +1,9 @@
+graph vision-encoder/upscale: weights 63 MiB, state 0 MiB, activations 307 MiB; compiled 107 MiB
+factory estimate on the device: 920 MiB (weights 64, state 0, activations ~856)
+model ~/models/vision/realesrgan-x4plus/RealESRGAN_x4plus.pth (image-upscaling)
+baseline: process 388 MiB
+estimate 920 MiB (TaskModelLoader.Prepare)
+loaded + prepared (14297 ms): process 992 MiB (+604), UsedByUs +600 MiB (peak +600), tracked 600 MiB (peak 600), resident 600 MiB
+upscale 1024x1024 -> 4096x4096 (5873 ms): process 996 MiB (+608), UsedByUs +605 MiB (peak +605), tracked 600 MiB (peak 600), resident 600 MiB
+upscale 300x300 -> 1200x1200 (543 ms): process 996 MiB (+608), UsedByUs +605 MiB (peak +605), tracked 600 MiB (peak 600), resident 600 MiB
+peak: UsedByUs +605 MiB, compilations 600 MiB; estimate 920 MiB (at or above the peak)

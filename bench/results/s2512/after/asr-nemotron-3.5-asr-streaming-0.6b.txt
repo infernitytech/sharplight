@@ -1,0 +1,11 @@
+graph encoder/encode: weights 2343 MiB, state 0 MiB, activations 639 MiB; compiled 2613 MiB
+graph encoder/encode_stream: InvalidOperationException
+graph decoder/predict: weights 58 MiB, state 0 MiB, activations 258 MiB; compiled 58 MiB
+graph decoder/joint: weights 32 MiB, state 0 MiB, activations 257 MiB; compiled 32 MiB
+factory estimate on the device: 3078 MiB (weights 2434, state 0, activations ~645)
+model ~/models/hf/nemotron-3.5-asr-streaming-0.6b (speech-recognition)
+baseline: process 398 MiB
+estimate 3078 MiB (TaskModelLoader.Prepare)
+loaded + prepared (4931 ms): process 3130 MiB (+2732), UsedByUs +2720 MiB (peak +2720), tracked 2715 MiB (peak 2715), resident 2720 MiB
+transcribe obama-45s.wav (45.0 s, 657 chars, 325 ms): process 3130 MiB (+2732), UsedByUs +2720 MiB (peak +2720), tracked 2715 MiB (peak 2715), resident 2720 MiB
+peak: UsedByUs +2720 MiB, compilations 2715 MiB; estimate 3078 MiB (at or above the peak)

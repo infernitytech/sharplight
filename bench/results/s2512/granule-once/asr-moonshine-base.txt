@@ -1,0 +1,9 @@
+graph encoder/encode: weights 76 MiB, state 0 MiB, activations 310 MiB; compiled 171 MiB
+graph decoder/decode: weights 157 MiB, state 18 MiB, activations 313 MiB; compiled 224 MiB
+factory estimate on the device: 621 MiB (weights 235, state 18, activations ~368)
+model ~/models/hf/moonshine-base (speech-recognition)
+baseline: process 392 MiB
+estimate 621 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1225 ms): process 848 MiB (+456), UsedByUs +397 MiB (peak +397), tracked 396 MiB (peak 396), resident 397 MiB
+transcribe obama-45s.wav (45.0 s, 663 chars, 186 ms): process 850 MiB (+458), UsedByUs +400 MiB (peak +400), tracked 396 MiB (peak 396), resident 397 MiB
+peak: UsedByUs +400 MiB, compilations 396 MiB; estimate 621 MiB (at or above the peak)

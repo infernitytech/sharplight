@@ -1,0 +1,14 @@
+graph decoder/classify: InvalidOperationException
+graph decoder/decode: InvalidOperationException
+graph decoder/decode_embeddings: InvalidOperationException
+graph decoder/decode_multimodal: InvalidOperationException
+graph decoder/embed: InvalidOperationException
+graph decoder/vision_encode: weights 186 MiB, state 0 MiB, activations 3814 MiB; compiled 2764 MiB
+factory estimate on the device: 6008 MiB (weights 1072, state 768, activations ~4169)
+model ~/models/vision/GOT-OCR-2.0-hf (ocr)
+baseline: process 392 MiB
+estimate 6008 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6358 ms): process 5044 MiB (+4652), UsedByUs +4549 MiB (peak +4549), tracked 0 MiB (peak 0), resident 4549 MiB
+ocr 1024x768 (98 ms): process 5052 MiB (+4660), UsedByUs +4555 MiB (peak +4555), tracked 0 MiB (peak 0), resident 4549 MiB
+ocr 640x480 (239 ms): process 5052 MiB (+4660), UsedByUs +4555 MiB (peak +4555), tracked 0 MiB (peak 0), resident 4549 MiB
+peak: UsedByUs +4555 MiB, compilations 0 MiB; estimate 6008 MiB (at or above the peak)
