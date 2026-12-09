@@ -86,13 +86,18 @@ internal sealed class MultiVectorInputs
         return inputs;
     }
 
-    /// <summary>Embeds the texts in one call and the images in groups of bounded decoded size; the results are in request order.</summary>
+    /// <summary>
+    /// Embeds the texts in one call and the images in groups of bounded decoded size; the results are in request order. The decoded images own
+    /// pooled pixels (from the decoder, or copies rented from <c>pool</c>, the request's <see cref="ServerBuffers.Pool"/>): each group's go back
+    /// once it is embedded, and those decoded but not embedded yet when anything fails (#2714).
+    /// </summary>
     /// <exception cref="ApiException">An image cannot be decoded (HTTP 400).</exception>
     public async Task<MultiVectorEmbeddingResult> EmbedAsync(IMultiVectorEmbedder model, RetrievalApiOptions models, MultiVectorEmbeddingOptions options,
-        CancellationToken cancellationToken)
+        BufferPool pool, CancellationToken cancellationToken)
     {
         var embeddings = new MultiVectorEmbedding[_items.Count];
         var counts = new int[_items.Count];
+        var images = new List<RgbImage>();
         // The embeddings own pooled buffers: the combined result disposes them, and a failure part-way returns those embedded so far.
         try
         {
@@ -107,7 +112,6 @@ internal sealed class MultiVectorInputs
             {
                 // Small files can decode to huge images, so a group holds at most one image limit's worth of pixels.
                 var group = new List<int>();
-                var images = new List<RgbImage>();
                 long pixels = 0;
                 for (int i = 0; i < _items.Count; i++)
                 {
@@ -117,11 +121,19 @@ internal sealed class MultiVectorInputs
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
-                    var image = Decode(_decoder!, encoded, models.MaxImagePixels, i);
+                    var image = Decode(_decoder!, encoded, models.MaxImagePixels, pool, i);
                     long size = (long)image.Width * image.Height;
                     if (images.Count > 0 && pixels + size > models.MaxImagePixels)
                     {
-                        await FlushAsync().ConfigureAwait(false);
+                        try
+                        {
+                            await FlushAsync().ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            image.Dispose();
+                            throw;
+                        }
                     }
 
                     group.Add(i);
@@ -136,16 +148,24 @@ internal sealed class MultiVectorInputs
 
                 async Task FlushAsync()
                 {
-                    Store(group, await visual.EmbedImagesAsync(images, cancellationToken).ConfigureAwait(false));
+                    try
+                    {
+                        Store(group, await visual.EmbedImagesAsync(images, cancellationToken).ConfigureAwait(false));
+                    }
+                    finally
+                    {
+                        // The embedder is done with the pixels whether it succeeded, failed or was cancelled.
+                        DisposeImages();
+                    }
+
                     group.Clear();
-                    images.Clear();
                     pixels = 0;
                 }
             }
-
         }
         catch
         {
+            DisposeImages();
             foreach (var embedding in embeddings)
             {
                 embedding?.Dispose();
@@ -155,6 +175,16 @@ internal sealed class MultiVectorInputs
         }
 
         return new MultiVectorEmbeddingResult(embeddings, counts);
+
+        void DisposeImages()
+        {
+            foreach (var image in images)
+            {
+                image.Dispose();
+            }
+
+            images.Clear();
+        }
 
         void Store(List<int> positions, MultiVectorEmbeddingResult result)
         {
@@ -195,11 +225,11 @@ internal sealed class MultiVectorInputs
         return OpenAiApi.ParseImageUrl(image.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? image : "data:," + image)!.Bytes.ToArray();
     }
 
-    private static RgbImage Decode(IImageDecoder decoder, byte[] encoded, long maxPixels, int index)
+    private static RgbImage Decode(IImageDecoder decoder, byte[] encoded, long maxPixels, BufferPool pool, int index)
     {
         try
         {
-            return decoder.DecodeRgb(encoded, maxPixels);
+            return decoder.DecodeRgb(encoded, maxPixels, pool);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

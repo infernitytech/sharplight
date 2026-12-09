@@ -22,6 +22,7 @@ On Instinct GPUs the kernels run by default as two 32-lane halves per wavefront.
 (#2077); compiled, not yet measured on an Instinct GPU, so 32 stays the default.
 
 Matrix cores: on RDNA 3 / 4 (gfx11 / gfx12) the GEMM, attention and convolution kernels compile to the WMMA instructions (f16, bf16, int8;
-#2076); Instinct GPUs keep the SIMT kernels until the MFMA forms (#2392).
+#2076), on Instinct (gfx908 / gfx90a / gfx942 / gfx950) to the MFMA instructions (#2392) when lowered for the default 32-lane subgroups;
+64-lane subgroups keep the SIMT kernels. Compiled, not yet measured on an AMD GPU.
 
 Planned: running models (#2075).
