@@ -93,7 +93,11 @@ so the GPU starts while the rest is recorded: 32 launches first (`SHARPLIGHT_WEB
 submission costs the GPU ~19 µs on an RTX 4090 (wgpu-core adds a "Transit" command buffer per submitted buffer and a pre-pass one per
 compute pass, and the driver idles between submissions), while the host records a launch in ~1.4 µs against ~2 µs of GPU time, so
 growing pieces keep the GPU fed with fewer submissions; growth 2 lets the GPU wait for the host ([benchmarks/2461.md](../benchmarks/2461.md)). WebGPU has no compute bundles,
-so the recording itself is not reused. Matmul input statistics (imatrix collection) work as on Vulkan.
+so the recording itself is not reused. Read-back (#2475): the ranges a caller read after the last execution (outputs, produced symbols)
+are copied into the segment's own `MapRead` buffer in the execution's last piece, so `GetOutput` maps it without a submission of its own;
+the copy is used only while the context's `WorkEpoch` (bumped by every dispatch, copy, clear and queue write) is unchanged since, and a
+range not read after an execution is no longer copied (first reads and reads after other work fall back to `ReadBuffer`;
+`SHARPLIGHT_WEBGPU_READBACK_IN_RUN=0` always does). Matmul input statistics (imatrix collection) work as on Vulkan.
 Not supported yet: grids of more than 2^32 - 1 workgroups, shared weights between models, forwarding segment values on the device
 (`IDeviceForwardingSegment`: the host still reads a value back and writes it into the same place).
 
