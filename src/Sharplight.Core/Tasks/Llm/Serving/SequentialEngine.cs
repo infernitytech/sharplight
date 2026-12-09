@@ -1174,7 +1174,8 @@ internal sealed class SequentialEngine : IGenerationEngine
         string text = s.Filter.Push(s.Decoder.Push(tok));
         if (text.Length > 0 || lps is not null)
         {
-            s.Writer.TryWrite(new GenerationChunk(text, lps));
+            s.Writer.TryWrite(new GenerationChunk(text, lps) { TokenCount = s.Generated - s.Streamed });
+            s.Streamed = s.Generated;
         }
 
         if (s.Filter.Stopped)
@@ -1362,7 +1363,8 @@ internal sealed class SequentialEngine : IGenerationEngine
 
             if (tail.Length > 0)
             {
-                s.Writer.TryWrite(new GenerationChunk(tail));
+                s.Writer.TryWrite(new GenerationChunk(tail) { TokenCount = s.Generated - s.Streamed });
+                s.Streamed = s.Generated;
             }
         }
 
@@ -1412,7 +1414,8 @@ internal sealed class SequentialEngine : IGenerationEngine
             }
         }
 
-        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings));
+        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings) { TokenCount = Math.Max(0, s.Generated - s.Streamed) });
+        s.Streamed = s.Generated;
         s.Writer.TryComplete();
         s.Registration.Dispose();
         Metrics.Finished(reason, timings.Total);

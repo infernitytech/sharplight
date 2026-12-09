@@ -76,6 +76,8 @@ public sealed class EngineSequence
     public int Cached { get; set; }
     /// <summary>Tokens generated so far.</summary>
     public int Generated { get; set; }
+    /// <summary>Generated tokens already accounted to streamed chunks (<see cref="GenerationChunk.TokenCount"/> = <see cref="Generated"/> minus this).</summary>
+    public int Streamed { get; set; }
     /// <summary>When the last token was generated (<see cref="System.Diagnostics.Stopwatch"/> ticks).</summary>
     public long LastTokenTicks { get; set; }
     /// <summary>When the request got a slot (0 while queued).</summary>

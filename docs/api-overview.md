@@ -1076,8 +1076,10 @@ Reasoning budget (#2642): `ChatReasoning.MaxTokens` (`ChatReasoning.On.WithMaxTo
 written that many tokens inside it, the engine writes the template's end marker (`</think>`, Gemma 4's `<channel|>`) in its place, so the
 answer starts; the model's own end marker before the budget ends the block as usual. With a budget, `ChatRequest.MaxTokens` (or
 `ModelServiceOptions.DefaultMaxTokens`) counts the answer: the engine's limit is budget + marker tokens + answer limit, so finish reason
-`Length` means the answer limit ended it (a block that ends early leaves its unused budget to the answer). Usage still counts reasoning and
-answer together in `CompletionTokens`. It is enforced as an output constraint (`ReasoningBudgetConstraint`, wrapping a response format's or
+`Length` means the answer limit ended it (a block that ends early leaves its unused budget to the answer). Usage counts reasoning and
+answer together in `CompletionTokens`; the reasoning part, markers included, is `GenerationUsage.ReasoningTokens` (#2648; OpenAI
+`usage.completion_tokens_details.reasoning_tokens`, Responses `usage.output_tokens_details.reasoning_tokens`, MEAI
+`UsageDetails.ReasoningTokenCount`; Anthropic messages have no such field). It is enforced as an output constraint (`ReasoningBudgetConstraint`, wrapping a response format's or
 strict tools' grammar), so it works on any engine that honours `GenerationRequest.Constraint`, but such a request samples on the CPU like
 other constrained requests. Templates with reasoning markers only (`ReasoningMarkers`, also models that steer by effort, Raon-1); Harmony
 models (gpt-oss) and templates without a reasoning block ignore it. HTTP: chat completions `reasoning: {"max_tokens": n}` (OpenRouter's shape,
@@ -1140,6 +1142,9 @@ It is built on these public types, which stay in `Sharplight.Core` and follow th
   `RecurrentSnapshots`, `SamplingHead`.
 - Request state and shared rules: `EngineSequence`, `EngineSlot`, `EngineMetrics` (recorders), `RequestSampler`, `StopStringFilter`,
   `PromptLayout`, `RequestAdmission`, `SequenceSampling`, `ChatEngineBuilder`, and the `FeatureToggles` readers.
+- Streaming: an engine sets `GenerationChunk.TokenCount` on each chunk it writes (the tokens committed since the previous chunk,
+  `EngineSequence.Generated - EngineSequence.Streamed`; the final chunk carries the rest), so a request's counts add up to
+  `CompletionTokens`. The chat layer counts reasoning tokens from them (#2648); without counts it falls back to one token per text chunk.
 
 The open sequential engine uses the same request checks and sampling (`RequestAdmission`, `SequenceSampling`), so both engines answer a
 request the same way.

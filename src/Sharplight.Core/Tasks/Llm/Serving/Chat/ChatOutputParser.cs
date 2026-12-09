@@ -65,6 +65,9 @@ internal sealed class ChatOutputParser
     /// <summary>Number of tool calls returned so far.</summary>
     public int ToolCallCount { get; private set; }
 
+    /// <summary>True while the output is inside a reasoning block (after its start marker, or from the start, until the end marker was seen).</summary>
+    public bool InReasoning => _mode == Mode.Reasoning;
+
     /// <summary>True once a stop string was seen: the output ended there and further input is ignored.</summary>
     public bool Stopped { get; private set; }
 

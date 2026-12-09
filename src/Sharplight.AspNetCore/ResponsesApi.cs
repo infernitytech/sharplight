@@ -369,7 +369,7 @@ internal static class ResponsesApi
     private static JsonObject UsageJson(GenerationUsage u) => new()
     {
         ["input_tokens"] = u.PromptTokens, ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = u.CachedTokens },
-        ["output_tokens"] = u.CompletionTokens, ["output_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 0 }, ["total_tokens"] = u.TotalTokens,
+        ["output_tokens"] = u.CompletionTokens, ["output_tokens_details"] = new JsonObject { ["reasoning_tokens"] = u.ReasoningTokens }, ["total_tokens"] = u.TotalTokens,
     };
 
     private static JsonArray OutputItems(ChatChoice choice)

@@ -22,4 +22,12 @@ public sealed record GenerationChunk(
     GenerationUsage? Usage = null,
     Exception? Failure = null,
     string? StopSequence = null,
-    GenerationTimings? Timings = null);
+    GenerationTimings? Timings = null)
+{
+    /// <summary>
+    /// Generated tokens this chunk accounts for: the tokens committed since the previous chunk (a token whose text the decoder or the
+    /// stop-string filter still holds is counted with the chunk that carries its text; the last chunk carries the rest), so the counts of a
+    /// request's chunks add up to <see cref="GenerationUsage.CompletionTokens"/>. 0 from an engine that does not report them.
+    /// </summary>
+    public int TokenCount { get; init; }
+}

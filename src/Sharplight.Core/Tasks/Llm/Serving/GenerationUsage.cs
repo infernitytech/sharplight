@@ -8,4 +8,11 @@ public readonly record struct GenerationUsage(int PromptTokens, int CompletionTo
 {
     /// <summary>Prompt plus completion tokens.</summary>
     public int TotalTokens => PromptTokens + CompletionTokens;
+
+    /// <summary>
+    /// The part of <see cref="CompletionTokens"/> a chat choice spent inside its reasoning block, markers included (<c>&lt;think&gt;…&lt;/think&gt;</c>,
+    /// Gemma 4 channel, harmony analysis). Counted by the chat layer (<see cref="Chat.ChatRun"/>) from the engine's per-chunk token counts
+    /// (<see cref="GenerationChunk.TokenCount"/>); 0 for engine-level usage, plain completions and outputs without reasoning.
+    /// </summary>
+    public int ReasoningTokens { get; init; }
 }

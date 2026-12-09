@@ -210,6 +210,7 @@ public sealed class ServingChatClient : IChatClient
                 OutputTokenCount = usage.CompletionTokens,
                 TotalTokenCount = usage.TotalTokens,
                 CachedInputTokenCount = usage.CachedTokens,
+                ReasoningTokenCount = usage.ReasoningTokens,
             }));
         }
 

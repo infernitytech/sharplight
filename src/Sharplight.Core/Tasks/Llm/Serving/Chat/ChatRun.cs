@@ -67,8 +67,10 @@ public sealed class ChatRun
     private async IAsyncEnumerable<ChatEvent> Choice(int index, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var parser = _parserFactory?.Invoke();
+        var reasoning = new ReasoningTokenCounter();
         await foreach (var c in _handles[index].ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
+            bool reasoningBefore = parser?.InReasoning == true;
             if (c.Text.Length > 0)
             {
                 if (parser is null)
@@ -98,12 +100,20 @@ public sealed class ChatRun
                     }
                 }
 
+                reasoning.Add(c, reasoningBefore || parser?.InReasoning == true);
                 var reason = f switch
                 {
                     FinishReason.Stop when parser?.ToolCallCount > 0 => FinishReason.ToolCalls,
                     _ => f,
                 };
-                yield return new ChatEvent(index, Finish: reason, Usage: c.Usage, StopSequence: c.StopSequence, Failure: c.Failure, Timings: c.Timings);
+                var usage = c.Usage is { } u ? u with { ReasoningTokens = reasoning.Total(u.CompletionTokens) } : (GenerationUsage?)null;
+                yield return new ChatEvent(index, Finish: reason, Usage: usage, StopSequence: c.StopSequence, Failure: c.Failure, Timings: c.Timings);
+            }
+            else
+            {
+                // A token belongs to the reasoning block when the parser was inside it before or after the token's text: that counts the
+                // start and end markers too (before = content / after = reasoning, and the other way round).
+                reasoning.Add(c, reasoningBefore || parser?.InReasoning == true);
             }
         }
     }
@@ -167,7 +177,10 @@ public sealed class ChatRun
         return new ChatResult
         {
             Choices = done,
-            Usage = new GenerationUsage(done[0].Usage.PromptTokens, done.Sum(c => c.Usage.CompletionTokens), done[0].Usage.CachedTokens),
+            Usage = new GenerationUsage(done[0].Usage.PromptTokens, done.Sum(c => c.Usage.CompletionTokens), done[0].Usage.CachedTokens)
+            {
+                ReasoningTokens = done.Sum(c => c.Usage.ReasoningTokens),
+            },
         };
     }
 }

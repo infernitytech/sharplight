@@ -484,6 +484,7 @@ internal static class OpenAiApi
     {
         ["prompt_tokens"] = u.PromptTokens, ["completion_tokens"] = u.CompletionTokens, ["total_tokens"] = u.TotalTokens,
         ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = u.CachedTokens },
+        ["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = u.ReasoningTokens },
     };
 
     private static JsonObject ToolCallJson(ToolCall c, int? index = null)
@@ -612,6 +613,7 @@ internal static class OpenAiApi
         var toolIndex = new Dictionary<int, int>();
         int finished = 0;
         int completion = 0;
+        int reasoningTokens = 0;
         GenerationUsage first = default;
         string? audioId = speaker is null ? null : ChatAudioOutput.NewId();
         bool spoke = false;
@@ -668,6 +670,7 @@ internal static class OpenAiApi
 
                 chunks.Delta(e.Index, null, null, finish: FinishName(f));
                 completion += e.Usage?.CompletionTokens ?? 0;
+                reasoningTokens += e.Usage?.ReasoningTokens ?? 0;
                 if (finished++ == 0)
                 {
                     first = e.Usage ?? default;
@@ -680,7 +683,7 @@ internal static class OpenAiApi
         {
             if (includeUsage)
             {
-                chunks.Usage(UsageJson(new GenerationUsage(first.PromptTokens, completion, first.CachedTokens)));
+                chunks.Usage(UsageJson(new GenerationUsage(first.PromptTokens, completion, first.CachedTokens) { ReasoningTokens = reasoningTokens }));
             }
 
             sse.Raw("data: [DONE]\n\n");
