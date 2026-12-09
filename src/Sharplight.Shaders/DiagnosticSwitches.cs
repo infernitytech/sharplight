@@ -499,6 +499,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool IntDotQ8Copy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_SHARED_X=0</c>: on WGSL the single-row int-dot matvec reads the q8_1 row of a <c>quantize_q8_1</c> launch of its own
+    /// instead of quantizing the f32 row into shared memory per workgroup (<c>MQ_XS</c>, #2481), and single rows of Q8_0 weights stay on the
+    /// f32 matvec (as before #2481; <c>CompileOptions.ExactSingleRowActivations</c> sets that alone).
+    /// </summary>
+    public static bool IntDotSharedX { get; } = IsNotZero("SHARPLIGHT_MMVQ_SHARED_X");
+
     /// <summary>False keeps the grid formats (IQ2 / IQ3) of routed experts off the integer-dot expert matvec (<c>SHARPLIGHT_MMVQ_GRID=0</c>).</summary>
     public static bool IntDotGridFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_GRID");
 

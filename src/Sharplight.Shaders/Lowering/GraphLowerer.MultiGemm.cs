@@ -438,14 +438,19 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Records a member's int-dot matvec launch for the multi-output int-dot matvec of its group (<see cref="EmitIntDotMultiMatvec"/>):
-    /// only SPIR-V compiles of formats whose single rows take that matvec, where every variant sums by the explicit chunk chain
-    /// (<c>MQ_FMA_CHAIN</c>), so the merged launch reproduces each member's own launch bit for bit. Returns whether it was recorded.
+    /// only compiles of formats whose single rows take that matvec, and of those SPIR-V compiles where every variant sums by the explicit
+    /// chunk chain (<c>MQ_FMA_CHAIN</c>), so the merged launch reproduces each member's own launch bit for bit, and WGSL compiles without
+    /// row-invariant rows or batch invariance (#2481), where nothing needs the single-row launch to round as the members' own launches
+    /// of more rows do (naga keeps no <c>precise</c>): their q / k / v projections are one launch instead of three, two barrier-separated
+    /// dispatches less per layer on WebGPU. Returns whether it was recorded.
     /// </summary>
     private bool NoteIntDotMultiPart(MultiGemmGroup group, Node member, TensorRef quantized, TensorRef w, TensorRef y, long yStride,
         Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)> buckets, KernelArg tokens)
     {
-        if (!DiagnosticSwitches.MultiMatvec || !DiagnosticSwitches.IntDotMultiMatvec || _opt.Target != ShaderTarget.SpirV
-            || IntDotMinRows(w.Type) != 1 || buckets.Count == 0 || !buckets.Values.All(bk => bk.Macros.ContainsKey("MQ_FMA_CHAIN")))
+        bool exact = _opt.Target == ShaderTarget.SpirV && buckets.Values.All(bk => bk.Macros.ContainsKey("MQ_FMA_CHAIN"))
+                     || _opt.Target == ShaderTarget.Wgsl && (DiagnosticSwitches.RowInvariantRows ?? _opt.Compile.RowInvariantRows) <= 0
+                        && !_opt.Compile.BatchInvariant;
+        if (!DiagnosticSwitches.MultiMatvec || !DiagnosticSwitches.IntDotMultiMatvec || IntDotMinRows(w.Type) != 1 || buckets.Count == 0 || !exact)
         {
             return false;
         }

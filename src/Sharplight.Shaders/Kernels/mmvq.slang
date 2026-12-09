@@ -98,6 +98,29 @@ int dot4(uint a, uint b, int acc) { return dot4add_i8packed(a, b, acc); }
 #endif
 int dot16(uint4 a, uint4 b) { return dot4(a.w, b.w, dot4(a.z, b.z, dot4(a.y, b.y, dot4(a.x, b.x, 0)))); }
 
+// Reads of a quantized activation row x (QROW bytes) by the chunk loaders: XQ(x, o) the 16 codes at byte o (a multiple of 16),
+// XD(x, b) the (d, d * sum) pair of 32-value block b, XD1 its d alone, XD4 the pairs of blocks b and b + 1. MQ_XS (#2481; the
+// single-row mmvq on WGSL): the row the workgroup quantized into shared memory itself (mq_quantize_x), x is not read.
+#ifndef MQ_XS
+#define MQ_XS 0
+#endif
+#if MQ_XS
+#if MQ_COLS != 1 || !defined(KERNEL_MMVQ) || defined(MQ_MULTI)
+#error "mmvq: MQ_XS needs one activation row"
+#endif
+groupshared uint4 mqXq[K / 16];
+groupshared float2 mqXd[K / 32];
+#define XQ(x, o) mqXq[(o) >> 4]
+#define XD(x, b) mqXd[b]
+#define XD1(x, b) mqXd[b].x
+#define XD4(x, b) float4(mqXd[b], mqXd[(b) + 1])
+#else
+#define XQ(x, o) MQ_X4((x) + (o))
+#define XD(x, b) (*(float2*)((x) + K + (b) * 8))
+#define XD1(x, b) (*(float*)((x) + K + (b) * 8))
+#define XD4(x, b) MQ_F4((x) + K + (b) * 8)
+#endif
+
 // 16 bytes from a 2-byte aligned address.
 uint4 load16_a2(uint8_t* p)
 {
@@ -121,8 +144,8 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.q = MQ_X4(x + ch * 16);
-    c.d = *(float*)(x + K + (ch >> 1) * 8);
+    c.q = XQ(x, ch * 16);
+    c.d = XD1(x, ch >> 1);
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * x.d * float(dot16(w.q, x.q)); }
@@ -215,9 +238,9 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     uint base = (ch >> 3) * 256 + (i >> 1) * 64 + (i & 1) * 16;
     uint sb = (ch >> 3) * 8 + (i >> 1) * 2;
     XChunk c;
-    c.lo = MQ_X4(x + base);
-    c.hi = MQ_X4(x + base + 32);
-    float4 ds = MQ_F4(x + K + sb * 8);
+    c.lo = XQ(x, base);
+    c.hi = XQ(x, base + 32);
+    float4 ds = XD4(x, sb);
     c.dlo = ds.xy;
     c.dhi = ds.zw;
     return c;
@@ -272,12 +295,12 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     uint base = (ch >> 2) * 256 + ((ch >> 1) & 1) * 128;
     uint l0 = (ch & 1) * 16;
     XChunk c;
-    c.q0 = MQ_X4(x + base + l0);
-    c.q1 = MQ_X4(x + base + 32 + l0);
-    c.q2 = MQ_X4(x + base + 64 + l0);
-    c.q3 = MQ_X4(x + base + 96 + l0);
-    float4 a = MQ_F4(x + K + (base >> 5) * 8);
-    float4 b = MQ_F4(x + K + (base >> 5) * 8 + 16);
+    c.q0 = XQ(x, base + l0);
+    c.q1 = XQ(x, base + 32 + l0);
+    c.q2 = XQ(x, base + 64 + l0);
+    c.q3 = XQ(x, base + 96 + l0);
+    float4 a = XD4(x, base >> 5);
+    float4 b = XD4(x, (base >> 5) + 2);
     c.d = float4(a.x, a.z, b.x, b.z);
     return c;
 }
@@ -407,9 +430,9 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = MQ_X4(x + ch * 32);
-    c.hi = MQ_X4(x + ch * 32 + 16);
-    c.d = *(float2*)(x + K + ch * 8);
+    c.lo = XQ(x, ch * 32);
+    c.hi = XQ(x, ch * 32 + 16);
+    c.d = XD(x, ch);
     return c;
 }
 #if MQ_NVFP4
@@ -526,9 +549,9 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = MQ_X4(x + ch * 32);
-    c.hi = MQ_X4(x + ch * 32 + 16);
-    c.d = *(float2*)(x + K + ch * 8);
+    c.lo = XQ(x, ch * 32);
+    c.hi = XQ(x, ch * 32 + 16);
+    c.d = XD(x, ch);
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return w.d * (x.d.x * float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)) - w.off * x.d.y); }
@@ -631,9 +654,9 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 XChunk load_xchunk(uint8_t* x, uint ch)
 {
     XChunk c;
-    c.lo = MQ_X4(x + ch * 32);
-    c.hi = MQ_X4(x + ch * 32 + 16);
-    c.d = *(float2*)(x + K + ch * 8);
+    c.lo = XQ(x, ch * 32);
+    c.hi = XQ(x, ch * 32 + 16);
+    c.d = XD(x, ch);
     return c;
 }
 float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.dlo * float(dot16(w.lo, x.lo)) + w.dhi * float(dot16(w.hi, x.hi))); }
@@ -702,6 +725,9 @@ struct Params
     uint* grid;
 #endif
     uint8_t* xq;
+#if MQ_XS || MQ_XS_ARG
+    float* xf;        // MQ_XS: the f32 activation row, quantized by every workgroup (xq is not read)
+#endif
     uint8_t* w;
 #if DUAL
     uint8_t* w2;
@@ -724,6 +750,53 @@ struct Params
 };
 
 #include "mm_epi.slang"
+
+#if MQ_XS
+// MQ_XS (#2481): the workgroup quantizes the activation row into shared memory before its chunk loop, instead of reading the q8_1
+// row of a quantize_q8_1 launch of its own: on WebGPU that launch is one more barrier-separated dispatch per matvec, which costs more
+// than the matvec saves over the f32 one (#2462). x is K floats at one row, so each workgroup reads it once from cache. One thread per
+// 16 values, two per 32-value block, with the operations of quantize_q8_1 per value (the maximum and the integer sum do not depend on
+// the order): the codes and scales are those of quantize_q8_1.
+void mq_quantize_x(float* x, uint tid)
+{
+    uint lane = WaveGetLaneIndex();
+    for (uint b = 0; b < K / 16; b += MQ_THREADS)
+    {
+        uint i = b + tid;
+        bool live = i < K / 16;
+        float4 v[4];
+        [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = 0;
+        if (live)
+        {
+            [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = MQ_F4(x + i * 16 + j * 4);
+        }
+        float amax = 0;
+        [ForceUnroll] for (int j = 0; j < 4; j++) amax = max(amax, max(max(abs(v[j].x), abs(v[j].y)), max(abs(v[j].z), abs(v[j].w))));
+        amax = max(amax, WaveReadLaneAt(amax, lane ^ 1));
+        float d = amax / 127.0;
+        float id = d > 0 ? 1.0 / d : 0.0;
+        uint4 packed;
+        int s = 0;
+        [ForceUnroll]
+        for (int j = 0; j < 4; j++)
+        {
+            int4 q = int4(round(v[j] * id));
+            s += q.x + q.y + q.z + q.w;
+            packed[j] = (uint(q.x) & 0xFF) | ((uint(q.y) & 0xFF) << 8) | ((uint(q.z) & 0xFF) << 16) | (uint(q.w) << 24);
+        }
+        s += WaveReadLaneAt(s, lane ^ 1);
+        if (live)
+        {
+            mqXq[i] = packed;
+            if ((i & 1) == 0)
+            {
+                mqXd[i >> 1] = float2(d, d * float(s));
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+#endif
 
 #ifndef MQ_Y8
 #define MQ_Y8 0
@@ -780,6 +853,9 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 {
     GRID_BIND(p);
     uint tid = ltid.x;
+#if MQ_XS
+    mq_quantize_x(p.xf, tid);
+#endif
     uint lane = tid % SG;
 #if MQ_LPR < SG
     uint row0 = gid.x * MQ_GROUP_ROWS + (tid / MQ_LPR) * MQ_ROWS;
