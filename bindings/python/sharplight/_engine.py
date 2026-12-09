@@ -130,6 +130,8 @@ def _model_options(
     batch_tokens: int,
     projector: PathLike | None,
     cpu_offload: bool,
+    image_tokens: int = 0,
+    default_image_tokens: int = 0,
 ) -> n.ModelOptions:
     options = n.ModelOptions()
     options.struct_size = sizeof(n.ModelOptions)
@@ -143,7 +145,25 @@ def _model_options(
     options.context_length = context_length
     options.slots = slots
     options.batch_tokens = batch_tokens
+    options.image_tokens = image_tokens
+    options.default_image_tokens = default_image_tokens
     return options
+
+
+def _image_budget(detail: str | None, max_tokens: int | None) -> int:
+    """``sharplight_chat_part.image_tokens`` of an image part's ``detail`` ("auto", "low", "high"; OpenAI's ``image_url.detail``) and
+    ``max_tokens`` (the most tokens the image becomes), which wins when both are given."""
+    if max_tokens is not None:
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 0 < max_tokens <= 0x7FFFFFFF:
+            raise ValueError(f"an image part's 'max_tokens' is a positive token count, not {max_tokens!r}")
+        return max_tokens
+    if detail is None or detail == "auto":
+        return 0
+    if detail == "low":
+        return n.IMAGE_DETAIL_LOW
+    if detail == "high":
+        return n.IMAGE_DETAIL_HIGH
+    raise ValueError(f"an image part's 'detail' is 'auto', 'low' or 'high', not {detail!r}")
 
 
 class Engine:
@@ -301,9 +321,13 @@ class Engine:
         batch_tokens: int = 0,
         projector: PathLike | None = None,
         cpu_offload: bool = False,
+        image_tokens: int = 0,
+        default_image_tokens: int = 0,
     ) -> Fit:
         """Whether a model with these options fits the device it would load on. Reads only the start of the file; loads nothing."""
-        options = _model_options(path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload)
+        options = _model_options(
+            path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload, image_tokens, default_image_tokens
+        )
         pointer = c_void_p()
         _call(n.lib().sharplight_engine_plan_fit, self._live(), byref(options), byref(pointer))
         try:
@@ -339,13 +363,17 @@ class Engine:
         batch_tokens: int = 0,
         projector: PathLike | None = None,
         cpu_offload: bool = False,
+        image_tokens: int = 0,
+        default_image_tokens: int = 0,
         into_package: bool = False,
         progress: Callable[[Progress], None] | None = None,
         cancellation: Cancellation | None = None,
     ) -> PrecompileResult:
         """Compiles the model's kernels and device programs for the device it would load on and stores them, so later loads with the same
         options compile nothing. Uploads no weights."""
-        model = _model_options(path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload)
+        model = _model_options(
+            path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload, image_tokens, default_image_tokens
+        )
         own = cancellation is None and progress is not None
         cancel = Cancellation() if own else cancellation
         try:
@@ -391,12 +419,19 @@ class Engine:
         batch_tokens: int = 0,
         projector: PathLike | None = None,
         cpu_offload: bool = False,
+        image_tokens: int = 0,
+        default_image_tokens: int = 0,
     ) -> Model:
         """A model of this engine, not loaded yet (:meth:`Model.load`). ``task`` is ``"chat"`` (the default), ``"speech-recognition"``,
         ``"text-embedding"``, ``"text-reranking"``, ``"text-classification"``, ``"speech-synthesis"``, ``"speech-to-speech"``,
         ``"multi-vector-embedding"``, ``"sparse-embedding"``, ``"zero-shot-classification"``, ``"token-classification"``,
-        ``"entity-extraction"``, ``"span-scoring"``, ``"time-series"`` or another task kind of the engine (docs/c-api.md, "Tasks"). ``device`` is a device selection (``"auto"`` by default)."""
-        options = _model_options(path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload)
+        ``"entity-extraction"``, ``"span-scoring"``, ``"time-series"`` or another task kind of the engine (docs/c-api.md, "Tasks"). ``device`` is a device selection (``"auto"`` by default).
+        ``image_tokens`` (vision chat models) is the most tokens one image becomes, the bound the vision encoder is compiled for (0 = the
+        model's own budget, at most 1,024); ``default_image_tokens`` the budget of image parts without ``detail`` / ``max_tokens`` (0 =
+        the compiled bound)."""
+        options = _model_options(
+            path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload, image_tokens, default_image_tokens
+        )
         handle = c_void_p()
         _call(n.lib().sharplight_model_create, self._live(), byref(options), byref(handle))
         return Model(self, handle)
@@ -414,6 +449,8 @@ class Engine:
         batch_tokens: int = 0,
         projector: PathLike | None = None,
         cpu_offload: bool = False,
+        image_tokens: int = 0,
+        default_image_tokens: int = 0,
         progress: Callable[[Progress], None] | None = None,
         cancellation: Cancellation | None = None,
     ) -> Model:
@@ -429,6 +466,8 @@ class Engine:
             batch_tokens=batch_tokens,
             projector=projector,
             cpu_offload=cpu_offload,
+            image_tokens=image_tokens,
+            default_image_tokens=default_image_tokens,
         )
         try:
             model.load(progress=progress, cancellation=cancellation)
@@ -487,6 +526,8 @@ class _ChatBuilder:
         elif kind in ("image", "audio"):
             p.type = _PART_IMAGE if kind == "image" else _PART_AUDIO
             p.format = self.bytes(part.get("format"))
+            if kind == "image":
+                p.image_tokens = _image_budget(part.get("detail"), part.get("max_tokens"))
             data = part.get("data")
             if data is None and part.get("path") is not None:
                 data = Path(part["path"]).read_bytes()
@@ -907,7 +948,8 @@ class Model(_TextTasks, _VisionTasks, _GenerationTasks, _AudioTasks):
     ) -> ChatResult:
         """Answers a conversation on the loaded chat model. ``messages`` is a string (one user message) or a list of messages: strings or
         dicts with ``role`` and ``content`` (text, or a list of parts ``{"type": "text", "text": ...}``, ``{"type": "image", "data":
-        <PNG/JPEG bytes>}`` / ``"path"``, ``{"type": "audio", "data": <WAV bytes>}`` or ``"samples"`` with ``"sample_rate"``), plus
+        <PNG/JPEG bytes>}`` / ``"path"``, optionally with ``"detail"`` (``"auto"``, ``"low"``, ``"high"``) or ``"max_tokens"`` (the most tokens the
+        image becomes; wins over ``detail``), ``{"type": "audio", "data": <WAV bytes>}`` or ``"samples"`` with ``"sample_rate"``), plus
         ``tool_calls`` / ``tool_call_id`` / ``name`` / ``reasoning`` where they apply (OpenAI's shapes are accepted).
 
         Sampling: ``temperature`` (default 1.0, 0 = greedy), ``top_p``, ``top_k``, ``min_p``, penalties, ``seed``; ``max_tokens`` (default

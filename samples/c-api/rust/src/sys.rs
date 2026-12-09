@@ -74,6 +74,8 @@ pub struct sharplight_model_options {
     pub context_length: i32,
     pub slots: i32,
     pub batch_tokens: i32,
+    pub image_tokens: i32,
+    pub default_image_tokens: i32,
     pub reserved: u32,
 }
 

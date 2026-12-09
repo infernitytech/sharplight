@@ -48,7 +48,7 @@ pub use audio_tasks::{
     VoiceSegment,
 };
 pub use cancel::Cancellation;
-pub use chat::{ChatRequest, ChatResult, ChatStream, FinishReason, Message, Part, Tool, ToolCall, ToolChoice};
+pub use chat::{ChatRequest, ChatResult, ChatStream, FinishReason, ImageDetail, Message, Part, Tool, ToolCall, ToolChoice};
 pub use engine::{
     default_storage_root, Device, DeviceKind, Engine, EngineOptions, Fit, FitVerdict, LogLevel, PrecompileOptions, PrecompileResult,
     RestartRequired,

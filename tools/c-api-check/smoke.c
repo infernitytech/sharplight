@@ -539,6 +539,24 @@ static void check_plan_fit(sharplight_engine *engine, const char *header, const 
     options.slots = -1;
     EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.slots = 2;
+    /* #2704: the image budgets of a vision chat model. Negative ones are refused; a model without a vision tower ignores them; a host of
+       the header before them (its struct ended after the field that is image_tokens now) sets neither. */
+    options.image_tokens = -1;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image_tokens = 0;
+    options.default_image_tokens = -1;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image_tokens = 2048;
+    options.default_image_tokens = 512;
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_OK);
+    sharplight_free(fit);
+    options.struct_size = (uint32_t)offsetof(sharplight_model_options, default_image_tokens);
+    options.image_tokens = 0;
+    options.default_image_tokens = -1; /* beyond struct_size: not read */
+    EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_OK);
+    sharplight_free(fit);
+    options.struct_size = (uint32_t)sizeof(options);
+    options.default_image_tokens = 0;
     options.flags = 1u << 9; /* unknown */
     EXPECT(sharplight_engine_plan_fit(engine, &options, &fit, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.flags = SHARPLIGHT_MODEL_CPU_OFFLOAD;
@@ -693,12 +711,14 @@ static void check_chat(sharplight_model *model) {
     const sharplight_chat_part text_part = {.type = SHARPLIGHT_PART_TEXT, .text = "Hi"};
     const sharplight_chat_part unknown_part = {.type = 99, .text = "Hi"};
     const sharplight_chat_part empty_image = {.type = SHARPLIGHT_PART_IMAGE};
+    const sharplight_chat_part text_with_budget = {.type = SHARPLIGHT_PART_TEXT, .text = "Hi", .image_tokens = SHARPLIGHT_IMAGE_DETAIL_LOW};
     static const float silence[1] = {0};
     const sharplight_chat_part audio_both = {.type = SHARPLIGHT_PART_AUDIO, .channels = 1, .data = "RIFF", .data_size = 4, .samples = silence, .frames = 1, .sample_rate = 16000};
     const sharplight_chat_message bad_messages[][1] = {
         {{.role = "user", .content = "Hi", .parts = &text_part, .part_count = 1}},
         {{.role = "user", .parts = &unknown_part, .part_count = 1}},
         {{.role = "user", .parts = &empty_image, .part_count = 1}},
+        {{.role = "user", .parts = &text_with_budget, .part_count = 1}},
         {{.role = "user", .parts = &audio_both, .part_count = 1}},
         {{.role = "user", .parts = &text_part}},
         {{.role = "tool", .content = "42"}},
@@ -2390,6 +2410,19 @@ static void check_multimodal(sharplight_engine *engine) {
         unsigned char *image = read_file(image_path, &size);
         const sharplight_chat_part part = {.type = SHARPLIGHT_PART_IMAGE, .data = image, .data_size = size};
         ask_with_part(model, "image", &part, "What is in this picture?");
+        /* #2383 / #2704: the image's token budget, as a level and as a count; a value that is neither is refused. */
+        sharplight_chat_part budget = part;
+        budget.image_tokens = SHARPLIGHT_IMAGE_DETAIL_LOW;
+        ask_with_part(model, "image (low detail)", &budget, "What is in this picture?");
+        budget.image_tokens = SHARPLIGHT_IMAGE_DETAIL_HIGH;
+        ask_with_part(model, "image (high detail)", &budget, "What is in this picture?");
+        budget.image_tokens = 16;
+        ask_with_part(model, "image (16 tokens)", &budget, "What is in this picture?");
+        budget.image_tokens = 0x80000000u;
+        const sharplight_chat_message refused[] = {{.role = "user", .parts = &budget, .part_count = 1}};
+        sharplight_chat_request refused_request = question(refused, 1);
+        sharplight_chat_result *none;
+        EXPECT(sharplight_model_chat(model, &refused_request, &none, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
         /* Not an image: the decoder's failure is an error. */
         const sharplight_chat_part garbage = {.type = SHARPLIGHT_PART_IMAGE, .data = "not a picture", .data_size = 13, .format = "image/png"};
         const sharplight_chat_message messages[] = {{.role = "user", .parts = &garbage, .part_count = 1}};

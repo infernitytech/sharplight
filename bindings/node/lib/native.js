@@ -115,6 +115,8 @@ export const ModelOptions = koffi.struct('sharplight_model_options', {
   context_length: 'int32_t',
   slots: 'int32_t',
   batch_tokens: 'int32_t',
+  image_tokens: 'int32_t',
+  default_image_tokens: 'int32_t',
   reserved: 'uint32_t',
 });
 
@@ -238,6 +240,10 @@ export const AudioChunk = koffi.struct('sharplight_audio_chunk', {
   sample_rate: 'uint32_t',
   reserved: 'uint32_t',
 });
+
+// Detail levels of sharplight_chat_part.image_tokens (SHARPLIGHT_IMAGE_DETAIL_*); 0 is "auto", other values a token count.
+export const IMAGE_DETAIL_LOW = 0xfffffffe;
+export const IMAGE_DETAIL_HIGH = 0xffffffff;
 
 export const ChatPart = koffi.struct('sharplight_chat_part', {
   type: 'uint32_t',

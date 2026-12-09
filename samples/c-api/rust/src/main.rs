@@ -173,6 +173,8 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>, emb
             kv_tokens: 0,
             slots: 2,
             batch_tokens: 0,
+            image_tokens: 0,
+            default_image_tokens: 0,
             reserved: 0,
             task: ptr::null(),
         };
@@ -338,6 +340,8 @@ unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path:
         kv_tokens: 0,
         slots: 0,
         batch_tokens: 0,
+        image_tokens: 0,
+        default_image_tokens: 0,
         reserved: 0,
         task: c"speech-recognition".as_ptr(),
     };
@@ -431,6 +435,8 @@ unsafe fn embed_texts(engine: *mut sharplight_engine, model_path: &str, device: 
         kv_tokens: 0,
         slots: 0,
         batch_tokens: 0,
+        image_tokens: 0,
+        default_image_tokens: 0,
         reserved: 0,
         task: c"text-embedding".as_ptr(),
     };

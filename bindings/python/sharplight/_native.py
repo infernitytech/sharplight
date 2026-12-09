@@ -162,6 +162,8 @@ class ModelOptions(_Struct):
         ("context_length", c_int32),
         ("slots", c_int32),
         ("batch_tokens", c_int32),
+        ("image_tokens", c_int32),
+        ("default_image_tokens", c_int32),
         ("reserved", c_uint32),
     ]
 
@@ -290,6 +292,11 @@ class TaskInfo(_Struct):
 
 
 # ---- Chat ---------------------------------------------------------------------------------------------------------------------------
+
+
+# Detail levels of ChatPart.image_tokens (SHARPLIGHT_IMAGE_DETAIL_*); 0 is "auto", other values a token count.
+IMAGE_DETAIL_LOW = 0xFFFFFFFE
+IMAGE_DETAIL_HIGH = 0xFFFFFFFF
 
 
 class ChatPart(_Struct):

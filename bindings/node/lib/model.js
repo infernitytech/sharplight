@@ -31,6 +31,8 @@ export function modelOptions(arena, options) {
     context_length: o.contextLength ?? 0,
     slots: o.slots ?? 0,
     batch_tokens: o.batchTokens ?? 0,
+    image_tokens: o.imageTokens ?? 0,
+    default_image_tokens: o.defaultImageTokens ?? 0,
   });
 }
 

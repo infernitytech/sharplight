@@ -257,6 +257,11 @@ struct ModelOptions {
     int32_t slots = 0;
     /// Prompt tokens per step; 0 = automatic.
     int32_t batch_tokens = 0;
+    /// Vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (fixed at load); 0 = the model's
+    /// own budget (at most 1,024).
+    int32_t image_tokens = 0;
+    /// Vision chat models: the budget of image parts without a detail level or max_tokens, within the bound; 0 = the bound.
+    int32_t default_image_tokens = 0;
     /// Layers that do not fit the device run on the CPU.
     bool cpu_offload = false;
 
@@ -428,6 +433,8 @@ inline sharplight_model_options model_options(const ModelOptions &options) {
     raw.context_length = options.context_length;
     raw.slots = options.slots;
     raw.batch_tokens = options.batch_tokens;
+    raw.image_tokens = options.image_tokens;
+    raw.default_image_tokens = options.default_image_tokens;
     return raw;
 }
 
