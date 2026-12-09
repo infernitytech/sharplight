@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 
@@ -8,7 +9,7 @@ namespace Sharplight.Hosting.Tests;
 /// <summary>
 /// Footprints of speech recognizers from their graphs (#2469): an encoder-decoder recognizer counts its encoder and its decoder with the KV cache,
 /// a transducer its encoder, prediction and joint graphs, an audio language model its encoder and the language model's session; sized from
-/// definitions loaded without devices.
+/// definitions loaded without devices. Each graph counts its split partials, the pool granule of their estimates once (#2512).
 /// </summary>
 public sealed class SpeechRecognitionFootprintTests
 {
@@ -24,10 +25,14 @@ public sealed class SpeechRecognitionFootprintTests
         var provider = services.GetRequiredService<TaskClientProvider>();
         var estimate = provider.EstimateFootprint(typeof(ISpeechRecognizer), model);
         Assert.NotNull(estimate);
-        var encoder = model.EstimateComponent(ModelComponentRoles.Encoder);
         var decoder = model.EstimateComponent(ModelComponentRoles.Decoder);
         Assert.True(decoder.StateBytes > 0, "the decoder's KV cache");
-        Assert.Equal(encoder.Total + decoder.Total, estimate.Value.Total);
+
+        // #2512: each graph with its split partials, the pool granule once.
+        long expected = GraphFootprintParts.Total(model, ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0])
+            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, model.Description.Component(ModelComponentRoles.Decoder).Graphs[0])
+            + PlacementPlanner.GranuleBytes;
+        Assert.Equal(expected, estimate.Value.Total);
     }
 
     [Fact]
@@ -40,9 +45,10 @@ public sealed class SpeechRecognitionFootprintTests
         var provider = services.GetRequiredService<TaskClientProvider>();
         var estimate = provider.EstimateFootprint(typeof(ISpeechRecognizer), model);
         Assert.NotNull(estimate);
-        long expected = model.EstimateComponent(ModelComponentRoles.Encoder).Total
-            + model.EstimateComponent(ModelComponentRoles.Decoder, WellKnown.TransducerPredictGraph).Total
-            + model.EstimateComponent(ModelComponentRoles.Decoder, WellKnown.TransducerJointGraph).Total;
+        long expected = GraphFootprintParts.Total(model, ModelComponentRoles.Encoder, model.Description.Component(ModelComponentRoles.Encoder).Graphs[0])
+            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, WellKnown.TransducerPredictGraph)
+            + GraphFootprintParts.Total(model, ModelComponentRoles.Decoder, WellKnown.TransducerJointGraph)
+            + PlacementPlanner.GranuleBytes;
         Assert.Equal(expected, estimate.Value.Total);
     }
 

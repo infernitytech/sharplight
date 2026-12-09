@@ -21,6 +21,7 @@ namespace Sharplight.Runtime;
 /// </summary>
 internal static class ActivationLiveness
 {
+
     /// <summary>
     /// The lowering keeps graph order when the level order's peak exceeds graph order's by this factor and by
     /// <see cref="LevelOrderSlack"/> (<c>GraphLowerer.ScheduleMemoryRatio</c>, #1273).
@@ -88,6 +89,15 @@ internal static class ActivationLiveness
         long first = product >= 1L << 16 ? 1 : product >= 1L << 13 ? 2 : 16;
         return rows >= first ? DataType.F32.ByteSize(rows * reduction) : 0;
     }
+
+    /// <summary>
+    /// The arena bytes per byte of values alive next to a node's scratch (<see cref="NodeScratchBytes"/>), in tenths: the scratch matrix is one
+    /// block larger than any hole between the values, so it lies above them, and first fit leaves the values spread over more than their
+    /// bytes. RTX 4090 CUDA profile (#2512): Qwen3-TTS's codec decoder (325 frames) placed a 1,599 MiB im2col matrix above 686 MiB of values
+    /// spread over 1,071 MiB (1.56 times; arena 2,671 MiB against 2,285 counted with the values once), Kokoro's acoustic decoder a 1,933 MiB one
+    /// above 1,407 MiB of values over 1,630 (1.16 times).
+    /// </summary>
+    private const long ScratchValueTenths = 17;
 
     /// <summary>The fewest outputs of a Conv1d the lowering runs as im2col + GEMM (<see cref="NodeScratchBytes"/>).</summary>
     private const long Conv1dGemmMinOutputs = 32;
@@ -241,7 +251,11 @@ internal static class ActivationLiveness
             alive += change[k];
             kept += held[k];
             most = Math.Max(most, alive);
-            withScratch = Math.Max(withScratch, kept + NodeScratchBytes(nodes[order[k]], options));
+
+            // A scratch matrix larger than any hole between the values goes above them, and first fit spreads the values over more
+            // than their bytes (ScratchValueTenths, #2512).
+            long scratch = NodeScratchBytes(nodes[order[k]], options);
+            withScratch = Math.Max(withScratch, scratch > 0 ? kept * ScratchValueTenths / 10 + scratch : kept);
         }
 
         return (most, withScratch);
