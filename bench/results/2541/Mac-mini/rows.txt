@@ -1,0 +1,25 @@
+bench/s2541/rows.sh, SmolLM2-135M Q8_0, PplBench --chunk <rows> --seq 8704 --prefill-only: wall ms per step by depth band, two rotated rounds.
+def = main before #2541 (wave of 48 workgroups), wN = SHARPLIGHT_ATTN_DECODE_WAVE=N (N x 12 workgroups), nodec = SHARPLIGHT_ATTN_DECODE=0.
+8-row steps do not run the decode kernel in this decoder (flash attention from 8 rows per run): nodec at 8 rows 1.953 / 2.361 / 3.066 / 4.487 against def 2.497 / 2.376 / 3.090 / 4.508.
+def rows 4: ms per step at depth <512 2.240, ~1K 2.135, ~2K 2.362, ~4K 2.792, 7.7K+ 3.742
+w2 rows 4: ms per step at depth <512 2.247, ~1K 2.169, ~2K 2.411, ~4K 3.003, 7.7K+ 4.193
+w1 rows 4: ms per step at depth <512 2.291, ~1K 2.265, ~2K 2.752, ~4K 3.727, 7.7K+ 5.712
+w8 rows 4: ms per step at depth <512 2.185, ~1K 2.220, ~2K 2.467, ~4K 2.914, 7.7K+ 3.736
+nodec rows 4: ms per step at depth <512 2.498, ~1K 2.771, ~2K 3.579, ~4K 5.213, 7.7K+ 8.483
+def rows 4: ms per step at depth <512 2.237, ~1K 2.145, ~2K 2.362, ~4K 2.793, 7.7K+ 3.739
+w2 rows 4: ms per step at depth <512 2.159, ~1K 2.173, ~2K 2.421, ~4K 3.015, 7.7K+ 4.187
+w1 rows 4: ms per step at depth <512 2.360, ~1K 2.283, ~2K 2.760, ~4K 3.743, 7.7K+ 5.707
+w8 rows 4: ms per step at depth <512 2.138, ~1K 2.218, ~2K 2.475, ~4K 2.919, 7.7K+ 3.736
+nodec rows 4: ms per step at depth <512 2.571, ~1K 2.764, ~2K 3.575, ~4K 5.212, 7.7K+ 8.481
+def rows 2: ms per step at depth <512 2.043, ~1K 2.002, ~2K 2.152, ~4K 2.541, 7.7K+ 3.174
+w2 rows 2: ms per step at depth <512 2.005, ~1K 2.034, ~2K 2.207, ~4K 2.499, 7.7K+ 3.196
+w1 rows 2: ms per step at depth <512 2.087, ~1K 2.129, ~2K 2.348, ~4K 2.875, 7.7K+ 3.922
+def rows 2: ms per step at depth <512 2.078, ~1K 1.988, ~2K 2.152, ~4K 2.506, 7.7K+ 3.176
+w2 rows 2: ms per step at depth <512 2.037, ~1K 2.031, ~2K 2.203, ~4K 2.502, 7.7K+ 3.202
+w1 rows 2: ms per step at depth <512 2.118, ~1K 2.133, ~2K 2.346, ~4K 2.865, 7.7K+ 3.919
+def rows 1: ms per step at depth <512 1.941, ~1K 1.819, ~2K 2.005, ~4K 2.394, 7.7K+ 3.252
+w2 rows 1: ms per step at depth <512 1.755, ~1K 1.789, ~2K 1.949, ~4K 2.399, 7.7K+ 3.233
+w1 rows 1: ms per step at depth <512 1.757, ~1K 1.853, ~2K 2.015, ~4K 2.312, 7.7K+ 2.975
+def rows 1: ms per step at depth <512 1.753, ~1K 1.813, ~2K 2.013, ~4K 2.412, 7.7K+ 3.275
+w2 rows 1: ms per step at depth <512 1.774, ~1K 1.795, ~2K 1.949, ~4K 2.373, 7.7K+ 3.237
+w1 rows 1: ms per step at depth <512 1.774, ~1K 1.854, ~2K 2.034, ~4K 2.313, 7.7K+ 2.991

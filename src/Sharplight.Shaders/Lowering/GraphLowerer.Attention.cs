@@ -2413,6 +2413,17 @@ internal sealed partial class GraphLowerer
                 }
             }
 
+            var (rowWave, rowLongWave, rowLongKeys) = wave > 0 ? SingleRowDecodeWorkgroups(Math.Max(plan.D, plan.DV)) : default;
+            if (rowWave > 0)
+            {
+                macros["DEC_ROW_WG"] = rowWave.ToString(CultureInfo.InvariantCulture);
+                if (rowLongWave > 0)
+                {
+                    macros["DEC_ROW_LONG_WG"] = rowLongWave.ToString(CultureInfo.InvariantCulture);
+                    macros["DEC_ROW_LONG_KEYS"] = rowLongKeys.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
             if (perRun)
             {
                 macros["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture);
@@ -2432,6 +2443,7 @@ internal sealed partial class GraphLowerer
                 TargetWorkgroups = target,
                 WaveWorkgroups = wave,
                 WaveAtEveryRow = waveAll,
+                RowWorkgroups = rowWave,
                 MaxSplitCount = cfg[2],
                 InvariantRows = invariantRows,
                 SingleRange = window > 0 && window <= keys,
@@ -2449,13 +2461,13 @@ internal sealed partial class GraphLowerer
             // Up to InvariantRows rows too: those launches split each row as a single-row launch does, so they take the single rows' form.
             long fewRows = Math.Min(maxRows, Math.Max(FewRowDecodeMaxRows, InvariantRows));
             long fewGroups = plan.HKV * (group / fewHeads);
-            long fewWave = WaveDecodeWorkgroups(FewRowDecodeWorkgroupsPerCore);
+            long fewWave = WaveDecodeWorkgroups(DiagnosticSwitches.AttentionDecodeFewWavePerCore ?? FewRowDecodeWorkgroupsPerCore);
             few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, fewWave > 0 ? fewWave : DecodeTargetWorkgroups(cfg), 0, b => Rows(b, q) <= fewRows && when(b), null);
         }
 
         // The single form aims for one wave while the launch's rows fit in it (DEC_WAVE_WG), the configured target above. Next to a few-row
         // form the full group serves only launches of more than FewRowDecodeMaxRows rows: the configured target alone.
-        long wave = few is null ? WaveDecodeWorkgroups(SingleDecodeWorkgroupsPerCore) : 0;
+        long wave = few is null ? WaveDecodeWorkgroups(DiagnosticSwitches.AttentionDecodeWavePerCore ?? SingleDecodeWorkgroupsPerCore) : 0;
         return Form(headsPerGroup, groups, minKeys, maxRows, DecodeTargetWorkgroups(cfg), wave, when, few);
     }
 
@@ -2485,9 +2497,52 @@ internal sealed partial class GraphLowerer
     /// Gemma 4 12B's global layers (head size 512) 180 → 120 / 963 → 482; 24-48 level, 64-96 in between, 192-384 like 1024. Launches whose
     /// rows go beyond the wave keep the configured target: Llama-3.1-8B's 8 rows at depth 4,000 took 70.6 ms per step with one 4,000-key
     /// range per row (64 workgroups) against 68.2 with 16 ranges (benchmarks/1478.md); except where workgroups share KV heads
-    /// (<see cref="SharedKvWaveGroups"/>).
+    /// (<see cref="SharedKvWaveGroups"/>). Single rows of head sizes up to 64 have their own targets (<see cref="SingleRowDecodeWorkgroups"/>).
     /// </summary>
     private const long SingleDecodeWorkgroupsPerCore = 4;
+
+    /// <summary>
+    /// Workgroups a single-row launch of the single decode form aims for on an Apple GPU (<c>DEC_ROW_WG</c>,
+    /// <see cref="DecodeAttentionPlan.RowWorkgroups"/>), those it aims for once each of its key ranges then holds <c>Keys</c> keys
+    /// (<c>DEC_ROW_LONG_WG</c> / <c>DEC_ROW_LONG_KEYS</c>), or zeros where the wave of <see cref="SingleDecodeWorkgroupsPerCore"/> serves single
+    /// rows too: head sizes up to <see cref="SingleRowDecodeMaxHeadSize"/> take <see cref="SingleRowDecodeWorkgroupsPerCore"/> workgroups per
+    /// GPU core, and <see cref="SingleRowLongDecodeWorkgroupsPerCore"/> from <see cref="SingleRowLongRangeKeys"/> keys per range (#2541).
+    /// <c>SHARPLIGHT_ATTN_DECODE_ROW_WAVE</c> sets the three for every head size.
+    /// </summary>
+    private (long Workgroups, long LongWorkgroups, long Keys) SingleRowDecodeWorkgroups(long headSize)
+    {
+        if (DiagnosticSwitches.AttentionDecodeRowWave is { } set)
+        {
+            return (set[0], set.Length > 1 ? set[1] : 0, set.Length > 2 ? set[2] : SingleRowLongRangeKeys);
+        }
+
+        return headSize <= SingleRowDecodeMaxHeadSize && WaveDecodeWorkgroups(1) is > 0 and var cores
+            ? (cores * SingleRowDecodeWorkgroupsPerCore, cores * SingleRowLongDecodeWorkgroupsPerCore, SingleRowLongRangeKeys)
+            : default;
+    }
+
+    /// <summary>
+    /// Workgroups per GPU core a single-row launch of the single decode form aims for at head sizes up to
+    /// <see cref="SingleRowDecodeMaxHeadSize"/> (<see cref="SingleRowDecodeWorkgroups"/>). SmolLM2-135M (9 heads on 3 KV heads of 64, 3 workgroups
+    /// per key range) on the 12-core Apple M6, single-row decode with 16 / 8 / 4 ranges (4 / 2 / 1 workgroups per core): depth 1,024 536 /
+    /// 548 / 531 tok/s, 2,048 486 / 502 / 482, 3,072 445 / 464 / 457, 4,096 405 / 405 / 426, 8,192 305 / 307 / 332. The launch itself takes
+    /// the same time with any of them (29.1 / 29.5 / 30.2 µs per layer at 4,096): with one workgroup per core the GPU stays in its highest
+    /// performance state (P13 against P10.6-11), which this clock-bound model follows. Adopted rule against the wave of 4 per core: +2.0 /
+    /// +2.9 / +4.2 / +3.3 / +6.4 % at 1,024 / 2,048 / 3,072 / 4,096 / 8,192, level at depth 0; SmolLM2-360M (5 workgroups per range) +1.8 /
+    /// +0.3 / +1.0 % at 1,024 / 4,096 / 8,192. Launches of 2 and 4 rows lose with fewer workgroups (4 rows at depth 4,096: 2.79 ms per step
+    /// with 48 workgroups, 3.00 with 24), so they keep <see cref="SingleDecodeWorkgroupsPerCore"/>; head size 128 was not measured
+    /// (benchmarks/2541.md).
+    /// </summary>
+    private const long SingleRowDecodeWorkgroupsPerCore = 2;
+
+    /// <summary>Workgroups per GPU core such a launch aims for from <see cref="SingleRowLongRangeKeys"/> keys per range.</summary>
+    private const long SingleRowLongDecodeWorkgroupsPerCore = 1;
+
+    /// <summary>Keys per range from which a single-row launch takes <see cref="SingleRowLongDecodeWorkgroupsPerCore"/> workgroups per core.</summary>
+    private const long SingleRowLongRangeKeys = 1024;
+
+    /// <summary>Largest head size whose single decode form has single-row targets of its own (<see cref="SingleRowDecodeWorkgroups"/>).</summary>
+    private const long SingleRowDecodeMaxHeadSize = 64;
 
     /// <summary>
     /// Workgroups per KV head (GQA group / query heads per workgroup) from which the single decode form aims at the wave at every row count

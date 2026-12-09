@@ -458,7 +458,7 @@ uint64_t kv_key(uint64_t base, uint j)
 // (rows per lane group and batch; DEC_LONG_R, optional: rows of the batches a range fills, see decode), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
-// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
+// (optional: launches of at least this many workgroups per key range run one range per row), DEC_ROW_WG, DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
 // decode_target_wg).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
@@ -472,11 +472,18 @@ uint64_t kv_key(uint64_t base, uint j)
 #endif
 #define DEC_PS (DV + 4)                        // floats per partial: acc[DV], m, l, padding (16-byte rows)
 
-// Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_WAVE_WG (optional: one wave of
+// Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_ROW_WG (optional, #2541: Metal's
+// single form at head size 64) for a single row, DEC_WAVE_WG (optional: one wave of
 // resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, or at every row count with DEC_WAVE_ALL
 // (workgroups sharing a KV head, #1556: one range per row beyond the wave), DEC_TARGET_WG otherwise.
 uint decode_target_wg(uint T)
 {
+#ifdef DEC_ROW_WG
+    if (T == 1u)
+    {
+        return uint(DEC_ROW_WG);
+    }
+#endif
 #ifdef DEC_WAVE_WG
     if (T * DEC_GROUPS <= uint(DEC_WAVE_WG) || DEC_WAVE_ALL)
     {
@@ -515,17 +522,28 @@ uint decode_max_splits(uint T)
 // work). Launches with few workgroups (under an eighth of DEC_TARGET_WG) take one range more instead (the count rounded up), since
 // there the latency of a range, not the work, sets the time (RTX PRO 4500, one Qwen3-8B-FP8 row at ~280 keys: 2 ranges 11.40 ms
 // per step, 3 ranges 11.23). Ranges of one batch: the even split rounded up to whole batches.
+// DEC_ROW_LONG_WG / DEC_ROW_LONG_KEYS (optional, #2541; with DEC_ROW_WG): a single row (after the DEC_INVARIANT_ROWS mapping) takes
+// only as many ranges as fill DEC_ROW_LONG_WG workgroups once each of them holds DEC_ROW_LONG_KEYS keys — fewer ranges than the grid's z,
+// like a short context (Apple M6, SmolLM2-135M: one workgroup per GPU core from 1,024 keys per range, benchmarks/2541.md).
 // decode_split_keys_ms: the same for a split count ms the caller chose (the mixed steps' DEC_MIX_PARTS form, below), with T the rows the
 // few-workgroup rule counts.
 uint decode_split_keys_ms(uint span, uint T, uint ms)
 {
-#if DEC_MIN_KEYS > DEC_BC
-    uint ns = clamp(span / uint(DEC_MIN_KEYS), 1u, ms);
 #ifdef DEC_INVARIANT_ROWS
     uint rows = T <= DEC_INVARIANT_ROWS ? 1u : T;
 #else
     uint rows = T;
 #endif
+#ifdef DEC_ROW_LONG_WG
+    // A single row whose ranges then hold DEC_ROW_LONG_KEYS keys each: DEC_ROW_LONG_WG workgroups (rounded up to whole ranges).
+    uint nl = (uint(DEC_ROW_LONG_WG) + DEC_GROUPS - 1) / DEC_GROUPS;
+    if (rows == 1u && nl < ms && span >= nl * uint(DEC_ROW_LONG_KEYS))
+    {
+        ms = nl;
+    }
+#endif
+#if DEC_MIN_KEYS > DEC_BC
+    uint ns = clamp(span / uint(DEC_MIN_KEYS), 1u, ms);
     if (rows * DEC_GROUPS * ns < decode_target_wg(rows) / 8)
     {
         ns = clamp((span + DEC_MIN_KEYS - 1) / uint(DEC_MIN_KEYS), 1u, ms);   // few workgroups: one range more, shorter ones

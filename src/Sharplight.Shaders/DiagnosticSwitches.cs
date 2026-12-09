@@ -1656,6 +1656,29 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> AttentionDecodeExtraMacros { get; } = (Read("SHARPLIGHT_ATTN_DECODE_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_WAVE=n</c>: workgroups per GPU core the single decode form aims for on Apple GPUs while a launch's rows fit
+    /// in them (<c>DEC_WAVE_WG</c> = cores x n; default 4, #1478), for A/Bs of the key ranges alone: unlike <c>SHARPLIGHT_ATTN_DECODE_CFG</c>
+    /// it leaves the configured target of the larger launches as it is (#2541).
+    /// </summary>
+    public static int? AttentionDecodeWavePerCore { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_WAVE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_FEW_WAVE=n</c>: workgroups per GPU core the few-row decode form aims for on Apple GPUs (default 8, #1405),
+    /// as <c>SHARPLIGHT_ATTN_DECODE_WAVE</c> for the single form.
+    /// </summary>
+    public static int? AttentionDecodeFewWavePerCore { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_FEW_WAVE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_ROW_WAVE=wg[,longWg[,keys]]</c>: workgroups a single-row launch of the single decode form aims for on Apple
+    /// GPUs at every head size (<c>DEC_ROW_WG</c>), those it aims for once each range then holds <c>keys</c> keys (<c>DEC_ROW_LONG_WG</c> /
+    /// <c>DEC_ROW_LONG_KEYS</c>; 0 or left out: none, keys 1024 by default), or null for the default (head size 64: GPU cores x 2, x 1 from
+    /// 1,024 keys; #2541). <c>0</c> turns the single-row targets off (the wave of <c>SHARPLIGHT_ATTN_DECODE_WAVE</c> then serves single rows too).
+    /// </summary>
+    public static int[]? AttentionDecodeRowWave { get; } = Read("SHARPLIGHT_ATTN_DECODE_ROW_WAVE") is { } rowWave
+        && rowWave.Split(',').Select(x => int.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : -1).ToArray() is { Length: >= 1 and <= 3 } rowWaveValues
+        && rowWaveValues.All(v => v >= 0) ? rowWaveValues : null;
+
     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
 

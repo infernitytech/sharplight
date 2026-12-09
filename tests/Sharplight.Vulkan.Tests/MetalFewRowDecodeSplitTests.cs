@@ -10,7 +10,7 @@ namespace Sharplight.Vulkan.Tests;
 /// The key ranges of Metal's few-row decode attention form (#1405): with the GPU's core count known, a row's ranges fill one wave of
 /// resident workgroups (8 per core: Qwen2.5-0.5B's 14 heads, one per workgroup, on 12 cores split a single row into 6 ranges, two rows
 /// into 3, four into 1), without it the configured 1024-workgroup target (64 ranges at most). The single form of models without a few-row
-/// form (#1478) fills a wave of 4 workgroups per core while its rows fit in it. Lowers for Metal without a device: the decode launch's grid z is the split count.
+/// form (#1478) fills a wave of 4 workgroups per core while its rows fit in it; at head size 64 its single rows take 2 per core (#2541). Lowers for Metal without a device: the decode launch's grid z is the split count.
 /// </summary>
 public sealed class MetalFewRowDecodeSplitTests
 {
@@ -41,6 +41,19 @@ public sealed class MetalFewRowDecodeSplitTests
         => AssertSplits(gpuCores, rows, splits, 2 * kvHeads, kvHeads, 128);
 
     /// <summary>
+    /// The single form at head size 64 (#2541; SmolLM2-135M: 9 heads on 3 KV heads, a group's 3 heads in one workgroup, so 3 workgroups per
+    /// key range): a single row aims for 2 workgroups per core (8 ranges on 12 cores; the kernel takes 4 of them once each holds 1,024 keys,
+    /// which the grid does not show), while two and four rows keep the wave of 4 per core (8 and 4 ranges per row). Without the core count 1024 workgroups (64 ranges at most).
+    /// </summary>
+    [Theory]
+    [InlineData(12, 1, 8)]
+    [InlineData(12, 2, 8)]
+    [InlineData(12, 4, 4)]
+    [InlineData(0, 1, 64)]
+    public void SingleRowsOfSmallHeadsTakeHalfTheWave(int gpuCores, int rows, int splits)
+        => AssertSplits(gpuCores, rows, splits, 9, 3, 64);
+
+    /// <summary>
     /// The single form where several workgroups share a KV head (#1556): Gemma 4-style global heads (8 query heads per KV head of size 512)
     /// take 2 heads per workgroup in 32 KiB of shared memory, so 4 workgroups read the same keys. Those launches aim at the wave at every row
     /// count: with 4 KV heads (16 workgroups per range) one row takes 3 ranges, four rows (64 workgroups, beyond the wave) one range per row
@@ -57,7 +70,9 @@ public sealed class MetalFewRowDecodeSplitTests
     private static void AssertSplits(int gpuCores, int rows, int splits, int hq, int hkv, int d)
     {
         Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeConfigSet || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeHeadsPerGroup is not null
-            || !Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeFewRows || Sharplight.Shaders.DiagnosticSwitches.RowInvariantRows is not null,
+            || !Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeFewRows || Sharplight.Shaders.DiagnosticSwitches.RowInvariantRows is not null
+            || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeWavePerCore is not null || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeFewWavePerCore is not null
+            || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeRowWave is not null,
             "the toggles change the decode form");
         var tg = new TG("metal-few-row-decode");
         var qi = tg.InF("q", TG.T, hq, d);

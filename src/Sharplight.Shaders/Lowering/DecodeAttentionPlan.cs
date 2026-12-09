@@ -27,6 +27,13 @@ internal sealed class DecodeAttentionPlan
     /// </summary>
     public bool WaveAtEveryRow { get; init; }
 
+    /// <summary>
+    /// Workgroups the split count of a single-row launch (one row after the <see cref="InvariantRows"/> mapping) aims for instead of
+    /// <see cref="WaveWorkgroups"/> (<c>DEC_ROW_WG</c>, Metal's single decode form at head size 64, #2541), or 0 for none. The kernel
+    /// takes fewer ranges than this for long contexts (<c>DEC_ROW_LONG_WG</c>), as it does for short ones: the grid stays this count's.
+    /// </summary>
+    public long RowWorkgroups { get; init; }
+
     /// <summary>Upper bound of the split count (<c>DEC_MAX_SPLITS</c>).</summary>
     public required long MaxSplitCount { get; init; }
 
@@ -74,7 +81,7 @@ internal sealed class DecodeAttentionPlan
 
     /// <summary>
     /// Key ranges per row for a launch of <paramref name="rows"/> query rows; mirrors <c>decode_max_splits</c> (the target of
-    /// <see cref="WaveWorkgroups"/> while the rows fit in it, or always with <see cref="WaveAtEveryRow"/>; one range
+    /// <see cref="RowWorkgroups"/> for a single row, of <see cref="WaveWorkgroups"/> while the rows fit in it, or always with <see cref="WaveAtEveryRow"/>; one range
     /// beyond <see cref="MaxRows"/>, <c>DEC_SPLIT_ROWS</c>; the single-row count up to <see cref="InvariantRows"/>), and one for a
     /// <see cref="SingleRange"/> plan and from <see cref="OneRangeWorkgroups"/>.
     /// </summary>
@@ -100,7 +107,8 @@ internal sealed class DecodeAttentionPlan
 
     /// <summary>Workgroups the split count of a launch of <paramref name="splitRows"/> rows aims for; mirrors <c>decode_target_wg</c>.</summary>
     private long Target(long splitRows)
-        => WaveWorkgroups > 0 && (WaveAtEveryRow || splitRows * Groups <= WaveWorkgroups) ? WaveWorkgroups : TargetWorkgroups;
+        => splitRows == 1 && RowWorkgroups > 0 ? RowWorkgroups
+            : WaveWorkgroups > 0 && (WaveAtEveryRow || splitRows * Groups <= WaveWorkgroups) ? WaveWorkgroups : TargetWorkgroups;
 
     /// <summary>
     /// True when a launch of <paramref name="rows"/> query rows may split a row's keys and so needs the combine (one range per row

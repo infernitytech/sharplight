@@ -1,0 +1,30 @@
+bench/s2541/prof.sh, SmolLM2-135M Q8_0: decode attention per layer (fastest launch, mean over the 30 layers; mean launch), GPU ms per profiled step.
+def = main before #2541 (16 ranges), wN = SHARPLIGHT_ATTN_DECODE_WAVE=N (N x 12 workgroups: w1 4 ranges, w2 8, w3 12, w8 32),
+cfg12 = SHARPLIGHT_ATTN_DECODE_CFG=12,128,64, all = SHARPLIGHT_ATTN_DECODE_MACROS=DEC_LONG_KEYS=0, one = DEC_LONG_R=1, w1one = w1 + DEC_LONG_R=1.
+def 1024: 30 layers, fastest 12.76 us, mean 13.23 us per layer, GPU 2.005 ms per profiled step
+w1 1024: 30 layers, fastest 14.37 us, mean 15.17 us per layer, GPU 2.067 ms per profiled step
+w2 1024: 30 layers, fastest 11.97 us, mean 12.43 us per layer, GPU 1.983 ms per profiled step
+w3 1024: 30 layers, fastest 12.35 us, mean 13.27 us per layer, GPU 2.045 ms per profiled step
+w8 1024: 30 layers, fastest 13.45 us, mean 13.90 us per layer, GPU 2.016 ms per profiled step
+cfg12 1024: 30 layers, fastest 14.23 us, mean 15.31 us per layer, GPU 2.073 ms per profiled step
+all 1024: 30 layers, fastest 13.17 us, mean 14.16 us per layer, GPU 2.029 ms per profiled step
+one 1024: 30 layers, fastest 12.84 us, mean 13.34 us per layer, GPU 2.013 ms per profiled step
+w1one 1024: 30 layers, fastest 14.03 us, mean 14.78 us per layer, GPU 2.054 ms per profiled step
+def 4096: 30 layers, fastest 29.08 us, mean 29.71 us per layer, GPU 2.505 ms per profiled step
+w1 4096: 30 layers, fastest 30.18 us, mean 31.36 us per layer, GPU 2.557 ms per profiled step
+w2 4096: 30 layers, fastest 29.47 us, mean 31.79 us per layer, GPU 2.649 ms per profiled step
+w3 4096: 30 layers, fastest 28.53 us, mean 29.27 us per layer, GPU 2.503 ms per profiled step
+w8 4096: 30 layers, fastest 32.64 us, mean 33.71 us per layer, GPU 2.628 ms per profiled step
+cfg12 4096: 30 layers, fastest 30.30 us, mean 31.19 us per layer, GPU 2.560 ms per profiled step
+all 4096: 30 layers, fastest 29.69 us, mean 30.47 us per layer, GPU 2.541 ms per profiled step
+one 4096: 30 layers, fastest 29.08 us, mean 29.74 us per layer, GPU 2.504 ms per profiled step
+w1one 4096: 30 layers, fastest 35.98 us, mean 37.77 us per layer, GPU 2.766 ms per profiled step
+def 8192: 30 layers, fastest 51.74 us, mean 52.62 us per layer, GPU 3.205 ms per profiled step
+w1 8192: 30 layers, fastest 52.53 us, mean 53.80 us per layer, GPU 3.240 ms per profiled step
+w2 8192: 30 layers, fastest 51.38 us, mean 52.38 us per layer, GPU 3.195 ms per profiled step
+w3 8192: 30 layers, fastest 52.33 us, mean 53.69 us per layer, GPU 3.232 ms per profiled step
+w8 8192: 30 layers, fastest 55.49 us, mean 56.93 us per layer, GPU 3.337 ms per profiled step
+cfg12 8192: 30 layers, fastest 51.90 us, mean 52.99 us per layer, GPU 3.208 ms per profiled step
+all 8192: 30 layers, fastest 51.86 us, mean 52.67 us per layer, GPU 3.203 ms per profiled step
+one 8192: 30 layers, fastest 50.84 us, mean 51.73 us per layer, GPU 3.173 ms per profiled step
+w1one 8192: 30 layers, fastest 64.38 us, mean 66.03 us per layer, GPU 3.604 ms per profiled step
