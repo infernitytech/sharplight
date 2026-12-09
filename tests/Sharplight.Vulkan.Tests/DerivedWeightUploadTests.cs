@@ -10,11 +10,13 @@ namespace Sharplight.Vulkan.Tests;
 public sealed class DerivedWeightUploadTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DerivedWeightsAreProducedOnceAndReleasedAfterTheUpload(bool f16)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void DerivedWeightsAreProducedOnceAndReleasedAfterTheUpload(bool f16, bool produceAfterUpload)
     {
         Gpu.Require();
-        DerivedWeightUploadCheck.Run(Gpu.Device!, f16 ? DataType.F16 : DataType.F32);
+        DerivedWeightUploadCheck.Run(Gpu.Device!, f16 ? DataType.F16 : DataType.F32, produceAfterUpload);
     }
 }

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 using Sharplight.Vulkan.Tests;
 
@@ -11,6 +12,12 @@ namespace Sharplight.Tests;
 /// side of #1886's CPU fix): a chain of projections over derived weights compiles with each weight produced once, and a later read of any of
 /// them produces it again (it was released, not kept in the managed heap beside the device copy). The weights are diagonal, so the result
 /// (<c>x</c> times the product of the diagonals) checks the uploaded bytes too. Shared by the CUDA, Vulkan and Metal suites.
+/// <para>
+/// With <c>produceAfterUpload</c> the background materializer starts only after the copy loop
+/// (<see cref="WeightMaterialization.ProduceAfterUpload"/>), the order a load gets when other loads of the process keep the shared load
+/// threads busy. In the full CUDA suite the f32 case then produced every weight twice (#2545): its split-f16 scales read the weight after the
+/// copy loop had uploaded and released it — the race #2550 fixed, deterministic in this variant.
+/// </para>
 /// </summary>
 internal static class DerivedWeightUploadCheck
 {
@@ -20,7 +27,10 @@ internal static class DerivedWeightUploadCheck
     private const int Layers = 12;
 
     /// <summary>Compiles and runs the chain on <paramref name="device"/> and checks the produce counts and the result.</summary>
-    public static void Run(IComputeDevice device, DataType type)
+    /// <param name="device">The device to compile for.</param>
+    /// <param name="type">The weights' type (f32 weights are uploaded with split-f16 scales computed from them, f16 ones alone).</param>
+    /// <param name="produceAfterUpload">Start the background materializer only after the copy loop (see the class remarks).</param>
+    public static void Run(IComputeDevice device, DataType type, bool produceAfterUpload = false)
     {
         var produced = new int[Layers];
         var tg = new TG($"derived-upload-{type}");
@@ -40,12 +50,23 @@ internal static class DerivedWeightUploadCheck
 
         tg.B.Output("y", h);
         var graph = tg.B.Build();
-        using var model = CompiledModel.Compile(graph, new PlacementOptions
+        WeightMaterialization.ProduceAfterUpload.Value = produceAfterUpload;
+        CompiledModel model;
+        try
         {
-            Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
-            DeviceReserveBytes = 0,
-        });
+            model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
+                DeviceReserveBytes = 0,
+            });
+        }
+        finally
+        {
+            WeightMaterialization.ProduceAfterUpload.Value = false;
+        }
+
+        using var owned = model;
 
         Assert.All(produced, count => Assert.Equal(1, count));
 
