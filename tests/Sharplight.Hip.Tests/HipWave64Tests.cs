@@ -125,6 +125,18 @@ public sealed class HipWave64Tests
         Assert.Equal("64", device.ArtifactTargets[0].Descriptor[ArtifactDescriptorKeys.Subgroup]);
         using var defaultDevice = new HipProfileDevice(profile, new DeviceOptions());
         Assert.Equal("32", defaultDevice.ArtifactTargets[0].Descriptor[ArtifactDescriptorKeys.Subgroup]);
+
+        // The cooperative-matrix fragments are 32-lane ones (MFMA forms, #2392): only the 32-lane lowering uses the matrix features.
+        Assert.Contains(DeviceFeatures.MatrixF16, profile.Features);
+        Assert.Contains(DeviceFeatures.MatrixF16, defaultDevice.EnabledFeatures);
+        Assert.Contains(DeviceFeatures.MatrixF16, defaultDevice.ArtifactTargets[0].Descriptor[ArtifactDescriptorKeys.Features], StringComparison.Ordinal);
+        foreach (var feature in HipDeviceProperties.MatrixFeatures)
+        {
+            Assert.DoesNotContain(feature, device.EnabledFeatures);
+            Assert.DoesNotContain(feature, device.ArtifactTargets[0].Descriptor[ArtifactDescriptorKeys.Features], StringComparison.Ordinal);
+        }
+
+        Assert.Contains(DeviceFeatures.SubgroupOps, device.EnabledFeatures);
     }
 
     [Fact]
