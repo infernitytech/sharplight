@@ -127,7 +127,8 @@ internal sealed partial class GraphLowerer
     /// The store epilogue of a product sliced into column members (<see cref="LoweringUnit.SlicedEpilogues"/>, #1710) for the dense int8
     /// MMA GEMM's split-output form (<c>MQN_YSPLIT</c>): member i's function applies the product's own group <paramref name="epilogue"/> (over
     /// the product's column, the member's first column + n) and then the member's group (over the member's column n), and the GEMM stores
-    /// its value to the member's output. Null when a member's output is not a dense f32 tensor of the arena or a group does not fit (then
+    /// its value to the member's output, and the f16 copies of the K / V members to theirs (<c>MQN_YSPLIT_H</c>, #2429, unless
+    /// <c>SHARPLIGHT_NATIVE_MMQ_KV_F16=0</c>; the members' own launches convert). Null when a member's output is not a dense f32 tensor of the arena or a group does not fit (then
     /// the product's own epilogue applies alone, <see cref="NativeMmqEpilogueSource"/>).
     /// </summary>
     private NativeMmqEpilogueCode? NativeMmqSlicedEpilogueSource(MatMulPlan p, MatMulEpilogue epilogue, List<(Node Slice, LoweringUnit Group)> members)
@@ -275,6 +276,20 @@ internal sealed partial class GraphLowerer
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPIS(member, m, n, t) {select}");
         List<Node> group = [.. epilogue.Group, .. members.SelectMany(mb => mb.Group.Fused!)];
         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]+{members.Count} slices fused[{string.Join(",", members[0].Group.Fused!.Select(g => g.Op.Name))}]";
-        return new NativeMmqEpilogueCode(src.ToString(), [.. args], scalars.Args, outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)]);
+        // The members attention reads as K / V get f16 copies the store writes too (#2429, as the Slang GEMM's MM_EPI_YSPLIT_H, #1940).
+        KvHalfCopy?[] copies = DiagnosticSwitches.NativeMmqKvHalfCopy
+            ? [.. memberOutputs.Select((value, m) => SlicedMemberKvHalfCopy(value, outputs[m], members[m].Group))]
+            : new KvHalfCopy?[members.Count];
+        var code = new NativeMmqEpilogueCode(src.ToString(), [.. args], scalars.Args, outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)], copies);
+        if (code.HalfMask != 0)
+        {
+            code = code with
+            {
+                Source = code.Source + string.Create(CultureInfo.InvariantCulture, $"#define MQN_YSPLIT_H {code.HalfMask}\n"),
+                Label = label + " →f16 k/v",
+            };
+        }
+
+        return code;
     }
 }

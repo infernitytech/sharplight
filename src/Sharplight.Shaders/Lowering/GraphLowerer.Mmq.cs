@@ -352,10 +352,11 @@ internal sealed partial class GraphLowerer
                             // The column members' groups run for the other batches (#1710).
                             var s = nativeServed;
                             _halvesServed[member] = _halvesServed.TryGetValue(member, out var earlier) ? b => earlier(b) || s(b) : s;
-                            if (_slicedMemberCopies.TryGetValue(member, out var kvCopy))
+                            if (_slicedMemberCopies.TryGetValue(member, out var kvCopy) && !code.HalfCopies.Contains(kvCopy))
                             {
-                                // The f16 K / V copy the Slang GEMM's store plans (#1940): the hand-written GEMM stores only the member's
-                                // f32 rows and its group (which converts them) does not run here, so convert after the GEMM (#2401).
+                                // The f16 K / V copy the Slang GEMM's store plans (#1940), which the hand-written GEMM's store does not
+                                // write (SHARPLIGHT_NATIVE_MMQ_KV_F16=0; else MQN_YSPLIT_H, #2429): its group (which converts the f32 rows)
+                                // does not run here, so convert after the GEMM (#2401).
                                 EmitKvHalfConversion(kvCopy, member.Fused!, b => p.RowCount(b) >= min && p.RowCount(b) <= max);
                             }
                         }

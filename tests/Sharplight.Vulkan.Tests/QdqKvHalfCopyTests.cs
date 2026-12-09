@@ -14,7 +14,8 @@ namespace Sharplight.Vulkan.Tests;
 /// #1746) and its split-K reduction write the k and v members, which bidirectional attention reads only, as f16 rows
 /// (<c>MM_EPI_YSPLIT_H</c>, launch label "→f16 k/v") and skip their f32 rows once every reader takes them (<c>MM_EPI_YSPLIT_HO</c>), so
 /// <c>fe</c> reads an f16 cache as with an fp32 file's fused projection (#1705) instead of f32 K / V. At the steps the GEMM does not serve
-/// (few rows), the members' own launches run and a conversion writes the copy ("→f16 k/v rows"). A QDQ layer: x [T, 256] → QDQ → q / k / v
+/// (few rows), the members' own launches run and a conversion writes the copy ("→f16 k/v rows"). On CUDA the hand-written int8 GEMM's
+/// sliced store writes the copies the same way (<c>MQN_YSPLIT_H</c> / <c>MQN_YSPLIT_HO</c>, #2429). A QDQ layer: x [T, 256] → QDQ → q / k / v
 /// products (int8 codes × row scales) → output QDQ → + bias → 4 heads of 64 → attention.
 /// </summary>
 public sealed class QdqKvHalfCopyTests
@@ -112,12 +113,17 @@ public sealed class QdqKvHalfCopyTests
             Assert.True(names.Any(n => n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
         }
 
-        // CUDA (#2401): the hand-written int8 GEMM's sliced store writes f32 member rows only, so the copies attention reads are converted
-        // after it (the members' own launches, which convert otherwise, do not run at those batches).
+        // CUDA (#2429): the hand-written int8 GEMM's sliced store writes the copies attention reads too (MQN_YSPLIT_H), so no conversion
+        // runs after it (#2401: one per member before; SHARPLIGHT_NATIVE_MMQ_KV_F16=0 keeps that form).
         if (Gpu.Device.Info.Provider == CudaProvider.ProviderName && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } cudaNames
             && cudaNames.Any(n => n.Contains("slices", StringComparison.Ordinal) && n.Contains("native mmq", StringComparison.Ordinal)))
         {
-            Assert.True(cudaNames.Any(n => n.Contains("→f16 k/v rows", StringComparison.Ordinal)), string.Join("; ", cudaNames));
+            string all = string.Join("; ", cudaNames);
+            TestContext.Current.SendDiagnosticMessage(all);
+            bool storeWrites = Sharplight.Shaders.DiagnosticSwitches.NativeMmqKvHalfCopy;
+            Assert.True(cudaNames.Any(n => n.Contains("slices", StringComparison.Ordinal) && n.Contains("native mmq", StringComparison.Ordinal)
+                                           && n.Contains(" →f16 k/v", StringComparison.Ordinal)) == storeWrites, all);
+            Assert.True(cudaNames.Any(n => n.Contains("→f16 k/v rows", StringComparison.Ordinal)) != storeWrites, all);
         }
     }
 
