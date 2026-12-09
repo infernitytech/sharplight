@@ -31,7 +31,10 @@ public interface ITextEmbedder : ITaskClient
     /// <summary>Length of the vectors (before an <see cref="TextEmbeddingOptions.Dimensions"/> cut; per token for pooling "none").</summary>
     public int Dimensions { get; }
 
-    /// <summary>Longest input in tokens, including special tokens: the model's limit, at most <see cref="TaskLoadOptions.MaxBatchTokens"/>.</summary>
+    /// <summary>
+    /// Longest input in tokens, including special tokens: the model's limit, lowered by <see cref="TaskLoadOptions.MaxSequenceLength"/> when set; not
+    /// bounded by <see cref="TaskLoadOptions.MaxBatchTokens"/> (a longer input runs in a forward pass of its own, #2707).
+    /// </summary>
     public int MaxSequenceLength { get; }
 
     /// <summary>Named prompts (e.g. "query", "document") selected by <see cref="TextEmbeddingOptions.InputType"/> or <see cref="TextEmbeddingOptions.Prompt"/>.</summary>

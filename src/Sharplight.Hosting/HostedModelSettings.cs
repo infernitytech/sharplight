@@ -30,6 +30,9 @@ public sealed record HostedModelSettings
     /// <summary>Maximum rows of one forward pass.</summary>
     public required int BatchTokens { get; init; }
 
+    /// <summary>The longest input of a text embedder or reranker (<see cref="Tasks.TaskLoadOptions.MaxSequenceLength"/>), or null for the model's maximum.</summary>
+    public int? MaxSequenceLength { get; init; }
+
     /// <summary>
     /// Requests of a chat model that run at the same time (default 1); concurrent conversations of a speech-to-speech model or concurrent live transcriptions of a
     /// speech-recognition model (default 1: one conversation / recognizer client each over the shared weights,
@@ -116,7 +119,7 @@ public sealed record HostedModelSettings
     /// <param name="model">The model and its own tuning keys.</param>
     /// <param name="defaults">The host's defaults (<see cref="SharplightHostingOptions.Defaults"/>), or null for the built-in ones only.</param>
     /// <returns>The effective settings.</returns>
-    /// <exception cref="ArgumentException">The model has no name or no path, an expert read depth or prediction depth out of range, or an image token budget that is not positive.</exception>
+    /// <exception cref="ArgumentException">The model has no name or no path, an expert read depth or prediction depth out of range, or an image token budget or longest input that is not positive.</exception>
     public static HostedModelSettings Resolve(HostedModelOptions model, HostedModelTuning? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -139,6 +142,7 @@ public sealed record HostedModelSettings
             Device = string.IsNullOrWhiteSpace(device) ? DeviceSpecifications.Auto : device,
             ContextLength = model.ContextLength ?? defaults.ContextLength ?? 4096,
             BatchTokens = model.BatchTokens ?? defaults.BatchTokens ?? 0,
+            MaxSequenceLength = Positive(model.MaxSequenceLength ?? defaults.MaxSequenceLength, "maxSequenceLength", model.Name),
             Slots = Math.Max(1, model.Slots ?? defaults.Slots ?? 1),
             ConcurrentRequests = concurrent is { } requests ? Math.Max(1, requests) : null,
             KvCacheTokens = model.KvCacheTokens ?? defaults.KvCacheTokens,

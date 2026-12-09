@@ -61,6 +61,9 @@ internal static class ModelSpecParser
                 case "batch":
                     model.BatchTokens = int.Parse(value, CultureInfo.InvariantCulture);
                     break;
+                case "max-seq":
+                    model.MaxSequenceLength = int.Parse(value, CultureInfo.InvariantCulture);
+                    break;
                 case "device":
                     model.Device = value.Replace('+', ',');
                     break;

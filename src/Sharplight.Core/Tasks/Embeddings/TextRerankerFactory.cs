@@ -18,4 +18,7 @@ internal sealed class TextRerankerFactory(string kind) : ITaskClientFactory
     public bool CanCreate(TaskModel model) => model.Definition.Graphs.ContainsKey(WellKnown.ClassifyGraph);
 
     public ITaskClient Create(TaskModel model) => new TextRerankerClient(model);
+
+    /// <summary>The packed graph at its rows: the batch tokens, or the model's longest input when longer (#2707).</summary>
+    public Runtime.ModelFootprint? EstimateFootprint(TaskModel model) => TextEmbedderClient.EstimateFootprint(model, WellKnown.ClassifyGraph);
 }

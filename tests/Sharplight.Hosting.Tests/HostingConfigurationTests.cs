@@ -177,7 +177,7 @@ public sealed class HostingConfigurationTests
         Assert.True(typeof(HostedModelTuning).IsAssignableFrom(typeof(HostedModelOptions)));
         var defaults = new HostedModelTuning
         {
-            Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
+            Device = "cpu", ContextLength = 1024, BatchTokens = 64, MaxSequenceLength = 2048, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ImageTokens = 2560, DefaultImageTokens = 1024, ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false },

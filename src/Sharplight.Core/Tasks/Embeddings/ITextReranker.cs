@@ -18,7 +18,10 @@ namespace Sharplight.Embeddings;
 /// </example>
 public interface ITextReranker : ITaskClient
 {
-    /// <summary>Longest (query, document) input in tokens: the model's limit, at most <see cref="TaskLoadOptions.MaxBatchTokens"/>.</summary>
+    /// <summary>
+    /// Longest (query, document) input in tokens: the model's limit, lowered by <see cref="TaskLoadOptions.MaxSequenceLength"/> when set; not bounded by
+    /// <see cref="TaskLoadOptions.MaxBatchTokens"/> (a longer pair runs in a forward pass of its own, #2707).
+    /// </summary>
     public int MaxSequenceLength { get; }
 
     /// <summary>Scores every document against the query (batched); results are in document order.</summary>

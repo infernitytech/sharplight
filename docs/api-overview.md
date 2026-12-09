@@ -1546,8 +1546,12 @@ Text embeddings and reranking are task clients like every other kind (kinds `tex
 `ITextEmbedder` runs encoder embedders (BERT family, bge, e5, MiniLM, nomic) and decoder embedders (Qwen3-Embedding):
 inputs are tokenized, truncated, packed and run in batches; pooling and normalization follow the model's metadata (override them
 with `TaskLoadOptions.Adapter.EmbeddingPooling` / `EmbeddingNormalize`). `AddTextEmbedder` / `AddTextReranker` (and the hosting loader) start the load
-options from the encoder defaults (`TaskLoadOptions.ForKind(kind)`: 8192 tokens per batch, which also bounds the longest input, and F32
-matrices stored as F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`). The embedding clients live in `Sharplight.Embeddings`; queries and
+options from the encoder defaults (`TaskLoadOptions.ForKind(kind)`: 8192 tokens per batch and F32
+matrices stored as F16 on GPUs, `TaskLoadOptions.WeightStorage = WeightStorage.HalfOnGpu`). Text embedders and rerankers read an input up to the model's own
+maximum (`MaxSequenceLength`: Qwen3-Embedding 32,768, bge-m3 8,192; #2707), also beyond the batch tokens: their packed graph is then compiled for that many
+rows (activations grow with them: Qwen3-Embedding-0.6B 0.8 GB at 8,192 rows, 2.2 GB at 32,768) and a longer input runs in a pass of its own, while shorter
+inputs keep sharing passes of the batch tokens. `TaskLoadOptions.MaxSequenceLength` lowers the limit (hosting `maxSequenceLength`). The other encoder kinds
+(classifiers, sparse and multi-vector embedders, ...) keep the batch tokens as their longest input. The embedding clients live in `Sharplight.Embeddings`; queries and
 documents are told apart the same way on every embedder: `InputType = EmbeddingInputType.Query` / `Document` on the options (the
 model's "query" / "document" prompt, ColBERT's markers and query expansion, SPLADE's query side). `Tokenizer` is the model's tokenizer.
 

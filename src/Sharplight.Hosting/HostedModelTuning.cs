@@ -24,6 +24,13 @@ public class HostedModelTuning
     public int? BatchTokens { get; set; }
 
     /// <summary>
+    /// Text embedders and rerankers: the longest input in tokens (<see cref="Tasks.TaskLoadOptions.MaxSequenceLength"/>, #2707); built-in default: the
+    /// model's own maximum (Qwen3-Embedding: 32,768), which may exceed <see cref="BatchTokens"/> (the packed graph is then compiled for that many rows and
+    /// a longer input runs in a pass of its own). A lower value saves the activations of the longer pass. Other models ignore it.
+    /// </summary>
+    public int? MaxSequenceLength { get; set; }
+
+    /// <summary>
     /// Requests of a chat model that run at the same time (independent sessions of the sequential engine; built-in default 1); the concurrent conversations of a speech-to-speech model
     /// and the concurrent live transcriptions of a speech-recognition model (one client each over the shared weights; built-in default 1).
     /// </summary>

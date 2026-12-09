@@ -225,6 +225,33 @@ public sealed class ModelHostingJsonTests
             new HostedModelTuning { DefaultImageTokens = -1 }));
     }
 
+    /// <summary>
+    /// #2707: <c>maxSequenceLength</c> (an embedder's or reranker's longest input) per model over the defaults reaches the task load options; unset leaves the
+    /// model's maximum (0), and the encoder defaults' batch tokens stay; values that are not positive are refused.
+    /// </summary>
+    [Fact]
+    public void MaxSequenceLengthReachesTheTaskLoad()
+    {
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "maxSequenceLength": 8192 },
+              "models": [ { "name": "a", "path": "/a.slm", "kind": "embedding" }, { "name": "b", "path": "/b.slm", "kind": "reranker", "maxSequenceLength": 2048 } ] }
+            """);
+        var a = TaskLoadOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults), Sharplight.Models.ModelKinds.TextEmbedding);
+        var b = TaskLoadOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults), Sharplight.Models.ModelKinds.TextReranking);
+        Assert.Equal((8192, 8192), (a.MaxSequenceLength, a.MaxBatchTokens));
+        Assert.Equal(2048, b.MaxSequenceLength);
+        var unset = TaskLoadOf(HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm", Kind = HostedModelKind.Embedding }), Sharplight.Models.ModelKinds.TextEmbedding);
+        Assert.Equal(0, unset.MaxSequenceLength);
+        Assert.Equal(2048, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Models[1].MaxSequenceLength);
+        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm", MaxSequenceLength = 0 }));
+    }
+
+    private static Sharplight.Tasks.TaskLoadOptions TaskLoadOf(HostedModelSettings settings, string kind)
+    {
+        var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
+        return TaskModelLoaderFactory.CreateLoadOptions(context, kind, new DevicePlacement([], null));
+    }
+
     private static Sharplight.Llm.LlmLoadOptions LoadOf(HostedModelSettings settings)
     {
         var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());

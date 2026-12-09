@@ -59,11 +59,12 @@ internal sealed class TextRerankerClient : ITextReranker
             _layout = new EncoderInputLayout(def, _tokenizer);
         }
 
-        MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
+        // The model's longest input, beyond the batch tokens when longer (#2707): such a pair runs in a pass of its own.
+        MaxSequenceLength = EncoderLoadDefaults.ResolveSequenceLength(def, model.Options);
         Metadata = new TaskClientMetadata(ModelKinds.TextReranking, def.Name, def.Architecture);
         bool halfProducts = model.Options.Performance.F16RerankerAttention ?? model.Options.CompileMatrixPrecision() != MatrixPrecision.Full;
         bool sharedPrefix = Kind == RerankerKind.YesNo && Llm.DiagnosticSwitches.RerankerSharedPrefix;
-        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput,
+        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput, longest: MaxSequenceLength,
             prepare: !halfProducts && !sharedPrefix ? null : graph =>
             {
                 graph = halfProducts ? HalfAttentionProducts(graph) : graph;

@@ -113,6 +113,17 @@ public class TaskLoadOptions
     public int MaxBatchTokens { get; set; } = 512;
 
     /// <summary>
+    /// Longest input of text embedders and rerankers (<see cref="Embeddings.ITextEmbedder.MaxSequenceLength"/>,
+    /// <see cref="Embeddings.ITextReranker.MaxSequenceLength"/>, #2707), special tokens included: 0 (default) = the model's own maximum
+    /// (<c>context_length</c>, lowered by the tokenizer's maximum length), a positive value lowers it. Not bounded by <see cref="MaxBatchTokens"/>:
+    /// when longer, their packed graph is compiled for this many rows (activations grow with them, attention stays linear in memory) and an input
+    /// longer than <see cref="MaxBatchTokens"/> runs in a forward pass of its own; batches of several inputs keep filling up to
+    /// <see cref="MaxBatchTokens"/>. Other packed-sequence encoders (classifiers, sparse and multi-vector embedders, ...) keep their inputs at most
+    /// <see cref="MaxBatchTokens"/>.
+    /// </summary>
+    public int MaxSequenceLength { get; set; }
+
+    /// <summary>
     /// Auxiliary model files by role (<see cref="Vision.AuxiliaryRoles"/>), opened with the primary one (e.g. a separately shipped
     /// vision projector or VAE).
     /// </summary>

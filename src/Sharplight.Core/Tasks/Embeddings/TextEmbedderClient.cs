@@ -34,8 +34,9 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         }
 
         _tokenizer = model.CreateTokenizer();
-        _runner = Compile(model, WellKnown.EmbedGraph, WellKnown.EmbeddingsOutput);
-        MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
+        // The model's longest input, beyond the batch tokens when longer (#2707): such an input runs in a pass of its own.
+        MaxSequenceLength = EncoderLoadDefaults.ResolveSequenceLength(def, model.Options);
+        _runner = Compile(model, WellKnown.EmbedGraph, WellKnown.EmbeddingsOutput, longest: MaxSequenceLength);
         Dimensions = _runner.OutputWidth;
         _pooling = def.Property(WellKnown.EmbeddingPooling, "cls");
         _normalized = def.Property(WellKnown.EmbeddingNormalize, false);
@@ -55,27 +56,52 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     /// <summary>The compiled packed-sequence graph.</summary>
     internal PackedBatchRunner Runner => _runner;
 
-    /// <summary>Compiles a packed-sequence graph of <paramref name="model"/> for its batch settings (<see cref="TaskLoadOptions.MaxBatchTokens"/> rows).</summary>
+    /// <summary>
+    /// Compiles a packed-sequence graph of <paramref name="model"/> for its batch settings (<see cref="TaskLoadOptions.MaxBatchTokens"/> rows), or for
+    /// <paramref name="longest"/> rows when longer (batches of several sequences still fill up to the batch tokens, <see cref="PackedBatchRunner.PackTokens"/>).
+    /// </summary>
     /// <param name="model">The model.</param>
     /// <param name="graph">The packed-sequence graph.</param>
     /// <param name="output">The output read back.</param>
     /// <param name="maxTokens">Rows per batch when positive and below the load options' (graphs with very wide outputs, such as SPLADE's vocabulary logits).</param>
     /// <param name="prepare">Edits the graph before it is compiled (<see cref="TextRerankerClient.HalfAttentionProducts"/>), or null.</param>
-    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0, Func<Graph.ComputeGraph, Graph.ComputeGraph>? prepare = null)
+    /// <param name="longest">The longest sequence a pass of its own takes when above the batch rows (#2707), or 0.</param>
+    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0, Func<Graph.ComputeGraph, Graph.ComputeGraph>? prepare = null,
+        int longest = 0)
     {
         maxTokens = maxTokens > 0 ? Math.Min(maxTokens, model.Options.MaxBatchTokens) : model.Options.MaxBatchTokens;
+        int rows = Math.Max(maxTokens, longest);
         var source = model.Definition.Graph(graph);
         var compiled = model.Compile(prepare is null ? source : prepare(source), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences },
-            maxTokens, contextLength: 1);
+            rows, contextLength: 1);
         try
         {
-            return PackedBatchRunner.Create(compiled, output, maxTokens, MaxBatchSequences);
+            return PackedBatchRunner.Create(compiled, output, rows, MaxBatchSequences, packTokens: maxTokens);
         }
         catch
         {
             compiled.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The footprint of a text embedder's or reranker's packed graph <paramref name="graph"/> as <see cref="Compile"/> compiles it (#2707): its rows are the
+    /// batch tokens or the model's longest input when longer, so a long-context embedder (Qwen3-Embedding: 32,768) counts the activations of its longest
+    /// pass; null when the model has no such graph.
+    /// </summary>
+    /// <param name="model">The model, loaded with or without devices.</param>
+    /// <param name="graph">The packed-sequence graph (<see cref="WellKnown.EmbedGraph"/> or <see cref="WellKnown.ClassifyGraph"/>).</param>
+    internal static Runtime.ModelFootprint? EstimateFootprint(TaskModel model, string graph)
+    {
+        var def = model.Definition;
+        if (!def.Graphs.ContainsKey(graph))
+        {
+            return null;
+        }
+
+        int rows = EncoderLoadDefaults.PassRows(model.Options, EncoderLoadDefaults.ResolveSequenceLength(def, model.Options));
+        return new GraphFootprint(model).HoldGraph(def.Graph(graph), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences }, rows, 1).Total;
     }
 
     internal static IReadOnlyDictionary<string, string> ParsePrompts(IReadOnlyDictionary<string, object> md)

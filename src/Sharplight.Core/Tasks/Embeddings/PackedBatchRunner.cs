@@ -9,7 +9,9 @@ namespace Sharplight.Embeddings;
 /// <summary>
 /// Runs a packed-sequence graph (<see cref="WellKnown.EmbedGraph"/> / <see cref="WellKnown.ClassifyGraph"/>): sequences are
 /// concatenated into batches of at most <see cref="MaxBatchTokens"/> rows and <see cref="MaxBatchSequences"/> sequences, each
-/// batch is one forward pass, and the per-sequence output rows are returned in input order. Not thread-safe; callers serialize.
+/// batch is one forward pass, and the per-sequence output rows are returned in input order. A runner whose graph is compiled for more rows than
+/// a batch of several sequences fills (<see cref="PackTokens"/> below <see cref="MaxBatchTokens"/>, #2707) runs a sequence longer than
+/// <see cref="PackTokens"/> in a pass of its own. Not thread-safe; callers serialize.
 /// A graph with an <see cref="InputRole.SequenceRuns"/> input [B, 4] (recurrent ops in their multi-sequence form, e.g. Caduceus' Mamba mixers)
 /// gets one run per sequence: (index in the batch as the state slot, first row, rows, first position 0), so each sequence starts from a zero
 /// state; its recurrent states need a slot for every sequence of a batch (<see cref="MaxBatchSequences"/>).
@@ -30,8 +32,13 @@ internal sealed class PackedBatchRunner : IDisposable
     private readonly RunParameters _run = new();
     private int[] _tokBuf, _posBuf, _typeBuf, _rowBuf, _seqBuf, _runBuf;
 
-    /// <summary>Most tokens per forward pass.</summary>
+    /// <summary>Most tokens per forward pass (the rows the graph is compiled for, and so the longest sequence).</summary>
     public int MaxBatchTokens { get; }
+    /// <summary>
+    /// Most tokens a batch of several sequences fills (at most <see cref="MaxBatchTokens"/>): a sequence longer than this runs in a pass of its
+    /// own (#2707).
+    /// </summary>
+    public int PackTokens { get; }
     /// <summary>Most sequences per forward pass.</summary>
     public int MaxBatchSequences { get; }
     /// <summary>Width of an output row (hidden size or label count).</summary>
@@ -70,11 +77,15 @@ internal sealed class PackedBatchRunner : IDisposable
         return new PackedBatchRunner(compiled, output, maxBatchTokens, maxBatchSequences);
     }
 
-    /// <summary>A runner over an already compiled packed-sequence graph (compiled for <paramref name="maxBatchTokens"/> rows and <paramref name="maxBatchSequences"/> sequences); it owns <paramref name="compiled"/>.</summary>
-    public static PackedBatchRunner Create(CompiledModel compiled, string output, int maxBatchTokens, int maxBatchSequences)
-        => new(compiled, output, maxBatchTokens, maxBatchSequences);
+    /// <summary>
+    /// A runner over an already compiled packed-sequence graph (compiled for <paramref name="maxBatchTokens"/> rows and <paramref name="maxBatchSequences"/>
+    /// sequences); it owns <paramref name="compiled"/>. Batches of several sequences fill up to <paramref name="packTokens"/> rows when positive and
+    /// below <paramref name="maxBatchTokens"/> (<see cref="PackTokens"/>), else up to <paramref name="maxBatchTokens"/>.
+    /// </summary>
+    public static PackedBatchRunner Create(CompiledModel compiled, string output, int maxBatchTokens, int maxBatchSequences, int packTokens = 0)
+        => new(compiled, output, maxBatchTokens, maxBatchSequences, packTokens);
 
-    private PackedBatchRunner(CompiledModel compiled, string output, int maxTokens, int maxSequences)
+    private PackedBatchRunner(CompiledModel compiled, string output, int maxTokens, int maxSequences, int packTokens = 0)
     {
         _compiled = compiled;
         var g = compiled.Graph;
@@ -93,6 +104,7 @@ internal sealed class PackedBatchRunner : IDisposable
         OutputWidth = (int)o.Shape[-1].Fixed;
         EmbeddingRows = TokenEmbeddingRows.Of(g);
         MaxBatchTokens = maxTokens;
+        PackTokens = packTokens > 0 ? Math.Min(packTokens, maxTokens) : maxTokens;
         MaxBatchSequences = maxSequences;
         _tokBuf = new int[maxTokens];
         _posBuf = new int[maxTokens * _axes];
@@ -232,12 +244,14 @@ internal sealed class PackedBatchRunner : IDisposable
         }
     }
 
-    // Advances i past the sequences of the next batch and returns its rows (without the reserved prefix rows each pass leads with).
+    // Advances i past the sequences of the next batch and returns its rows (without the reserved prefix rows each pass leads with): sequences up
+    // to PackTokens rows together, a longer one (up to MaxBatchTokens) alone.
     private int NextBatch(IReadOnlyList<PackedSequence> sequences, ref int i, int reserved)
     {
         int start = i;
         int rows = 0;
         int budget = MaxBatchTokens - reserved;
+        int pack = PackTokens - reserved;
         while (i < sequences.Count && i - start < MaxBatchSequences)
         {
             int len = sequences[i].Tokens.Length;
@@ -253,13 +267,17 @@ internal sealed class PackedBatchRunner : IDisposable
                     : $"Sequence {i} has {len} tokens; at most {MaxBatchTokens} fit one batch.");
             }
 
-            if (rows + len > budget)
+            if (rows > 0 && rows + len > pack)
             {
                 break;
             }
 
             rows += len;
             i++;
+            if (rows >= pack)
+            {
+                break;
+            }
         }
 
         return rows;

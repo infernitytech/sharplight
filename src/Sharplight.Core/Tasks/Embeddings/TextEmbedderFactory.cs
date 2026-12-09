@@ -18,4 +18,7 @@ internal sealed class TextEmbedderFactory(string kind) : ITaskClientFactory
     public bool CanCreate(TaskModel model) => model.Definition.Graphs.ContainsKey(WellKnown.EmbedGraph);
 
     public ITaskClient Create(TaskModel model) => new TextEmbedderClient(model);
+
+    /// <summary>The packed graph at its rows: the batch tokens, or the model's longest input when longer (#2707).</summary>
+    public Runtime.ModelFootprint? EstimateFootprint(TaskModel model) => TextEmbedderClient.EstimateFootprint(model, WellKnown.EmbedGraph);
 }
