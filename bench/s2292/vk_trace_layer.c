@@ -4,8 +4,8 @@
 //                instead of the buffer barriers, 4 a global memory barrier with the original stages, 3 dropped (wrong results: a bound only)
 //   BL_FORCE=1   a compute-to-compute barrier before every vkCmdDispatch (the Vulkan provider with WebGPU's ordering)
 //   BL_NOROBUST  1 robustBufferAccess2 off, 2 also robustBufferAccess off (in vkCreateDevice)
-//   BL_TIMELINE  1 timestamps before / after every command buffer submitted to a compute queue of the last device created (in small
-//                command buffers of the layer around it, so replayed command buffers are timed too, #2543); prints per cluster of command
+//   BL_TIMELINE  1 timestamps at the start / end of every command buffer submitted to a compute queue of the last device created (read
+//                back per submission before a recorded command buffer is replayed, so replays are timed too, #2543); prints per cluster of command
 //                buffers (split at GPU gaps > 40 us, i.e. one decode step) its span, busy and idle time; 2 also the command buffers of a few clusters
 //   BL_GAP_US=n  (with BL_TIMELINE) clusters split at GPU gaps > n us instead of 40, so a decode step whose GPU waits longer for the host
 //                inside the step (large submissions, #2461) stays one cluster, its waits counted as idle
