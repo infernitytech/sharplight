@@ -2779,13 +2779,110 @@ internal sealed partial class GraphLowerer
             sliceRows = Math.Clamp((long)(_opt.SubmissionBudgetMs * 3e6) / workPerRow, Math.Min(8, maxRows), maxRows);
         }
 
+        bool sparseFlash = SparseFlash(plan);
+        if (sparseFlash)
+        {
+            sliceRows = maxRows;   // fsel's cost follows the selection, not the context: no slices
+        }
+
         var kernel = Lib("attention.slang", "main", plan.Macros);
+        int splits = SelectedSplits(plan);
+        long splitRows = Math.Min(maxRows, SplitRowsOf(plan));
+        var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
+        var part = splits > 1 ? AttentionScratch(splits * splitRows * plan.HQ * (plan.DV + 2) * 4) : plan.Output;
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
-            var variant = new KernelVariant(b => Rows(b, q) > first, kernel, b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - first)));
-            EmitAttentionLaunch(plan, [variant], plan.Output, first, split: false);
+            var variants = new List<KernelVariant>();
+            if (first == 0 && splits > 1)
+            {
+                // Few rows (decode): the selection's entries split over SPLITS workgroups per (head, row), merged by `combine` (#2659).
+                Debug.Assert(splitRows <= Grid.RowFold, "SPLITS rows past the grid's y limit");
+                variants.Add(new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "main", splitMacros),
+                    b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
+            }
+
+            if (sparseFlash)
+            {
+                // More rows (prompts): the tensor-core form, one workgroup per (row, KV head).
+                var fselMacros = new Dictionary<string, string>(plan.Macros)
+                {
+                    ["FSL_BC"] = (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys).ToString(CultureInfo.InvariantCulture),
+                    // One pass with the online maximum where the accumulators' element order is known (rows rescaled in registers).
+                    ["FSL_ONEPASS"] = DiagnosticSwitches.AttentionSparseFlashOnePass && (_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout)) ? "1" : "0",
+                };
+                variants.Add(new KernelVariant(b => Rows(b, q) > first, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
+            }
+            else
+            {
+                variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - first))));
+            }
+
+            EmitAttentionLaunch(plan, variants, first == 0 && splits > 1 ? part : plan.Output, first, split: first == 0 && splits > 1);
+            if (first == 0 && splits > 1)
+            {
+                EmitSelectedCombine(plan, part, splitMacros, splitRows);
+            }
         }
+    }
+
+    /// <summary>
+    /// Key splits of few-row sparse attention (#2659): one per WG-entry chunk of the selection (at most 32), so a decode row's ~2K selected
+    /// keys (Qwen4's QSA budget) spread over HQ · chunks workgroups instead of HQ, which left the GPU idle (124 µs per layer at depth 512,
+    /// 305 µs past the budget on the RTX PRO 6000). 1 (no split) for compressed attention (its compressed entries follow the selected keys
+    /// in one softmax), per-row sinks (the combine reads [HQ] sinks), selections of fewer than two chunks, or <c>SHARPLIGHT_ATTN_SPLIT=0</c>.
+    /// </summary>
+    private int SelectedSplits(AttentionPlan plan)
+    {
+        if (plan.Selection is null || plan.Compressed is not null || plan.Sinks is { Rank: 2 } || plan.Disentangled is not null || !DiagnosticSwitches.AttentionSplit)
+        {
+            return 1;
+        }
+
+        long wg = plan.Macros.TryGetValue("WG", out var w) ? long.Parse(w, CultureInfo.InvariantCulture) : 128;
+        long chunks = (plan.Selection.Shape[^1] + wg - 1) / wg;
+        return (int)Math.Clamp(chunks, 1, 32);
+    }
+
+    /// <summary>
+    /// Whether sparse attention runs its passes of more than <see cref="SplitRowsOf"/> rows on the tensor-core <c>fsel</c> kernel (#2659): one
+    /// workgroup per (row, KV head) whose query heads (at most 16) share the row's selected keys, gathered into shared memory, instead of
+    /// one scalar workgroup per (head, row) (Qwen4-35B-A3B's second 2,048-row pass of a 4K prompt: 14.9 ms per layer on the RTX PRO 6000).
+    /// Plain causal selections only (no compressed cache, score biases, masks, per-row sinks, lookahead or spans), on 16x16 f16 matrix
+    /// fragments of 32-wide subgroups (CUDA, Vulkan), with fa's cache types and head sizes; <c>SHARPLIGHT_ATTN_SPARSE_FLASH=0</c> turns it off.
+    /// </summary>
+    private const int SparseFlashKeys = 16;
+
+    private bool SparseFlash(AttentionPlan plan)
+    {
+        var a = plan.Node.Attributes;
+        int selectionHeads = plan.Selection is { Rank: 3 } s ? (int)s.Shape[1] : 1;
+        bool plain = plan.Selection is not null && plan.Compressed is null && plan.RelativeBias is null && plan.Disentangled is null
+                     && plan.PositionBias is null && plan.Mask is null && plan.Sinks is not { Rank: 2 } && plan.Spans is null && plan.Lookahead is null
+                     && !plan.Full && !plan.Cross && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedDV = (plan.DV + 63) / 64 * 64;
+        long paddedKV = Math.Max(paddedD, paddedDV);
+        long sharedBytes = 16 * (paddedD + 8) * 2 + 64 * (paddedKV + 8) * 2 + 16 * 64 * 4 + 16 * 72 * 2 + 64 * 4 + 2 * 4 + 16 * 4;
+        bool typeAllowed = (plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type) || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts)))
+                           && plan.V.Type == plan.K.Type;
+        bool target = _opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx or ShaderTarget.SpirV;
+        return DiagnosticSwitches.AttentionSparseFlash && DiagnosticSwitches.AttentionFlash && plain && target && typeAllowed
+               && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
+               && plan.HQ % plan.HKV == 0 && plan.HQ / plan.HKV <= 16 && plan.HKV % selectionHeads == 0
+               && plan.D % 8 == 0 && plan.DV % 8 == 0 && paddedD <= 256 && paddedDV <= 256 && sharedBytes <= _opt.MaxSharedMemory;
+    }
+
+    /// <summary>Merges the selection splits' partials of <see cref="EmitSelectedAttention"/> (passes of up to <paramref name="splitRows"/> rows).</summary>
+    private void EmitSelectedCombine(AttentionPlan plan, TensorRef part, Dictionary<string, string> splitMacros, long splitRows)
+    {
+        var q = plan.Q;
+        var o = plan.Output;
+        var sinks = plan.Sinks;
+        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
+            [new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "combine", splitMacros), b => Grid.Rows(plan.HQ, Rows(b, q)))],
+            [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
+            sinks is null ? [part] : [part, sinks], [o]);
     }
 
     /// <summary>Merges the per-split partial results of the fixed-split attention kernel into the output.</summary>

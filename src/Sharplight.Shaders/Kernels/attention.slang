@@ -1298,7 +1298,16 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint jBeg = jLo, jEnd = L;
 #endif
-#if RAW_SELECTED
+#if RAW_SELECTED && SPLITS > 1
+    // Split-K over the selection's entries (#2659): ranges of whole WG-entry chunks, one per split; a range past the selection is empty
+    // (m stays -1e30, l 0: no weight in the combine).
+    {
+        uint chunks = (uint(SELECTED) + WG - 1) / WG;
+        uint perSel = (chunks + SPLITS - 1) / SPLITS * WG;
+        jBeg = min(uint(SELECTED), split * perSel);
+        jEnd = min(uint(SELECTED), jBeg + perSel);
+    }
+#elif RAW_SELECTED
     jBeg = 0;          // entries of the selection; L stays the visible key count
     jEnd = SELECTED;
 #endif
@@ -1357,6 +1366,14 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         l = l * corr + reduce_sum(pj, tid);   // reduce_sum syncs, so sP is visible afterwards
         m = mNew;
         uint cnt = min(uint(WG), jEnd - c0);
+#if RAW_SELECTED
+        // A chunk without a valid entry (selection padding, positions the row cannot see yet) adds no value (#2659): mc is the chunk's
+        // maximum from shared memory, the same in every thread, and no barrier follows before the next chunk's.
+        if (mc <= -1e30)
+        {
+            cnt = 0;
+        }
+#endif
         [ForceUnroll]
         for (int di = 0; di < DPT; di++)
         {
@@ -1459,6 +1476,21 @@ void fa_split(float x, out half hi, out half lo)
     float h = asfloat((asuint(x) + 0x1000u) & 0xFFFFE000u);
     hi = half(h);
     lo = half(x - h);
+}
+#endif
+
+#if defined(KERNEL_FA) || defined(KERNEL_FSEL)
+// First element of head hk of K / V cache key j (kv_row / kv_key of base) for fa's and fsel's tile loads: rows rowStride wide, or with KV_STRIDED the
+// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe; through
+// kv_key, as a 64-bit division per key is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
+uint64_t fa_kv_elem(uint64_t base, uint j, uint hk, uint rowStride, bool values)
+{
+#if KV_STRIDED
+    uint64_t r = kv_key(base, j);
+    return values ? r * (KV_VS0) + uint64_t(hk) * (KV_VS1) : r * (KV_KS0) + uint64_t(hk) * (KV_KS1);
+#else
+    return (kv_row(base, j) + hk) * rowStride;
+#endif
 }
 #endif
 
@@ -1720,19 +1752,6 @@ void fat_store_f16(__constref groupshared half[FA_BC * FA_KS] v, __constref grou
     __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store_f16(*($0), *($1), *($2), $3, $4, $5, $6, $7, $8, $9)"; }
 }
 #endif
-
-// First element of head hk of K / V cache key j (kv_row / kv_key of base) for fa's tile loads: rows rowStride wide, or with KV_STRIDED the
-// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe; through
-// kv_key, as a 64-bit division per key is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
-uint64_t fa_kv_elem(uint64_t base, uint j, uint hk, uint rowStride, bool values)
-{
-#if KV_STRIDED
-    uint64_t r = kv_key(base, j);
-    return values ? r * (KV_VS0) + uint64_t(hk) * (KV_VS1) : r * (KV_KS0) + uint64_t(hk) * (KV_KS1);
-#else
-    return (kv_row(base, j) + hk) * rowStride;
-#endif
-}
 
 // Rows j0.. of K or V (dim columns of rows rowStride wide, zero-padded to dimP) into faKV as f16 (FA_SPLIT: hi parts in faKV,
 // lo parts in faKVl); rows >= L are zero.
@@ -2294,6 +2313,295 @@ void fa(uint3 grid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
 #endif
     }
 #endif // FA_TM
+}
+#endif
+
+#ifdef KERNEL_FSEL
+// ---------------------------------------------------------------------------------------------
+// Sparse attention on tensor cores (#2659; SELECTED without COMP_ATTN, passes of more rows than the split decode form takes): one
+// workgroup per (query row, KV head) whose FSL_G = HQ / HKV query heads (at most 16, the rows of one 16x16 fragment; the rest zero) all
+// attend the row's selected key positions, gathered FSL_BC at a time into shared memory as f16. Two passes over the selection: the
+// first takes each head's maximum and sum of the softmax, the second recomputes the scores and adds exp(s - m) · V with the tensor cores,
+// so the accumulators never need rescaling and stay in fragments (warp sg owns the output dims [sg · FSL_DVP / 4, +FSL_DVP / 4)).
+// Entries below 0 or past the row's position are skipped, as in `main`; tiles without a valid entry are skipped as a whole. HAS_SOFTCAP
+// and HAS_SINKS ([HQ]) apply; other score biases, masks and per-row sinks stay on `main`. Requires 32-wide subgroups with quad operations.
+using namespace linalg;
+#if SL_TARGET_CUDA
+#include "cuda_mma.slang"
+typealias FslA = CuA16;
+typealias FslB = CuB16;
+typealias FslC = CuAccF;
+#else
+typealias FslA = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixA>;
+typealias FslB = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixB>;
+typealias FslC = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixAccumulator>;
+#endif
+#define FSL_G (HQ / HKV)
+#ifndef FSL_BC
+#define FSL_BC 64   // key tile: 16, 32 or 64 entries
+#endif
+#define FSL_CPT (FSL_BC / 4)       // softmax columns per thread
+#define FSL_T 128
+#define FSL_DP ((D + 15) / 16 * 16)
+#define FSL_DVP ((DV + 63) / 64 * 64)
+#define FSL_KVD (FSL_DP > FSL_DVP ? FSL_DP : FSL_DVP)
+#define FSL_QS (FSL_DP + 8)
+#define FSL_KS (FSL_KVD + 8)
+#define FSL_PS (FSL_BC + 8)
+#define FSL_W (FSL_DVP / 4)        // output dims per warp
+#define FSL_NC (FSL_W / 16)        // accumulator fragments per warp
+#define FSL_SW (FSL_BC > FSL_W ? FSL_BC : FSL_W)   // row stride of fslS
+#define FSL_PH 16384.0            // P's f16 scale (as fa's FA_PH): keeps small probabilities normal
+#define FSL_NONE 0xFFFFFFFFu
+#ifndef FSL_ONEPASS
+#define FSL_ONEPASS 0
+#endif
+#if FSL_G > 16
+#error "fsel takes at most 16 query heads per KV head"
+#endif
+
+groupshared half fslQ[16 * FSL_QS];
+groupshared half fslKV[FSL_BC * FSL_KS];
+groupshared float fslS[16 * FSL_SW];   // the tile's scores (row stride FSL_SW), at the end the output staging of one warp's dims
+groupshared half fslP[16 * FSL_PS];
+groupshared uint fslJ[FSL_BC];         // key position of every entry of the tile (FSL_NONE: skipped)
+// Whether warps 0 / 1 saw a valid entry of the tile (x, y). A uint4, not a scalar flag: small groupshared scalars beside the cooperative-matrix
+// tiles make NVIDIA's Vulkan compiler compute wrong products (docs/notes/vulkan.md; here NaN scores).
+groupshared uint4 fslAny;
+groupshared float fslInv[16];         // 1 / (row sum · FSL_PH) per head
+groupshared float fslCorr[16];        // FSL_ONEPASS: each head's rescale factor of the tile
+
+// Rows of the tile (positions fslJ) of K or V into fslKV as f16 (dim columns, zero-padded to dimP); skipped entries are zero.
+void fsl_load_kv(uint8_t* cache, uint64_t kvRow, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
+{
+    uint per = dimP / 8;
+    for (uint i = tid; i < FSL_BC * per; i += FSL_T)
+    {
+        uint r = i / per, c = (i % per) * 8;
+        uint j = fslJ[r];
+        uint o = r * FSL_KS + c;
+        if (j != FSL_NONE && c < dim)
+        {
+            float v[8];
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
+            [ForceUnroll] for (uint e = 0; e < 8; e++) fslKV[o + e] = half(v[e]);
+        }
+        else
+        {
+            [ForceUnroll] for (uint e = 0; e < 8; e++) fslKV[o + e] = 0.0h;
+        }
+    }
+}
+
+// Gathers the selection's entries e0 .. e0 + FSL_BC of a row that sees keys [0, L) into fslJ and returns (the same in every thread) whether
+// any of them is valid; then, if so, their keys into fslKV and the scores Q · Kᵀ into fslS (warp sg: the tile's keys sg * 16 .. + 16).
+// Ends with a barrier either way.
+bool fsl_scores(int* sel, uint e0, uint L, uint64_t kvRow, uint hk, uint tid, uint8_t* kc)
+{
+    uint sg = tid / 32;
+    if (tid < FSL_BC)
+    {
+        uint e = e0 + tid;
+        int s = e < SELECTED ? sel[e] : -1;
+        bool valid = s >= 0 && uint(s) < L;
+        fslJ[tid] = valid ? uint(s) : FSL_NONE;
+        bool any = WaveActiveAnyTrue(valid);
+        if (WaveIsFirstLane())
+        {
+            if (sg == 0) fslAny.x = any ? 1u : 0u;
+            else fslAny.y = any ? 1u : 0u;
+        }
+    }
+#if FSL_BC < 64
+    if (tid == 0) fslAny.y = 0;
+#endif
+    GroupMemoryBarrierWithGroupSync();
+    bool any = (fslAny.x | fslAny.y) != 0;
+    if (any)
+    {
+        fsl_load_kv(kc, kvRow, hk, D, D, FSL_DP, tid, false);
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (any && sg < FSL_BC / 16)
+    {
+        FslC sc = FslC(0.0);
+        [ForceUnroll]
+        for (uint k = 0; k < FSL_DP; k += 16)
+        {
+            FslA a = FslA.Load<CoopMatMatrixLayout.RowMajor>(fslQ, k, FSL_QS);
+            FslB b = FslB.Load<CoopMatMatrixLayout.ColumnMajor>(fslKV, sg * 16 * FSL_KS + k, FSL_KS);
+            sc = coopMatMulAdd<float, false>(a, b, sc);
+        }
+        sc.Store<CoopMatMatrixLayout.RowMajor>(fslS, sg * 16, FSL_SW);
+    }
+    GroupMemoryBarrierWithGroupSync();   // fslJ / fslAny read by every thread; S visible, K no longer needed
+    return any;
+}
+
+// The score of entry c of the tile for head row `row` (soft-capped), or -1e30 when the entry is skipped or the row is not a head.
+float fsl_score(uint row, uint c, bool rowValid)
+{
+    float sc = fslS[min(row, 15u) * FSL_SW + c];
+#if HAS_SOFTCAP
+    sc = SOFTCAP * tanh(sc / SOFTCAP);
+#endif
+    return rowValid && fslJ[c] != FSL_NONE ? sc : -1e30;
+}
+
+[shader("compute")]
+[numthreads(FSL_T, 1, 1)]
+void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    KV_PT_BIND(p)
+#if PAGED
+    g_pages = p.pages;
+#endif
+    uint hk = gid.x;
+    uint t = FOLDED_ROW(gid) + p.row0;
+    if (t >= p.T)
+    {
+        return;   // past the rows of a folded grid
+    }
+    uint tid = ltid.x, sg = tid / 32;
+    uint h0 = hk * FSL_G;
+    uint64_t kvRow = 0;
+#if MULTI_SEQ
+    uint L = uint(p.seq[t * 4 + 1]) + 1;
+    kvRow = kv_base(uint(p.seq[t * 4]));
+#else
+    uint L = p.rt[RT_N_PAST] + t + 1;
+#endif
+    int* sel = p.sel + (uint64_t(t) * SEL_HEADS + h0 / (HQ / SEL_HEADS)) * SELECTED;
+
+    for (uint i = tid; i < 16 * FSL_DP; i += FSL_T)
+    {
+        uint r = i / FSL_DP, d = i % FSL_DP;
+        fslQ[r * FSL_QS + d] = half(r < FSL_G && d < D ? p.q[uint64_t(t) * QS0 + uint64_t(h0 + r) * QS1 + d] * SCALE : 0.0);
+    }
+
+    // Softmax: head row = tid / 4 (a quad), columns sub * 16 .. + 16 of the tile; every thread takes part (the quad operations stay in
+    // uniform control flow), threads past the 16 rows read row 15 and write nothing.
+    uint row = tid / 4, sub = tid % 4;
+    bool rowValid = tid < 64 && row < FSL_G;
+
+    float m = -1e30, l = 0;
+#if !FSL_ONEPASS
+    // First pass: each head's maximum and sum.
+    for (uint e0 = 0; e0 < SELECTED; e0 += FSL_BC)
+    {
+        if (fsl_scores(sel, e0, L, kvRow, hk, tid, p.kc))
+        {
+            float mx = -1e30;
+            [ForceUnroll] for (uint e = 0; e < FSL_CPT; e++) mx = max(mx, fsl_score(row, sub * FSL_CPT + e, rowValid));
+            mx = max(mx, QuadReadAcrossX(mx));
+            mx = max(mx, QuadReadAcrossY(mx));
+            float mNew = max(m, mx);
+            float ps = 0;
+            [ForceUnroll]
+            for (uint e = 0; e < FSL_CPT; e++)
+            {
+                float sv = fsl_score(row, sub * FSL_CPT + e, rowValid);
+                ps += sv > -1e29 ? exp(sv - mNew) : 0.0;
+            }
+            ps += QuadReadAcrossX(ps);
+            ps += QuadReadAcrossY(ps);
+            l = l * exp(m - mNew) + ps;
+            m = mNew;
+            GroupMemoryBarrierWithGroupSync();   // fslJ / fslS read before the next tile writes them
+        }
+    }
+#endif
+
+    // Second pass (FSL_ONEPASS: the only one, with the online maximum): exp(s - m) · V on the tensor cores.
+    FslC acc[FSL_NC];
+    [ForceUnroll] for (uint c = 0; c < FSL_NC; c++) acc[c] = FslC(0.0);
+    for (uint e0 = 0; e0 < SELECTED; e0 += FSL_BC)
+    {
+        if (fsl_scores(sel, e0, L, kvRow, hk, tid, p.kc))
+        {
+            fsl_load_kv(p.vc, kvRow, hk, DV, VRS, FSL_DVP, tid, true);
+#if FSL_ONEPASS
+            float mx = -1e30;
+            [ForceUnroll] for (uint e = 0; e < FSL_CPT; e++) mx = max(mx, fsl_score(row, sub * FSL_CPT + e, rowValid));
+            mx = max(mx, QuadReadAcrossX(mx));
+            mx = max(mx, QuadReadAcrossY(mx));
+            float mNew = max(m, mx), ps = 0;
+#endif
+            [ForceUnroll]
+            for (uint e = 0; e < FSL_CPT; e++)
+            {
+                float sv = fsl_score(row, sub * FSL_CPT + e, rowValid);
+#if FSL_ONEPASS
+                float pe = sv > -1e29 ? exp(sv - mNew) : 0.0;
+                ps += pe;
+#else
+                float pe = sv > -1e29 ? exp(sv - m) : 0.0;
+#endif
+                if (tid < 64) fslP[row * FSL_PS + sub * FSL_CPT + e] = half(pe * FSL_PH);
+            }
+#if FSL_ONEPASS
+            ps += QuadReadAcrossX(ps);
+            ps += QuadReadAcrossY(ps);
+            float corr = exp(m - mNew);
+            l = l * corr + ps;
+            m = mNew;
+            if (tid < 64 && sub == 0) fslCorr[row] = corr;
+#endif
+            GroupMemoryBarrierWithGroupSync();   // P, V (and the row factors) visible
+#if FSL_ONEPASS
+            // Rescale the accumulators by their rows' factors: element e of lane 4 g + c is in row g + 8 (e >> 2) (the mma.sync order
+            // that cuda_mma.slang's CuAccF and NVIDIA's CoopMat share, DeviceFeatures.MatrixMmaLayout).
+            {
+                uint g = (tid % 32) / 4;
+                float c0 = fslCorr[g], c1 = fslCorr[g + 8];
+                [ForceUnroll] for (uint c = 0; c < FSL_NC; c++) [ForceUnroll] for (uint e = 0; e < 8; e++) acc[c][e] = acc[c][e] * (e < 4 ? c0 : c1);
+            }
+#endif
+            [ForceUnroll]
+            for (uint c = 0; c < FSL_NC; c++)
+            {
+                [ForceUnroll]
+                for (uint k = 0; k < FSL_BC; k += 16)
+                {
+                    FslA a = FslA.Load<CoopMatMatrixLayout.RowMajor>(fslP, k, FSL_PS);
+                    FslB b = FslB.Load<CoopMatMatrixLayout.RowMajor>(fslKV, k * FSL_KS + sg * FSL_W + c * 16, FSL_KS);
+                    acc[c] = coopMatMulAdd<float, false>(a, b, acc[c]);
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();   // P and V no longer needed
+        }
+    }
+
+    if (rowValid && sub == 0)
+    {
+        float scale = 1.0;
+#if HAS_SINKS
+        // The sink joins the denominator only (the accumulators are relative to m).
+        float sk = p.sinks[h0 + row], mf = max(m, sk);
+        scale = exp(m - mf);
+        l = l * scale + exp(sk - mf);
+#endif
+        fslInv[row] = l > 0 ? scale / (l * FSL_PH) : 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();   // fslInv visible
+
+    // Output: each warp's dims in turn through fslS.
+    float* orow = p.o + (uint64_t(t) * HQ + h0) * DV;
+    [ForceUnroll]
+    for (uint w = 0; w < 4; w++)
+    {
+        if (sg == w)
+        {
+            [ForceUnroll] for (uint c = 0; c < FSL_NC; c++) acc[c].Store<CoopMatMatrixLayout.RowMajor>(fslS, c * 16, FSL_SW);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        for (uint i = tid; i < 16 * FSL_W; i += FSL_T)
+        {
+            uint r = i / FSL_W, d = i % FSL_W, dim = w * FSL_W + d;
+            if (r < FSL_G && dim < DV) orow[uint64_t(r) * DV + dim] = fslS[r * FSL_SW + d] * fslInv[r];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
 }
 #endif
 

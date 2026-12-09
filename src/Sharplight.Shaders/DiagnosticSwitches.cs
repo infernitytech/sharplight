@@ -1630,6 +1630,22 @@ internal static class DiagnosticSwitches
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
 
+    /// <summary>
+    /// True when sparse attention (a selection input) of more rows than split-K decoding takes may run on the tensor-core <c>fsel</c>
+    /// kernel (#2659); <c>SHARPLIGHT_ATTN_SPARSE_FLASH=0</c> keeps it on the per-(head, query) kernel.
+    /// </summary>
+    public static bool AttentionSparseFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_SPARSE_FLASH");
+
+    /// <summary>
+    /// True when <c>fsel</c> runs one pass over the selection with the online maximum (rescaling its accumulators' rows in registers) on CUDA
+    /// and on Vulkan devices with <c>DeviceFeatures.MatrixMmaLayout</c>; <c>SHARPLIGHT_ATTN_FSEL_ONEPASS=0</c> keeps the two passes (maximum
+    /// and sum first, then the products) that other devices run.
+    /// </summary>
+    public static bool AttentionSparseFlashOnePass { get; } = IsNotZero("SHARPLIGHT_ATTN_FSEL_ONEPASS");
+
+    /// <summary><c>SHARPLIGHT_ATTN_FSEL_KEYS=16|32|64</c>: key tile of the sparse flash kernel <c>fsel</c>, or null for the default.</summary>
+    public static int? AttentionSparseFlashKeys { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") is 16 or 32 or 64 ? ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") : null;
+
     /// <summary>Whether few-row bidirectional / cross attention splits its keys like decode attention (<c>SHARPLIGHT_ATTN_SPLIT_FULL=0</c> disables; #939).</summary>
     public static bool AttentionSplitFull { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_FULL");
 

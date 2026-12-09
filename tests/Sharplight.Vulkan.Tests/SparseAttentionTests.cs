@@ -389,15 +389,20 @@ public sealed class SparseAttentionTests
     /// with many heads and on a GQA cache with sinks.
     /// </summary>
     [Theory]
-    [InlineData("f16", 40, 32, 8, 1, false, false)]
-    [InlineData("f32", 64, 64, 4, 2, true, false)]
-    [InlineData("f32", 64, 64, 8, 2, false, true)]
-    [InlineData("f16", 32, 32, 4, 4, true, true)]
-    public void CachedAttentionWithSelection(string cacheType, int D, int Dv, int Hq, int Hkv, bool sinks, bool perHead)
+    [InlineData("f16", 40, 32, 8, 1, false, false, 8)]
+    [InlineData("f32", 64, 64, 4, 2, true, false, 8)]
+    [InlineData("f32", 64, 64, 8, 2, false, true, 8)]
+    [InlineData("f16", 32, 32, 4, 4, true, true, 8)]
+    // Selections wider than one 128-entry chunk: few-row passes split the entries over workgroups and combine them, f16 caches take the
+    // tensor-core kernel `fsel` for longer passes (#2659).
+    [InlineData("f16", 64, 64, 8, 2, false, false, 300)]
+    [InlineData("f32", 32, 32, 4, 4, true, true, 257)]
+    [InlineData("f16", 128, 128, 16, 2, true, true, 200)]
+    [InlineData("q8_0", 64, 64, 4, 1, false, false, 150)]
+    public void CachedAttentionWithSelection(string cacheType, int D, int Dv, int Hq, int Hkv, bool sinks, bool perHead, int width)
     {
         Gpu.Require();
-        int[] chunks = [6, 3, 1, 30, 1];
-        int width = 8;
+        int[] chunks = width > 8 ? [6, 3, 1, 30, 1, 120, 1, 2, 1] : [6, 3, 1, 30, 1];
         int total = chunks.Sum();
         var tg = new TG();
         var T = TG.T;
@@ -446,6 +451,8 @@ public sealed class SparseAttentionTests
             past += c;
         }
 
-        Diff.Check("CachedAttention.selection", tg.B.Build(), steps, atol: 3e-4, rtol: 3e-3, maxTokens: chunks.Max(), ctx: 64, what: $"{cacheType} D={D} Hq={Hq} Hkv={Hkv} per_head={perHead}");
+        // f16 / q8_0 caches: passes of more than a few rows run fsel, which multiplies f16 queries like fa (#2659), here 4x the usual scale.
+        var (atol, rtol) = cacheType == "f32" ? (3e-4, 3e-3) : (1.5e-3, 1e-2);
+        Diff.Check("CachedAttention.selection", tg.B.Build(), steps, atol: atol, rtol: rtol, maxTokens: chunks.Max(), ctx: total + 8, what: $"{cacheType} D={D} Hq={Hq} Hkv={Hkv} per_head={perHead} width={width}");
     }
 }
