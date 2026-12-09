@@ -48,7 +48,14 @@ internal sealed class FakeAudio : IAudioPlayer, IAudioRecorder
         }
     }
 
-    public IRecording Start(string path) => new FakeRecording(() => OnRecorded?.Invoke(path));
+    /// <summary>Runs while the "microphone" opens (inside <see cref="Start"/>).</summary>
+    public Action? OnStarting { get; set; }
+
+    public IRecording Start(string path)
+    {
+        OnStarting?.Invoke();
+        return new FakeRecording(() => OnRecorded?.Invoke(path));
+    }
 
     /// <summary>The last stream <see cref="StartStream"/> started (a test writes the "microphone" audio into it).</summary>
     public FakeAudioStream? LastStream { get; private set; }

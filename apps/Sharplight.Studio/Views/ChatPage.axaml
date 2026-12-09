@@ -206,7 +206,7 @@
                     </StackPanel>
                   </Button>
                   <Button Classes="ghost icon" Command="{Binding DictateCommand}" IsVisible="{Binding Media.CanDictate}"
-                          ToolTip.Tip="Dictate: click to record the microphone, click again to transcribe it into the message">
+                          ToolTip.Tip="Dictate: click to record the microphone, click again to transcribe it into the message. Shortcut: hold Ctrl+Shift+Space (or ⌘+Shift+Space) while you speak, or tap it to start and press it again to finish; Escape cancels">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <Path Classes="icon" Data="{StaticResource IconMic}" />
                       <Ellipse Classes="dot busy pulse" Width="7" Height="7" IsVisible="{Binding Media.IsRecording}" VerticalAlignment="Center" />

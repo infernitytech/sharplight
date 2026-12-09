@@ -99,6 +99,12 @@ is chosen when it loads).
 - **Dictation.** With a speech-to-text model resident, a microphone button appears in the composer. The first click records the
   microphone, the second stops, transcribes the recording with the chosen model (off the UI thread, through the model's task
   client) and appends the text to the message; you read it and send it yourself. Without a microphone the notice says why.
+  Shortcut (#2579, the same as in the server's web chat): **Ctrl+Shift+Space** (⌘+Shift+Space too) anywhere in the window while the
+  chat page is shown. Held (400 ms or more) it is push-to-talk: the press records, the release transcribes. A shorter tap starts a
+  hands-free dictation that the next press finishes; **Escape** stops the recording without transcribing it. `ChatPage` listens on
+  the window (tunnelling `KeyDown` / `KeyUp`; the release of a modifier ends the press too, and a release lost to another window
+  leaves the dictation running) and `DictationShortcut` decides what a press and a release do: a held key counts once, and a
+  release while the microphone still opens finishes once it is open.
 - **Read aloud.** With a text-to-speech model resident, every answer has a speaker button, and *Read answers aloud* reads each
   answer by itself while it is generated: the streamed text is cut into sentences (`SpeakableSentences`, never inside a code block) and
   each one is synthesized and queued to one playback as soon as it is complete, so speech starts after the first sentence (a failed
