@@ -1357,35 +1357,52 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     internal ModelFootprint EstimateVisionFootprint()
     {
-        if (!SupportsImages || VisionParameters.Of(Definition) is not { } p)
+        ModelFootprint fp = default;
+        bool first = true;
+        foreach (var (graph, maxTokens, bounds) in VisionEstimateGraphs())
         {
-            return default;
-        }
-
-        int maxTokens = VisionEncoder.TokenBound(p, _options.ImageTokens, out _);
-        var options = p.Sam is not null
-            ? new CompileOptions { MaxTokens = 1, ContextLength = 1 }
-            : new CompileOptions
-            {
-                MaxTokens = maxTokens * p.MergeUnit,
-                ContextLength = 1,
-                SymbolBounds = new Dictionary<string, long>
-                {
-                    [VisionParameters.PatchSymbol] = maxTokens * p.MergeUnit,
-                    [VisionParameters.MergedSymbol] = maxTokens,
-                    [VisionParameters.OutputSymbol] = 2L * maxTokens + 2,
-                    [VisionParameters.TrunkSymbol] = (long)maxTokens * p.MergeUnit + maxTokens,
-                    [VisionParameters.VitMergedSymbol] = (long)maxTokens * p.MergeUnit / 4,
-                },
-            };
-        var fp = PlacementPlanner.Estimate(Definition.Graph(WellKnown.VisionEncodeGraph), options, 1, 0);
-        if (p.Sam is not null && Definition.Graphs.TryGetValue(SamParameters.TileGraph, out var tile))
-        {
-            var tileFp = PlacementPlanner.Estimate(tile, options, 1, 0);
-            fp = new ModelFootprint(fp.WeightBytes + tileFp.WeightBytes, fp.StateBytes, Math.Max(fp.ActivationBytes, tileFp.ActivationBytes));
+            var part = PlacementPlanner.Estimate(graph, new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
+            fp = first ? part : new ModelFootprint(fp.WeightBytes + part.WeightBytes, fp.StateBytes, Math.Max(fp.ActivationBytes, part.ActivationBytes));
+            first = false;
         }
 
         return fp;
+    }
+
+    /// <summary>
+    /// The graphs the vision encoder (<see cref="CreateVisionEncoder"/>) compiles, with the row bound and symbol bounds
+    /// <see cref="EstimateVisionFootprint"/> sizes them with (context length 1): the encoder graph, and SAM towers' tile view; none when the model
+    /// has no vision tower. Task clients add them to a <see cref="GraphFootprint"/> (#2658).
+    /// </summary>
+    internal IReadOnlyList<(ComputeGraph Graph, long MaxTokens, IReadOnlyDictionary<string, long> SymbolBounds)> VisionEstimateGraphs()
+    {
+        if (!SupportsImages || VisionParameters.Of(Definition) is not { } p)
+        {
+            return [];
+        }
+
+        if (p.Sam is not null)
+        {
+            var none = new Dictionary<string, long>();
+            var views = new List<(ComputeGraph, long, IReadOnlyDictionary<string, long>)> { (Definition.Graph(WellKnown.VisionEncodeGraph), 1, none) };
+            if (Definition.Graphs.TryGetValue(SamParameters.TileGraph, out var tile))
+            {
+                views.Add((tile, 1, none));
+            }
+
+            return views;
+        }
+
+        int maxTokens = VisionEncoder.TokenBound(p, _options.ImageTokens, out _);
+        var bounds = new Dictionary<string, long>
+        {
+            [VisionParameters.PatchSymbol] = maxTokens * p.MergeUnit,
+            [VisionParameters.MergedSymbol] = maxTokens,
+            [VisionParameters.OutputSymbol] = 2L * maxTokens + 2,
+            [VisionParameters.TrunkSymbol] = (long)maxTokens * p.MergeUnit + maxTokens,
+            [VisionParameters.VitMergedSymbol] = (long)maxTokens * p.MergeUnit / 4,
+        };
+        return [(Definition.Graph(WellKnown.VisionEncodeGraph), (long)maxTokens * p.MergeUnit, bounds)];
     }
 
     /// <summary>True when the model has a vision tower (loaded from a file containing one, or together with a "mmproj" auxiliary file).</summary>

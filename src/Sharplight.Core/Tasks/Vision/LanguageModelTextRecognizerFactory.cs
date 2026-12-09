@@ -26,12 +26,17 @@ internal sealed class LanguageModelTextRecognizerFactory : ITaskClientFactory
     /// <summary>
     /// The client's session on <see cref="WellKnown.DecodeMultimodalGraph"/> and its vision encoder, both kept from the first request on (#2469). The
     /// compilations go through the <see cref="LlmModel"/> view, so the model's tracked compilations do not see them; sized as the view compiles them.
+    /// Added up by <see cref="GraphFootprint"/>, so the pool granule counts once and the vision graphs' split partials in its place (#2658).
     /// </summary>
     public ModelFootprint? EstimateFootprint(TaskModel model)
     {
+        var footprint = new GraphFootprint(model).HoldSession(WellKnown.DecodeMultimodalGraph);
         using var llm = new LlmModel(model, leaveOpen: true);
-        var session = llm.EstimateSession(WellKnown.DecodeMultimodalGraph);
-        var vision = llm.EstimateVisionFootprint();
-        return new ModelFootprint(session.WeightBytes + vision.WeightBytes, session.StateBytes + vision.StateBytes, session.ActivationBytes + vision.ActivationBytes);
+        foreach (var (graph, maxTokens, bounds) in llm.VisionEstimateGraphs())
+        {
+            footprint.HoldGraph(graph, bounds, maxTokens, contextLength: 1);
+        }
+
+        return footprint.Total;
     }
 }
