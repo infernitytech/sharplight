@@ -297,7 +297,7 @@ void f16_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     }
     float s = f16_range_scale(asfloat(flag));
     float* xr = p.x + uint64_t(row) * K;
-    uint64_t yr = uint64_t(p.y) + uint64_t(row) * K * 2;
+    addr_t yr = uint64_t(p.y) + uint64_t(row) * K * 2;
     for (uint c = tid * 8; c < K; c += 2048)
     {
 #ifdef FIXUP_FROM_HALF
@@ -391,7 +391,7 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     GroupMemoryBarrierWithGroupSync();
     m = max(max(max(gSplitMax[0], gSplitMax[1]), max(gSplitMax[2], gSplitMax[3])), max(max(gSplitMax[4], gSplitMax[5]), max(gSplitMax[6], gSplitMax[7])));
     float s = split_scale(m);
-    uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
+    addr_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = tid * 8; c < K; c += 2048)
     {
         float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
@@ -430,7 +430,7 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     [ForceUnroll] for (uint d = 1; d < SPLIT_LANES; d <<= 1) m = max(m, WaveReadLaneAt(m, lane ^ d));
     if (!live) return;
     float s = split_scale(m);
-    uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
+    addr_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
     {
         float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
@@ -490,7 +490,7 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     float s = split_scale(m);
     uint4 lo;
     uint4 hi = split8_scaled(v, s, lo);
-    uint64_t yr = uint64_t(p.y) + row * (2 * SPLIT_BLOCK_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K));
+    addr_t yr = uint64_t(p.y) + row * (2 * SPLIT_BLOCK_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K));
     CV_ST16(yr + c * 2, hi);
 #if SPLIT_BLOCK_HALVES == 2
     CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
@@ -563,7 +563,7 @@ void split_strided(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifor
     [ForceUnroll] for (uint j = 0; j < 8; j++) s = max(s, gSsMax[wr][j]);
     s = split_scale(s);
     bool wlive = r0 + wr < R;
-    uint64_t yr = uint64_t(p.y) + uint64_t(wlive ? r0 + wr : 0) * SS_ROW_BYTES;
+    addr_t yr = uint64_t(p.y) + uint64_t(wlive ? r0 + wr : 0) * SS_ROW_BYTES;
     for (uint k0 = 0; k0 < K; k0 += SS_CHUNK)
     {
         GroupMemoryBarrierWithGroupSync();

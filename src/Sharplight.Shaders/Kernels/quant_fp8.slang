@@ -46,9 +46,9 @@ uint fp8x2_bits(uint u, bool hi, bool e5m2)
 
 // Address of the 8 codes [8g, 8g + 8) of row `row` and the multiplier of their half bits (256 * block scale for E4M3, 1 for
 // E5M2). blockValues: 0 for unscaled codes (rows of K bytes), else 32 or 128 (blocks of 4 + blockValues bytes).
-uint64_t fp8_group(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint blockValues, bool e5m2, out float multiplier)
+addr_t fp8_group(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint blockValues, bool e5m2, out float multiplier)
 {
-    uint64_t at = uint64_t(base) + rowBytes * row;
+    addr_t at = uint64_t(base) + rowBytes * row;
     multiplier = e5m2 ? 1.0 : 256.0;
     if (blockValues == 0)
     {
@@ -59,7 +59,7 @@ uint64_t fp8_group(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint bloc
 #if FP8_GROUPED
     // Group of 128 rows: the rows' codes (K = rowBytes * B / (B + 4) each), then per block the 128 rows' scales.
     uint64_t kCodes = rowBytes / (blockValues + 4) * blockValues;
-    uint64_t group = uint64_t(base) + rowBytes * (row & ~127u);
+    addr_t group = uint64_t(base) + rowBytes * (row & ~127u);
     multiplier *= asfloat(*(uint*)(group + 128 * kCodes + (g / groupsPerBlock) * 512 + (row & 127u) * 4));
     return group + kCodes * (row & 127u) + uint64_t(g) * 8;
 #elif FP8_SPLIT

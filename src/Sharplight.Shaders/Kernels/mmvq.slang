@@ -348,7 +348,7 @@ uint fp4_bytes(uint u)
 }
 
 // The 16 codes of one sub-block (8 bytes: value i in the low nibble of byte i, i + 8 in the high one) in value order.
-uint4 fp4_sub_block(uint64_t at)
+uint4 fp4_sub_block(addr_t at)
 {
     uint a = *(uint*)at;
     uint b = *(uint*)(at + 4);
@@ -369,17 +369,17 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.hi = uint4(fp4_bytes(q.z), fp4_bytes(q.w), fp4_bytes(q.z >> 4), fp4_bytes(q.w >> 4));
     c.off = 0.0;
 #else
-    uint64_t base = uint64_t(rowStart(w, ROW_BYTES, row));
+    addr_t base = uint64_t(rowStart(w, ROW_BYTES, row));
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
 #if WFMT == FMT_NVFP4
-    uint64_t at = base + uint64_t(ch >> 1) * 36;
-    uint64_t scales = at;
-    uint64_t codes = at + 4;
+    addr_t at = base + uint64_t(ch >> 1) * 36;
+    addr_t scales = at;
+    addr_t codes = at + 4;
     float g = 1.0;
 #else
-    uint64_t at = base + uint64_t(ch >> 1) * 40;
-    uint64_t scales = at + 4;
-    uint64_t codes = at + 8;
+    addr_t at = base + uint64_t(ch >> 1) * 40;
+    addr_t scales = at + 4;
+    addr_t codes = at + 8;
     float g = asfloat(*(uint*)at);
 #endif
     uint s = (ch & 1) * 2;
@@ -390,20 +390,20 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.off = 0.0;
 #else
 #if WFMT == FMT_Q4Z_G32C
-    uint64_t at = base + uint64_t(ch >> 3) * 148;
-    uint64_t codes = at + q4zc_codes_offset(ch & 7);
+    addr_t at = base + uint64_t(ch >> 3) * 148;
+    addr_t codes = at + q4zc_codes_offset(ch & 7);
 #elif WFMT == FMT_Q4Z_G32
-    uint64_t at = base + uint64_t(ch) * 20;
-    uint64_t codes = at + 4;
+    addr_t at = base + uint64_t(ch) * 20;
+    addr_t codes = at + 4;
 #elif WFMT == FMT_Q4Z_G128
-    uint64_t at = base + uint64_t(ch >> 2) * 68;
-    uint64_t codes = at + 4 + (ch & 3) * 16;
+    addr_t at = base + uint64_t(ch >> 2) * 68;
+    addr_t codes = at + 4 + (ch & 3) * 16;
 #elif WFMT == FMT_Q8Z_G32
-    uint64_t at = base + uint64_t(ch) * 36;
-    uint64_t codes = at + 4;
+    addr_t at = base + uint64_t(ch) * 36;
+    addr_t codes = at + 4;
 #else
-    uint64_t at = base + uint64_t(ch >> 2) * 132;
-    uint64_t codes = at + 4 + (ch & 3) * 32;
+    addr_t at = base + uint64_t(ch >> 2) * 132;
+    addr_t codes = at + 4 + (ch & 3) * 32;
 #endif
 #if WFMT == FMT_Q4Z_G32C
     c.d = f16tof32(uint(*(uint16_t*)(at + 64 + 2 * (ch & 7))));
@@ -512,7 +512,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 #else
     const uint blockBytes = 18;
 #endif
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(ch) * blockBytes;
+    addr_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(ch) * blockBytes;
     WChunk c;
     c.off = 0.0;
 #if WFMT == FMT_Q8_0
