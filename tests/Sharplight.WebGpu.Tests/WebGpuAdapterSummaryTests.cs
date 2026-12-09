@@ -73,4 +73,28 @@ public sealed class WebGpuAdapterSummaryTests
         Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.DiscreteGPU, subgroups: false).Features());
         Assert.DoesNotContain(DeviceFeatures.IntDot, Of(WgpuBackendType.Vulkan, WgpuAdapterType.DiscreteGPU, packed: false).Features());
     }
+
+    [Fact]
+    public void ConcurrentWorkgroupsAreEstimatedFromTheAdaptersTypeAndVendor()
+    {
+        static int Of(WgpuAdapterType type, string vendor = "", uint vendorId = 0, WgpuBackendType backend = WgpuBackendType.Vulkan) => new WebGpuAdapterSummary(
+            new WebGpuAdapterInfo(vendor, "", "Test GPU", "", backend, type, vendorId, 0, 0, 0), default, Float16: false, Subgroups: true, 32, 32)
+            .ToDeviceInfo(0, 1L << 30).ConcurrentWorkgroups;
+
+        // Discrete GPUs keep the large GPU's sizing (0 = unknown); integrated GPUs and CPU implementations are small.
+        Assert.Equal(0, Of(WgpuAdapterType.DiscreteGPU, vendorId: 0x10DE));
+        Assert.Equal(0, Of(WgpuAdapterType.DiscreteGPU));
+        Assert.Equal(64, Of(WgpuAdapterType.IntegratedGPU, vendorId: 0x1002));
+        Assert.Equal(64, Of(WgpuAdapterType.IntegratedGPU, backend: WgpuBackendType.Metal));
+        Assert.Equal(64, Of(WgpuAdapterType.CPU));
+        // Apple's GPUs whatever the type says.
+        Assert.Equal(64, Of(WgpuAdapterType.DiscreteGPU, vendorId: 0x106B, backend: WgpuBackendType.Metal));
+        // Browsers report no type: small unless the vendor builds discrete GPUs.
+        Assert.Equal(64, Of(WgpuAdapterType.Unknown, "apple"));
+        Assert.Equal(64, Of(WgpuAdapterType.Unknown, "intel"));
+        Assert.Equal(64, Of(WgpuAdapterType.Unknown, "qualcomm"));
+        Assert.Equal(64, Of(WgpuAdapterType.Unknown));
+        Assert.Equal(0, Of(WgpuAdapterType.Unknown, "nvidia"));
+        Assert.Equal(0, Of(WgpuAdapterType.Unknown, "AMD"));
+    }
 }
