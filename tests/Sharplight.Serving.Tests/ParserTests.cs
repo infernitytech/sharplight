@@ -95,11 +95,12 @@ public class ParserTests
     }
 
     [Fact]
-    public void UnknownToolName_StaysText()
+    public void UnknownToolName_InTheMarkers_IsACall()
     {
+        // #2563: the caller answers a call to a tool it does not offer; its markup does not end up in the answer.
         var ps = Parse("<tool_call>{\"name\":\"rm_rf\",\"arguments\":{}}</tool_call>", 100);
-        Assert.Empty(Calls(ps));
-        Assert.Contains("rm_rf", Join(ps, ChatOutputPieceKind.Content));
+        Assert.Equal("rm_rf", Assert.Single(Calls(ps)).Name);
+        Assert.Equal("", Join(ps, ChatOutputPieceKind.Content));
     }
 
     [Fact]
