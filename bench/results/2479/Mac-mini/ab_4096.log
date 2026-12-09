@@ -1,0 +1,15 @@
+round 0 before: 48.12 tok/s, 20.48 ms, 7.0 W, P7.0
+round 0 now: 48.23 tok/s, 20.45 ms, 7.1 W, P7.0
+round 0 all: 48.42 tok/s, 20.35 ms, 6.9 W, P7.0
+round 1 now: 48.25 tok/s, 20.42 ms, 7.1 W, P7.0
+round 1 all: 46.44 tok/s, 20.68 ms, 6.7 W, P7.0
+round 1 before: 48.13 tok/s, 20.49 ms, 7.1 W, P7.0
+round 2 all: 48.36 tok/s, 20.38 ms, 6.9 W, P7.0
+round 2 before: 48.17 tok/s, 20.43 ms, 7.2 W, P7.0
+round 2 now: 48.28 tok/s, 20.43 ms, 7.2 W, P7.0
+round 3 before: 48.30 tok/s, 20.41 ms, 7.2 W, P7.0
+round 3 now: 48.28 tok/s, 20.42 ms, 8.9 W, P7.0
+round 3 all: 48.38 tok/s, 20.37 ms, 7.0 W, P7.0
+round 4 now: 46.68 tok/s, 20.88 ms, 7.0 W, P7.0
+round 4 all: 48.25 tok/s, 20.40 ms, 7.0 W, P7.0
+round 4 before: 45.68 tok/s, 21.65 ms, 6.9 W, P7.0

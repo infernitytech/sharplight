@@ -26,3 +26,6 @@ What to know:
   split count from the run-time table (`n_past = keys - 1`) and ranges beyond it exit.
 - `SHARPLIGHT_ATTN_DECODE_MACROS=NAME=value,...` passes macros to the decode attention kernels; `KLANES` and `DEC_R` replace the
   lowering's lanes per key row and rows per lane group and batch (the derived macros follow).
+- #2479: Metal's default takes two rows per batch in ranges of 512 keys and more (`DEC_LONG_R` / `DEC_LONG_KEYS`);
+  `SHARPLIGHT_ATTN_DECODE_MACROS=DEC_LONG_R=1` is the one-row kernel, `DEC_LONG_KEYS=0` the long form in every range. The loop re-reads
+  cached keys, so below ~1,000 keys it does not show the model's launch time (docs/benchmarks/2479.md §1).

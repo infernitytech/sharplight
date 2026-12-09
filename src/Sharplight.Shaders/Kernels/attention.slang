@@ -449,7 +449,7 @@ uint64_t kv_key(uint64_t base, uint j)
 // and write the output directly, while long ones spread over many workgroups. Ranges beyond a row's split count exit.
 // Multi-sequence: every row has its own context length. Partials: part[split][t][h][DEC_PS] (acc, m, l).
 // Macros: HPW (divisor of HQ/HKV), KLANES (lanes sharing a key/value row, power of two <= SG), DEC_WG (threads), DEC_R
-// (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
+// (rows per lane group and batch; DEC_LONG_R, optional: rows of the batches a range fills, see decode), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
 // (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
@@ -5637,6 +5637,19 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 #define DEC_VC ((DV / 8 + KLANES - 1) / KLANES)   // 8-dim slices of a value row per lane
 #define DEC_NRG (DEC_WG / KLANES)                 // lane groups (key streams) per workgroup
 #define DEC_NSG (DEC_WG / SG)                     // subgroups per workgroup
+#ifndef DEC_LONG_KEYS
+#define DEC_LONG_KEYS 0
+#endif
+// DEC_LONG_R (optional, #2479; more than DEC_R): rows per lane group in the batches a range can fill (see the batch loop).
+#if defined(DEC_LONG_R) && DEC_LONG_R > DEC_R
+#define DEC_FORMS 2
+#define DEC_RMAX DEC_LONG_R
+#else
+#undef DEC_LONG_R
+#define DEC_LONG_R DEC_R
+#define DEC_FORMS 1
+#define DEC_RMAX DEC_R
+#endif
 
 #if DEC_FUSED_COMBINE
 #if DEC_WG != DC_WG
@@ -5712,80 +5725,91 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     }
 
     // Batch of DEC_BC keys: lane group rg takes rows c0 + i * DEC_NRG + rg (i < DEC_R), so neighbouring groups read
-    // neighbouring rows.
-    for (uint c0 = jBeg; c0 < jEnd; c0 += DEC_BC)
+    // neighbouring rows. DEC_LONG_R (#2479; above DEC_R): batches of DEC_LONG_R rows per lane group first, as long as the range
+    // has that many keys left (no masks), then the rest in batches of DEC_R rows; the range's keys and DEC_BC stay DEC_R's.
+    // DEC_LONG_KEYS: the keys a range needs for that form (a launch that runs such batches in three or more short ranges per row
+    // takes about a microsecond longer on Metal, which only a long range's time hides).
+    uint c0 = jBeg;
+    bool longRange = jEnd - jBeg >= uint(DEC_LONG_KEYS);
+    [ForceUnroll]
+    for (uint form = 0; form < DEC_FORMS; form++)
     {
-        Kv8 kb[DEC_R][DEC_KC];
-        Kv8 vb[DEC_R][DEC_VC];
-        [ForceUnroll]
-        for (uint i = 0; i < DEC_R; i++)
+        const bool whole = form + 1 < DEC_FORMS;          // batches of DEC_LONG_R rows: every row is a key of the range
+        const uint RB = whole ? DEC_LONG_R : DEC_R;       // rows per lane group and batch
+        for (; whole ? longRange && c0 + RB * DEC_NRG <= jEnd : c0 < jEnd; c0 += RB * DEC_NRG)
         {
-            uint j = c0 + i * DEC_NRG + rg;
-            uint64_t row = kv_row(kvRow, j) + hk;
+            Kv8 kb[DEC_RMAX][DEC_KC];
+            Kv8 vb[DEC_RMAX][DEC_VC];
             [ForceUnroll]
-            for (uint c = 0; c < DEC_KC; c++)
+            for (uint i = 0; i < RB; i++)
             {
-                uint d0 = (c * KLANES + kl) * 8;
-                kb[i][c] = j < jEnd && d0 < D ? load_kv8(p.kc, row * D + d0, false) : zero_kv8();
-            }
-            [ForceUnroll]
-            for (uint c = 0; c < DEC_VC; c++)
-            {
-                uint d0 = (c * KLANES + kl) * 8;
-                vb[i][c] = j < jEnd && d0 < DV ? load_kv8(p.vc, row * VRS + d0, true) : zero_kv8();
-            }
-        }
-
-        float s[DEC_R][HPW];
-        [ForceUnroll]
-        for (uint i = 0; i < DEC_R; i++)
-        {
-            [ForceUnroll] for (uint g = 0; g < HPW; g++) s[i][g] = 0;
-            [ForceUnroll]
-            for (uint c = 0; c < DEC_KC; c++)
-            {
-                float k[8];
-                unpack_kv8(kb[i][c], k);
+                uint j = c0 + i * DEC_NRG + rg;
+                uint64_t row = kv_row(kvRow, j) + hk;
                 [ForceUnroll]
-                for (uint g = 0; g < HPW; g++)
-                    [ForceUnroll] for (uint e = 0; e < 8; e++) s[i][g] += q[g][c * 8 + e] * k[e];
-            }
-        }
-        [ForceUnroll]
-        for (uint off = KLANES / 2; off > 0; off >>= 1)
-            [ForceUnroll] for (uint i = 0; i < DEC_R; i++) [ForceUnroll] for (uint g = 0; g < HPW; g++)
-                s[i][g] += WaveReadLaneAt(s[i][g], WaveGetLaneIndex() ^ off);
-
-        [ForceUnroll]
-        for (uint g = 0; g < HPW; g++)
-        {
-            float mNew = m[g];
-            [ForceUnroll]
-            for (uint i = 0; i < DEC_R; i++)
-            {
-#if HAS_SOFTCAP
-                s[i][g] = SOFTCAP * tanh(s[i][g] / SOFTCAP);
-#endif
-#if HAS_SCORE_BIAS
-                s[i][g] += SCORE_BIAS(h0 + g, c0 + i * DEC_NRG + rg, L - 1);
-#endif
-                if (c0 + i * DEC_NRG + rg < jEnd) mNew = max(mNew, s[i][g]);
-            }
-            float corr = exp(m[g] - mNew);
-            m[g] = mNew;
-            l[g] *= corr;
-            [ForceUnroll] for (uint e = 0; e < DEC_VC * 8; e++) acc[g][e] *= corr;
-            [ForceUnroll]
-            for (uint i = 0; i < DEC_R; i++)
-            {
-                float pv = c0 + i * DEC_NRG + rg < jEnd ? exp(s[i][g] - mNew) : 0.0;
-                l[g] += pv;
+                for (uint c = 0; c < DEC_KC; c++)
+                {
+                    uint d0 = (c * KLANES + kl) * 8;
+                    kb[i][c] = (whole || j < jEnd) && d0 < D ? load_kv8(p.kc, row * D + d0, false) : zero_kv8();
+                }
                 [ForceUnroll]
                 for (uint c = 0; c < DEC_VC; c++)
                 {
-                    float v[8];
-                    unpack_kv8(vb[i][c], v);
-                    [ForceUnroll] for (uint e = 0; e < 8; e++) acc[g][c * 8 + e] += pv * v[e];
+                    uint d0 = (c * KLANES + kl) * 8;
+                    vb[i][c] = (whole || j < jEnd) && d0 < DV ? load_kv8(p.vc, row * VRS + d0, true) : zero_kv8();
+                }
+            }
+
+            float s[DEC_RMAX][HPW];
+            [ForceUnroll]
+            for (uint i = 0; i < RB; i++)
+            {
+                [ForceUnroll] for (uint g = 0; g < HPW; g++) s[i][g] = 0;
+                [ForceUnroll]
+                for (uint c = 0; c < DEC_KC; c++)
+                {
+                    float k[8];
+                    unpack_kv8(kb[i][c], k);
+                    [ForceUnroll]
+                    for (uint g = 0; g < HPW; g++)
+                        [ForceUnroll] for (uint e = 0; e < 8; e++) s[i][g] += q[g][c * 8 + e] * k[e];
+                }
+            }
+            [ForceUnroll]
+            for (uint off = KLANES / 2; off > 0; off >>= 1)
+                [ForceUnroll] for (uint i = 0; i < RB; i++) [ForceUnroll] for (uint g = 0; g < HPW; g++)
+                    s[i][g] += WaveReadLaneAt(s[i][g], WaveGetLaneIndex() ^ off);
+
+            [ForceUnroll]
+            for (uint g = 0; g < HPW; g++)
+            {
+                float mNew = m[g];
+                [ForceUnroll]
+                for (uint i = 0; i < RB; i++)
+                {
+#if HAS_SOFTCAP
+                    s[i][g] = SOFTCAP * tanh(s[i][g] / SOFTCAP);
+#endif
+#if HAS_SCORE_BIAS
+                    s[i][g] += SCORE_BIAS(h0 + g, c0 + i * DEC_NRG + rg, L - 1);
+#endif
+                    if (whole || c0 + i * DEC_NRG + rg < jEnd) mNew = max(mNew, s[i][g]);
+                }
+                float corr = exp(m[g] - mNew);
+                m[g] = mNew;
+                l[g] *= corr;
+                [ForceUnroll] for (uint e = 0; e < DEC_VC * 8; e++) acc[g][e] *= corr;
+                [ForceUnroll]
+                for (uint i = 0; i < RB; i++)
+                {
+                    float pv = whole || c0 + i * DEC_NRG + rg < jEnd ? exp(s[i][g] - mNew) : 0.0;
+                    l[g] += pv;
+                    [ForceUnroll]
+                    for (uint c = 0; c < DEC_VC; c++)
+                    {
+                        float v[8];
+                        unpack_kv8(vb[i][c], v);
+                        [ForceUnroll] for (uint e = 0; e < 8; e++) acc[g][c * 8 + e] += pv * v[e];
+                    }
                 }
             }
         }

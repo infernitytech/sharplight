@@ -1,0 +1,10 @@
+round 0 before: 48.30 tok/s, 20.40 ms, 7.2 W, P7.0
+round 0 now: 48.42 tok/s, 20.35 ms, 7.8 W, P7.0
+round 1 now: 48.42 tok/s, 20.35 ms, 7.0 W, P7.0
+round 1 before: 48.35 tok/s, 20.39 ms, 7.2 W, P7.0
+round 2 before: 48.29 tok/s, 20.41 ms, 7.2 W, P7.0
+round 2 now: 48.47 tok/s, 20.33 ms, 6.9 W, P7.0
+round 3 now: 48.25 tok/s, 20.37 ms, 6.9 W, P7.0
+round 3 before: 48.32 tok/s, 20.39 ms, 7.2 W, P7.0
+round 4 before: 48.31 tok/s, 20.39 ms, 7.2 W, P7.0
+round 4 now: 48.10 tok/s, 20.44 ms, 6.9 W, P7.0

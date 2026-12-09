@@ -32,4 +32,6 @@ What to know:
 - Decode attention is not in `classes.sh`; `bench/s2473/attention.sh` runs it alone (#2473: klass builds the run-time table and the f16
   K / V caches, fields `u32s:` and `f16:`, and takes a 3-D grid `<x>x<y>x<z>`).
 - `QKV_GROUPS` sets the q / k / v launch's threadgroups for `classes.sh` where a switch changed them (1536 with 4 SIMD-groups per row).
+- `QUIET=85` (`watt.sh`, so `ab.py` too; #2479) waits until the CPUs are 85 % idle before each run: other slots' builds and tests
+  cost a decode run up to 20 % of its tok/s. It does not see a build that starts during the run — read the rounds.
 - A decode run at depth 0 lasts 4 s at 256 steps x 3 runs: 30-40 power samples. `steps.py` joins the warm-up step and the runs at depth 0.

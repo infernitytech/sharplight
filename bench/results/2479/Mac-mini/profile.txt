@@ -1,0 +1,30 @@
+Per-launch profile of the model (SHARPLIGHT_MTL_PROFILE=1 SHARPLIGHT_PROFILE_TOP=400, --bench <depth>, 4 decode steps unless noted),
+"attention layers.N.attn": fastest launch per layer, mean over the 36 layers, in µs. Forms (SHARPLIGHT_ATTN_DECODE_MACROS):
+  1 row      DEC_R 1, the form before #2479
+  2 masked   DEC_R=2 (#2473: every batch two rows, rows past the range masked)
+  2 whole    DEC_LONG_R=2,DEC_LONG_KEYS=0 (whole two-row batches without masks, then one-row batches; every range)
+  1 whole    the same loop pair with one row in the whole batches (experiment, not in the kernel)
+  2 whole, masked loads   as "2 whole" with the loads still under j < jEnd (experiment, not in the kernel)
+  threshold 1024   DEC_LONG_R=2,DEC_LONG_KEYS=1024: no range of these depths takes the long form
+
+depth (keys ~depth + 2)   1 row   2 masked   2 whole   1 whole   ranges x keys
+4                         7.90    9.18       7.69      7.74      1 x 6
+14                        8.39    9.34       8.85      8.40      1 x 16
+30                        9.44    10.06      10.46     9.93      1 x 32
+62                        11.11   12.03      12.52     12.51     1 x 64
+126                       15.15   15.19      16.77     17.73     1 x 128
+254                       17.82 / 17.71   18.11 / 17.84   17.97 / 17.98   -   2 x 128   (2 whole, masked loads: 17.39 / 17.45)
+400                       19.09 / 19.13   20.11 / 20.09   20.34 / 20.27   -   3 x 134   (2 whole, masked loads: 19.97 / 20.00)
+1000                      34.68 / 34.71   36.28 / 36.29   36.05 / 36.22   -   6 x 167   (2 whole, masked loads: 36.55 / 36.61)
+4096                      121.02 / 120.85 122.60 / 122.50 121.79 / 121.58 -   6 x 683   (2 whole, masked loads: 122.46 / 122.34)
+
+With the range threshold (two forms in the kernel, short ranges take the one-row loop), two runs each:
+depth   1 row            threshold 1024
+62      11.47 / 11.47    11.11 / 11.09
+400     19.41 / 19.33    19.31 / 19.42
+1000    34.80 / 34.84    35.08 / 34.92
+4096    121.43 / 121.24  121.16 / 120.97
+
+The loop alone (bench/s2473/attention.sh, ms per launch at P13, keys cached), 1 row / 2 masked / 2 whole:
+keys 8: 0.0041 / 0.0047 / 0.0042   20: 0.0055 / 0.0059 / 0.0054   40: 0.0068 / 0.0072 / 0.0065   100: 0.0112 / 0.0113 / 0.0105
+keys 200: 0.0185 / 0.0177 / 0.0183   250: 0.0231 / 0.0210 / 0.0221   380: 0.0222 / 0.0199 / 0.0204

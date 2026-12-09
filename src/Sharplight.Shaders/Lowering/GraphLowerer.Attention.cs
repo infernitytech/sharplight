@@ -2222,9 +2222,25 @@ internal sealed partial class GraphLowerer
     /// per step; batched steps see benchmarks section 53). MSL with 2 rows (#2473, <c>SHARPLIGHT_ATTN_DECODE_MACROS=DEC_R=2</c>): the lane
     /// group rescales its sums once per batch, so the launch draws less at depth (Apple M6, Qwen3-4B alone at 16,384 keys 7.7 → 6.9 W
     /// at the same launch time, the model 29.89 → 29.88 tok/s at 7.8 → 7.3 W), but a short context's launch takes 9.5 instead of 8.1 µs
-    /// (depth 0 and 4,096: 0.1-0.25 % fewer tok/s), so 1 stays (docs/benchmarks/2473.md).
+    /// (depth 0 and 4,096: 0.1-0.25 % fewer tok/s), so 1 stays (docs/benchmarks/2473.md) and long key ranges take two rows through
+    /// <see cref="DecodeLongRowsPerBatch"/> (#2479).
     /// </summary>
     private long DecodeRowsPerBatch => _opt.Target == ShaderTarget.Ptx ? 4 : 1;
+
+    /// <summary>
+    /// Key rows each lane group takes per batch in long key ranges (<c>DEC_LONG_R</c>, with <see cref="DecodeLongRangeKeys"/>), or 0 for
+    /// <see cref="DecodeRowsPerBatch"/> everywhere: 2 on MSL where a batch has one row (#2479, docs/benchmarks/2479.md). A range of at
+    /// least <see cref="DecodeLongRangeKeys"/> keys runs whole batches of that many rows without masks, then its last keys in batches of
+    /// <c>DEC_R</c> rows; the key ranges themselves (<c>DEC_BC</c>, <c>DEC_MIN_KEYS</c>, the split count) stay <c>DEC_R</c>'s, so
+    /// <see cref="DecodeAttentionPlan"/> does not know the form. The lane group rescales its sums once per batch, which is a good part
+    /// of what the memory-bound launch draws power for: Apple M6, Qwen3-4B 4-bit at depth 4,096 / 8,192 / 16,384 48.31 → 48.42 /
+    /// 39.96 → 40.12 / 29.60 → 29.89 tok/s at 7.2 → 6.9 / 7.3 → 6.9 / 7.4 → 6.7 W (rotated medians). Short ranges keep one row: a launch that runs
+    /// two-row batches in ranges of 130-170 keys takes 1-1.5 µs longer (depth 0: 60.99 → 60.81 tok/s with the form in every range).
+    /// </summary>
+    private long DecodeLongRowsPerBatch => _opt.Target == ShaderTarget.Metal ? 2 : 0;
+
+    /// <summary>Keys of a key range from which the decode attention takes <see cref="DecodeLongRowsPerBatch"/> rows per batch (<c>DEC_LONG_KEYS</c>).</summary>
+    private const long DecodeLongRangeKeys = 512;
 
     /// <summary>
     /// The decode attention's split configuration for head size <paramref name="headSize"/> (<c>SHARPLIGHT_ATTN_DECODE_CFG</c>: workgroups
@@ -2363,6 +2379,7 @@ internal sealed partial class GraphLowerer
             [
                 ("HPW", heads), ("KLANES", keyLanes), ("DEC_WG", threads), ("DEC_R", rowsPerBatch), ("DEC_BC", batch),
                 ("DEC_MAX_SPLITS", cfg[2]), ("DEC_MIN_KEYS", keys), ("DEC_TARGET_WG", target),
+                .. DecodeLongRowsPerBatch > rowsPerBatch ? [("DEC_LONG_R", DecodeLongRowsPerBatch), ("DEC_LONG_KEYS", DecodeLongRangeKeys)] : Array.Empty<(string, long)>(),
             ];
             foreach (var (name, value) in decodeMacros)
             {
