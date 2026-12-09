@@ -81,6 +81,14 @@
 #ifndef MM_EPI_DIRECT
 #define MM_EPI_DIRECT 0
 #endif
+// SPLITK_Y0 (gemm / gemm_wide with GEMM_SPLITK > 1 and splitk_reduce, #2700): K slice 0 stores its raw sums into the output itself
+// (the GEMM's yout, rows of Y_STRIDE) and slices 1 .. SPLITK - 1 into the partials [SPLITK - 1][T][N] (the GEMM's y, the reduction's
+// x); the reduction starts from y's raw sum, adds the partials in slice order (bit-identical to the sum from zero) and stores y in
+// place (each element read and written by one thread). Saves a slice of partials; only the plain store form (no epilogue, block-split,
+// f16 copy or multi-output store).
+#ifndef SPLITK_Y0
+#define SPLITK_Y0 0
+#endif
 // Y_SPLIT (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce; #429): the store also writes the stored values (after MM_EPI) as
 // block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES) into ys, the x of a split-f16 GEMM reading them with X_BLOCKS; 1 = f32 rows
 // too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block) and,
@@ -231,8 +239,9 @@ struct Params
     uint* yh16_flags;   // per row: 0, or the bits of the largest magnitude from 2^15 on (f16_range_fixup clears them)
 #endif
 #endif
-#if SPLITK_FUSED || MULTI > 1
-    float* yout;      // gemm_cm2 with SPLITK_FUSED (splitk.slang): the reduced output (y holds the partial slices)
+#if SPLITK_FUSED || MULTI > 1 || (SPLITK_Y0 && GEMM_SPLITK > 1)
+    float* yout;      // gemm_cm2 with SPLITK_FUSED (splitk.slang): the reduced output (y holds the partial slices); gemm / gemm_wide
+                      // with SPLITK_Y0: the output, which takes K slice 0's raw sums
 #endif
 #if SPLITK_FUSED
     uint* arrivals;   // per output tile: the split workgroups arrived so far (zero between launches)
@@ -2093,6 +2102,18 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define TM (BM / 16)
 #define TN 4
 
+// The store of output (t, n)'s sum v of the workgroup's K range: with SPLITK_Y0, slice 0 into the output (p.yout, rows of Y_STRIDE),
+// the others into their partials. Two stores, not a selected pointer: on WGSL a pointer keeps its constant slot (webgpu.md).
+#if GEMM_SPLITK > 1 && SPLITK_Y0
+#define GEMM_SPLITK_STORE(t, n, v)                                                  \
+    {                                                                               \
+        if (gid.z == 0) p.yout[uint64_t(t) * Y_STRIDE + (n)] = (v);                 \
+        else yb[uint64_t(t) * yStride + (n)] = (v);                                 \
+    }
+#else
+#define GEMM_SPLITK_STORE(t, n, v) { yb[uint64_t(t) * yStride + (n)] = (v); }
+#endif
+
 groupshared float sX[BK][BM + 4];
 groupshared float sW[BK][BN + 4];
 
@@ -2114,7 +2135,11 @@ void gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     const uint kShare = ((K + BK - 1) / BK + GEMM_SPLITK - 1) / GEMM_SPLITK * BK;
     uint kBegin = gid.z * kShare;
     uint kEnd = min(uint(K), kBegin + kShare);
+#if SPLITK_Y0
+    float* yb = p.y + uint64_t(gid.z == 0 ? 0 : gid.z - 1) * p.T * N;   // slice 0 stores through p.yout (gemm_store)
+#else
     float* yb = p.y + uint64_t(gid.z) * p.T * N;
+#endif
     const uint yStride = N;
 #else
     uint kBegin = 0;
@@ -2168,7 +2193,7 @@ void gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         for (int j = 0; j < TN; j++)
         {
             uint n = n0 + tx * TN + j;
-            if (n < N) yb[uint64_t(t) * yStride + n] = acc[i][j];
+            if (n < N) GEMM_SPLITK_STORE(t, n, acc[i][j]);
         }
     }
 }
@@ -2265,7 +2290,11 @@ void gemm_wide(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     const uint kShare = ((K + WBK - 1) / WBK + GEMM_SPLITK - 1) / GEMM_SPLITK * WBK;
     uint kBegin = gid.z * kShare;
     uint kEnd = min(uint(K), kBegin + kShare);
+#if SPLITK_Y0
+    float* yb = p.y + uint64_t(gid.z == 0 ? 0 : gid.z - 1) * p.T * N;   // slice 0 stores through p.yout (GEMM_SPLITK_STORE)
+#else
     float* yb = p.y + uint64_t(gid.z) * p.T * N;
+#endif
     const uint yStride = N;
 #else
     uint kBegin = 0;
@@ -2321,7 +2350,7 @@ void gemm_wide(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         for (int j = 0; j < 8; j++)
         {
             uint n = n0 + (j < 4 ? tx * 4 + j : 64 + tx * 4 + j - 4);
-            if (n < N) yb[uint64_t(t) * yStride + n] = acc[i][j];
+            if (n < N) GEMM_SPLITK_STORE(t, n, acc[i][j]);
         }
     }
 }
@@ -5658,6 +5687,9 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
 #if Y_HALF && (Y_SPLIT || MULTI > 1)
 #error "splitk_reduce with Y_HALF takes no block-split rows and no multi-output form"
 #endif
+#if SPLITK_Y0 && Y_SPLIT
+#error "splitk_reduce with SPLITK_Y0 takes only the plain store"
+#endif
 #if Y_SPLIT
 #if N % 32 != 0 || MULTI > 1 || defined(X_RS)
 #error "splitk_reduce with Y_SPLIT needs N % 32 == 0, no multi-output form and no row-ranged x"
@@ -5697,8 +5729,17 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     if (n % 32 == 0) *(float*)(row + 2 * Y_SPLIT_HALVES * uint64_t(N) + (n / 32) * 4) = 1.0 / sc;
 #else
     if (i >= total) return;
+#if SPLITK_Y0
+#if MULTI > 1 || MM_EPI || Y_HALF || MM_EPI_F16 || defined(X_RS)
+#error "splitk_reduce with SPLITK_Y0 takes only the plain store"
+#endif
+    // Slice 0's raw sum is in y (#2700), the partials hold slices 1 .. SPLITK - 1: 0 + s0 is s0, so the sum is the one from zero.
+    float s = p.y[(i / N) * Y_STRIDE + i % N];
+    [ForceUnroll] for (uint z = 0; z + 1 < SPLITK; z++) s += p.x[z * total + i];
+#else
     float s = 0;
     [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += p.x[z * total + i];
+#endif
 #ifdef X_RS
     // The GEMM read a row-ranged f16 copy of its activations (common.slang, f16_range_scale), bound as w here.
     s *= f16_range_inverse(*(uint*)(uint64_t(p.w) + X_RS + (i / N) * 4));

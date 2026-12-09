@@ -106,29 +106,82 @@ public sealed class SplitKArenaScratchTests
     /// <summary>
     /// #2470: where the partials are in the arena, no batch's SIMT split asks for more partial bytes than the largest batch's split (the
     /// arena is laid out once for the largest batch): the [1024 → 4096] product splits 448 rows in 4 (1,792 rows of partials) on devices
-    /// with their own buffers, against 2 x 512 at 512 rows; ordered devices split 448 rows in 2.
+    /// with their own buffers, against 2 x 512 at 512 rows; ordered devices split 448 rows in 2. Ordered devices store K slice 0 into
+    /// the output (#2700), so their partials hold one slice fewer (at least one slice of the largest batch is the cap).
     /// </summary>
     [Fact]
     public void OrderedDevicesCapTheSplitAtTheLargestBatchsPartials()
     {
-        static (long Worst, long AtMax) PartialRows(KernelLaunch launch)
+        static (long Worst, long AtMax) PartialRows(KernelLaunch launch, int inOutput)
         {
             long PartialRowsAt(long rows)
             {
                 var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
-                return launch.Select(b) is { } variant ? variant.Grid(b).Z * rows : rows;
+                return launch.Select(b) is { } variant ? (variant.Grid(b).Z - inOutput) * rows : rows;
             }
 
-            return (Enumerable.Range(1, MaxRows).Max(r => PartialRowsAt(r)), PartialRowsAt(MaxRows));
+            return (Enumerable.Range(1, MaxRows).Max(r => PartialRowsAt(r)), Math.Max(PartialRowsAt(MaxRows), MaxRows));
         }
 
-        var rotating = SplitLaunches(Lower(ordered: false, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(PartialRows).ToList();
-        var ordered = SplitLaunches(Lower(ordered: true, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(PartialRows).ToList();
+        var rotating = SplitLaunches(Lower(ordered: false, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(l => PartialRows(l, 0)).ToList();
+        var ordered = SplitLaunches(Lower(ordered: true, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(l => PartialRows(l, 1)).ToList();
         Assert.Equal(rotating.Count, ordered.Count);
         Assert.Contains(rotating, p => p.Worst > p.AtMax);
         Assert.All(ordered, p => Assert.True(p.Worst <= p.AtMax, $"{p.Worst} partial rows at a smaller batch, {p.AtMax} at {MaxRows} rows"));
 
         // The largest batch keeps its split.
-        Assert.Equal(rotating.Select(p => p.AtMax), ordered.Select(p => p.AtMax));
+        static long SplitAtMax(KernelLaunch launch)
+        {
+            var b = new Bindings(new Dictionary<string, long> { ["T"] = MaxRows });
+            return launch.Select(b) is { } variant ? variant.Grid(b).Z : 1;
+        }
+
+        Assert.Equal(SplitLaunches(Lower(ordered: false, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(SplitAtMax),
+            SplitLaunches(Lower(ordered: true, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(SplitAtMax));
+    }
+
+    /// <summary>
+    /// #2700: where the partials are in the arena, K slice 0 of a split SIMT GEMM stores into the product's output and the reduction
+    /// completes it in place (reads and writes the output): the partials hold one slice fewer than on devices with their own buffers.
+    /// </summary>
+    [Fact]
+    public void OrderedDevicesStoreSliceZeroIntoTheOutput()
+    {
+        static List<(KernelLaunch Gemm, KernelLaunch Reduce)> Pairs(KernelProgram program)
+        {
+            var split = SplitLaunches(program);
+            return [.. split.Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal))
+                .Select(g => (g, split.Single(r => r.Name.EndsWith("reduce", StringComparison.Ordinal) && r.Nodes.SequenceEqual(g.Nodes))))];
+        }
+
+        static long MaxPartialRows(KernelLaunch gemm, int slicesInOutput)
+            => Enumerable.Range(1, MaxRows).Max(rows =>
+            {
+                var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
+                return gemm.Select(b) is { } variant ? (variant.Grid(b).Z - slicesInOutput) * rows : 0;
+            });
+
+        var rotating = Pairs(Lower(ordered: false, out _));
+        var ordered = Pairs(Lower(ordered: true, out _));
+        Assert.Equal(rotating.Count, ordered.Count);
+        foreach (var (gemm, reduce) in rotating)
+        {
+            var output = Assert.Single(reduce.Writes);
+            Assert.DoesNotContain(gemm.Writes, w => w.Overlaps(output));
+            Assert.DoesNotContain(reduce.Reads, r => r.Overlaps(output));
+        }
+
+        foreach (var (gemm, reduce) in ordered)
+        {
+            var output = Assert.Single(reduce.Writes);
+            Assert.Contains(output, gemm.Writes);
+            Assert.Contains(output, reduce.Reads);
+            long rowBytes = (output.End - output.Start) / MaxRows;
+            var partial = Assert.Single(gemm.Writes, w => !w.Equals(output));
+            Assert.False(partial.Overlaps(output));
+            Assert.True(partial.End - partial.Start <= Math.Max(16, MaxPartialRows(gemm, 1) * rowBytes),
+                $"{gemm.Name}: {partial.End - partial.Start} bytes of partials for {MaxPartialRows(gemm, 1)} rows of {rowBytes} bytes");
+            Assert.Contains(partial, reduce.Reads);
+        }
     }
 }
