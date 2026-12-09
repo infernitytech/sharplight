@@ -133,6 +133,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         WarmUp = defaults.WarmUp;
         OwnVoice = defaults.OwnVoice;
+        ImageTokens = defaults.ImageTokens ?? 0;
+        DefaultImageTokens = defaults.DefaultImageTokens ?? 0;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
         _ready = true;
@@ -337,6 +339,17 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool OwnVoice { get; set; }
 
+    /// <summary>
+    /// Compiled per-image token bound of a vision-capable language model (<c>LlmLoadOptions.ImageTokens</c>); 0 (or a non-positive value) leaves it unset: the model's
+    /// own pixel budget, at most 1,024 tokens.
+    /// </summary>
+    [ObservableProperty]
+    public partial double ImageTokens { get; set; }
+
+    /// <summary>Token budget of chat images whose detail is auto (<c>ModelServiceOptions.DefaultImageTokens</c>); 0 (or a non-positive value) leaves it unset: the compiled bound.</summary>
+    [ObservableProperty]
+    public partial double DefaultImageTokens { get; set; }
+
     /// <summary>Overall load progress, 0 to 1.</summary>
     [ObservableProperty]
     public partial double Progress { get; set; }
@@ -488,6 +501,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
             WarmUp = IsSpeechRecognizer ? WarmUp : true,
             OwnVoice = !IsLanguageModel || OwnVoice,
+            ImageTokens = IsLanguageModel ? PositiveOrNull(ImageTokens) : null,
+            DefaultImageTokens = IsLanguageModel ? PositiveOrNull(DefaultImageTokens) : null,
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
         };
@@ -760,6 +775,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         CpuOffload = settings.CpuOffload && CanOffload;
         ExpertsOnDisk = settings.ExpertsOnDisk && CpuOffload;
     }
+
+    private static int? PositiveOrNull(double value) => value >= 1 ? (int)Math.Min(value, int.MaxValue) : null;
 
     private string UniqueId(string id)
     {

@@ -304,7 +304,7 @@ class ChatPart(_Struct):
         ("samples", POINTER(c_float)),
         ("frames", c_size_t),
         ("sample_rate", c_uint32),
-        ("reserved", c_uint32),
+        ("image_tokens", c_uint32),
     ]
 
 

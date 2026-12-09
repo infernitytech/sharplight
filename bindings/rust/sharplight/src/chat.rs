@@ -498,7 +498,7 @@ fn marshal(request: &ChatRequest) -> Result<Marshalled> {
                 samples: ptr::null(),
                 frames: 0,
                 sample_rate: 0,
-                reserved: 0,
+                image_tokens: 0,
             };
             match part {
                 Part::Text(text) => {

@@ -52,6 +52,46 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task ImageTokens_ReachTheLoadAndServiceOptions_AndNonPositiveValuesAreUnset()
+    {
+        using var services = new TestServices();
+        var panel = await OpenAsync(services);
+
+        Assert.Null(panel.ToRequest().Settings.ImageTokens);
+        Assert.Null(panel.ToRequest().Settings.DefaultImageTokens);
+
+        panel.ImageTokens = 1536;
+        panel.DefaultImageTokens = 512;
+        var settings = panel.ToRequest().Settings;
+        Assert.Equal(1536, settings.ImageTokens);
+        Assert.Equal(512, settings.DefaultImageTokens);
+        Assert.Equal(new Sharplight.Vision.ImageTokenLimits(null, 1536), EngineModelRuntime.ImageTokensOf(settings));
+        Assert.Equal(512, EngineModelRuntime.ServiceOptions(settings, null).DefaultImageTokens);
+
+        panel.ImageTokens = -5;
+        panel.DefaultImageTokens = 0;
+        settings = panel.ToRequest().Settings;
+        Assert.Null(settings.ImageTokens);
+        Assert.Null(settings.DefaultImageTokens);
+        Assert.Null(EngineModelRuntime.ImageTokensOf(settings));
+        Assert.Null(EngineModelRuntime.ServiceOptions(settings, null).DefaultImageTokens);
+
+        // The settings file remembers both.
+        var path = Path.Combine(Path.GetTempPath(), $"image-tokens-{Guid.NewGuid():N}.json");
+        try
+        {
+            JsonSettingsService.Save(path, new AppSettings { DefaultLoad = new LoadSettings { ImageTokens = 640, DefaultImageTokens = 320 } });
+            var remembered = JsonSettingsService.Load(path).DefaultLoad;
+            Assert.Equal(640, remembered.ImageTokens);
+            Assert.Equal(320, remembered.DefaultImageTokens);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task LowPrecisionModes_AreOff_OnADeviceWithoutTheTensorCoreFeatures()
     {
         using var services = new TestServices();

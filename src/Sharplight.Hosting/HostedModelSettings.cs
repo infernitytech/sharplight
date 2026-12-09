@@ -49,6 +49,12 @@ public sealed record HostedModelSettings
     /// <summary>Vision projector file, or null.</summary>
     public string? Projector { get; init; }
 
+    /// <summary>The compiled bound of one image's tokens of a vision chat model (<see cref="Llm.LlmLoadOptions.ImageTokens"/>), or null for the model's own budget.</summary>
+    public int? ImageTokens { get; init; }
+
+    /// <summary>The token budget of a vision chat model's <c>auto</c>-detail images (<see cref="Llm.Serving.Chat.ModelServiceOptions.DefaultImageTokens"/>), or null for the compiled bound.</summary>
+    public int? DefaultImageTokens { get; init; }
+
     /// <summary>Chat template file that replaces the model's own, or null.</summary>
     public string? ChatTemplate { get; init; }
 
@@ -110,7 +116,7 @@ public sealed record HostedModelSettings
     /// <param name="model">The model and its own tuning keys.</param>
     /// <param name="defaults">The host's defaults (<see cref="SharplightHostingOptions.Defaults"/>), or null for the built-in ones only.</param>
     /// <returns>The effective settings.</returns>
-    /// <exception cref="ArgumentException">The model has no name or no path, or an expert read depth or prediction depth out of range.</exception>
+    /// <exception cref="ArgumentException">The model has no name or no path, an expert read depth or prediction depth out of range, or an image token budget that is not positive.</exception>
     public static HostedModelSettings Resolve(HostedModelOptions model, HostedModelTuning? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -138,6 +144,8 @@ public sealed record HostedModelSettings
             KvCacheTokens = model.KvCacheTokens ?? defaults.KvCacheTokens,
             KvCacheType = model.KvCacheType ?? defaults.KvCacheType,
             Projector = model.Projector ?? defaults.Projector,
+            ImageTokens = Positive(model.ImageTokens ?? defaults.ImageTokens, "imageTokens", model.Name),
+            DefaultImageTokens = Positive(model.DefaultImageTokens ?? defaults.DefaultImageTokens, "defaultImageTokens", model.Name),
             ChatTemplate = model.ChatTemplate ?? defaults.ChatTemplate,
             ResponseFormatHint = model.ResponseFormatHint ?? defaults.ResponseFormatHint,
             Auxiliary = model.Auxiliary is { } auxiliary ? new Dictionary<string, string>(auxiliary, StringComparer.Ordinal) : new Dictionary<string, string>(),
@@ -159,5 +167,11 @@ public sealed record HostedModelSettings
             Description = model.Description ?? model.Path,
         };
     }
-}
 
+    private static int? Positive(int? value, string key, string model)
+    {
+        return value is <= 0
+            ? throw new ArgumentException($"Model '{model}': {key} must be positive (got {value}); leave it unset for the built-in default.", nameof(model))
+            : value;
+    }
+}

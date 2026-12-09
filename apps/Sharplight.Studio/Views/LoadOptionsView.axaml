@@ -357,6 +357,19 @@
             <TextBlock Classes="caption" TextWrapping="Wrap"
                        Text="Only for models that ship their own speech models (about 1.5 GB more memory, loaded on the first spoken answer). Off: they are not loaded." />
           </StackPanel>
+          <Grid ColumnDefinitions="*,10,*" IsVisible="{Binding IsLanguageModel}">
+            <StackPanel>
+              <TextBlock Classes="label" Text="Image tokens" />
+              <NumericUpDown x:Name="ImageTokensBox" Value="{Binding ImageTokens}" Minimum="0" Maximum="65536" Increment="64" FormatString="0"
+                             ToolTip.Tip="Most tokens one image takes (compiled into the model). 0 = the model's own pixel budget, at most 1,024." />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Classes="label" Text="Default image tokens" />
+              <NumericUpDown x:Name="DefaultImageTokensBox" Value="{Binding DefaultImageTokens}" Minimum="0" Maximum="65536" Increment="64" FormatString="0"
+                             ToolTip.Tip="Tokens of chat images whose detail is auto (low uses 256, high the image tokens above). 0 = the image tokens." />
+            </StackPanel>
+          </Grid>
+          <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding IsLanguageModel}" Text="Vision models only; 0 keeps the defaults." />
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

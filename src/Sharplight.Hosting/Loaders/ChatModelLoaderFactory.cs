@@ -61,7 +61,8 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         new LlmChatModelLoader(loader, context.Settings.Name, context.Settings.Path, load, CreateChatOptions(context)).Compile(cancellationToken);
     }
 
-    private static LlmLoadOptions CreateLoadOptions(HostedModelLoadContext context, DevicePlacement placement)
+    /// <summary>The load options of a hosted chat model on <paramref name="placement"/>.</summary>
+    internal static LlmLoadOptions CreateLoadOptions(HostedModelLoadContext context, DevicePlacement placement)
     {
         var settings = context.Settings;
         var auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
@@ -85,6 +86,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             MaxBatchTokens = settings.BatchTokens,
             Slots = Math.Max(1, settings.Slots),
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
+            ImageTokens = settings.ImageTokens is { } imageTokens ? new ImageTokenLimits(MaxTokens: imageTokens) : null,
             Auxiliary = auxiliary,
         };
         load.DisabledFeatures.UnionWith(settings.DisabledFeatures);
@@ -111,6 +113,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
                 SpokenFirstAudioHold = settings.SpokenFirstAudioHold,
+                DefaultImageTokens = settings.DefaultImageTokens,
             },
             VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };

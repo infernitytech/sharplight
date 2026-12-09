@@ -132,6 +132,18 @@ internal sealed record LoadSettings
     public bool OwnVoice { get; init; } = true;
 
     /// <summary>
+    /// The compiled per-image token bound of a vision-capable chat model (<c>LlmLoadOptions.ImageTokens</c>, as the maximum of an <c>ImageTokenLimits</c>); null (default)
+    /// keeps the model's own pixel budget, at most 1,024 tokens. Other models ignore it.
+    /// </summary>
+    public int? ImageTokens { get; init; }
+
+    /// <summary>
+    /// The token budget of chat images whose detail is auto (<c>ModelServiceOptions.DefaultImageTokens</c>); null (default) uses the compiled bound
+    /// (<see cref="ImageTokens"/>). Requests with detail low or high keep their own budgets. Other models ignore it.
+    /// </summary>
+    public int? DefaultImageTokens { get; init; }
+
+    /// <summary>
     /// The settings file's former reduced-precision switch (<c>AllowReducedPrecision</c>), read only so <see cref="Migrated"/> can turn it into
     /// <see cref="MatrixPrecision"/> <c>Reduced</c>; never written.
     /// </summary>
