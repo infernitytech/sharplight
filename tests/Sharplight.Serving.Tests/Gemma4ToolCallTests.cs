@@ -137,10 +137,14 @@ public class Gemma4ToolCallTests
     }
 
     [Fact]
-    public void Parser_UnknownToolOrBadBlock_IsContent()
+    public void Parser_UnknownToolIsACall_BadBlockIsContent()
     {
-        string unknown = $"<|tool_call>call:send_mail{{to:{Q}x{Q}}}<tool_call|>";
-        Assert.Equal(("", unknown, 0), Count(Parse(unknown)));
+        // #2563: a call to a tool the request does not offer is still a call (the caller answers it as unknown), not markup in the answer.
+        var (_, content, calls) = Parse($"<|tool_call>call:write_file{{content:{Q}Hello world{Q},path:{Q}test_file.txt{Q}}}<tool_call|>");
+        Assert.Equal("", content);
+        var call = Assert.Single(calls);
+        Assert.Equal("write_file", call.Name);
+        Assert.Equal("""{"content":"Hello world","path":"test_file.txt"}""", call.ArgumentsJson);
         string bad = "<|tool_call>call:get_weather{city:<tool_call|>";
         Assert.Equal(("", bad, 0), Count(Parse(bad)));
 

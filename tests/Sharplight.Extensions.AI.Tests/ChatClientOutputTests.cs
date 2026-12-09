@@ -112,12 +112,13 @@ public class ChatClientOutputTests
     }
 
     [Fact]
-    public async Task CallsToToolsThatWereNotOfferedStayText()
+    public async Task CallsToToolsThatWereNotOfferedAreCalls()
     {
+        // #2563: the model's call markup never becomes the answer; a function-invoking client answers the unknown call.
         var tool = AIFunctionFactory.Create(() => "x", "offered");
         var (all, _) = await RunAsync(Tools(tool), false, "<tool_call>{\"name\":\"other\",\"arguments\":{}}</tool_call>");
-        Assert.Empty(all.OfType<FunctionCallContent>());
-        Assert.Contains("other", Text(all));
+        Assert.Equal("other", Assert.Single(all.OfType<FunctionCallContent>()).Name);
+        Assert.DoesNotContain("other", Text(all));
     }
 
     [Fact]
