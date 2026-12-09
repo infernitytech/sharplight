@@ -11,7 +11,7 @@ public sealed class WgslSourceRewriterTests
         string s = WgslSourceRewriter.Rewrite("float* q = p.x + 4;\n*q = 1;\nuint64_t a = uint64_t(q) + 8ull;\n", isPrelude: false);
         Assert.Contains("SlPtr<float> q = p.x + 4;", s, StringComparison.Ordinal);
         Assert.Contains("(q)[0] = 1;", s, StringComparison.Ordinal);
-        Assert.Contains("uint a = uint(q) + 8u;", s, StringComparison.Ordinal);
+        Assert.Contains("uint a = sl_u64(q) + 8u;", s, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -87,5 +87,19 @@ public sealed class WgslSourceRewriterTests
         Assert.Contains("struct Params { SlPtr<float> in0; SlPtr<SlI64> in1; SlPtr<SlU64> out0; uint n; };", s, StringComparison.Ordinal);
         Assert.Contains("int ii = int(p.in1[(d1)]);", s, StringComparison.Ordinal);
         Assert.Contains("SlPtr<SlI64> q = SlPtr<SlI64>(p.out0);", s, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SixtyFourBitConversionsKeepTheSlotOfAPointer()
+    {
+        // #2482: `uint64_t(x)` becomes wgsl_ptr.slang's sl_u64 (an SlAddr of a pointer, uint of a number); casts of the address take
+        // the SlAddr, and the `uint64_t` type and C-style casts stay 32-bit integers.
+        string s = WgslSourceRewriter.Rewrite(
+            "uint w = *(uint*)(uint64_t(p.y) + Y_RS + uint64_t(row) * 4);\naddr_t yr = uint64_t (p.y);\nuint64_t n = (uint64_t)row * K;\n",
+            isPrelude: false);
+        Assert.Contains("uint w = (SlPtr<uint>((sl_u64(p.y) + Y_RS + sl_u64(row) * 4)))[0];", s, StringComparison.Ordinal);
+        Assert.Contains("addr_t yr = sl_u64(p.y);", s, StringComparison.Ordinal);
+        Assert.Contains("uint n = (uint)row * K;", s, StringComparison.Ordinal);
+        Assert.DoesNotContain("uint64_t", s, StringComparison.Ordinal);
     }
 }

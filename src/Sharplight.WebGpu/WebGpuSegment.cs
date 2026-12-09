@@ -135,6 +135,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     private readonly List<int> _transitions = [];
     /// <summary>Recording order of each launch set (<see cref="HazardTracker.Order(IReadOnlyList{KernelLaunch}, Bindings, bool, Dictionary{string, ValueTuple{int, bool}[]}, int)"/>).</summary>
     private readonly Dictionary<string, (int Index, bool BarrierBefore)[]> _orders = [];
+    /// <summary>The recording order of each launch list (0 the program, 1 its resets) per reorder flag and symbol values (<see cref="Order"/>, #2484).</summary>
+    private readonly Dictionary<(int Scope, bool Reorder, string Symbols), List<(KernelLaunch Launch, int Index, KernelVariant Variant, bool BarrierBefore)>> _selections = [];
+    /// <summary>Most entries <see cref="_selections"/> keeps (step shapes: row counts of decode, prefill chunks, ...).</summary>
+    private const int MaxSelections = 256;
     /// <summary>Bind groups of the transition dispatches, by the handles they bind.</summary>
     private readonly Dictionary<string, nint> _transitionGroups = [];
     private readonly Dictionary<(KernelLaunch Launch, CompiledKernel Kernel, bool Folded), WebGpuPipeline> _pipelines = [];
@@ -400,9 +404,59 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         return (ordered.Count, barriers);
     }
 
-    // The recording order of the launches that run for the bindings (HazardTracker's barrier batches; program order without reorder).
+    // The recording order of the launches that run for the bindings (HazardTracker's barrier batches; program order without reorder),
+    // memoized by the bound symbol values (#2484): the variant conditions and the order are functions of the bindings alone (the Vulkan
+    // provider reuses a recording per symbol values on the same grounds), while selecting them scans every launch's conditions — ~66 us
+    // per decode step for Qwen3-0.6B Q8_0's 1,237 launches with int_dot. Decode steps bind the same values (the past length is a runtime
+    // scalar), so they reuse one list. Callers must not change the returned list.
     private List<(KernelLaunch Launch, int Index, KernelVariant Variant, bool BarrierBefore)> Order(IReadOnlyList<KernelLaunch> launches, Bindings bindings, bool reorder)
-        => HazardTracker.Order(launches, bindings, reorder, _orders, ReferenceEquals(launches, _program.Launches) ? 0 : 1);
+    {
+        int scope = ReferenceEquals(launches, _program.Launches) ? 0 : ReferenceEquals(launches, _program.ResetLaunches) ? 1 : -1;
+        if (scope < 0)
+        {
+            return HazardTracker.Order(launches, bindings, reorder, _orders, 2);
+        }
+
+        var key = (scope, reorder, SelectionKey(bindings));
+        if (!_selections.TryGetValue(key, out var ordered))
+        {
+            if (_selections.Count >= MaxSelections)
+            {
+                _selections.Clear();
+            }
+
+            ordered = HazardTracker.Order(launches, bindings, reorder, _orders, scope);
+            _selections[key] = ordered;
+        }
+
+        return ordered;
+    }
+
+    // The bound symbol values in symbol order ("N=1;R=1;"): the whole input of the variant conditions.
+    private static string SelectionKey(Bindings bindings)
+    {
+        var values = bindings.Values;
+        if (values.Count == 0)
+        {
+            return "";
+        }
+
+        string[] names = new string[values.Count];
+        int n = 0;
+        foreach (var name in values.Keys)
+        {
+            names[n++] = name;
+        }
+
+        Array.Sort(names, StringComparer.Ordinal);
+        var key = new System.Text.StringBuilder(16 * names.Length);
+        foreach (var name in names)
+        {
+            key.Append(name).Append('=').Append(values[name].ToString(CultureInfo.InvariantCulture)).Append(';');
+        }
+
+        return key.ToString();
+    }
 
     // The slots a launch binds read-only: its pipeline's, else the plan's request.
     private uint KnownReadOnlySlots(KernelLaunch launch, KernelVariant variant)
@@ -811,6 +865,8 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         // The Vulkan provider's barrier batches (#2460): wgpu skips the barrier between two launches of a pass when they bind no buffer in
         // common other than read-only in both, so launches that are independent run together. Profiling times every launch in a pass of
         // its own and keeps the program order.
+        // Host time of the run includes the variant selection and order (#2484).
+        long started = Stopwatch.GetTimestamp();
         var ordered = Order(launches, bindings, s_reorder && !timed);
         int count = ordered.Count;
         if (count == 0)
@@ -859,7 +915,6 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         }
 
         _profileMs = 0;
-        long started = Stopwatch.GetTimestamp();
         // Each execution starts a compute pass (the last one flushed), and so does every submission below.
         _passEpoch++;
         double piece = s_submitDispatches;

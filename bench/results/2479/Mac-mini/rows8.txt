@@ -1,0 +1,6 @@
+before pass 1: mean ms per 8-row step at depth 0-2K 20.48, 2-4K 24.09, 4-8K 30.33, 8-10K 39.23, 10-12K 42.25
+before pass 2: mean ms per 8-row step at depth 0-2K 20.21, 2-4K 23.49, 4-8K 28.68, 8-10K 33.97, 10-12K 37.78
+now pass 1: mean ms per 8-row step at depth 0-2K 20.28, 2-4K 24.01, 4-8K 29.78, 8-10K 35.18, 10-12K 39.04
+now pass 2: mean ms per 8-row step at depth 0-2K 20.23, 2-4K 23.53, 4-8K 28.65, 8-10K 34.08, 10-12K 37.73
+all pass 1: mean ms per 8-row step at depth 0-2K 20.23, 2-4K 23.63, 4-8K 29.30, 8-10K 34.56, 10-12K 38.30
+all pass 2: mean ms per 8-row step at depth 0-2K 20.28, 2-4K 23.50, 4-8K 28.57, 8-10K 33.81, 10-12K 37.64

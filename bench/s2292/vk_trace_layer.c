@@ -13,6 +13,8 @@
 //                BL_MODULES=1 also the dispatches per shader module (fnv1a-64 of the SPIR-V as in BL_DUMP) and its entry point (#2462)
 //   BL_STATS=1   enables VK_KHR_pipeline_executable_properties and prints the driver's statistics of every compute pipeline (registers,
 //                shared / local memory, instructions on NVIDIA) with its module hash and entry point (#2462)
+//   BL_MEM=1     prints every vkAllocateMemory (size, memory type, its property flags and heap; #2483) and with BL_MEM=2 also every
+//                vkBindBufferMemory (buffer size and usage, the memory's offset)
 //   BL_SKIP=h,.. drops every dispatch of the pipelines built from these modules (wrong results): with BL_MODE=3 the busy time that
 //                goes away is that kernel's share of the barrier-free GPU time (#2462)
 #include <vulkan/vulkan.h>
@@ -277,6 +279,44 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateInstance(const VkInstanceCreateIn
     return create(ci, a, inst);
 }
 
+// Memory allocations (BL_MEM, #2483): which memory types an application takes for its buffers.
+static PFN_vkAllocateMemory next_alloc; static PFN_vkBindBufferMemory next_bbm; static PFN_vkCreateBuffer next_cb;
+static VkPhysicalDeviceMemoryProperties bl_memprops; static int bl_mem = -1;
+static struct { VkBuffer b; VkDeviceSize size; VkBufferUsageFlags usage; } bl_bufs[BL_MAXOBJ]; static int bl_nbufs;
+static struct { VkDeviceMemory m; uint32_t type; VkDeviceSize size; } bl_mems[BL_MAXOBJ]; static int bl_nmems;
+static VKAPI_ATTR VkResult VKAPI_CALL bl_AllocateMemory(VkDevice dev, const VkMemoryAllocateInfo* ai, const VkAllocationCallbacks* a, VkDeviceMemory* m)
+{
+    VkResult r = next_alloc(dev, ai, a, m);
+    if (bl_mem > 0 && r == VK_SUCCESS) {
+        uint32_t t = ai->memoryTypeIndex; VkMemoryPropertyFlags f = t < bl_memprops.memoryTypeCount ? bl_memprops.memoryTypes[t].propertyFlags : 0;
+        int dedicated = 0;
+        for (const VkBaseInStructure* n = ai->pNext; n; n = n->pNext) { if (n->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) { dedicated = 1; } }
+        fprintf(stderr, "[mem] alloc %12llu bytes type %u flags 0x%x (%s%s%s%s) heap %u%s\n", (unsigned long long)ai->allocationSize, t, f,
+            f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ? "device " : "", f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ? "visible " : "",
+            f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ? "coherent " : "", f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT ? "cached" : "",
+            t < bl_memprops.memoryTypeCount ? bl_memprops.memoryTypes[t].heapIndex : 0, dedicated ? " dedicated" : "");
+        if (bl_nmems < BL_MAXOBJ) { bl_mems[bl_nmems].m = *m; bl_mems[bl_nmems].type = t; bl_mems[bl_nmems++].size = ai->allocationSize; }
+    }
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateBuffer(VkDevice dev, const VkBufferCreateInfo* ci, const VkAllocationCallbacks* a, VkBuffer* b)
+{
+    VkResult r = next_cb(dev, ci, a, b);
+    if (bl_mem > 1 && r == VK_SUCCESS && bl_nbufs < BL_MAXOBJ) { bl_bufs[bl_nbufs].b = *b; bl_bufs[bl_nbufs].size = ci->size; bl_bufs[bl_nbufs++].usage = ci->usage; }
+    return r;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL bl_BindBufferMemory(VkDevice dev, VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
+{
+    if (bl_mem > 1) {
+        VkDeviceSize size = 0; VkBufferUsageFlags usage = 0; uint32_t type = ~0u; VkDeviceSize msize = 0;
+        for (int i = bl_nbufs - 1; i >= 0; i--) { if (bl_bufs[i].b == b) { size = bl_bufs[i].size; usage = bl_bufs[i].usage; break; } }
+        for (int i = bl_nmems - 1; i >= 0; i--) { if (bl_mems[i].m == m) { type = bl_mems[i].type; msize = bl_mems[i].size; break; } }
+        fprintf(stderr, "[mem] bind buffer %12llu bytes usage 0x%x at %12llu of a %llu-byte memory of type %u\n", (unsigned long long)size, usage,
+            (unsigned long long)off, (unsigned long long)msize, type);
+    }
+    return next_bbm(dev, b, m, off);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* a, VkDevice* dev)
 {
     VkLayerDeviceCreateInfo* li = (VkLayerDeviceCreateInfo*)ci->pNext;
@@ -308,7 +348,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateDevice(VkPhysicalDevice pd, const
         ci = &dci;
     }
     VkResult r = create(pd, ci, a, dev);
+    if (bl_mem < 0) { bl_mem = getenv("BL_MEM") ? atoi(getenv("BL_MEM")) : 0; }
+    if (r == VK_SUCCESS && bl_mem > 0) {
+        PFN_vkGetPhysicalDeviceMemoryProperties gmp = (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(VK_NULL_HANDLE, "vkGetPhysicalDeviceMemoryProperties");
+        if (!gmp && next_gipa) { gmp = (PFN_vkGetPhysicalDeviceMemoryProperties)next_gipa(VK_NULL_HANDLE, "vkGetPhysicalDeviceMemoryProperties"); }
+        if (gmp) { gmp(pd, &bl_memprops); }
+        for (uint32_t i = 0; i < bl_memprops.memoryTypeCount; i++) {
+            fprintf(stderr, "[mem] type %u flags 0x%x heap %u (%llu bytes)\n", i, bl_memprops.memoryTypes[i].propertyFlags, bl_memprops.memoryTypes[i].heapIndex,
+                (unsigned long long)bl_memprops.memoryHeaps[bl_memprops.memoryTypes[i].heapIndex].size);
+        }
+    }
     if (r == VK_SUCCESS) {
+        next_alloc = (PFN_vkAllocateMemory)next_gdpa(*dev, "vkAllocateMemory");
+        next_bbm = (PFN_vkBindBufferMemory)next_gdpa(*dev, "vkBindBufferMemory");
+        next_cb = (PFN_vkCreateBuffer)next_gdpa(*dev, "vkCreateBuffer");
         next_gpep = (PFN_vkGetPipelineExecutablePropertiesKHR)next_gdpa(*dev, "vkGetPipelineExecutablePropertiesKHR");
         next_gpes = (PFN_vkGetPipelineExecutableStatisticsKHR)next_gdpa(*dev, "vkGetPipelineExecutableStatisticsKHR");
         next_barrier = (PFN_vkCmdPipelineBarrier)next_gdpa(*dev, "vkCmdPipelineBarrier");
@@ -339,6 +392,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bl_GetDeviceProcAddr(VkDevice dev, cons
 {
     if (!strcmp(name, "vkGetDeviceProcAddr")) { return (PFN_vkVoidFunction)bl_GetDeviceProcAddr; }
     if (!strcmp(name, "vkCmdPipelineBarrier")) { return (PFN_vkVoidFunction)bl_CmdPipelineBarrier; }
+    if (!strcmp(name, "vkAllocateMemory")) { return (PFN_vkVoidFunction)bl_AllocateMemory; }
+    if (!strcmp(name, "vkBindBufferMemory")) { return (PFN_vkVoidFunction)bl_BindBufferMemory; }
+    if (!strcmp(name, "vkCreateBuffer")) { return (PFN_vkVoidFunction)bl_CreateBuffer; }
     if (!strcmp(name, "vkDestroyDevice")) { return (PFN_vkVoidFunction)bl_DestroyDevice; }
     if (!strcmp(name, "vkCreateShaderModule")) { return (PFN_vkVoidFunction)bl_CreateShaderModule; }
     if (!strcmp(name, "vkCmdDispatch")) { return (PFN_vkVoidFunction)bl_CmdDispatch; }
@@ -357,6 +413,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bl_GetInstanceProcAddr(VkInstance inst,
     if (!strcmp(name, "vkCreateDevice")) { return (PFN_vkVoidFunction)bl_CreateDevice; }
     if (!strcmp(name, "vkGetDeviceProcAddr")) { return (PFN_vkVoidFunction)bl_GetDeviceProcAddr; }
     if (!strcmp(name, "vkCmdPipelineBarrier")) { return (PFN_vkVoidFunction)bl_CmdPipelineBarrier; }
+    if (!strcmp(name, "vkAllocateMemory")) { return (PFN_vkVoidFunction)bl_AllocateMemory; }
+    if (!strcmp(name, "vkBindBufferMemory")) { return (PFN_vkVoidFunction)bl_BindBufferMemory; }
+    if (!strcmp(name, "vkCreateBuffer")) { return (PFN_vkVoidFunction)bl_CreateBuffer; }
     if (!strcmp(name, "vkDestroyDevice")) { return (PFN_vkVoidFunction)bl_DestroyDevice; }
     if (!strcmp(name, "vkCreateShaderModule")) { return (PFN_vkVoidFunction)bl_CreateShaderModule; }
     if (!strcmp(name, "vkCmdDispatch")) { return (PFN_vkVoidFunction)bl_CmdDispatch; }

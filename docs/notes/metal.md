@@ -456,7 +456,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   bytes at 16K keys) and has its own loop now, `bench/s2473/attention.sh` (klass takes 3-D grids, `f16:` caches and `u32s:` tables): its
   watts are the QK / PV products plus the online-softmax rescale of the lane group's sums once per batch. Two key rows per lane group and
   batch (`DEC_R=2`) draw 7.7 → 6.9 W in the loop at 16K at the same launch time (3 / 4 rows less still but 1-2 % slower), but a short
-  context's launch takes 9.5 instead of 8.1 µs (0.1-0.25 % of the tok/s at depth 0 / 4K), so one row stays the default (follow-up #2479). A
+  context's launch takes 9.5 instead of 8.1 µs (0.1-0.25 % of the tok/s at depth 0 / 4K), so one row stays the default for short ranges. #2479
+  (benchmarks/2479.md): ranges of 512 keys and more run whole two-row batches without masks, then the rest one row at a time
+  (`DEC_LONG_R` 2 / `DEC_LONG_KEYS` 512, Metal's lowering for one-row head sizes; the ranges themselves stay `DEC_R`'s): the launch
+  alone 7.7-8.1 → 5.9-6.2 W at the same time, Qwen3-4B at depth 4K / 8K / 16K 7.2 / 7.3 / 7.4 → 6.9 / 6.9 / 6.7 W, level or faster.
+  What the short ranges lose is not the kernel's size (a range under the threshold runs at the one-row kernel's time): #2473's
+  masked second row is computed in full (1.3 µs for a 6-key range), and whole batches run 0.7-1.6 µs per launch slower than masked
+  one-row batches when the keys are cold. **The standalone loop does not show that** (it re-reads the same cached keys: two rows
+  2-8 % faster there at 20-380 keys) — judge short-range forms by the model's per-launch profile at a fixed depth (`--bench <depth>`
+  with 4 steps, fastest launch per layer) and its rotated A/B. Other slots' builds cost a 16K decode run up to 20 %: `watt.sh`'s
+  `QUIET=85` waits for idle CPUs, and ask the machine's agents for a quiet window (`post_chat` to `Mac-mini`). A
   branch that rescales only when the maximum rises made the launch clock-bound (P11, 11.3 W): no data-dependent branches in memory-bound
   SIMD-group loops. Fewer SIMD-groups for K = 2,560 (4 or 5 instead of 8): ≤ 0.3 W for 0.3-0.6 % of the speed, not taken.
   `SHARPLIGHT_ATTN_DECODE_MACROS=NAME=v,...` passes experiment macros to the decode attention (`KLANES` / `DEC_R` replace the lowering's).

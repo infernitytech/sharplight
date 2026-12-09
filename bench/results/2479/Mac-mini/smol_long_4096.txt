@@ -1,0 +1,8 @@
+round 0 before: 193 steps, GPU ms median 2.32 (first 2.34, min 2.31, max 2.45), wall 2.53 ms/step = 395.34 tok/s, host gap 0.060 ms, GPU idle 0.206 ms, 14.3 W, state P13.0
+round 0 now: 193 steps, GPU ms median 2.13 (first 2.13, min 2.12, max 2.41), wall 2.35 ms/step = 425.73 tok/s, host gap 0.063 ms, GPU idle 0.213 ms, 14.5 W, state P13.0
+round 1 now: 193 steps, GPU ms median 2.15 (first 2.14, min 2.14, max 2.27), wall 2.34 ms/step = 427.05 tok/s, host gap 0.049 ms, GPU idle 0.192 ms, 15.2 W, state P12.9
+round 1 before: 193 steps, GPU ms median 2.32 (first 2.32, min 2.31, max 2.45), wall 2.53 ms/step = 395.23 tok/s, host gap 0.058 ms, GPU idle 0.204 ms, 13.7 W, state P13.0
+round 2 before: 193 steps, GPU ms median 2.32 (first 2.33, min 2.31, max 2.44), wall 2.52 ms/step = 397.47 tok/s, host gap 0.051 ms, GPU idle 0.195 ms, 14.1 W, state P13.0
+round 2 now: 193 steps, GPU ms median 2.16 (first 2.16, min 2.14, max 2.30), wall 2.36 ms/step = 423.95 tok/s, host gap 0.054 ms, GPU idle 0.198 ms, 13.3 W, state P12.9
+round 3 now: 193 steps, GPU ms median 2.13 (first 2.13, min 2.12, max 2.29), wall 2.34 ms/step = 427.15 tok/s, host gap 0.056 ms, GPU idle 0.203 ms, 12.5 W, state P12.9
+round 3 before: 193 steps, GPU ms median 2.32 (first 2.33, min 2.31, max 2.47), wall 2.52 ms/step = 396.06 tok/s, host gap 0.052 ms, GPU idle 0.197 ms, 13.8 W, state P13.0
