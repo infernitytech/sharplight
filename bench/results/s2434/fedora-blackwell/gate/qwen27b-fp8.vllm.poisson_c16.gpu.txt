@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 96818 MiB, 300.00 W, 2025 MHz, 13365 MHz, 87, P1
+3766, /usr/bin/kwin_wayland, 658 MiB
+12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+3909643, VLLM::EngineCore, 90896 MiB

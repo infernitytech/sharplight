@@ -1,0 +1,18 @@
+decode 0 run 0 468029250.3 468030868.9 tok/s 39.54 ms/token median 25.24 min 25.03 max 25.78
+decode 0 run 1 468030919.6 468032540.4 tok/s 39.49 ms/token median 25.27 min 25.06 max 26.13
+decode 0 run 2 468032590.8 468034205.9 tok/s 39.63 ms/token median 25.18 min 25.06 max 25.62
+decode 4096 run 0 468040580.3 468042499.2 tok/s 33.35 ms/token median 29.94 min 29.18 max 30.74
+decode 4096 run 1 468044725.2 468046644.6 tok/s 33.34 ms/token median 29.92 min 29.02 max 30.58
+decode 4096 run 2 468048873.2 468050795.6 tok/s 33.29 ms/token median 29.96 min 29.45 max 31.45
+decode 16384 run 0 468079321.6 468082076.0 tok/s 23.24 ms/token median 42.96 min 42.65 max 44.90
+decode 16384 run 1 468095074.4 468097822.2 tok/s 23.29 ms/token median 42.81 min 42.60 max 44.78
+decode 16384 run 2 468110827.7 468113570.6 tok/s 23.33 ms/token median 42.76 min 42.59 max 44.67
+depth 0 run 0: 39.54 tok/s, 6.3 W, active 100 %, state P7.6 (P7 66% P8 14% P9 13% P10 5%)
+depth 0 run 1: 39.49 tok/s, 6.3 W, active 100 %, state P7.6 (P7 70% P8 12% P9 11% P10 5%)
+depth 0 run 2: 39.63 tok/s, 6.3 W, active 100 %, state P7.6 (P7 67% P8 14% P9 12% P10 5%)
+depth 4096 run 0: 33.35 tok/s, 6.2 W, active 100 %, state P7.3 (P7 79% P8 10% P9 8%)
+depth 4096 run 1: 33.34 tok/s, 6.2 W, active 100 %, state P7.3 (P7 80% P8 10% P9 8%)
+depth 4096 run 2: 33.29 tok/s, 6.2 W, active 100 %, state P7.3 (P7 82% P8 9% P9 7%)
+depth 16384 run 0: 23.24 tok/s, 6.1 W, active 100 %, state P7.1 (P7 92% P8 4% P9 3%)
+depth 16384 run 1: 23.29 tok/s, 6.2 W, active 100 %, state P7.2 (P7 89% P8 6% P9 4%)
+depth 16384 run 2: 23.33 tok/s, 6.2 W, active 100 %, state P7.1 (P7 93% P8 4% P9 3%)

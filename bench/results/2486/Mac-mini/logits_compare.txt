@@ -1,0 +1,8 @@
+MV_G64B_SUB 0 against 1 (Qwen3-4B-8bit, first sequence):
+512 rows: KL mean 1.170E-006 median 1.066E-008 99% 3.005E-005 max 4.025E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0312
+MV_G64B_SUB 0 against 2 (Qwen3-4B-8bit, first sequence):
+512 rows: KL mean 1.033E-006 median 1.554E-008 99% 2.851E-005 max 3.220E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0391
+MV_G64B_SUB 0 against 1 (Qwen3-4B-6bit, first sequence):
+512 rows: KL mean 1.225E-006 median 1.702E-008 99% 2.951E-005 max 3.440E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0703
+MV_G64B_SUB 0 against 2 (Qwen3-4B-6bit, first sequence):
+512 rows: KL mean 1.385E-006 median 2.138E-008 99% 2.904E-005 max 3.124E-005, top-1 agreement 512/512 (100.00 %), max |logit diff| 0.0312

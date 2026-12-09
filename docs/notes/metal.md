@@ -452,7 +452,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   from the neighbouring byte falls outside the masks); a code offset (Q6_K's 32) is one vector subtraction after the unpack (`MV_KQ_SUB` 4
   puts it on the sum of the activations instead: a tie). `unpack_snorm4x8_to_float` is no two's-complement decode (clamps at −1, divides
   by 127). `klass` loops give stable watts only for launches above ~80 µs; smaller classes change governor state between series, so
-  decide by the model's rotated A/B. Still byte by byte: `q8_1_g64` / `q6_1_g64` (#2486), Q5_K (#2476). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
+  decide by the model's rotated A/B. #2486 (benchmarks/2486.md) did the same for `q8_1_g64` / `q8_1b_g64` / `q6_1_g64` (MLX 8-bit / 6-bit; `MV_G64B_SUB`,
+  `MatvecTuning.GroupByteSteps`, Apple10's default 2: 16 weights per step, 8-bit code words straight through the unpack, 6-bit codes
+  assembled as bytes `4 q`, scale and offset on the sums): Qwen3-4B MLX 8-bit 5.6 → 4.3 W, 6-bit 10.1 → 5.9 W at depth 0, 0.2-1.0 %
+  faster; the 16-weight step beat the 8-weight one in both (one scale / offset load, and for 6-bit one load of the `ql` / `qh` words,
+  per 16 weights). Decode attention (`attention.slang:decode`) is memory-bound too (143 GB/s over the f16 K / V
   bytes at 16K keys) and has its own loop now, `bench/s2473/attention.sh` (klass takes 3-D grids, `f16:` caches and `u32s:` tables): its
   watts are the QK / PV products plus the online-softmax rescale of the lane group's sums once per batch. Two key rows per lane group and
   batch (`DEC_R=2`) draw 7.7 → 6.9 W in the loop at 16K at the same launch time (3 / 4 rows less still but 1-2 % slower), but a short

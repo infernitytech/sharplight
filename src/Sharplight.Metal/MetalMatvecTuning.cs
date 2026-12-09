@@ -16,7 +16,9 @@ namespace Sharplight.Metal;
 /// at P12-P13; Qwen3-4B Q4_K_M at depth 0 52 → 54 tok/s at about half the GPU power),
 /// and the Q4_K / Q6_K / Q4_0 codes of those steps unpacked four at a time like Q4_1_G64's (#2478, docs/benchmarks/2478.md: Qwen3-4B
 /// Q4_K_M at depth 0 54.7 → 55.1 tok/s at 9.5 → 8.0 W, a Q4_0 file 57.6 → 58.0 tok/s at 8.4 → 7.0 W),
-/// and Q5_K on the same run step (#2476, docs/benchmarks/2476.md: Qwen3-4B Q5_K_M at depth 0 44.7 → 48.2 tok/s at 17.5 → 8.1 W).</item>
+/// and Q5_K on the same run step (#2476, docs/benchmarks/2476.md: Qwen3-4B Q5_K_M at depth 0 44.7 → 48.2 tok/s at 17.5 → 8.1 W),
+/// and Q8_1_G64 / Q6_1_G64 16-weight steps with the codes unpacked four at a time and the scale and offset on the sums (#2486,
+/// docs/benchmarks/2486.md: Qwen3-4B MLX 8-bit at depth 0 33.4 → 33.5 tok/s at 5.6 → 4.3 W, MLX 6-bit 43.0 → 43.4 tok/s at 10.1 → 5.9 W).</item>
 /// <item>Apple7 (M1; measured on a customer's M1 Pro, #1104, benchmarks §332.1): llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every
 /// format (4 rows per SIMD-group, 2 SIMD-groups per threadgroup), single rows and the row-invariant buckets alike: Gemma 4 12B QAT q4_0 decode
 /// 12.88 → 19.05 tok/s at depth 512 (KV f16; 77.0 → 52.0 ms per step, llama.cpp b12774 20.5), +42-48 % at depths 512 / 2048 with KV f16
@@ -103,6 +105,16 @@ internal static class MetalMatvecTuning
             tuning = tuning with { KQuantRunSteps = kq };
         }
 
+        if (DiagnosticSwitches.MatvecGroupByteSteps is { } bytes)
+        {
+            if (bytes is not (0 or 1 or 2))
+            {
+                throw new ArgumentException($"SHARPLIGHT_MTL_MV_G64B_SUB={bytes}: 0 (8-weight groups decoded per weight), 1 (group steps with the codes unpacked four at a time) or 2 (16-weight steps with the codes unpacked four at a time).");
+            }
+
+            tuning = tuning with { GroupByteSteps = bytes };
+        }
+
         if (DiagnosticSwitches.MatvecExtraMacros.Count > 0)
         {
             tuning = tuning with { ExtraMacros = DiagnosticSwitches.MatvecExtraMacros };
@@ -119,7 +131,7 @@ internal static class MetalMatvecTuning
     /// <summary>The measured defaults of a family (see the class summary).</summary>
     public static MatvecTuning FamilyDefault(int appleFamily) => appleFamily switch
     {
-        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = 2, Fp4SubBlockSteps = true, GridSubBlockSteps = true, GroupRunSteps = 3, KQuantRunSteps = 3 },
+        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = 2, Fp4SubBlockSteps = true, GridSubBlockSteps = true, GroupRunSteps = 3, KQuantRunSteps = 3, GroupByteSteps = 2 },
         7 => MatvecTuning.Default with { RowsPerSubgroupFormats = new HashSet<string>(["all"], StringComparer.OrdinalIgnoreCase) },
         _ => MatvecTuning.Default,
     };
