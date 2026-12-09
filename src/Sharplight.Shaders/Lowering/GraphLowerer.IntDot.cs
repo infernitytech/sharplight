@@ -222,7 +222,10 @@ internal sealed partial class GraphLowerer
     /// NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant verification rows slowly, while on CUDA it is the faster
     /// single-row kernel; benchmarks §158). WGSL keeps them on the f32 matvec too: with wgpu's barrier before every dispatch, Q8_0 single
     /// rows on the int-dot matvec cost 2-4 % more GPU time per decode step than the f32 split-K matvec, even with the int-dot matvec
-    /// quantizing x itself (<see cref="IntDotSharedX"/>; RTX 4090: SmolLM2-135M 773 vs 755 µs, Qwen3-0.6B 1,333 vs 1,279 µs; #2481).
+    /// quantizing x itself (<see cref="IntDotSharedX"/>; RTX 4090: SmolLM2-135M 773 vs 755 µs, Qwen3-0.6B 1,333 vs 1,279 µs; #2481). Since the
+    /// dual gate / up matvec writes the down projection's q8_1 row on WGSL (<c>MQ_Y8L</c>, #2538) Qwen3-0.6B is level (1,286-1,307 vs
+    /// 1,282-1,286 µs, decode level) and 8 % faster barrier-free, but SmolLM2-135M (gate / up K = 576: f32 matvec, only the down projection
+    /// on int-dot) stays 2 % slower with barriers (772 vs 756 µs, decode 2-3 % lower), so they stay exact.
     /// </summary>
     private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
 
@@ -286,7 +289,7 @@ internal sealed partial class GraphLowerer
 
         int format = WeightFormat(w.Type)!.Value;
         long chunks = k / IntDotChunkValues(w.Type);
-        var (y8, y8Arrivals) = output is null ? (null, null) : IntDotQ8Copy(output, y, rowsPerLead, n, chunks, w.Type, weights.Length > 1,
+        var (y8, y8Arrivals, y8Layout) = output is null ? (null, null, null) : IntDotQ8Copy(output, y, rowsPerLead, n, chunks, w.Type, weights.Length > 1,
             minRows, epilogueArgs.Length == 0 && (yStride ?? n) == n);
         var variants = new List<KernelVariant>();
         foreach (int columns in s_intDotColumnBuckets)
@@ -297,7 +300,8 @@ internal sealed partial class GraphLowerer
             }
 
             // Buckets with row-invariant rows keep the single-row layout (same K split per row).
-            var layout = sharedX && columns == 1 ? SharedXLayout(n, chunks, w.Type, weights.Length > 1)
+            var layout = y8Layout is { } local && columns == 1 ? local
+                : sharedX && columns == 1 ? SharedXLayout(n, chunks, w.Type, weights.Length > 1)
                 : IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
             var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", yStride ?? n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
@@ -313,7 +317,17 @@ internal sealed partial class GraphLowerer
                 macros["MQ_FMA_CHAIN"] = "1";
             }
 
-            if (y8 is not null)
+            if (y8 is not null && y8Arrivals is null)
+            {
+                // The single-row variant writes the q8_1 row of y within its workgroups (subgroups owning rows where a row group is a
+                // whole subgroup); the others take the same parameters.
+                macros[columns == 1 ? "MQ_Y8L" : "MQ_Y8L_ARG"] = "1";
+                if (columns == 1 && layout.LanesPerRow == _opt.SubgroupSize)
+                {
+                    macros["MQ_SG_ROWS"] = "1";
+                }
+            }
+            else if (y8 is not null)
             {
                 // The single-row variant writes the q8_1 row of y; the others take the same parameters.
                 macros[columns == 1 ? "MQ_Y8" : "MQ_Y8_ARG"] = "1";
@@ -339,7 +353,7 @@ internal sealed partial class GraphLowerer
             }
 
             int bucket = columns;
-            long rowsPerWorkgroup = layout.LanesPerRow < _opt.SubgroupSize
+            long rowsPerWorkgroup = layout.LanesPerRow < _opt.SubgroupSize || macros.ContainsKey("MQ_SG_ROWS")
                 ? layout.Subgroups * (_opt.SubgroupSize / layout.LanesPerRow) * layout.Rows
                 : layout.Rows;
             int previous = variants.Count == 0 ? 0 : s_intDotColumnBuckets[Array.IndexOf(s_intDotColumnBuckets, columns) - 1];
@@ -361,8 +375,10 @@ internal sealed partial class GraphLowerer
         Emit($"{label} int-dot", nodes, variants,
             y8 is null
                 ? [.. xArgs, .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
-                : [.. xArgs, .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals!), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
-            [.. xInputs, .. weights, .. epilogueArgs], y8 is null ? [y] : [y, y8, y8Arrivals!]);
+                : y8Arrivals is null
+                ? [.. xArgs, .. weights.Select(Pointer), Pointer(y), Pointer(y8), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
+                : [.. xArgs, .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
+            [.. xInputs, .. weights, .. epilogueArgs], y8 is null ? [y] : y8Arrivals is null ? [y, y8] : [y, y8, y8Arrivals]);
     }
 
     /// <summary>
@@ -371,26 +387,40 @@ internal sealed partial class GraphLowerer
     /// apply. It applies where an int-dot matvec reads the output as x at one row (it quantizes the other row counts into the same rows,
     /// <see cref="ProducerQ8Copy"/>), the single-row variant makes one output value per workgroup (<paramref name="plainStore"/>: dense y,
     /// no store epilogue) and workgroups can hand data to each other. Saves the reader's quantize_q8_1 launch and its barrier per
-    /// step: on Vulkan the down projection's input after the dual gate / up matvec.
+    /// step: on Vulkan the down projection's input after the dual gate / up matvec. Without cross-workgroup fences (WGSL) the
+    /// single-row variant takes a layout whose workgroups own whole 32-value blocks of y and quantize them in shared memory (<c>MQ_Y8L</c>,
+    /// #2538; not with row-invariant rows): then the arrivals are null and the layout is returned.
     /// </summary>
-    private (TensorRef? Copy, TensorRef? Arrivals) IntDotQ8Copy(Value output, TensorRef y, long rowsPerLead, long n, long chunks, DataType type,
-        bool dual, long minRows, bool plainStore)
+    private (TensorRef? Copy, TensorRef? Arrivals, (int Rows, int Subgroups, int LanesPerRow)? Layout) IntDotQ8Copy(Value output, TensorRef y,
+        long rowsPerLead, long n, long chunks, DataType type, bool dual, long minRows, bool plainStore)
     {
-        if (!DiagnosticSwitches.IntDotQ8Copy || !_opt.CrossWorkgroupFences || !plainStore || rowsPerLead != 1 || minRows != 1 || n % 32 != 0
+        if (!DiagnosticSwitches.IntDotQ8Copy || !plainStore || rowsPerLead != 1 || minRows != 1 || n % 32 != 0
             || !y.IsDense || y.Shape[^1] != n || !IntDotSingleRowReader(output, n))
         {
-            return (null, null);
+            return (null, null, null);
+        }
+
+        if (!_opt.CrossWorkgroupFences)
+        {
+            // Not in compiles with row-invariant rows: their 2-4-row buckets keep the single-row layout's K split (IntDotLayout).
+            if (!DiagnosticSwitches.IntDotQ8LocalCopy || InvariantRows > 0 || Q8LocalLayout(n, chunks) is not { } local
+                || ProducerQ8Copy(output, y, rows => rows == 1) is not { } localCopy)
+            {
+                return (null, null, null);
+            }
+
+            return (localCopy, null, local);
         }
 
         var layout = IntDotLayout(1, n, chunks, type, dual);
         if (layout.Rows != 1 || layout.LanesPerRow != _opt.SubgroupSize)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         if (ProducerQ8Copy(output, y, rows => rows == 1) is not { } copy)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         long bytes = Math.Max(16, n / 32 * 4);
@@ -399,7 +429,23 @@ internal sealed partial class GraphLowerer
             _mmvqY8Arrivals = NewBuffer(BufferKind.Weight, "const:mmvq-y8-arrivals", bytes, init: new byte[bytes]);
         }
 
-        return (copy, new TensorRef(_mmvqY8Arrivals, 0, DataType.U32, [bytes / 4], [1], null));
+        return (copy, new TensorRef(_mmvqY8Arrivals, 0, DataType.U32, [bytes / 4], [1], null), null);
+    }
+
+    /// <summary>
+    /// Layout of the single-row int-dot matvec that writes the q8_1 row of y within its workgroups (<c>MQ_Y8L</c>, #2538): weight rows per
+    /// row group, subgroups and lanes per row group such that a workgroup owns a multiple of 32 rows dividing <paramref name="n"/>; null when
+    /// none fits the workgroup limit. <c>SHARPLIGHT_MMVQ_Y8_LOCAL_LAYOUT</c> forces another one.
+    /// </summary>
+    private (int Rows, int Subgroups, int LanesPerRow)? Q8LocalLayout(long n, long chunks)
+    {
+        int sg = _opt.SubgroupSize;
+        var layout = DiagnosticSwitches.IntDotQ8LocalLayout is { } forced
+            ? (Rows: forced[0], Subgroups: forced[1], LanesPerRow: forced.Length > 2 ? Math.Min(forced[2], sg) : sg)
+            : (Rows: 1, Subgroups: 8, LanesPerRow: Math.Max(1, sg / 4));
+        long rowsPerWorkgroup = layout.Subgroups * (sg / layout.LanesPerRow) * layout.Rows;
+        return rowsPerWorkgroup % 32 == 0 && n % rowsPerWorkgroup == 0 && layout.Subgroups * sg <= _opt.MaxWorkgroupThreads && chunks >= layout.LanesPerRow
+            ? layout : null;
     }
 
     /// <summary>

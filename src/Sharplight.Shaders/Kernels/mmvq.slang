@@ -695,9 +695,19 @@ float add_chunk(float acc, WChunk w, XChunk x, uint ch)
 #ifndef MQ_LPR
 #define MQ_LPR SG
 #endif
+// MQ_SG_ROWS (#2538): with MQ_LPR == SG, the subgroups of a workgroup own MQ_ROWS rows each (whole subgroups split K, row groups
+// of a subgroup's size) instead of splitting K further. MQ_RG: the layout of row groups (MQ_LPR lanes each own their rows).
+#ifndef MQ_SG_ROWS
+#define MQ_SG_ROWS 0
+#endif
+#if MQ_LPR < SG || MQ_SG_ROWS
+#define MQ_RG 1
+#else
+#define MQ_RG 0
+#endif
 #define MQ_THREADS (SG * MQ_SG)
 #define MQ_OUT (MQ_ROWS * MQ_COLS)
-#if MQ_LPR < SG
+#if MQ_RG
 #define MQ_GROUP_ROWS (MQ_THREADS / MQ_LPR * MQ_ROWS)
 #else
 #define MQ_GROUP_ROWS MQ_ROWS
@@ -705,7 +715,7 @@ float add_chunk(float acc, WChunk w, XChunk x, uint ch)
 
 // Chunk step of a thread in the chunk loop (chStep in mmvq), and with MQ_XS the chunks a thread loads before quantizing x: up to 4
 // iterations of the loop (MQ_XS_PRE).
-#if MQ_LPR < SG
+#if MQ_RG
 #define MQ_CHSTEP MQ_LPR
 #else
 #define MQ_CHSTEP MQ_THREADS
@@ -718,7 +728,7 @@ float add_chunk(float acc, WChunk w, XChunk x, uint ch)
 #endif
 #endif
 
-#if MQ_SG > 1 && MQ_LPR == SG && defined(KERNEL_MMVQ)
+#if MQ_SG > 1 && !MQ_RG && defined(KERNEL_MMVQ)
 groupshared float mqPart[MQ_SG][MQ_OUT * (1 + DUAL)];
 #endif
 
@@ -751,6 +761,8 @@ struct Params
 #if MQ_Y8 || MQ_Y8_ARG
     uint8_t* y8;      // MQ_Y8: the q8_1 row of y ([1, N + N / 4] bytes) for the next int-dot reader
     uint* arrivals;   // MQ_Y8: [N / 32] arrivals per 32-value block, zero between launches
+#elif MQ_Y8L || MQ_Y8L_ARG
+    uint8_t* y8;      // MQ_Y8L: the q8_1 row of y ([1, N + N / 4] bytes) for the next int-dot reader
 #endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the store epilogue's tensors (mm_epi.slang; not with DUAL)
@@ -862,6 +874,50 @@ void store_y(Params p, uint n, float s)
 #endif
 }
 
+#ifndef MQ_Y8L
+#define MQ_Y8L 0
+#endif
+#if MQ_Y8L
+#if MQ_COLS != 1 || !MQ_RG || MQ_GROUP_ROWS % 32 != 0 || N % MQ_GROUP_ROWS != 0 || MQ_Y8
+#error "mmvq: MQ_Y8L needs one activation row, row groups and whole 32-value blocks per workgroup"
+#endif
+// MQ_Y8L (#2538; single rows, MQ_GROUP_ROWS a multiple of 32 dividing N): the q8_1 row of y for the next int-dot matvec, made in the
+// workgroup without cross-workgroup fences (WGSL has none, so MQ_Y8 is off there). The workgroup owns whole 32-value blocks of y: it
+// keeps its outputs in shared memory and quantizes them as quantize_q8_1 does (one thread per 4 values, 8 per block, the same
+// operations per value; the maximum and the integer sum do not depend on the order), so the bytes are identical.
+groupshared float mqY[MQ_GROUP_ROWS];
+
+void mq_store_y8(Params p, uint first, uint tid)
+{
+    uint lane = WaveGetLaneIndex();
+    for (uint b = 0; b < MQ_GROUP_ROWS / 4; b += MQ_THREADS)
+    {
+        uint i = b + tid;
+        bool live = i < MQ_GROUP_ROWS / 4;
+        float4 v = 0;
+        if (live) v = float4(mqY[i * 4], mqY[i * 4 + 1], mqY[i * 4 + 2], mqY[i * 4 + 3]);
+        float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
+        [ForceUnroll]
+        for (uint m = 1; m < 8; m <<= 1) amax = max(amax, WaveReadLaneAt(amax, lane ^ m));
+        float d = amax / 127.0;
+        float id = d > 0 ? 1.0 / d : 0.0;
+        int4 q = int4(round(v * id));
+        int s = q.x + q.y + q.z + q.w;
+        [ForceUnroll]
+        for (uint m = 1; m < 8; m <<= 1) s += WaveReadLaneAt(s, lane ^ m);
+        if (live)
+        {
+            uint n = first + i * 4;
+            *(uint*)(p.y8 + n) = (uint(q.x) & 0xFF) | ((uint(q.y) & 0xFF) << 8) | ((uint(q.z) & 0xFF) << 16) | (uint(q.w) << 24);
+            if ((i & 7) == 0)
+            {
+                *(float2*)(p.y8 + N + (n / 32) * 8) = float2(d, d * float(s));
+            }
+        }
+    }
+}
+#endif
+
 [shader("compute")]
 [numthreads(MQ_THREADS, 1, 1)]
 void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -869,7 +925,7 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     GRID_BIND(p);
     uint tid = ltid.x;
     uint lane = tid % SG;
-#if MQ_LPR < SG
+#if MQ_RG
     uint row0 = gid.x * MQ_GROUP_ROWS + (tid / MQ_LPR) * MQ_ROWS;
     uint chBegin = lane % MQ_LPR;
     const uint chStep = MQ_LPR;
@@ -960,7 +1016,7 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         }
     }
 
-#if MQ_LPR < SG
+#if MQ_RG
     [ForceUnroll]
     for (int i = 0; i < MQ_OUT; i++)
     {
@@ -970,8 +1026,21 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if DUAL
         s = epi2(s, row_group_sum(acc2[i], lane));
 #endif
+#if MQ_Y8L
+        if (lane % MQ_LPR == 0)
+        {
+            float v = MM_STORE(s, 0, row0 + r);
+            p.y[row0 + r] = v;
+            mqY[row0 + r - gid.x * MQ_GROUP_ROWS] = v;
+        }
+#else
         if (lane % MQ_LPR == 0 && c < p.T && row0 + r < N) p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+#endif
     }
+#if MQ_Y8L
+    GroupMemoryBarrierWithGroupSync();
+    mq_store_y8(p, gid.x * MQ_GROUP_ROWS, tid);
+#endif
 #elif MQ_SG > 1
     uint sg = tid / SG;
     [ForceUnroll]

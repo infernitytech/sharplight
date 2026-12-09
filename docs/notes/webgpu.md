@@ -215,6 +215,13 @@ off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproduci
   costs about what the separate launch did, with one dispatch less. q / k / v run as one `mmvq_multi` launch on WGSL compiles without
   row-invariant rows or batch invariance. Q8_0 single rows still stay on the f32 matvec: on int-dot they cost 2-4 % more GPU time per
   step with wgpu's barriers (SmolLM2 772 vs 756 µs), the rest being the norms' q8_1 copies and the down projection.
+- **Dual gate / up writing the down projection's q8_1 row** (#2538, [benchmarks/2538.md](../benchmarks/2538.md)): without cross-workgroup
+  fences (`MQ_Y8` off), the single-row int-dot dual matvec takes a layout whose workgroups own 32 output rows (8 subgroups, 4 rows per
+  subgroup, 8 lanes per row) and quantizes them in shared memory (`MQ_Y8L`; `SHARPLIGHT_MMVQ_Y8_LOCAL=0` off,
+  `SHARPLIGHT_MMVQ_Y8_LOCAL_LAYOUT` forces its layout; not in verification steps of row-invariant compiles). Qwen3-0.6B Q8_0 single rows on
+  int-dot are now level with the f32 path with barriers (~1,290 vs ~1,285 µs; down projection 173 → 142 µs per 28 launches), Q4_K_M
+  1,133 → 1,127 µs. Q8_0 single rows still stay exact: SmolLM2's gate / up (Q8_0R, K = 576) run the f32 dual matvec, so its down projection
+  still quantizes x itself (772 vs 756 µs; #2631).
 
 **Not codegen** (#2483, [benchmarks/2483.md](../benchmarks/2483.md)): timed alone (`bench/s2292/kbench`, one SPIR-V module over fresh
 weight copies), naga's SPIR-V of the dual gate / up matvec streams at the same DRAM bandwidth as Slang's (1.936 vs 1.933 µs per launch,

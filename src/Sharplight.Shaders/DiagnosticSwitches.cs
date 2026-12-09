@@ -502,6 +502,18 @@ internal static class DiagnosticSwitches
     public static bool IntDotQ8Copy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8");
 
     /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_Y8_LOCAL=0</c>: where workgroups cannot hand data to each other (WGSL), the single-row dual gate / up int-dot matvec
+    /// stores only the f32 products (instead of a layout whose workgroups own whole 32-value blocks and write their q8_1 rows, <c>MQ_Y8L</c>, #2538).
+    /// </summary>
+    public static bool IntDotQ8LocalCopy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8_LOCAL");
+
+    /// <summary>
+    /// Forced layout of the single-row int-dot matvec that writes the q8_1 row of y in the workgroup (<c>MQ_Y8L</c>, #2538): weight rows per
+    /// row group, subgroups per workgroup and lanes per row group (<c>SHARPLIGHT_MMVQ_Y8_LOCAL_LAYOUT=rows,subgroups,lanes</c>), or null.
+    /// </summary>
+    public static int[]? IntDotQ8LocalLayout { get; } = Read("SHARPLIGHT_MMVQ_Y8_LOCAL_LAYOUT")?.Split(',').Select(int.Parse).ToArray();
+
+    /// <summary>
     /// <c>SHARPLIGHT_MMVQ_SHARED_X=0</c>: on WGSL the single-row int-dot matvec reads the q8_1 row of a <c>quantize_q8_1</c> launch of its own
     /// instead of quantizing the f32 row into shared memory per workgroup (<c>MQ_XS</c>, #2481).
     /// </summary>
