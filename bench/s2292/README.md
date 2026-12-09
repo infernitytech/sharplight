@@ -1,6 +1,6 @@
 # #2292: where WebGPU's per-dispatch time goes (wgpu-native v29, Vulkan backend)
 
-Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md). Neither is part of a build; `build.sh` compiles them with gcc.
+Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md) (and 2460-2462, 2483). None is part of a build; `build.sh` compiles them with gcc.
 
 - `vk_trace_layer.c` (+ `vk_trace_layer.json`): a Vulkan layer between the application and the driver. It works for wgpu-native's
   Vulkan backend and for the Vulkan provider alike. It can rewrite or drop compute barriers (`BL_MODE`), force a barrier before every
@@ -15,6 +15,16 @@ Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md). Neither i
   of every compute pipeline (NVIDIA: registers, binary size, shared memory). The Vulkan provider creates cached pipelines from pipeline
   binaries, without shader modules: run it with `SHARPLIGHT_VK_PIPELINE_CACHE=off` for these switches. Slang names the parameter
   struct of each module (`OpName ...Params`), and `SHARPLIGHT_VK_LIST_LAUNCHES=1` / `SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1` name the launches. Needs the Vulkan headers (LunarG SDK `include/`, or a checkout of KhronosGroup/Vulkan-Headers).
+  `BL_MEM=1` (#2483) prints every `vkAllocateMemory` (size, memory type, dedicated or not), `BL_MEM=2` also every buffer bound to it
+  (size, usage, offset). The timeline does not work for the Vulkan provider: it replays recorded command buffers, so the layer's
+  per-command-buffer queries are overwritten and the cluster lines are garbage there (spans near 2^64, "busy" 1.5 ms with barriers).
+  Compare the Vulkan provider by its own `GPU ms/step` (10 µs resolution).
+- `kbench.c` (#2483): one SPIR-V module (a `BL_DUMP` file of either provider) dispatched N times in a row over fresh weight copies
+  (DRAM, not L2), with or without a barrier between launches, timed with timestamps: the kernel's own throughput / latency outside a
+  model step. `wg` mode binds storage buffers and pushes the immediates as wgpu-native does (bind group per launch, robust buffer
+  access on), `vk` mode pushes buffer device addresses as the Vulkan provider does. The parameter list names the words in order
+  (`x,w1,w2,y,1` = x pointer, two weight slots, output pointer, one 32-bit word); `KB_WEIGHT_BYTES` sets the bytes per weight slot,
+  `KB_ALT=1` switches between two pipelines at every launch.
 - `wgmicro.c`: chains of 400 small dispatches in one compute pass through wgpu-native, timed with pass timestamps. Variants: a
   barrier before each dispatch (one read-write buffer) or none (a buffer per dispatch), a bind group per dispatch, parameters from a
   storage buffer or as immediates. Needs a wgpu-native release (`include/webgpu/wgpu.h`, `lib/libwgpu_native.so`).
@@ -26,6 +36,9 @@ VK_LAYER_PATH=$SHARPLIGHT_SCRATCH/2292 VK_INSTANCE_LAYERS=VK_LAYER_SL_trace BL_T
   sharplight <model> --provider webgpu --bench 16 --ctx 512 --batch 128 | grep '\[tl\] cluster'
 VK_LAYER_PATH=... VK_INSTANCE_LAYERS=VK_LAYER_SL_trace BL_FORCE=1 sharplight <model> --provider vulkan --bench 16 ...
 $SHARPLIGHT_SCRATCH/2292/wgmicro 400 31
+# one kernel alone (#2483): WebGPU's and the Vulkan provider's dual gate / up matvec of SmolLM2-135M (384 workgroups), 200 launches
+$SHARPLIGHT_SCRATCH/2292/kbench wg <dump>/357f66c856fb628d.spv matvec 384 x,w1,w2,y,1 200 100 [1 = barriers]
+$SHARPLIGHT_SCRATCH/2292/kbench vk <dump>/4cc8add500f7393b.spv main 384 x,w1,w2,y,1 200 100
 ```
 
 `VK_INSTANCE_LAYERS=VK_LAYER_LUNARG_api_dump` (LunarG SDK) shows the commands wgpu records: one `vkCmdPipelineBarrier` with buffer
