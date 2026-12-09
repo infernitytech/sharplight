@@ -87,6 +87,11 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     // SHARPLIGHT_WEBGPU_TRANSITIONS=0 records no transition dispatches before barrier batches (#2460; an A/B switch).
     private static readonly bool s_transitions = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_TRANSITIONS") ?? true;
 
+    // SHARPLIGHT_WEBGPU_FOLD_TRANSITIONS=0 records a batch's transition as an empty dispatch of its own (#2460) instead of binding its buffers
+    // read-only in extra bindings of the batch's first launch (#2641; an A/B switch). The empty dispatch costs a launch and a barrier of its
+    // own right before the first launch's: one per layer of an LLM's decode step (the K / V cells the rope batch reads).
+    private static readonly bool s_foldTransitions = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_FOLD_TRANSITIONS") ?? true;
+
     // SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1 prints the recording order Stats counts (#2460): per launch its batch start, wgpu's barrier and
     // the buffers it binds (r: read-only, w: read-write), and the transition dispatches.
     private static readonly bool s_listLaunches = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_LIST_LAUNCHES") ?? false;
@@ -142,7 +147,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     /// <summary>Bind groups of the transition dispatches, by the handles they bind.</summary>
     private readonly Dictionary<string, nint> _transitionGroups = [];
     private readonly Dictionary<(KernelLaunch Launch, CompiledKernel Kernel, bool Folded), WebGpuPipeline> _pipelines = [];
-    private readonly Dictionary<(KernelLaunch Launch, nint Layout, int Base), nint> _bindGroups = [];
+    /// <summary>The pipelines of launches that bind a transition's buffers too (#2641), by their number; null where the device can't.</summary>
+    private readonly Dictionary<(KernelLaunch Launch, CompiledKernel Kernel, bool Folded, int Transitions), WebGpuPipeline?> _transitionPipelines = [];
+    /// <summary>Bind groups by launch, layout, parameter block (-1 with immediates) and the handles of a folded transition (#2641; "" for none).</summary>
+    private readonly Dictionary<(KernelLaunch Launch, nint Layout, int Base, string Transitions), nint> _bindGroups = [];
     private readonly nint[] _dummies;
     private nint _parameters;
     private nint _querySet;
@@ -370,6 +378,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
                 _passEpoch++;
             }
 
+            bool foldedTransition = false, moved = false;
             if (s_transitions && (i == 0 || before))
             {
                 int end = i + 1;
@@ -380,17 +389,20 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
                 if (end - i > 1 && TransitionsOf(ordered, i, end, m => KnownReadOnlySlots(ordered[m].Launch, ordered[m].Variant)) > 0)
                 {
-                    bool moved = Track(_transitions, ReadOnly);
-                    barriers += moved ? 1 : 0;
+                    // Folded into the launch (#2641): one dispatch, so one barrier for both. Assumes the pipeline drops its unused slots.
+                    foldedTransition = s_foldTransitions && _plans[launch].Order.Count + _transitions.Count <= _dev.Code.BufferSlots;
+                    moved = Track(_transitions, ReadOnly);
+                    barriers += moved && !foldedTransition ? 1 : 0;
                     if (s_listLaunches)
                     {
-                        Console.Error.WriteLine($"[webgpu {i}] {(moved ? "(barrier) " : "")}transition {string.Join(' ', _transitions.Select(h => HandleName(h) + ":r"))}");
+                        Console.Error.WriteLine($"[webgpu {i}] {(moved && !foldedTransition ? "(barrier) " : "")}transition{(foldedTransition ? " (folded into the next launch)" : "")} "
+                            + string.Join(' ', _transitions.Select(h => HandleName(h) + ":r")));
                     }
                 }
             }
 
             uint readOnly = KnownReadOnlySlots(launch, variant);
-            bool barrier = Track(_plans[launch], readOnly);
+            bool barrier = Track(_plans[launch], readOnly) | (foldedTransition && moved);
             barriers += barrier ? 1 : 0;
             if (s_listLaunches)
             {
@@ -924,6 +936,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             var (launch, variant) = selected[i];
             var (g, folded) = grids[i];
             var pipeline = PipelineFor(launch, variant, folded);
+            bool foldedTransition = false;
             if (!timed && s_transitions && (i == 0 || ordered[i].BarrierBefore))
             {
                 int end = i + 1;
@@ -934,12 +947,22 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
                 if (end - i > 1 && TransitionsOf(ordered, i, end, m => PipelineFor(selected[m].Launch, selected[m].Variant, grids[m].Folded).ReadOnlySlots) > 0)
                 {
-                    DispatchTransitions();
+                    if (s_foldTransitions && TransitionPipelineFor(launch, variant, folded, _transitions.Count) is { } withTransition)
+                    {
+                        // The launch binds the transition's buffers read-only too (#2641): wgpu's one barrier before it covers both.
+                        pipeline = withTransition;
+                        foldedTransition = true;
+                        Track(_transitions, ReadOnly);
+                    }
+                    else
+                    {
+                        DispatchTransitions();
+                    }
                 }
             }
 
             Track(_plans[launch], pipeline.ReadOnlySlots);
-            nint group = BindGroup(launch, pipeline, i);
+            nint group = BindGroup(launch, pipeline, i, foldedTransition ? _transitions : null);
             if (timed)
             {
                 int query = 2 * (i % ProfileChunk);
@@ -995,6 +1018,33 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             }
         }
 
+        return pipeline;
+    }
+
+    // The launch's pipeline with `count` transition bindings after its own slots (#2641), created on first use; null where the device can't
+    // give it them (the kernel keeps every slot, or too few storage buffer slots).
+    private WebGpuPipeline? TransitionPipelineFor(KernelLaunch launch, KernelVariant variant, bool folded, int count)
+    {
+        if (_transitionPipelines.TryGetValue((launch, variant.Kernel, folded, count), out var known))
+        {
+            return known;
+        }
+
+        var plan = _plans[launch];
+        var pipeline = plan.Order.Count + count > _dev.Code.BufferSlots ? null
+            : _dev.Pipeline(variant.Kernel, plan.ReadOnlySlots, plan.PointerSlots, folded, plan.Order.Count, count);
+        if (pipeline is { TransitionBindings: 0 })
+        {
+            pipeline = null;
+        }
+
+        if (pipeline is not null && pipeline.ImmediateBytes == 0 && !_parameterBufferRead)
+        {
+            _parameterBufferRead = true;
+            _dev.Context.WriteBuffer(_parameters, 0, _parameterShadow);
+        }
+
+        _transitionPipelines[(launch, variant.Kernel, folded, count)] = pipeline;
         return pipeline;
     }
 
@@ -1094,7 +1144,8 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
     // Bind groups depend on the launch's buffers, the pipeline's layout and the launch's place in the parameter buffer. Slots of the
     // layout beyond the launch's buffers (a kernel whose unused slots could not be removed, #2188) get dummy buffers.
-    private nint BindGroup(KernelLaunch launch, WebGpuPipeline pipeline, int index)
+    // A launch that starts a barrier batch binds the batch's transition handles read-only after its own (#2641).
+    private nint BindGroup(KernelLaunch launch, WebGpuPipeline pipeline, int index, List<int>? transitions = null)
     {
         nint layout = pipeline.Layout;
         // With immediate data (#2292) the layout has no parameter binding, so one bind group serves the launch at every position.
@@ -1104,13 +1155,14 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             index = -1;
         }
 
-        if (_bindGroups.TryGetValue((launch, layout, index), out nint group))
+        string transitionKey = transitions is null ? "" : string.Join(',', transitions);
+        if (_bindGroups.TryGetValue((launch, layout, index, transitionKey), out nint group))
         {
             return group;
         }
 
         var plan = _plans[launch];
-        var entries = new WebGpuBinding[1 + pipeline.StorageBindings - first];
+        var entries = new WebGpuBinding[1 + pipeline.StorageBindings + pipeline.TransitionBindings - first];
         if (first == 0)
         {
             entries[0] = new WebGpuBinding(0, _parameters, (ulong)(index * ParameterStride), ParameterStride);
@@ -1133,8 +1185,17 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             }
         }
 
+        ulong maxBinding = _dev.Summary.Limits.MaxStorageBufferBindingSize;
+        for (int k = 0; k < pipeline.TransitionBindings; k++)
+        {
+            // Whole buffers as the transition dispatch binds them (wgpu tracks the buffer, not the range).
+            var buffer = _handles[transitions![k]];
+            uint binding = (uint)(1 + pipeline.StorageBindings + k);
+            entries[binding - first] = new WebGpuBinding(binding, buffer.Handle, 0, Math.Min(buffer.BufferSize, maxBinding) / 4 * 4);
+        }
+
         group = _dev.Context.CreateBindGroup(layout, entries);
-        _bindGroups[(launch, layout, index)] = group;
+        _bindGroups[(launch, layout, index, transitionKey)] = group;
         return group;
     }
 

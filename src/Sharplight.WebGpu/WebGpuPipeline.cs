@@ -12,4 +12,8 @@ namespace Sharplight.WebGpu;
 /// The bytes of the launch's parameter block the kernel reads as immediate data (#2292, <see cref="WgslImmediates"/>; the layout then has no
 /// binding 0), or 0 when it reads them from the parameter buffer at binding 0.
 /// </param>
-internal sealed record WebGpuPipeline(nint Pipeline, nint Layout, int StorageBindings, uint ReadOnlySlots = 0, uint ImmediateBytes = 0);
+/// <param name="TransitionBindings">
+/// Read-only bindings after the buffer slots that the kernel does not read (#2641): the buffers of a barrier batch's transition, bound by the
+/// batch's first launch instead of a transition dispatch (<see cref="WebGpuDevice.Pipeline"/>).
+/// </param>
+internal sealed record WebGpuPipeline(nint Pipeline, nint Layout, int StorageBindings, uint ReadOnlySlots = 0, uint ImmediateBytes = 0, int TransitionBindings = 0);

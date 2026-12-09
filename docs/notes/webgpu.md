@@ -171,7 +171,11 @@ level that holds several into "sibling cells", activation buffers of their own n
 `GraphLowerer.SiblingCells`, `SHARPLIGHT_WEBGPU_SIBLING_CELLS_MIB`, default 64 per segment). Values placed after their level emitted a
 launch take a cell whose last value died 64 levels back (new to the 64-dispatch pass); the level's first launch and multi-output matvec
 members take any free one. Before a batch whose later launches read buffers the pass holds read-write, an empty transition dispatch
-(`WebGpuDevice.TransitionPipeline`, no workgroups) binds them read-only (`SHARPLIGHT_WEBGPU_TRANSITIONS`). `Stats` simulates wgpu's
+(`WebGpuDevice.TransitionPipeline`, no workgroups) binds them read-only (`SHARPLIGHT_WEBGPU_TRANSITIONS`). Since #2641 the batch's first
+launch binds them instead, in read-only bindings after its own slots that its kernel never reads (`WebGpuPipeline.TransitionBindings`; wgpu
+tracks every buffer of a bind group, used or not), so one barrier covers both and no empty dispatch is recorded; the dispatch stays the
+fallback where the kernel keeps every slot or the slots would exceed the device's storage buffers (`SHARPLIGHT_WEBGPU_FOLD_TRANSITIONS=0`:
+always the dispatch). `Stats` simulates wgpu's
 states, and `SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1` prints each launch with its batch, barrier and bindings. SmolLM2-135M decode on an RTX
 4090: 395 → 306 barriers, GPU span 1.16-1.20 → 0.97-1.01 ms, +9 MiB at 512 rows. A new launch pattern that keeps its barriers usually
 writes the arena from a non-first launch of a batch, or reads a buffer the batch writes (`SHARPLIGHT_WEBGPU_LIST_LAUNCHES` shows which).

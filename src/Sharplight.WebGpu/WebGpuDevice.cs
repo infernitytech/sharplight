@@ -202,13 +202,21 @@ internal sealed class WebGpuDevice : IComputeDevice
     /// <param name="foldedGrid">True for the variant that runs grids above the device's workgroups per dimension (<see cref="WgslGridFold"/>).</param>
     /// <param name="bufferCount">The number of buffers the launch binds (slots 0 to <paramref name="bufferCount"/> - 1; the others are
     /// removed, <see cref="WgslSlotSpecialization.DropUnusedSlots"/>), or -1 to keep every slot.</param>
+    /// <param name="transitionBindings">
+    /// Read-only storage bindings the layout gets after the launch's own slots, which the kernel never reads (#2641): a launch that starts a
+    /// barrier batch binds the buffers of the batch's transition there instead of a transition dispatch of its own. The pipeline has them
+    /// only where the unused slots were removed and the device's storage buffer slots hold them (<see cref="WebGpuPipeline.TransitionBindings"/>
+    /// says how many it has; 0 otherwise).
+    /// </param>
     /// <exception cref="WebGpuException">The WGSL does not compile on this device.</exception>
     /// <exception cref="NotSupportedException"><paramref name="foldedGrid"/> and the kernel's entry point cannot be folded.</exception>
-    public WebGpuPipeline Pipeline(CompiledKernel kernel, uint readOnlySlots = 0, int[]? pointerSlots = null, bool foldedGrid = false, int bufferCount = -1)
+    public WebGpuPipeline Pipeline(CompiledKernel kernel, uint readOnlySlots = 0, int[]? pointerSlots = null, bool foldedGrid = false, int bufferCount = -1,
+        int transitionBindings = 0)
     {
         pointerSlots ??= [];
         bufferCount = s_dropUnusedSlots && bufferCount >= 0 ? Math.Min(bufferCount, Code.BufferSlots) : Code.BufferSlots;
-        string slots = string.Join(',', pointerSlots) + (foldedGrid ? "|fold" : "") + string.Create(CultureInfo.InvariantCulture, $"|{bufferCount}");
+        string slots = string.Join(',', pointerSlots) + (foldedGrid ? "|fold" : "") + string.Create(CultureInfo.InvariantCulture, $"|{bufferCount}")
+            + (transitionBindings > 0 ? string.Create(CultureInfo.InvariantCulture, $"|+{transitionBindings}") : "");
         lock (Gate)
         {
             if (_pipelines.TryGetValue((kernel.CacheKey, readOnlySlots, slots), out var known))
@@ -220,6 +228,12 @@ internal sealed class WebGpuDevice : IComputeDevice
             var source = WebGpuKernelSource.Parse(wgsl, Context.StandardSubgroups, DisableUniformityAnalysis);
             string code = WgslSlotSpecialization.DropUnusedSlots(source.Wgsl, bufferCount, out bool dropped);
             int storageBindings = dropped ? bufferCount : Code.BufferSlots;
+            if (!dropped || storageBindings + transitionBindings > Code.BufferSlots)
+            {
+                // The kernel declares every slot, or the extra bindings would exceed the device's storage buffers per stage.
+                transitionBindings = 0;
+            }
+
             code = WgslSlotSpecialization.Apply(code, readOnlySlots, out uint applied);
             if (applied != readOnlySlots && _pipelines.TryGetValue((kernel.CacheKey, applied, slots), out known))
             {
@@ -256,8 +270,9 @@ internal sealed class WebGpuDevice : IComputeDevice
 
             try
             {
-                var (pipeline, layout) = Context.CreateComputePipeline(code, source.EntryPoint, storageBindings, applied, immediateBytes);
-                var created = new WebGpuPipeline(pipeline, layout, storageBindings, applied, immediateBytes);
+                uint layoutReadOnly = applied | (transitionBindings > 0 ? ((1u << transitionBindings) - 1) << storageBindings : 0);
+                var (pipeline, layout) = Context.CreateComputePipeline(code, source.EntryPoint, storageBindings + transitionBindings, layoutReadOnly, immediateBytes);
+                var created = new WebGpuPipeline(pipeline, layout, storageBindings, applied, immediateBytes, transitionBindings);
                 _pipelines[(kernel.CacheKey, applied, slots)] = created;
                 return _pipelines[(kernel.CacheKey, readOnlySlots, slots)] = created;
             }
