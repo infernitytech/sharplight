@@ -105,6 +105,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- FP8 single rows decode through the hardware conversion (#2434, docs/benchmarks/2434.md): `load8_fp8` in CUDA C++ turns E4M3 code pairs
+  into halves with `cvt.rn.f16x2.e4m3x2` (sm_89+, `FP8_CVT` in quant_fp8.slang; older NVRTC targets fall back to the integer form;
+  `SHARPLIGHT_FP8_CVT=0` off) and scales by d instead of 256 d, so every weight is the same product bit for bit. The integer decode's
+  ~6 operations per pair were what kept the 1-row matvec below the copy rate: Qwen3.8-27B-FP8 FP8 matvecs 17.3 → 16.75 ms per step,
+  step 20.00 → 19.60 ms. The 1-row decode runs at the 300 W cap on the Max-Q, so ALU work per streamed byte costs time there.
 - E4M3 rows from the FP8 decode GEMMs (#2348, docs/benchmarks/2348.md, `bench/results/s2348`): the dual gate / up pair's decode forms store the
   down projection's E4M3 rows beside their f32 rows (`F8D_QSTORE` / `F8N_QSTORE`, `GraphLowerer.Fp8DecodeStoreMaxRows`; launch label `e4m3 out
   decode`), so the readers' quantize_fp8 launch goes. A 128-value scale group spans 2-8 decode tiles, so every block counts itself in a

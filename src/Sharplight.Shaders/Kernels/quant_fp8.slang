@@ -73,12 +73,64 @@ addr_t fp8_group(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint blockV
 #endif
 }
 
+// FP8_CVT (CUDA C++, #2434; SHARPLIGHT_FP8_CVT=0 off): E4M3 code pairs become packed halves through the hardware conversion
+// (cvt.rn.f16x2.e4m3x2, one instruction on sm_89 and later; NVRTC builds for older devices take fp8x2_bits) as the code's own value
+// instead of value * 2^-8, and load8_fp8 multiplies by d instead of 256 d. Both are exact, so every weight is the same f32 product
+// value * d, rounded once. The integer form spent ~6 operations per pair; the single-row matvecs of FP8 checkpoints decode every
+// weight they stream this way.
+#if SL_TARGET_CUDA && !defined(SL_TARGET_HIP) && !defined(FP8_CVT)
+#define FP8_CVT 1
+#endif
+#if SL_TARGET_CUDA && !defined(SL_TARGET_HIP) && FP8_CVT
+#define FP8_CVT_PRELUDE R"(
+#ifndef SL_FP8_CVT_PRELUDE
+#define SL_FP8_CVT_PRELUDE
+__device__ __forceinline__ unsigned sl_e4m3x2_h2(unsigned v)
+{
+#if !defined(SL_HIP) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 890
+    unsigned r;
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(r) : "h"((unsigned short)v));
+    return r;
+#else
+    // value * 2^-8 as half bits (fp8x2_bits), times 256 through f32 (exact both ways).
+    unsigned h = ((v & 0x7Fu) << 7) | ((v & 0x80u) << 8) | ((v & 0x7F00u) << 15) | ((v & 0x8000u) << 16);
+    float lo, hi;
+    unsigned short l, u;
+    asm("cvt.f32.f16 %0, %1;" : "=f"(lo) : "h"((unsigned short)(h & 0xFFFFu)));
+    asm("cvt.f32.f16 %0, %1;" : "=f"(hi) : "h"((unsigned short)(h >> 16)));
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(l) : "f"(lo * 256.0f));
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(u) : "f"(hi * 256.0f));
+    return (unsigned)l | ((unsigned)u << 16);
+#endif
+}
+#endif
+)"
+uint fp8_e4m3x2_h2(uint v)
+{
+    __target_switch { case cuda: __requirePrelude(FP8_CVT_PRELUDE); __intrinsic_asm "sl_e4m3x2_h2($0)"; }
+}
+#endif
+
 // The 8 values [8g, 8g + 8) of row `row` as f32.
 void load8_fp8(uint8_t* base, uint64_t rowBytes, uint row, uint g, uint blockValues, bool e5m2, out float v[8])
 {
     float s;
     uint* p = (uint*)fp8_group(base, rowBytes, row, g, blockValues, e5m2, s);
     uint c0 = p[0], c1 = p[1];
+#if SL_TARGET_CUDA && !defined(SL_TARGET_HIP) && FP8_CVT
+    if (!e5m2)
+    {
+        s = s * (1.0 / 256.0);
+        uint hc[4] = { fp8_e4m3x2_h2(c0 & 0xFFFFu), fp8_e4m3x2_h2(c0 >> 16), fp8_e4m3x2_h2(c1 & 0xFFFFu), fp8_e4m3x2_h2(c1 >> 16) };
+        [ForceUnroll]
+        for (int i = 0; i < 4; i++)
+        {
+            v[2 * i] = f16tof32(hc[i] & 0xFFFFu) * s;
+            v[2 * i + 1] = f16tof32(hc[i] >> 16) * s;
+        }
+        return;
+    }
+#endif
     uint h[4] = { fp8x2_bits(c0, false, e5m2), fp8x2_bits(c0, true, e5m2), fp8x2_bits(c1, false, e5m2), fp8x2_bits(c1, true, e5m2) };
     [ForceUnroll]
     for (int i = 0; i < 4; i++)

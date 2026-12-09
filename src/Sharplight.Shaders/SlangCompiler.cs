@@ -296,6 +296,11 @@ internal sealed class SlangCompiler : IDisposable
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
         macros = WithAlignedLoads(macros, target);
+        if (!DiagnosticSwitches.Fp8HardwareConversion)
+        {
+            macros = new Dictionary<string, string>(macros) { ["FP8_CVT"] = "0" };
+        }
+
         var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target), target == ShaderTarget.Wgsl ? WgslBufferSlots : 0,
             target == ShaderTarget.Wgsl && WgslLogicalSubgroups);
         string ckey = KernelKeyPrefix + key;
