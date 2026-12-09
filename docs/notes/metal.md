@@ -294,6 +294,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   The dual gate / up `gemm_sg` with a row-ranged f16 copy stores only the copy where every reader takes it (`DUAL_Y16` 2, from
   `ReadersUseCopyFrom`'s row count up): the f32 row is written just for values outside the half range, which `f16_range_fixup`
   (`FIXUP_FROM_HALF`) then reads back (`SHARPLIGHT_GEMM_SG_DUAL_Y16_ONLY=0`).
+  bf16 residual stream (#2427, benchmarks/2427.md; CUDA's #1483 planes through that store, `GraphLowerer.SmallMatrixResidualBf16`, `RES16_IN` /
+  `RES16_OUT` of matmul.slang's `sg_epi_store` / `sg_epi_store4` and mm_epi.slang): **opt-in** (`PerformanceOptions.Bf16ResidualStream = true`,
+  `SHARPLIGHT_RESIDUAL_BF16=1`; null keeps f32 on Metal under every precision). The store reads / writes the residual as bf16 words from the
+  first row count at which every step runs the unsplit store whatever K is (`SmallMatrixUnsplitFrom`: tiles alone, so a block's o and down
+  stores share it — a store must never read and write overlapping planes of different widths, the lowering throws); one kernel per row range,
+  no runtime test; split-K reductions and the norm's own add below it stay f32 (bit-identical to the f32 stream there). Measured on the M6,
+  Qwen3-4B MLX 4-bit, 2,048 rows: norm launches 16.0 -> 10.1 ms per pass (212 -> 122 µs each), **the residual stores do not get faster**
+  (305 ms either way: their residual read / sum write hide behind the products), pp2048 944.7 -> 936 ms (+0.9 %), pp4096 within the spread;
+  KL to the f32 stream 1.1e-4, top-1 99.61 %, wikitext-2 PPL 13.695 -> 13.700. Not worth a default. Weights with an int-dot matvec (K-quants, Q8_0:
+  `UseIntDotMatvec`) take no residual store at all in `LowerMatMul` — neither #2318's f32 one — so nothing changes for them
+  (`SmallMatrixResidualBf16Tests` uses q4_1_g64 / q8_1_g64 / f16 / bf16 weights).
   Deep-cache `fm` parts at 8K keys (#2318): score product and P·V ~235 ms each of 518 (~16.4 TFLOPS), softmax ~82. Tried without gain
   (`bench/results/2318/fm-experiments.patch`): P·V split over two halves of the SIMD groups, K / V from a 512-key window (not memory-bound),
   multiply mode with a manual accumulate, half-precision `exp` / `exp2`. MLX's kernels (`sdpa_blocked.h`, `steel_gemm_fused_nax.h`) run

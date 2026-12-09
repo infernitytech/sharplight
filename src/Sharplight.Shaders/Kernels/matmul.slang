@@ -3070,6 +3070,27 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
 #define SG_ST_ROWS 32
 #endif
 #define SG_EPI_STAGED_ON (SG_EPI_STAGED && GEMM_TM == 2 && N % 4 == 0 && SBN % 32 == 0 && SG_BSIZE * 2 >= 32 * SG_ST_S * 4)
+// RES16_IN / RES16_OUT (gemm_sg's unsplit MM_EPI store whose group is the residual Add of #2318; #2427: the bf16 residual stream of
+// #1483 on Metal): the residual rows e0 are read / the sum y is written as bf16 words (element (t, n) at 16-bit word t N + n of the
+// buffer, rounded to nearest even after the f32 add), the planes the row norm and the next residual store read so. The lowering compiles
+// one kernel per row range, so there is no runtime test; e0 and y never overlap with different widths.
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && (GEMM_TM != 2 || !MM_EPI || MM_EPI_ARGS != 1 || MM_EPI_K0 != 2 || MM_EPI_F16 || Y_HALF || N % 4 != 0 || defined(KERNEL_SPLITK_REDUCE))
+#error "RES16_IN / RES16_OUT: gemm_sg's unsplit store with one dense residual operand, no f16 copies, N % 4 == 0"
+#endif
+#if RES16_OUT
+// f32 -> bf16 bits, round to nearest even in integer operations (a NaN keeps its sign and becomes quiet), as state16.slang's out_store.
+uint sg_f2bf(float x)
+{
+    uint b = asuint(x);
+    return (b & 0x7FFFFFFFu) > 0x7F800000u ? ((b >> 16) | 0x40u) : ((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+}
+#endif
 #if GEMM_TM == 2 && MM_EPI && !SG_SPLIT && !DUAL
 // gemm_sg's store epilogue (#1757): epilogue operand e for the four outputs (t, n .. n + 3), n % 4 == 0 (mm_epi_arg's kinds).
 float4 sg_epi_arg4(float* e, uint kind, uint64_t t, uint n)
@@ -3086,6 +3107,10 @@ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
     float v = MM_STORE(s, t, n);
 #if Y_HALF
     y_half_store(yb, Y_HALF_PTR(p), t, n, v);
+    return;
+#endif
+#if RES16_OUT
+    ((uint16_t*)yb)[uint64_t(t) * N + n] = uint16_t(sg_f2bf(v));
     return;
 #endif
     float* yr = yb + uint64_t(t) * yStride + n;
@@ -3109,7 +3134,10 @@ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
 void sg_epi_store4(Params p, float* yb, uint yStride, uint t, uint n, float4 s, float inverse)
 {
     float4 a0 = 0, a1 = 0, a2 = 0;
-#if MM_EPI_ARGS > 0
+#if MM_EPI_ARGS > 0 && RES16_IN
+    uint2 rw = *(uint2*)((uint8_t*)p.e0 + (uint64_t(t) * N + n) * 2);
+    a0 = asfloat(uint4(rw.x << 16, rw.x & 0xFFFF0000u, rw.y << 16, rw.y & 0xFFFF0000u));
+#elif MM_EPI_ARGS > 0
     a0 = sg_epi_arg4(p.e0, MM_EPI_K0, t, n);
 #endif
 #if MM_EPI_ARGS > 1
@@ -3120,6 +3148,11 @@ void sg_epi_store4(Params p, float* yb, uint yStride, uint t, uint n, float4 s, 
 #endif
     float4 v;
     [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(s[j] * inverse, a0[j], a1[j], a2[j]);
+#if RES16_OUT
+    *(uint2*)((uint8_t*)yb + (uint64_t(t) * N + n) * 2)
+        = uint2(sg_f2bf(v.x) | (sg_f2bf(v.y) << 16), sg_f2bf(v.z) | (sg_f2bf(v.w) << 16));
+    return;
+#endif
     float* yr = yb + uint64_t(t) * yStride + n;
 #if Y_HALF
     // #1797: attention's f16 K / V rows of the columns from Y_HALF_C0 (a multiple of 16, N % 8 == 0: the run lies on one side

@@ -13,7 +13,8 @@ namespace Sharplight.Runtime;
 /// Precedence: a process-wide diagnostic switch of the same choice (<c>SHARPLIGHT_RESIDUAL_BF16</c>, <c>SHARPLIGHT_FP4_DUAL_BF16</c>,
 /// <c>SHARPLIGHT_QKV_OUT_BF16</c>, <c>SHARPLIGHT_ATTN_GATE</c>; measurements only) wins over these properties, which win over the default.
 /// Where a kernel cannot take a 16-bit form (backend, device or shape), the f32 form runs whatever is set. Today the stores are CUDA's
-/// hand-written FP8 / NVFP4 / f16 GEMMs and prompt attention; other backends ignore the properties.
+/// hand-written FP8 / NVFP4 / f16 GEMMs and prompt attention, and on Metal 4 tensor operations the residual stream
+/// (<see cref="Bf16ResidualStream"/>, opt-in there: #2427); other backends ignore the properties.
 /// </para>
 /// </summary>
 public sealed record PerformanceOptions
@@ -26,7 +27,9 @@ public sealed record PerformanceOptions
     /// read and write it as bf16 and the row norms load it so, halving those bytes (an 8-bit mantissa for the hidden state, as vLLM's bf16
     /// residual). Null (default): on for FP8 / NVFP4 weights under every <see cref="MatrixPrecision"/> but <see cref="MatrixPrecision.Full"/>,
     /// on for f16 / bf16 weights only under <see cref="MatrixPrecision.Fast"/> / <see cref="MatrixPrecision.Reduced"/>. True: on for every
-    /// store under every precision; false: the f32 stream.
+    /// store under every precision; false: the f32 stream. Metal (tensor operations, Apple M5 / M6; #2427): null keeps the f32 stream under
+    /// every precision, true stores it as bf16 at the prompt steps whose o / down projections add the residual in their store — measured on
+    /// an M6 with Qwen3-4B (MLX 4-bit): 2,048-token prefill +0.9 %, wikitext-2 perplexity 13.695 -> 13.700, too little to make it the default.
     /// </summary>
     public bool? Bf16ResidualStream { get; init; }
 

@@ -324,9 +324,12 @@ internal sealed partial class GraphLowerer
         var kv = _smallMatrixKvCopies.GetValueOrDefault(p.Node);
         var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) || kv is not null ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
         var flags = storedHalf is not null && _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * p.RowsPerLead) : null;
-        CompiledKernel Kernel(int copyMode, int kvMode = 0)
+        // #2427: the bf16 residual stream (#1483) through the residual store of #2318.
+        var res16 = kv is null && storedHalf is null ? SmallMatrixResidualBf16(p, epilogue, Unsplit, firstRow) : default;
+        CompiledKernel Kernel(int copyMode, int kvMode = 0, ResidualBf16Rows bf16 = default)
         {
             var macros = new Dictionary<string, string>(halfPlan.Macros) { ["GEMM_SPLITK"] = "1", ["GEMM_TM"] = "2", ["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture) };
+            bf16.AddMacros(macros);
             if (narrow)
             {
                 macros["SG_TM2_BN"] = "32";
@@ -370,6 +373,18 @@ internal sealed partial class GraphLowerer
                 new KernelVariant(b => rows(b) && p.RowCount(b) >= skipFrom, Kernel(2), b => SmallMatrixGrid(p, b, 1, tile)),
             ];
         }
+        else if (res16.In > 0 || res16.Out > 0)
+        {
+            // One kernel per row range between the planes' first rows (no runtime test): below them the f32 store.
+            long[] bounds = [.. new[] { 0L, res16.In, res16.Out }.Distinct().Order()];
+            variants = [];
+            for (int i = 0; i < bounds.Length; i++)
+            {
+                long from = bounds[i], below = i + 1 < bounds.Length ? bounds[i + 1] : long.MaxValue;
+                var range = new ResidualBf16Rows(res16.In > 0 && from >= res16.In ? 1 : 0, res16.Out > 0 && from >= res16.Out ? 1 : 0);
+                variants.Add(new KernelVariant(b => rows(b) && p.RowCount(b) >= from && p.RowCount(b) < below, Kernel(0, bf16: range), b => SmallMatrixGrid(p, b, 1, tile)));
+            }
+        }
         else
         {
             variants = [new KernelVariant(rows, Kernel(0), b => SmallMatrixGrid(p, b, 1, tile))];
@@ -377,7 +392,7 @@ internal sealed partial class GraphLowerer
 
         KernelArg[] copyArgs = kv is not null ? [Pointer(kv.Copy), .. KvRowArgs(kv)] : storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
         TensorRef[] copyWrites = kv is not null ? [kv.Copy] : storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
-        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : kv.RowSlot is null ? " →f16 k/v" : " →f16 cache"), [p.Node, .. epilogue.Group], variants,
+        Emit(MatMulLabel(p) + epilogue.Label + (res16.Out > 0 ? " →bf16" : "") + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : kv.RowSlot is null ? " →f16 k/v" : " →f16 cache"), [p.Node, .. epilogue.Group], variants,
             [Pointer(half), Pointer(p.W), Pointer(epilogue.Output), .. MatMulEpilogueArgs(epilogue), .. copyArgs, TokenArg(p.X, p.RowsPerLead)],
             [half, p.W, .. epilogue.Args], [epilogue.Output, .. copyWrites]);
         Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && rows(b);
@@ -388,6 +403,76 @@ internal sealed partial class GraphLowerer
         }
 
         return served;
+    }
+
+    /// <summary>
+    /// The bf16 residual stream (#1483) of the unsplit <c>gemm_sg</c> residual store of <paramref name="p"/> (#2318; <paramref name="epilogue"/>
+    /// its residual Add, noted by <see cref="LowerMatMul"/> in <see cref="_smallResidualStores"/>) on Metal's tensor operations (#2427): the
+    /// rows from which the store reads its residual rows as a bf16 plane (<see cref="ResidualBf16ReadRows"/>) and writes the sum as one
+    /// (<see cref="ResidualBf16MinRows"/>; <c>RES16_IN</c> / <c>RES16_OUT</c> of matmul.slang), each 0 for f32. The sum's plane starts at
+    /// the first row count from which every step runs the unsplit store whatever K is (<see cref="SmallMatrixUnsplitFrom"/>: the o and the
+    /// down projection of a block then share it, so the stream stays one width where their sums share bytes); the split-K reduction and
+    /// the norm's own add below it keep f32. Off (both 0) by default: <see cref="ResidualBf16Stream"/>.
+    /// </summary>
+    private ResidualBf16Rows SmallMatrixResidualBf16(MatMulPlan p, MatMulEpilogueCode epilogue, Func<long, bool> unsplit, long firstRow)
+    {
+        if (!_smallResidualStores.TryGetValue(p.Node, out var store) || epilogue.Args is not [var res] || epilogue.Kinds[0] != 2 || epilogue.Sources?[0] is not null
+            || p.N % 4 != 0 || epilogue.Group is not [{ Op.Name: "Add" } add])
+        {
+            return default;
+        }
+
+        long rowsMax = p.X.Shape[0] * p.RowsPerLead;
+        long storeMin = Math.Max(SmallMatrixUnsplitFrom(p.N, rowsMax), Math.Max(firstRow, store.Floor));
+        for (long rows = storeMin; rows <= rowsMax; rows++)
+        {
+            if (!unsplit(rows))
+            {
+                return default;
+            }
+        }
+
+        var y = epilogue.Output;
+        // The plane this store would read: taken only when the widths of an overlapping sum then agree at every step (a store never reads
+        // and writes overlapping planes of different widths: other threads' elements).
+        bool overlap = Range(res).Overlaps(Range(y));
+        long planeRows = _bf16Planes.TryGetValue(ResidualInput(add, p.Node), out var plane) && plane.Readers is { } readers && readers.Contains(add)
+                         && plane.Ref.Buffer == res.Buffer && plane.Ref.ByteOffset == res.ByteOffset ? plane.MinRows : 0;
+        if (planeRows > 0 && overlap && planeRows != storeMin)
+        {
+            throw new InvalidOperationException($"{add.Output.Name}: its residual is a bf16 plane from {planeRows} rows, the sum over the same bytes one from {storeMin}.");
+        }
+
+        long readRows = ResidualBf16ReadRows(add, p.Node, res);
+        long outRows = ResidualBf16MinRows(p, store.Residual, y, res, readRows, storeMin, quantizedWeights: false, smallMatrix: true);
+        if (readRows > 0 && overlap && outRows != readRows)
+        {
+            throw new InvalidOperationException($"{add.Output.Name}: its residual is a bf16 plane from {readRows} rows, but the sum over the same bytes cannot be one.");
+        }
+
+        return new ResidualBf16Rows(readRows, outRows);
+    }
+
+    /// <summary>
+    /// The first row count from which every step up to <paramref name="rowsMax"/> rows fills the GPU with unsplit <c>gemm_sg</c> tiles of an
+    /// [K → <paramref name="n"/>] product whatever its K (<see cref="ChooseSmallMatrixSplit"/>'s tile rule alone); beyond
+    /// <paramref name="rowsMax"/> when no step does.
+    /// </summary>
+    private long SmallMatrixUnsplitFrom(long n, long rowsMax)
+    {
+        long from = rowsMax + 1;
+        for (long rows = rowsMax; rows > MatvecMaxRows; rows--)
+        {
+            var tile = SmallMatrixTileFor(rows);
+            if (Grid.Div(n, tile.Columns) * Grid.Div(rows, tile.Rows) < SimtWorkgroupTarget)
+            {
+                break;
+            }
+
+            from = rows;
+        }
+
+        return from;
     }
 
     /// <summary>The runtime scalars after the copy's pointer when the store writes a KV cache's rows (<see cref="KvHalfCopy.RowSlot"/>, #2426).</summary>

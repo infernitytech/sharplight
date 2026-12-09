@@ -2847,6 +2847,7 @@ internal static class DiagnosticSwitches
     /// (wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8), the f16 / bf16-weight store only under Fast / Reduced (under Strict dense BF16 models
     /// keep the f32 stream: #1483 measured 10-19x the KL to Full), none under <c>MatrixPrecision.Full</c> or for batch-invariant loads;
     /// <c>=0</c> f32 for every store under every precision, <c>=1</c> bf16 for every store under every precision.
+    /// Metal's <c>gemm_sg</c> residual store on tensor operations (#2427, <c>GraphLowerer.SmallMatrixResidualBf16</c>): f32 when unset, bf16 with <c>=1</c>.
     /// Per load: <c>TaskLoadOptions.Performance.Bf16ResidualStream</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
