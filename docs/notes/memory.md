@@ -162,5 +162,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Lazily derived weights (`WeightInfo.Derived`, `DerivedWeightSource`: reordered / gathered rows, conversions, repacked quantized formats) cache their
   bytes until `IWeightSource.Release()`. Every consumer that copies a weight into memory of its own releases it afterwards: package writers, the CPU
   segment (#1886) and the GPU segments' upload (`WeightMaterialization`, #1895: after the last buffer of the segment that reads the source; the
-  background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A later read
+  background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A weight
+  the lowering computes from a model weight for the upload (`TransientWeightSource`: split-f16 parts / scales, tap-major and transposed copies,
+  int8 conv codes) names that weight as `reads`, so the upload releases the model weight after the computed ones too (#2550: released after its own
+  buffer, a derived f32 weight was produced a second time for its split parts whenever the copy loop ran ahead of the background threads — loads
+  whose kernels compile at the same time, i.e. a cold kernel cache — and that copy stayed in the heap). A later read
   produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).
+- Task-client footprints (`ITaskClientFactory.EstimateFootprint`) go through `GraphFootprint` (Core/Tasks, #2449 / #2469 / #2512): weights once
+  by name, per graph its estimate less the 256 MiB pool granule plus its split partial buffers (`PlacementPlanner.SplitPartialBytes`), the
+  granule once. Check a new client with `bench/s2449/TaskFootprintProbe` (`PROBE_GRAPHS=1 PROBE_COMPILE=1`); per-graph buffers without a GPU
+  through `CompileOnlySegment.Buffers` of the `rtx-4090` CUDA profile (`GraphFootprintPartTests`). docs/benchmarks/2512.md.

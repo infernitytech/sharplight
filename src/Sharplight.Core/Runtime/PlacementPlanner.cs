@@ -1037,9 +1037,75 @@ public static class PlacementPlanner
         // where 0.55 GB were used, and the pool shrunk to fit then left 7 GB free (benchmarks.md §105).
         long io = graph.Inputs.Concat(graph.Outputs.Values).Distinct().Where(v => v.Kind == ValueKind.Input || v.Kind == ValueKind.Intermediate)
             .Where(v => v.Type.Kind != DataTypeKind.String).Sum(v => ValueBytes(v, options));
-        long act = EstimateArena(graph, options) + io + (256L << 20) + ScratchBytes(weights + states - kvStates);
+        long act = EstimateArena(graph, options) + io + GranuleBytes + ScratchBytes(weights + states - kvStates);
         return new ModelFootprint(weights, states, act);
     }
+
+    /// <summary>
+    /// The allowance for the partly empty last block of a device's memory pool that every <see
+    /// cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> adds to the activations: the Vulkan allocator
+    /// sub-allocates from 256 MiB blocks per device (CUDA allocates each buffer with cuMemAlloc). The pool is the device's, not a
+    /// compilation's, so a footprint of several graphs on one device counts it once (<see cref="Tasks.GraphFootprint"/>, #2512).
+    /// </summary>
+    internal const long GranuleBytes = 256L << 20;
+
+    /// <summary>
+    /// Bytes of the split partial buffers a GPU lowering of <paramref name="graph"/> allocates next to its arena (#2512): the f32 partial sums of
+    /// K-split GEMMs in three buffers used in rotation, each grown to its largest use (<c>GraphLowerer.SplitScratch</c>; in the arena instead on
+    /// devices that order every launch), and the split partials of attention. A K split runs while the output tiles do not fill a few waves
+    /// of the device, so the partials are bounded both by a multiple of the GEMM's output and by the device's size:
+    /// <see cref="SplitPartialOutputs"/> times the largest f32 product of a node that reads a matrix weight (other than an implicit-GEMM
+    /// convolution) or attends, at most <see cref="SplitPartialCapBytes"/>.
+    /// RTX 4090 CUDA profile, 76 graphs of speech, OCR, segmentation and video models: 0-95 MiB per graph (whisper-tiny's decoder 33 MiB at a
+    /// 2.6 MiB largest product, Kokoro's text encoder 66 at 4.5, OneFormer swin-large 95, the tiny video transformers and VAEs 0-6), each
+    /// within this bound. <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/>'s granule covers them
+    /// for one graph; footprints of several graphs count them per graph and the granule once (<see cref="Tasks.GraphFootprint"/>).
+    /// </summary>
+    /// <param name="graph">The graph.</param>
+    /// <param name="options">The symbol bounds.</param>
+    internal static long SplitPartialBytes(ComputeGraph graph, CompileOptions options)
+    {
+        long largest = 0;
+        foreach (var n in graph.Nodes)
+        {
+            if (n.Op.Category == OpCategory.View || s_arenaSplitConvolutions.Contains(n.Op.Name)
+                || !(n.Op.Name.EndsWith("Attention", StringComparison.Ordinal) || n.Inputs.Any(v => v.Kind == ValueKind.Weight && v.Shape.Rank >= 2)))
+            {
+                continue;
+            }
+
+            foreach (var o in n.Outputs)
+            {
+                if (o.Type.Kind != DataTypeKind.String)
+                {
+                    largest = Math.Max(largest, ValueBytes(o, options) / Math.Max(1, o.Type.ByteSize(1)) * sizeof(float));
+                }
+            }
+        }
+
+        return Math.Min(SplitPartialCapBytes, SplitPartialOutputs * largest);
+    }
+
+    /// <summary>
+    /// Convolutions lowered as implicit GEMMs (conv_cm / conv_cl), whose K splits keep their partials in the activation arena
+    /// (<c>GraphLowerer.EmitConvMatrix</c>), so <see cref="SplitPartialBytes"/> leaves them out: the VAEs, upscalers and text detectors of
+    /// #2512's set held no split buffers. Conv1d and ConvTranspose1d run as GEMMs over column matrices and count.
+    /// </summary>
+    private static readonly HashSet<string> s_arenaSplitConvolutions = new(StringComparer.Ordinal) { "Conv", "DeformConv", "ConvTranspose", "SequenceConv2d" };
+
+    /// <summary>
+    /// The split partials per byte of the largest f32 product (<see cref="SplitPartialBytes"/>): three rotating buffers of up to a few times a
+    /// product each (and stream-K partials where the lowering adds them). Measured up to 20 times: Pocket TTS's step graph, 81 MiB at a 4 MiB
+    /// largest product (three split-K and three stream-K buffers).
+    /// </summary>
+    private const long SplitPartialOutputs = 24;
+
+    /// <summary>
+    /// The most split partial bytes a graph's lowering holds (<see cref="SplitPartialBytes"/>): 95 MiB measured on the RTX 4090's 128 SMs
+    /// (OneFormer swin-large). The partials grow with the device's concurrent tiles; on larger GPUs the granule a footprint still counts once
+    /// (<see cref="GranuleBytes"/>) covers the difference.
+    /// </summary>
+    internal const long SplitPartialCapBytes = 96L << 20;
 
     /// <summary>
     /// The scratch share of <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/>'s activations for
@@ -1066,7 +1132,8 @@ public static class PlacementPlanner
     /// CUDA profile (1.57: OneFormer dinat-large, whose placement alternatives grow the first lowering's 1.43), 1.18-1.43 on the Adreno
     /// Vulkan profile (#2468). Not in this arena: the split-K partials of devices that do not order every launch, three rotating buffers of
     /// the largest split GEMM's partials (twice its f32 output: 33-92 MiB on those segmenters), which the granule of
-    /// <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> covers.
+    /// <see cref="Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> covers (<see cref="SplitPartialBytes"/> in
+    /// footprints of several graphs). The values next to a node's scratch count <c>ActivationLiveness.ScratchValueTenths</c> times (#2512).
     /// </summary>
     internal static long EstimateArena(ComputeGraph graph, CompileOptions options)
     {

@@ -1,3 +1,6 @@
+using Avalonia.VisualTree;
+using Avalonia.Input;
+using Avalonia.Headless;
 using Sharplight.Audio;
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
@@ -64,6 +67,163 @@ public sealed class ChatMediaTests
         Assert.Equal("Please And so, my fellow Americans, ask not what your country can do for you.", chat.InputText);
         Assert.Empty(chatModel.Inputs);   // dictation fills the box, the user sends
     }
+
+    [Fact]
+    public async Task DictationShortcut_Held_IsPushToTalk_AndIgnoresTheKeysRepeats()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        Recognizer(services);
+        RecordsAWav(services);
+        var media = new ChatMediaViewModel(services.Services);
+        var chat = Create(services, media, () => chatModel);
+        var clock = new ManualTime();
+        var shortcut = new DictationShortcut(clock);
+
+        await shortcut.KeyDownAsync(chat);
+        Assert.True(media.IsRecording);
+        Assert.True(shortcut.IsDown);
+        clock.Advance(TimeSpan.FromMilliseconds(200));
+        await shortcut.KeyDownAsync(chat);   // key repeat: does not finish the recording
+        Assert.True(media.IsRecording);
+        clock.Advance(TimeSpan.FromMilliseconds(300));
+        await shortcut.KeyUpAsync();
+
+        Assert.False(media.IsRecording);
+        Assert.False(shortcut.IsDown);
+        Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.", chat.InputText);
+        await shortcut.KeyUpAsync();   // the release of a second key of the gesture
+        Assert.False(media.IsRecording);
+    }
+
+    [Fact]
+    public async Task DictationShortcut_Tapped_IsHandsFree_UntilTheNextPress()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        Recognizer(services);
+        RecordsAWav(services);
+        var media = new ChatMediaViewModel(services.Services);
+        var chat = Create(services, media, () => chatModel);
+        var clock = new ManualTime();
+        var shortcut = new DictationShortcut(clock);
+
+        await shortcut.KeyDownAsync(chat);
+        clock.Advance(TimeSpan.FromMilliseconds(120));
+        await shortcut.KeyUpAsync();
+        Assert.True(media.IsRecording);   // a tap keeps listening
+
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await shortcut.KeyDownAsync(chat);   // the next press finishes
+        Assert.False(media.IsRecording);
+        Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.", chat.InputText);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await shortcut.KeyUpAsync();   // its release starts nothing
+        Assert.False(media.IsRecording);
+    }
+
+    [Fact]
+    public async Task DictationShortcut_EscapeCancels_ALostReleaseKeepsListening_AndNothingHappensWithoutAModel()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        var media = new ChatMediaViewModel(services.Services);
+        var chat = Create(services, media, () => chatModel);
+        var clock = new ManualTime();
+        var shortcut = new DictationShortcut(clock);
+
+        await shortcut.KeyDownAsync(chat);   // no speech-to-text model: the key is not the page's
+        Assert.False(shortcut.IsDown);
+        Assert.False(media.IsRecording);
+        Assert.Null(chat.Notice);
+        Assert.False(await shortcut.CancelAsync(chat));
+
+        Recognizer(services);
+        RecordsAWav(services);
+        await shortcut.KeyDownAsync(chat);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        shortcut.Forget();   // the window lost the keyboard: the release never arrives
+        await shortcut.KeyUpAsync();
+        Assert.True(media.IsRecording);
+
+        chat.InputText = "Please";
+        Assert.True(await shortcut.CancelAsync(chat));
+        Assert.False(media.IsRecording);
+        Assert.Equal("Please", chat.InputText);
+    }
+
+    [Fact]
+    public async Task DictationShortcut_ReleasedWhileTheMicrophoneOpens_FinishesOnceItIsOpen()
+    {
+        using var services = new TestServices();
+        var chatModel = Chat(services);
+        Recognizer(services);
+        RecordsAWav(services);
+        var media = new ChatMediaViewModel(services.Services);
+        var chat = Create(services, media, () => chatModel);
+        var clock = new ManualTime();
+        var shortcut = new DictationShortcut(clock);
+        Task? release = null;
+        services.Audio.OnStarting = () =>
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(600));
+            release = shortcut.KeyUpAsync();
+            Assert.False(media.IsRecording);
+        };
+
+        await shortcut.KeyDownAsync(chat);
+        Assert.NotNull(release);
+        await release;
+
+        Assert.False(media.IsRecording);
+        Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.", chat.InputText);
+    }
+
+    [Fact]
+    public Task DictationShortcut_OnTheWindow_TapStartsEscapeCancels_AndAHeldKeyTranscribesOnRelease() => HeadlessApp.RunAsync(async () =>
+    {
+        using var services = new TestServices();
+        Chat(services);
+        Recognizer(services);
+        RecordsAWav(services);
+        var page = new ChatPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        var chat = page.Current!;
+        var window = new Avalonia.Controls.Window { Width = 1280, Height = 900, Content = new Views.ChatPage { DataContext = page } };
+        window.Show();
+        try
+        {
+            await HeadlessApp.RenderAsync(window);
+            var input = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().Single(box => box.Name == "Input");
+            input.Focus();
+            const RawInputModifiers Gesture = RawInputModifiers.Control | RawInputModifiers.Shift;
+
+            // A tap starts a hands-free dictation; the held key's repeats and the release change nothing.
+            window.KeyPressQwerty(PhysicalKey.Space, Gesture);
+            Assert.True(page.Media.IsRecording);
+            window.KeyPressQwerty(PhysicalKey.Space, Gesture);
+            Assert.True(page.Media.IsRecording);
+            window.KeyReleaseQwerty(PhysicalKey.Space, Gesture);
+            Assert.True(page.Media.IsRecording);
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Assert.False(page.Media.IsRecording);
+            Assert.Equal("", chat.InputText);   // no space typed, nothing transcribed
+
+            // Held: the release of a modifier ends the press and transcribes.
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.Meta | RawInputModifiers.Shift);
+            Assert.True(page.Media.IsRecording);
+            await Task.Delay(DictationShortcut.Hold + TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+            window.KeyReleaseQwerty(PhysicalKey.MetaLeft, RawInputModifiers.Shift);
+            await WaitFor(() => chat.InputText.Length > 0);
+            Assert.False(page.Media.IsRecording);
+            Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.", chat.InputText);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
 
     [Fact]
     public async Task Dictation_WithoutAMicrophoneOrAModel_SaysWhy()

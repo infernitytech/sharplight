@@ -1,0 +1,15 @@
+graph text-encoder/text_encode: weights 157 MiB, state 0 MiB, activations 265 MiB; compiled 165 MiB
+graph text-encoder/vision_encode: InvalidOperationException
+graph transformer/denoise: weights 0 MiB, state 0 MiB, activations 427 MiB; compiled 179 MiB
+graph vae/vae_encode_frame: weights 6 MiB, state 0 MiB, activations 342 MiB; compiled 87 MiB
+graph vae/vae_encode_clip: weights 6 MiB, state 0 MiB, activations 1326 MiB; compiled 1050 MiB
+graph vae/vae_decode_clip: weights 1 MiB, state 0 MiB, activations 340 MiB; compiled 67 MiB
+graph audio-vae/audio_vae_decode: weights 0 MiB, state 0 MiB, activations 258 MiB; compiled 2 MiB
+graph audio-vae/audio_vae_encode: weights 0 MiB, state 0 MiB, activations 257 MiB; compiled 1 MiB
+factory estimate on the device: 794 MiB (weights 159, state 0, activations ~635)
+model ~/scratch/2512/mm/tiny-random-minimax-h3-pipeline/diffusion_models/minimax_h3_fl2va_tiny.safetensors (video-generation)
+baseline: process 412 MiB
+estimate 794 MiB (TaskModelLoader.Prepare)
+loaded + prepared (366 ms): process 412 MiB (+0), UsedByUs +0 MiB (peak +0), tracked 0 MiB (peak 0), resident 794 MiB
+video 124 frames 1376x768, 2 steps (36307 ms): process 856 MiB (+444), UsedByUs +427 MiB (peak +427), tracked 421 MiB (peak 421), resident 794 MiB
+peak: UsedByUs +427 MiB, compilations 421 MiB; estimate 794 MiB (at or above the peak)

@@ -12,7 +12,11 @@ internal sealed record ChatOutputParserOptions
     /// <summary>Tool-call formats to recognise; empty disables tool-call parsing.</summary>
     public IReadOnlyList<IToolCallFormat> ToolCallFormats { get; init; } = [];
 
-    /// <summary>Names of the offered tools: calls to other names stay text. Empty disables tool-call parsing.</summary>
+    /// <summary>
+    /// Names of the offered tools. Empty disables tool-call parsing. A call inside a format's own markers is a call also when it names another tool (#2563: the caller
+    /// answers it as unknown, instead of the model's call markup ending up in the answer); a bare JSON object (<see cref="IToolCallFormat.AllowLeadingJson"/>) is a call
+    /// only when it names an offered tool, otherwise it is the answer.
+    /// </summary>
     public IReadOnlyCollection<string> ToolNames { get; init; } = [];
 
     /// <summary>

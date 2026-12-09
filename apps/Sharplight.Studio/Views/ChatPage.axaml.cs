@@ -11,7 +11,8 @@ namespace Sharplight.Studio.Views;
 
 /// <summary>
 /// The chat page. Code-behind handles what bindings cannot: Enter to send, pasting images and files, dropping files on the
-/// composer, renaming on Enter, and keeping the newest message in view while it streams (unless the user scrolled up).
+/// composer, renaming on Enter, keeping the newest message in view while it streams (unless the user scrolled up), and the dictation
+/// shortcut (<see cref="DictationShortcut"/>, #2579) anywhere in the window while the page is shown.
 /// </summary>
 internal sealed partial class ChatPage : UserControl
 {
@@ -20,8 +21,10 @@ internal sealed partial class ChatPage : UserControl
     /// <summary>Below this page width the settings panel would leave the conversation about a hundred pixels (list 264 + panel 300).</summary>
     private const double SettingsPanelMinPageWidth = 1000;
 
+    private readonly DictationShortcut _dictation = new(TimeProvider.System);
     private bool _stickToBottom = true;
     private bool _wasNarrow;
+    private TopLevel? _keyboard;
 
     public ChatPage()
     {
@@ -166,5 +169,77 @@ internal sealed partial class ChatPage : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _stickToBottom = true;
+        _keyboard = TopLevel.GetTopLevel(this);
+        if (_keyboard is not null)
+        {
+            // On the window, before the focused control: the shortcut works wherever the focus is while the chat page is shown.
+            _keyboard.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+            _keyboard.AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
+            if (_keyboard is Window window)
+            {
+                window.Deactivated += OnWindowDeactivated;
+            }
+        }
     }
+
+    /// <inheritdoc/>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (_keyboard is not null)
+        {
+            _keyboard.RemoveHandler(KeyDownEvent, OnWindowKeyDown);
+            _keyboard.RemoveHandler(KeyUpEvent, OnWindowKeyUp);
+            if (_keyboard is Window window)
+            {
+                window.Deactivated -= OnWindowDeactivated;
+            }
+
+            _keyboard = null;
+        }
+
+        _dictation.Forget();
+    }
+
+    private static bool IsDictationKey(KeyEventArgs e)
+        => e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Shift) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt)
+            && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta));
+
+    private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        var conversation = ViewModel?.Current;
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (conversation?.Media is { IsRecording: true })
+            {
+                e.Handled = true;
+                await _dictation.CancelAsync(conversation);
+            }
+
+            return;
+        }
+
+        if (!IsDictationKey(e) || conversation?.Media is not { CanDictate: true })
+        {
+            return;
+        }
+
+        // Also the repeats of the held key, which must not type spaces or press the focused button.
+        e.Handled = true;
+        await _dictation.KeyDownAsync(conversation);
+    }
+
+    private async void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        // The release of the key or of one of its modifiers ends the press (macOS sends no key-up for Space while ⌘ is down).
+        if (_dictation.IsDown
+            && e.Key is Key.Space or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+        {
+            e.Handled = e.Key == Key.Space;
+            await _dictation.KeyUpAsync();
+        }
+    }
+
+    // Another window took the keyboard while the key was down: its release never arrives, so the dictation goes on hands-free.
+    private void OnWindowDeactivated(object? sender, EventArgs e) => _dictation.Forget();
 }

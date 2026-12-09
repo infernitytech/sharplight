@@ -1,0 +1,16 @@
+graph decoder/classify: InvalidOperationException
+graph decoder/decode: InvalidOperationException
+graph decoder/decode_embeddings: InvalidOperationException
+graph decoder/decode_multimodal: InvalidOperationException
+graph decoder/embed: InvalidOperationException
+graph decoder/mtp_draft: InvalidOperationException
+graph decoder/mtp_draft_multimodal: InvalidOperationException
+graph decoder/vision_encode: InvalidOperationException
+factory estimate on the device: 3633 MiB (weights 2113, state 512, activations ~1008)
+model ~/models/hf/GLM-OCR (ocr)
+baseline: process 386 MiB
+estimate 3632 MiB (TaskModelLoader.Prepare)
+loaded + prepared (7447 ms): process 3720 MiB (+3334), UsedByUs +3240 MiB (peak +3240), tracked 0 MiB (peak 0), resident 3240 MiB
+ocr 1024x768 (131 ms): process 3720 MiB (+3334), UsedByUs +3243 MiB (peak +3243), tracked 0 MiB (peak 0), resident 3240 MiB
+ocr 640x480 (48 ms): process 3720 MiB (+3334), UsedByUs +3243 MiB (peak +3243), tracked 0 MiB (peak 0), resident 3240 MiB
+peak: UsedByUs +3243 MiB, compilations 0 MiB; estimate 3632 MiB (at or above the peak)

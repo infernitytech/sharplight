@@ -1714,9 +1714,9 @@ internal sealed partial class GraphLowerer
         (WeightInfo Parts, WeightInfo Scales) Create()
             => (Transient(weight.Name + (hiOnly ? ":scaled-f16" : ":split-f16") + (taps > 1 ? ":tap-major" : ""), DataType.F16, new Shape(rows, halves * k), () => SplitScaleTable.Split(Source(), rows, k, hiOnly)),
                 ScaleInfo(weight.Name, rows, () => SplitScaleTable.Scales(Source(), rows, k)));
-        static WeightInfo Transient(string name, DataType type, Shape shape, Func<byte[]> produce)
-            => new() { Name = name, Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce) };
-        static WeightInfo ScaleInfo(string name, long rows, Func<byte[]> produce) => Transient(name + ":split-scale", DataType.F32, new Shape(rows), produce);
+        WeightInfo Transient(string name, DataType type, Shape shape, Func<byte[]> produce)
+            => new() { Name = name, Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce, weight.Kind == ValueKind.Weight ? weight.Weight!.Source : null) };
+        WeightInfo ScaleInfo(string name, long rows, Func<byte[]> produce) => Transient(name + ":split-scale", DataType.F32, new Shape(rows), produce);
 
         // Model weights: one derived pair per source tensor, so shared-weight registries upload it once for every compilation.
         var (partsInfo, scalesInfo) = weight.Kind == ValueKind.Weight

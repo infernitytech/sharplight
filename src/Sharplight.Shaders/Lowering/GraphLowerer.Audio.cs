@@ -544,7 +544,7 @@ internal sealed partial class GraphLowerer
             Name = $"{weight.Name}:{type.Name}:convt1d-columns",
             Type = type,
             Shape = new Shape(columns, channels),
-            Source = new TransientWeightSource(type.ByteSize(channels * columns), Transposed),
+            Source = new TransientWeightSource(type.ByteSize(channels * columns), Transposed, weight.Kind == ValueKind.Weight ? weight.Weight!.Source : null),
         };
 
         var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("convt1d-columns", type.Name, channels, columns), Create) : Create();
@@ -688,7 +688,7 @@ internal sealed partial class GraphLowerer
                 Name = $"{weight.Name}:{type.Name}:lstm-transposed",
                 Type = type,
                 Shape = new Shape(columns, rows),
-                Source = new TransientWeightSource(type.ByteSize(rows * columns), Transposed),
+                Source = new TransientWeightSource(type.ByteSize(rows * columns), Transposed, weight.Kind == ValueKind.Weight ? weight.Weight!.Source : null),
             };
 
             var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("lstm-transposed", type.Name, rows, columns), Create) : Create();

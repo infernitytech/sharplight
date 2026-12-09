@@ -1,0 +1,9 @@
+graph vision-encoder/segment_encode: weights 104 MiB, state 0 MiB, activations 774 MiB; compiled 583 MiB
+graph mask-decoder/segment_decode: weights 16 MiB, state 0 MiB, activations 300 MiB; compiled 87 MiB
+factory estimate on the device: 940 MiB (weights 121, state 0, activations ~819)
+model ~/models/vision/slm/sam2.1-hiera-tiny.slm (image-segmentation)
+baseline: process 400 MiB
+estimate 939 MiB (TaskModelLoader.Prepare)
+loaded + prepared (1374 ms): process 1112 MiB (+712), UsedByUs +672 MiB (peak +672), tracked 671 MiB (peak 671), resident 672 MiB
+segment 1024x768, one point (316 ms): process 1116 MiB (+716), UsedByUs +676 MiB (peak +676), tracked 671 MiB (peak 671), resident 672 MiB
+peak: UsedByUs +676 MiB, compilations 671 MiB; estimate 939 MiB (at or above the peak)

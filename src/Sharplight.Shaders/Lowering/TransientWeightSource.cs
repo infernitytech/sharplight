@@ -7,8 +7,17 @@ namespace Sharplight.Shaders.Lowering;
 /// and dropped once every byte has been read, so a compiled program does not keep a host copy of what it uploaded. A later
 /// read (another device, a recompilation) produces them again. Thread-safe.
 /// </summary>
-internal sealed class TransientWeightSource(long length, Func<byte[]> produce) : IWeightSource
+/// <param name="length">The byte length of the produced data.</param>
+/// <param name="produce">Computes the bytes.</param>
+/// <param name="reads">The model weight <paramref name="produce"/> reads, or null when it reads none (a graph constant).</param>
+internal sealed class TransientWeightSource(long length, Func<byte[]> produce, IWeightSource? reads = null) : IWeightSource
 {
+    /// <summary>
+    /// The model weight this one is computed from, or null. An upload that holds both keeps that weight's lazily computed data until
+    /// this one was uploaded too (<see cref="WeightMaterialization"/>, #2550).
+    /// </summary>
+    internal IWeightSource? Reads => reads;
+
     private readonly Lock _lock = new();
     private byte[]? _data;
     private long _read;

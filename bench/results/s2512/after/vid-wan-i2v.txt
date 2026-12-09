@@ -1,0 +1,14 @@
+graph text-encoder/text_encode: weights 32 MiB, state 0 MiB, activations 305 MiB; compiled 72 MiB
+graph transformer/denoise: weights 0 MiB, state 0 MiB, activations 295 MiB; compiled 38 MiB
+graph transformer-2/denoise_2: weights 0 MiB, state 0 MiB, activations 295 MiB; compiled 38 MiB
+graph vae/vae_decode_first: weights 1 MiB, state 0 MiB, activations 454 MiB; compiled 191 MiB
+graph vae/vae_decode_next: weights 1 MiB, state 0 MiB, activations 1100 MiB; compiled 779 MiB
+graph vae/vae_encode: weights 0 MiB, state 0 MiB, activations 402 MiB; compiled 146 MiB
+graph vae/vae_encode_next: weights 0 MiB, state 0 MiB, activations 873 MiB; compiled 591 MiB
+factory estimate on the device: 2386 MiB (weights 36, state 0, activations ~2350)
+model ~/models/video/tiny-random-wan/i2v/diffusers (video-generation)
+baseline: process 398 MiB
+estimate 2385 MiB (TaskModelLoader.Prepare)
+loaded + prepared (3189 ms): process 514 MiB (+116), UsedByUs +112 MiB (peak +112), tracked 111 MiB (peak 111), resident 112 MiB
+video 81 frames 832x480, 2 steps (8271 ms): process 2180 MiB (+1782), UsedByUs +1673 MiB (peak +1673), tracked 1665 MiB (peak 1665), resident 112 MiB
+peak: UsedByUs +1673 MiB, compilations 1665 MiB; estimate 2385 MiB (at or above the peak)

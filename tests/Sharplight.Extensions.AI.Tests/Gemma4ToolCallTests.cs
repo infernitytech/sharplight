@@ -90,12 +90,15 @@ public class Gemma4ToolCallTests
     }
 
     [Fact]
-    public async Task UnknownToolOrBadBlockStaysText()
+    public async Task UnknownToolIsACallBadBlockStaysText()
     {
+        // #2563: a call to a tool the request does not offer comes back as a call (a function-invoking client answers it as not found), not as text.
         string unknown = $"<|tool_call>call:send_mail{{to:{Q}x{Q}}}<tool_call|>";
         var (all, _, _) = await RunAsync(new ChatOptions { Tools = [Weather] }, unknown);
-        Assert.Empty(all.OfType<FunctionCallContent>());
-        Assert.Equal(unknown, Text(all));
+        var call = Assert.Single(all.OfType<FunctionCallContent>());
+        Assert.Equal("send_mail", call.Name);
+        Assert.Equal("x", call.Arguments!["to"]);
+        Assert.Equal("", Text(all));
 
         string bad = "<|tool_call>call:get_weather{city:<tool_call|>";
         (all, _, _) = await RunAsync(new ChatOptions { Tools = [Weather] }, bad);

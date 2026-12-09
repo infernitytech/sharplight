@@ -525,6 +525,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `DecodeAttentionPlan.WaveAtEveryRow`, `GraphLowerer.SharedKvWaveGroups`; #1556, benchmarks/1556.md): one range per row beyond the wave,
   since splitting such rows slows the split kernel itself (Gemma 4 12B, 8 rows at depth 4,000: 91.2 → 84.1 ms per step). The gain #1478
   saw for Gemma's pure wave rule came from those global layers, not the sliding ones (one range for the 1,024-key windows: −0.7 %, not adopted).
+  Single-row launches of the single form at head sizes up to 64 aim at GPU cores x 2, and at cores x 1 once each range then holds 1,024
+  keys (`DEC_ROW_WG` / `DEC_ROW_LONG_WG` / `DEC_ROW_LONG_KEYS`, `DecodeAttentionPlan.RowWorkgroups`, `GraphLowerer.SingleRowDecodeWorkgroups`;
+  #2541, benchmarks/2541.md): SmolLM2-135M +2 to +6 % at depth 1,024-8,192. The launch time per layer is the same with 16 / 8 / 4 ranges;
+  the gain is the GPU's performance state (P13 with one workgroup per core against P10.6-11), so judge such splits by the rotated A/B
+  with its state column (`bench/s2465/ab.py`), not by the profile. Launches of 2-4 rows lose with fewer workgroups and keep the cores x 4
+  wave; the few-row form (Qwen2.5-0.5B) is best with its cores x 8. `SHARPLIGHT_ATTN_DECODE_WAVE` / `_FEW_WAVE` / `_ROW_WAVE` set the
+  wave targets alone (bench/s2541/README.md). 8-row steps of one sequence run flash attention, not `decode`.
   Measure split targets with `SHARPLIGHT_ATTN_DECODE_CFG=<target>,128,64` (append `,2` for head sizes >= 256, the default's two rows
   per batch), which disables both wave rules; per-layer split + combine from the profile: `bench/results/s1478/parse.py`.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).

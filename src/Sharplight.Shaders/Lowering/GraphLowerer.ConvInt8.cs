@@ -298,7 +298,7 @@ internal sealed partial class GraphLowerer
 
         byte[] Scales() => MemoryMarshal.AsBytes(codes.Value.Scales.AsSpan()).ToArray();
         WeightInfo Create(string suffix, DataType type, Shape shape, Func<byte[]> produce)
-            => new() { Name = $"{weight.Name}:{suffix}", Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce) };
+            => new() { Name = $"{weight.Name}:{suffix}", Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce, weight.Kind == ValueKind.Weight ? weight.Weight!.Source : null) };
 
         WeightInfo Cached(string suffix, DataType type, Shape shape, Func<byte[]> produce)
             => weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, (suffix, rows, cp, kp), () => Create(suffix, type, shape, produce)) : Create(suffix, type, shape, produce);

@@ -22,3 +22,6 @@ Output of the #2449 runs: `bench/results/s2449/{video,vision}.txt`; report docs/
 (`PROBE_VOICE` / `PROBE_VOICE_TEXT` for voice-cloning models), depth estimation, object detection, OCR, image classification and embedding
 requests, and `PROBE_COMPILE=1` (with `PROBE_GRAPHS=1`: each graph compiled alone, its size beside its estimate). Output: `bench/results/s2469/`,
 report docs/benchmarks/2469.md.
+
+#2512 re-measured both sets after the footprint change (granule once, split partials per graph): `bench/results/s2512/` (`run.sh` /
+`est.sh` run the whole set), report docs/benchmarks/2512.md.

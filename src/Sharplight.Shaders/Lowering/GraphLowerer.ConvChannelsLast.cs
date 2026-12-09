@@ -971,7 +971,8 @@ internal sealed partial class GraphLowerer
             Name = name,
             Type = type,
             Shape = new Shape(rows, channels * taps),
-            Source = new TransientWeightSource(type.ByteSize(rows * channels * taps), () => HalfTapMajor.Convert(Original(), sourceType, type, rows, channels, taps)),
+            Source = new TransientWeightSource(type.ByteSize(rows * channels * taps), () => HalfTapMajor.Convert(Original(), sourceType, type, rows, channels, taps),
+                weight.Kind == ValueKind.Weight ? weight.Weight!.Source : null),
         };
 
         var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, (type.Name, rows, channels, taps), Create) : Create();

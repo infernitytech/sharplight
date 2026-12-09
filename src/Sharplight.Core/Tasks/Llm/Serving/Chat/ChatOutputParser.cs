@@ -397,7 +397,8 @@ internal sealed class ChatOutputParser
         Enter(Mode.Content);
         _currentBare = false;
         _atStart = false;
-        if (format.TryParse(block, out var calls) && calls.All(c => _toolNames.Contains(c.Name)))
+        // A block in the format's markers is a call whatever tool it names (#2563); a bare JSON object only when it names an offered tool (else it is the answer).
+        if (format.TryParse(block, out var calls) && (!bare || calls.All(c => _toolNames.Contains(c.Name))))
         {
             foreach (var call in calls)
             {
