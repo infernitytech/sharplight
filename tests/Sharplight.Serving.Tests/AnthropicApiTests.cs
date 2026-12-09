@@ -86,7 +86,7 @@ public class AnthropicApiTests
     {
         await using var h = await ApiHost.Create();
         h.Decoder.Script("<think>pondering</think>\n\nanswer");
-        var (_, b) = await h.PostJson("/v1/messages", Hi + ",\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":1024}}", Hdr);
+        var (_, b) = await h.PostJson("/v1/messages", Hi + ",\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":64}}", Hdr);
         var c = b.GetProperty("content");
         Assert.Equal("thinking", c[0].GetProperty("type").GetString());
         Assert.Equal("pondering", c[0].GetProperty("thinking").GetString());
