@@ -13,9 +13,10 @@ public class ChatRequestOptionsTests
     public void Factories_NormalizeTheirValues()
     {
         Assert.Same(ChatReasoning.Off, ChatReasoning.WithEffort("none"));
-        Assert.Equal((true, "high"), (ChatReasoning.WithEffort("high").Enabled, ChatReasoning.WithEffort("high").Effort));
-        Assert.Equal((true, (string?)null), (ChatReasoning.On.Enabled, ChatReasoning.On.Effort));
-        Assert.Equal((false, "none"), (ChatReasoning.Off.Enabled, ChatReasoning.Off.Effort));
+        Assert.Equal(((bool?)true, "high"), (ChatReasoning.WithEffort("high").Enabled, ChatReasoning.WithEffort("high").Effort));
+        Assert.Equal(((bool?)true, (string?)null), (ChatReasoning.On.Enabled, ChatReasoning.On.Effort));
+        Assert.Equal(((bool?)false, "none"), (ChatReasoning.Off.Enabled, ChatReasoning.Off.Effort));
+        Assert.Equal(((bool?)null, (string?)null), (ChatReasoning.Default.Enabled, ChatReasoning.Default.Effort));
         Assert.Equal((ToolChoiceMode.Function, "f"), (ToolChoice.Function("f").Mode, ToolChoice.Function("f").FunctionName));
         Assert.Equal(ToolChoice.Function("f"), ToolChoice.Function("f"));
         Assert.Throws<ArgumentException>(() => ToolChoice.Function(""));

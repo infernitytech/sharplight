@@ -51,8 +51,9 @@ public sealed class ServingChatClient : IChatClient
     /// <summary>
     /// <see cref="ChatOptions.AdditionalProperties"/> key (an int ≥ 0): the reasoning token budget of one call (<see cref="ChatReasoning.MaxTokens"/>,
     /// #2642). After that many reasoning tokens the engine closes the reasoning block so the answer starts, and
-    /// <see cref="ChatOptions.MaxOutputTokens"/> then counts the answer only. Turns thinking on when nothing else sets it; ignored when thinking is
-    /// off. <see cref="SharplightChatClient"/> does not apply it (it has no reasoning budget).
+    /// <see cref="ChatOptions.MaxOutputTokens"/> then counts the answer only. When nothing else sets thinking it keeps the
+    /// template's default (<see cref="ChatReasoning.Default"/>, #2652): it caps a model that thinks by default (Qwen3) and turns thinking on for
+    /// none (Gemma 4); ignored when thinking is off. <see cref="SharplightChatClient"/> does not apply it (it has no reasoning budget).
     /// </summary>
     public const string ReasoningMaxTokensProperty = "sharplight.reasoning_max_tokens";
 
@@ -260,7 +261,7 @@ public sealed class ServingChatClient : IChatClient
             throw new ArgumentException($"The {ReasoningMaxTokensProperty} property must be 0 or more.", nameof(options));
         }
 
-        return (reasoning ?? ChatReasoning.On).WithMaxTokens(budget);
+        return (reasoning ?? ChatReasoning.Default).WithMaxTokens(budget);
     }
 
     private static ChatReasoning? Effort(ChatOptions? options)

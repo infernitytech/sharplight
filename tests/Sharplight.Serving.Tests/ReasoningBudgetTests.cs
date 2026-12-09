@@ -187,6 +187,59 @@ public sealed class ReasoningBudgetTests
         Assert.Equal("plain answer", c.Text);
     }
 
+    /// <summary>
+    /// A template that does not think unless asked (#2652): without <c>enable_thinking</c> on it closes an empty reasoning block in the prompt,
+    /// as Qwen3 does for <c>enable_thinking=false</c> (Gemma 4 instead adds <c>&lt;|think|&gt;</c> only when asked).
+    /// </summary>
+    private static readonly string ThinksWhenAsked = ApiHost.Template.Replace(
+        "{% if enable_thinking is defined and enable_thinking == false %}", "{% if not (enable_thinking is defined and enable_thinking) %}");
+
+    [Fact]
+    public async Task DefaultReasoning_OnATemplateThatThinksByDefault_IsCutAtTheBudget()
+    {
+        Assert.Null(ChatReasoning.Default.WithMaxTokens(20).Enabled);
+        Assert.Equal(ChatReasoning.Default, ChatReasoning.Default.WithMaxTokens(20).WithMaxTokens(null));
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model" });
+        // The model opens <think> itself (Qwen3 with enable_thinking unset), the constraint counts from there.
+        h.Decoder.Next = Thinker(Think, EndThink, thoughts: null, answer: null);
+        var c = await Run(h, ChatReasoning.Default.WithMaxTokens(20), maxTokens: 10);
+        Assert.Equal(new string('r', 20), c.Reasoning);
+        Assert.Equal(new string('a', 10), c.Text);
+        Assert.Equal(FinishReason.Length, c.Finish);
+        Assert.Equal(1 + 20 + 8 + 10, c.Usage.CompletionTokens);
+    }
+
+    [Fact]
+    public async Task DefaultReasoning_OnATemplateThatThinksWhenAsked_KeepsThinkingOff_AndTheLimit()
+    {
+        await using var h = await ApiHost.Create(template: ThinksWhenAsked, mo: new ModelServiceOptions { ModelName = "fake-model" });
+        // The prompt closes the reasoning block (enable_thinking stays unset), so the model answers: no marker forced, the limit is the request's.
+        h.Decoder.Next = Thinker([], [], thoughts: null, answer: null);
+        var c = await Run(h, ChatReasoning.Default.WithMaxTokens(3), maxTokens: 10);
+        Assert.Null(c.Reasoning);
+        Assert.Equal(new string('a', 10), c.Text);
+        Assert.Equal(FinishReason.Length, c.Finish);
+        Assert.Equal(10, c.Usage.CompletionTokens);
+
+        // Thinking on explicitly still applies the budget on the same template.
+        h.Decoder.Next = Thinker(Think, EndThink, thoughts: null, answer: null);
+        c = await Run(h, ChatReasoning.On.WithMaxTokens(3), maxTokens: 10);
+        Assert.Equal("rrr", c.Reasoning);
+        Assert.Equal(new string('a', 10), c.Text);
+    }
+
+    [Fact]
+    public async Task OpenAiChat_BudgetAlone_KeepsTheTemplateDefault()
+    {
+        await using var h = await ApiHost.Create(template: ThinksWhenAsked, mo: new ModelServiceOptions { ModelName = "fake-model" });
+        h.Decoder.Next = Thinker([], [], thoughts: null, answer: null);
+        var (_, body) = await h.PostJson("/v1/chat/completions",
+            """{"model":"fake-model","messages":[{"role":"user","content":"hi"}],"max_tokens":10,"reasoning":{"max_tokens":3}}""");
+        var choice = body.GetProperty("choices")[0];
+        Assert.Equal(new string('a', 10), choice.GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal(10, body.GetProperty("usage").GetProperty("completion_tokens").GetInt32());
+    }
+
     [Fact]
     public void Matcher_CountsReasoningTokens_AndRollsBack()
     {
@@ -293,7 +346,9 @@ public sealed class ReasoningBudgetTests
         {
             AdditionalProperties = new() { [Sharplight.Extensions.AI.ServingChatClient.ReasoningMaxTokensProperty] = 64 },
         };
-        Assert.Equal(ChatReasoning.On.WithMaxTokens(64), Sharplight.Extensions.AI.ServingChatClient.Reasoning(options, null));
+        // Alone it keeps the template's default thinking (#2652).
+        Assert.Equal(ChatReasoning.Default.WithMaxTokens(64), Sharplight.Extensions.AI.ServingChatClient.Reasoning(options, null));
+        Assert.Equal(ChatReasoning.On.WithMaxTokens(64), Sharplight.Extensions.AI.ServingChatClient.Reasoning(options, ChatReasoning.On));
         options.Reasoning = new Microsoft.Extensions.AI.ReasoningOptions { Effort = Microsoft.Extensions.AI.ReasoningEffort.High };
         Assert.Equal(ChatReasoning.WithEffort("high").WithMaxTokens(64), Sharplight.Extensions.AI.ServingChatClient.Reasoning(options, null));
         options.Reasoning = new Microsoft.Extensions.AI.ReasoningOptions { Effort = Microsoft.Extensions.AI.ReasoningEffort.None };
