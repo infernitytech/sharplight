@@ -787,6 +787,10 @@ internal sealed partial class GraphLowerer
     /// rounds (#2404, docs/benchmarks/2404.md; RTX PRO 6000, 188 SMs, Q4Z_G32C, K = 5120, sustained µs, 64 / 33 rows): Qwen3.8-27B's dual
     /// gate / up (272 tiles, 1.45 rounds) 132.6 → 119.3 / 118.0 → 103.4, 282 tiles 136.4 → 122.4, 300 tiles (1.6 rounds) 140.1 → 132.1 /
     /// 123.3 → 114.0. Below one round whole tiles stay faster (in_proj, 128 tiles: 64.8 vs 70.4). The same results bit for bit.
+    /// The bound holds on Ada too (#2485, docs/benchmarks/2485.md; RTX 4090, 128 SMs): stream-K wins up to 1.5 rounds, 1.6 is level on 64-row
+    /// tiles (204 tiles: 33 rows +0.5..+2.7 %, 64 rows −1..−3 %) and still wins on 128-row ones (−6..−8 %), 1.8 loses (+1 %). There
+    /// Q4Z_G128 reaches the int8 GEMM from 65 rows only, so Qwen3-8B-AWQ's gate / up (192 tiles) takes stream-K at 65-128 rows: 109.1 → 100.8 µs
+    /// per launch at 80 rows, 125.2 → 111.2 at 128, decode steps −2.4..−3.3 %.
     /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_SK=0</c> keeps whole tiles.
     /// </summary>
     private bool NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split)
