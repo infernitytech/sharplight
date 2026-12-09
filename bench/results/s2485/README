@@ -1,0 +1,5 @@
+#2485 (docs/benchmarks/2485.md), RTX 4090 (128 SMs), stream-K (MQN_SK) against whole tiles at 1.1-1.8 rounds of column tiles.
+skrounds.sh -> skrounds.txt          64-row tiles, Q4Z_G128 K 4096 and Q4Z_G32C K 5120 at 33 / 64 rows (summarize: ../s2404/summarize.sh)
+  BM=128 FMTS=62:4096 DUAL="141 166 179 192 204 217 230" skrounds.sh 80 128 -> skrounds_bm128.txt
+step.sh -> step.log (16-64 rows, PROFILE=1), step_65_128.log (SLOTS=128 SIZES=72,80,96,128 PSIZES=80,128 PROFILE=1); profiles and one
+  output per configuration in batchbench/ (Qwen3-8B-AWQ from ~/models/hfsnap)
