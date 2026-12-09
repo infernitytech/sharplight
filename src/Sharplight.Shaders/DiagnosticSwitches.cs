@@ -83,6 +83,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
+/// <item><c>SHARPLIGHT_FP8_CVT=0</c>: CUDA C++ kernels decode E4M3 weights with integer operations instead of the hardware conversion
+/// <c>cvt.rn.f16x2.e4m3x2</c> (sm_89 and later; same weights, #2434).</item>
 /// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT,CV,CH</c>: kernel families whose vector loads / stores declare 16-byte (CH: 8-byte)
 /// alignment on SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V, the f32 → f16 activation
 /// conversions, chunked.slang's P stores; #189, #627, common.slang <c>SL_A16_*</c>), replacing the default (<c>MQ</c>, <c>MV</c>, <c>CV</c>
@@ -1196,6 +1198,12 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, int>? IntDotCudaRows { get; } = Read("SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE") is { } t
         ? t.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split(':')).ToDictionary(kv => kv[0], kv => int.Parse(kv[1], CultureInfo.InvariantCulture))
         : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_CVT=0</c>: CUDA C++ kernels decode E4M3 weights with integer operations (<c>fp8x2_bits</c>) instead of the hardware
+    /// conversion <c>cvt.rn.f16x2.e4m3x2</c> (sm_89 and later, <c>FP8_CVT</c> in quant_fp8.slang, #2434). Both give the same weights.
+    /// </summary>
+    public static bool Fp8HardwareConversion { get; } = ReadBool("SHARPLIGHT_FP8_CVT") is not false;
 
     /// <summary>
     /// Kernel families whose vector loads / stores declare their alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT,CV,CH</c>,

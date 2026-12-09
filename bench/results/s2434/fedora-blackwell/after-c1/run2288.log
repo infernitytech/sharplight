@@ -1,0 +1,13 @@
+03:12:10 qwen27b-fp8.sharplight-cuda try 1
+foreign mean max secs: 0.0 3 77; mean host load 7.2
+{"concurrency": 1, "requests": 7, "errors": 0, "wall_s": 36.64250615099445, "agg_tok_s": 48.90495187789895, "out_tokens": 1792, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 50.146811978240386, "ttft_p50_ms": 4833.583092142362, "ttft_p95_ms": 12901
+done qwen27b-fp8.sharplight-cuda
+rc=0
+ALLDONE
+03:14:34 qwen27b-fp8.vllm try 1
+foreign mean max secs: 0.3 23 93; mean host load 2.5
+{"concurrency": 1, "requests": 7, "errors": 0, "wall_s": 38.97578052995959, "agg_tok_s": 45.977270387761436, "out_tokens": 1792, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 47.20273021182066, "ttft_p50_ms": 5319.885659089778, "ttft_p95_ms": 13898
+done qwen27b-fp8.vllm
+rc=0
+ALLDONE
+ALLDONE2288

@@ -1,0 +1,23 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 31.3 | 693 / 0 | 19.52 / 19.59, 19.48; mean 19.64 ± 0.20 |
+--- profile batch 1 (greedy)
+GPU time 381.05 ms
+   153.798 ms  40.4%   1280x  min    115.2 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    78.775 ms  20.7%   1280x  min     58.4 us  matmul [17408→5120] f8e4m3_b128g matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    55.583 ms  14.6%    960x  min     55.6 us  matmul [5120→10240+6144] f8e4m3_b128g matvec_sk matvec_sk_multi T=1,U=1,R=1,empty_runs=0|2,3
+    29.942 ms   7.9%   1280x  min     21.9 us  matmul [6144→5120] f8e4m3_b128g matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    16.838 ms   4.4%     20x  min    835.3 us  matmul [5120→248320] q8_0r matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+    16.638 ms   4.4%    320x  min     47.7 us  matmul [5120→12288+1024+1024] f8e4m3_b128g matvec_sk matvec_sk_multi T=1,U=1,R=1,empty_runs=0|2,3
+     7.924 ms   2.1%   2560x  min      2.0 us  fused[Add]+RmsNorm main T=1,U=1,R=1,empty_runs=0|2,3
+     5.931 ms   1.6%    960x  min      5.0 us  delta_rule delta_rule T=1,U=1,R=1,empty_runs=0|2,3
+     2.849 ms   0.7%    960x  min      2.2 us  matmul [5120→96] f16 matvec_sk T=1,U=1,R=1,empty_runs=0|2,3
+     2.575 ms   0.7%    960x  min      2.0 us  conv1d conv1d T=1,U=1,R=1,empty_runs=0|2,3
+     1.947 ms   0.5%    960x  min      1.2 us  RmsNorm+fused[Silu,Mul] main T=1,U=1,R=1,empty_runs=0|2,3
+     1.940 ms   0.5%    320x  min      5.0 us  attention attn_decode_native T=1,U=1,R=1,empty_runs=0|2,3
+
+profile scale: profiled 19.05 ms GPU per step (mean of 20; min 18.80); unprofiled before 19.48 min / 19.53 median (40 steps), after 18.93 min / 19.05 median (5 steps): profile / unprofiled 0.976 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s
