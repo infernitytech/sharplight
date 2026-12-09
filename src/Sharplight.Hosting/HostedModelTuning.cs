@@ -38,6 +38,20 @@ public class HostedModelTuning
     /// <summary>Vision projector file of a chat model that has none of its own.</summary>
     public string? Projector { get; set; }
 
+    /// <summary>
+    /// Vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (<see cref="Llm.LlmLoadOptions.ImageTokens"/>'s
+    /// <c>MaxTokens</c>; larger images are scaled down to fit); built-in default: the model's own pixel budget, at most 1,024. Requests'
+    /// <c>detail: "high"</c> uses this bound. Other models ignore it.
+    /// </summary>
+    public int? ImageTokens { get; set; }
+
+    /// <summary>
+    /// Vision chat models: the token budget of images whose detail is <c>auto</c> (no <c>detail</c> and no per-image limit in the request;
+    /// <see cref="Llm.Serving.Chat.ModelServiceOptions.DefaultImageTokens"/>), within <see cref="ImageTokens"/>; built-in default: the compiled bound. Lets a host
+    /// compile a large bound for document pages while ordinary chat images stay small. Other models ignore it.
+    /// </summary>
+    public int? DefaultImageTokens { get; set; }
+
     /// <summary>Jinja chat template file that replaces the model's own (chat models).</summary>
     public string? ChatTemplate { get; set; }
 

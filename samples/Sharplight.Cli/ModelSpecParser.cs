@@ -71,6 +71,12 @@ internal static class ModelSpecParser
                     model.Auxiliary ??= new Dictionary<string, string>(StringComparer.Ordinal);
                     model.Auxiliary[AuxiliaryRoles.Audio] = value;
                     break;
+                case "image-tokens":
+                    model.ImageTokens = int.Parse(value, CultureInfo.InvariantCulture);
+                    break;
+                case "default-image-tokens":
+                    model.DefaultImageTokens = int.Parse(value, CultureInfo.InvariantCulture);
+                    break;
                 case "template":
                     model.ChatTemplate = value;
                     break;

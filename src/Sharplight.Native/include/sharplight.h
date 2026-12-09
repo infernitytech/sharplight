@@ -610,6 +610,10 @@ typedef struct sharplight_chat_video {
 
 #define SHARPLIGHT_CHAT_VIDEO_INIT { (uint32_t)sizeof(sharplight_chat_video), 0, NULL, 0, 0.0 }
 
+/* Detail levels for sharplight_chat_part.image_tokens (OpenAI's image_url.detail, #2115 / #2383); 0 is "auto", the model's default budget. */
+#define SHARPLIGHT_IMAGE_DETAIL_LOW 0xFFFFFFFEu  /* a small budget for a quick look (256 tokens) */
+#define SHARPLIGHT_IMAGE_DETAIL_HIGH 0xFFFFFFFFu /* the model's compiled bound (its own pixel budget, at most 1,024 tokens) */
+
 /*
  * One part of a message's content (images and audio for vision and omni models, #1492). The layout is fixed (an array element); new kinds
  * come as new types using these fields. Fields a type does not use must be 0 / NULL.
@@ -624,7 +628,9 @@ typedef struct sharplight_chat_part {
     const float *samples;           /* audio: decoded samples instead of `data`; video: its audio track (NULL = none) */
     size_t frames;                  /* frames of `channels` samples */
     uint32_t sample_rate;           /* of `samples`, in Hz */
-    uint32_t reserved;              /* 0 */
+    uint32_t image_tokens;          /* image: the most tokens it becomes (#2383; larger images are scaled down, capped by the model's compiled
+                                       bound), 0 = the model's default for images without a detail level, or a SHARPLIGHT_IMAGE_DETAIL_*
+                                       level; other parts: 0. Towers with a fixed image size or tile grid ignore it */
 } sharplight_chat_part;
 
 /*

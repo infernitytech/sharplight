@@ -190,6 +190,47 @@ public sealed class ModelHostingJsonTests
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "spokenFirstAudioHold": "soon" } }"""));
     }
 
+    /// <summary>
+    /// #2383: <c>imageTokens</c> (the compiled bound, <see cref="Sharplight.Llm.LlmLoadOptions.ImageTokens"/>) and <c>defaultImageTokens</c> (the budget of
+    /// auto-detail chat images, <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.DefaultImageTokens"/>) per model over the defaults, round-trip,
+    /// reach the load and chat options, and refuse budgets that are not positive.
+    /// </summary>
+    [Fact]
+    public void ImageTokenBudgetsRoundTripAndReachTheLoadAndTheService()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.ImageTokens);
+        Assert.Null(unset.DefaultImageTokens);
+        Assert.Null(LoadOf(unset).ImageTokens);
+        Assert.Null(ServiceOf(unset).DefaultImageTokens);
+
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "imageTokens": 2560, "defaultImageTokens": 1024 },
+              "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "imageTokens": 4096, "defaultImageTokens": 512 } ] }
+            """);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
+        var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
+        Assert.Equal(new Sharplight.Vision.ImageTokenLimits(null, 2560), LoadOf(a).ImageTokens);
+        Assert.Equal(1024, ServiceOf(a).DefaultImageTokens);
+        Assert.Equal(new Sharplight.Vision.ImageTokenLimits(null, 4096), LoadOf(b).ImageTokens);
+        Assert.Equal(512, ServiceOf(b).DefaultImageTokens);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal((2560, 1024), (again.Defaults.ImageTokens, again.Defaults.DefaultImageTokens));
+        Assert.Null(again.Models[0].ImageTokens);
+        Assert.Equal((4096, 512), (again.Models[1].ImageTokens, again.Models[1].DefaultImageTokens));
+
+        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm", ImageTokens = 0 }));
+        Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" },
+            new HostedModelTuning { DefaultImageTokens = -1 }));
+    }
+
+    private static Sharplight.Llm.LlmLoadOptions LoadOf(HostedModelSettings settings)
+    {
+        var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
+        return ChatModelLoaderFactory.CreateLoadOptions(context, new DevicePlacement([], null));
+    }
+
     private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)
     {
         var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
