@@ -1,0 +1,7 @@
+ready=1 after 54 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 18.989553045015782, "agg_tok_s": 647.092639351259, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 50.72533093902959, "ttft_p50_ms": 1213.2350185129326, "ttft_p95_ms": 15
+== poisson c16 rate 1.7694/s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 35.19263468100689, "agg_tok_s": 465.55195848528723, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.015625, "shared_prefix_words": 0, "per_stream_tok_s": 45.798369861149354, "ttft_p50_ms": 148.8297710311599, "ttft_p95
+done qwen27b-nvfp4.vllm
+rc=0
