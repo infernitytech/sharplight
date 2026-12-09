@@ -215,7 +215,8 @@ internal static class AnthropicApi
         var thinking = b.Obj("thinking");
         var reasoning = thinking?.Str("type") switch { "enabled" => ChatReasoning.On, "disabled" => ChatReasoning.Off, _ => null };
         // thinking.budget_tokens is the reasoning budget (ChatReasoning.MaxTokens, #2642). Anthropic's max_tokens bounds thinking and answer
-        // together and must exceed the budget; the engine's MaxTokens counts the answer when a budget is set, so the answer gets the rest.
+        // together and must exceed the budget; the engine's MaxTokens counts the answer when a budget is set, so the answer gets the rest, and
+        // reasoning that ends early leaves its unused budget to the answer (ChatReasoning.AnswerTakesUnusedBudget, #2668).
         if (reasoning is { Enabled: true } && thinking?.Int("budget_tokens") is int budget)
         {
             if (budget < 0 || (maxTokens > 0 && budget >= maxTokens))
@@ -223,7 +224,7 @@ internal static class AnthropicApi
                 throw ApiException.BadRequest("thinking.budget_tokens: must be 0 or more and less than max_tokens", "thinking.budget_tokens");
             }
 
-            reasoning = reasoning.WithMaxTokens(budget);
+            reasoning = reasoning.WithMaxTokens(budget) with { AnswerTakesUnusedBudget = true };
             maxTokens = maxTokens > 0 ? maxTokens - budget : 0;
         }
 

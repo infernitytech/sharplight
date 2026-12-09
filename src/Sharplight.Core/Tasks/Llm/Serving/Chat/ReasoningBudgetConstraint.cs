@@ -8,7 +8,9 @@ namespace Sharplight.Llm.Serving.Chat;
 /// Caps a chat answer's reasoning block at a token budget (<see cref="ChatReasoning.MaxTokens"/>, #2642): once the model has written that many
 /// tokens inside the block, the matcher allows only the tokens of the reasoning end marker (e.g. <c>&lt;/think&gt;</c>) until it is written,
 /// so the answer starts. Wraps the request's own constraint (response format, tool calls), whose reasoning block is free text up to the same
-/// end marker; without one, every token stays allowed outside the forced marker. Immutable and thread-safe.
+/// end marker; without one, every token stays allowed outside the forced marker. With an answer limit (#2668) it also counts the tokens after
+/// the block and ends the output (<see cref="IConstraintMatcher.IsAtLengthLimit"/>) when the answer has that many, however much of the budget
+/// the block used. Immutable and thread-safe.
 /// </summary>
 internal sealed class ReasoningBudgetConstraint : IOutputConstraint
 {
@@ -20,10 +22,12 @@ internal sealed class ReasoningBudgetConstraint : IOutputConstraint
     /// <param name="startsInReasoning">The prompt already opened the reasoning block.</param>
     /// <param name="otherEnds">Further texts that end the block without a forced marker (a tool call's start marker on Gemma 4).</param>
     /// <param name="inner">The request's own constraint, or null.</param>
+    /// <param name="answerLimit">Tokens the answer after the block may have (0 = no limit of its own).</param>
     public ReasoningBudgetConstraint(ITokenizer tokenizer, ReasoningMarkers markers, int[] endTokens, int budget, bool startsInReasoning,
-        IReadOnlyList<string> otherEnds, IOutputConstraint? inner)
+        IReadOnlyList<string> otherEnds, IOutputConstraint? inner, int answerLimit = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(budget);
+        ArgumentOutOfRangeException.ThrowIfNegative(answerLimit);
         ArgumentOutOfRangeException.ThrowIfZero(endTokens.Length);
         Tokenizer = tokenizer;
         Start = markers.Start;
@@ -32,6 +36,7 @@ internal sealed class ReasoningBudgetConstraint : IOutputConstraint
         Budget = budget;
         StartsInReasoning = startsInReasoning;
         Inner = inner;
+        AnswerLimit = answerLimit;
         TailLength = Math.Max(Start.Length, Ends.Max(e => e.Length));
     }
 
@@ -49,6 +54,8 @@ internal sealed class ReasoningBudgetConstraint : IOutputConstraint
     public bool StartsInReasoning { get; }
     /// <summary>The wrapped constraint, or null.</summary>
     public IOutputConstraint? Inner { get; }
+    /// <summary>Tokens the answer after the block may have; 0 = no limit of its own.</summary>
+    public int AnswerLimit { get; }
     /// <summary>Characters of output text kept for marker detection.</summary>
     internal int TailLength { get; }
 

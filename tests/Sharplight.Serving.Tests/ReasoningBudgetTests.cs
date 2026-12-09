@@ -115,14 +115,40 @@ public sealed class ReasoningBudgetTests
     }
 
     [Fact]
-    public async Task ReasoningThatEndsEarly_IsNotCut_AndLeavesItsBudgetToTheAnswer()
+    public async Task ReasoningThatEndsEarly_IsNotCut_AndTheAnswerKeepsItsOwnLimit()
     {
+        // #2668: the unused budget does not go to the answer; the answer limit counts from the end marker.
         await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model" });
         h.Decoder.Next = Thinker(Think, EndThink, thoughts: 5, answer: null);
         var c = await Run(h, ChatReasoning.On.WithMaxTokens(20), maxTokens: 10);
         Assert.Equal("rrrrr", c.Reasoning);
+        Assert.Equal(new string('a', 10), c.Text);
+        Assert.Equal(FinishReason.Length, c.Finish);
+        Assert.Equal(1 + 5 + 8 + 10, c.Usage.CompletionTokens);
+    }
+
+    [Fact]
+    public async Task ReasoningThatEndsEarly_LeavesItsBudgetToTheAnswer_WhenAsked()
+    {
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model" });
+        h.Decoder.Next = Thinker(Think, EndThink, thoughts: 5, answer: null);
+        var c = await Run(h, ChatReasoning.On.WithMaxTokens(20) with { AnswerTakesUnusedBudget = true }, maxTokens: 10);
+        Assert.Equal("rrrrr", c.Reasoning);
         Assert.Equal(new string('a', 10 + 15), c.Text);
         Assert.Equal(FinishReason.Length, c.Finish);
+    }
+
+    [Fact]
+    public async Task DefaultReasoning_WithoutReasoning_TheAnswerIsCutAtItsLimit()
+    {
+        // #2668 (#2643 finding): a thinking-by-default model that answers without a block (Qwen3 with /no_think writes no reasoning or an
+        // empty block) got budget + answer limit tokens of answer.
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model" });
+        h.Decoder.Next = Thinker([], [], thoughts: null, answer: null);
+        var c = await Run(h, ChatReasoning.On.WithMaxTokens(20), maxTokens: 10);
+        Assert.Equal(new string('a', 10), c.Text);
+        Assert.Equal(FinishReason.Length, c.Finish);
+        Assert.Equal(10, c.Usage.CompletionTokens);
     }
 
     [Fact]
@@ -288,6 +314,44 @@ public sealed class ReasoningBudgetTests
         }
     }
 
+    [Fact]
+    public void Matcher_EndsTheAnswerAtItsLimit_WithLength_AndRollsBack()
+    {
+        var tok = new FakeTokenizer();
+        var constraint = new ReasoningBudgetConstraint(tok, ReasoningMarkers.Think, EndThink, budget: 10, startsInReasoning: false, [], inner: null,
+            answerLimit: 3);
+        var m = (ReasoningBudgetMatcher)constraint.CreateMatcher();
+        Assert.True(m.Accept(FakeTokenizer.Think));
+        foreach (int b in "xy</think>ab"u8)
+        {
+            Assert.True(m.Accept(b));
+            Assert.False(m.IsTerminated);
+        }
+
+        Assert.Equal(2, m.AnswerTokens);
+        Assert.True(m.Accept('c'));
+        Assert.True(m.IsTerminated);
+        Assert.True(m.IsAtLengthLimit);
+        m.Rollback(1);
+        Assert.False(m.IsTerminated);
+        Assert.False(m.IsAtLengthLimit);
+    }
+
+    [Fact]
+    public void Matcher_AnAnswerWithoutABlock_CountsFromItsFirstToken()
+    {
+        var tok = new FakeTokenizer();
+        var constraint = new ReasoningBudgetConstraint(tok, ReasoningMarkers.Think, EndThink, budget: 10, startsInReasoning: false, [], inner: null,
+            answerLimit: 2);
+        var m = constraint.CreateMatcher();
+        Assert.True(m.Accept('\n'));
+        Assert.True(m.Accept('a'));
+        Assert.False(m.IsTerminated);
+        Assert.True(m.Accept('b'));
+        Assert.True(m.IsTerminated);
+        Assert.True(m.IsAtLengthLimit);
+    }
+
     [Theory]
     [InlineData("""{"model":"fake-model","messages":[{"role":"user","content":"hi"}],"max_tokens":10,"reasoning":{"max_tokens":20}}""")]
     [InlineData("""{"model":"fake-model","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":10,"reasoning":{"effort":"high","max_tokens":20}}""")]
@@ -320,6 +384,19 @@ public sealed class ReasoningBudgetTests
         string text = string.Concat(body.GetProperty("output").EnumerateArray().Where(o => o.GetProperty("type").GetString() == "message")
             .SelectMany(o => o.GetProperty("content").EnumerateArray()).Select(p => p.GetProperty("text").GetString()));
         Assert.Equal(new string('a', 10), text);
+    }
+
+    [Fact]
+    public async Task Anthropic_ThinkingThatEndsEarly_LeavesItsBudgetToTheAnswer()
+    {
+        // Anthropic's max_tokens bounds thinking and answer together (#2668 keeps it).
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model" });
+        h.Decoder.Next = Thinker(Think, EndThink, thoughts: 5, answer: null);
+        var (_, body) = await h.PostJson("/v1/messages",
+            """{"model":"fake-model","max_tokens":30,"thinking":{"type":"enabled","budget_tokens":20},"messages":[{"role":"user","content":"hi"}]}""");
+        var blocks = body.GetProperty("content").EnumerateArray().ToList();
+        Assert.Equal(new string('a', 25), blocks.Single(b => b.GetProperty("type").GetString() == "text").GetProperty("text").GetString());
+        Assert.Equal("max_tokens", body.GetProperty("stop_reason").GetString());
     }
 
     [Fact]

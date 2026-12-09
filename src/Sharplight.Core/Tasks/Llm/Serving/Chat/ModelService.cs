@@ -617,8 +617,10 @@ public sealed class ModelService
 
     /// <summary>
     /// Applies <see cref="ChatReasoning.MaxTokens"/> (#2642): wraps the request's constraint in a <see cref="ReasoningBudgetConstraint"/> that
-    /// forces the reasoning end marker at the budget, and raises the engine's token limit to budget + markers + answer limit, so the answer keeps
-    /// <see cref="ChatRequest.MaxTokens"/> (or <see cref="ModelServiceOptions.DefaultMaxTokens"/>). Without a budget, with a
+    /// forces the reasoning end marker at the budget and ends the answer after the block at <see cref="ChatRequest.MaxTokens"/> (or
+    /// <see cref="ModelServiceOptions.DefaultMaxTokens"/>) tokens with finish reason Length (#2668; not with
+    /// <see cref="ChatReasoning.AnswerTakesUnusedBudget"/>), and raises the engine's token limit to budget + markers + answer limit, so the
+    /// answer keeps its limit. Without a budget, with a
     /// <see cref="ChatReasoning.Default"/> budget on a template that does not think by default (<see cref="ChatPrompt.DefaultThinks"/>, #2652), or
     /// for a model without reasoning markers (no reasoning block in the template, Harmony), both stay as they are.
     /// </summary>
@@ -637,8 +639,9 @@ public sealed class ModelService
         }
 
         IReadOnlyList<string> otherEnds = useTools && _reasoning.EndsAtToolCall ? [.. _formats.Select(f => f.StartMarker).OfType<string>()] : [];
-        var wrapped = new ReasoningBudgetConstraint(Tokenizer, _reasoning, endTokens, budget, prompt.StartsInReasoning, otherEnds, constraint);
         int answer = r.MaxTokens > 0 ? r.MaxTokens : Options.DefaultMaxTokens;
+        var wrapped = new ReasoningBudgetConstraint(Tokenizer, _reasoning, endTokens, budget, prompt.StartsInReasoning, otherEnds, constraint,
+            reasoning.AnswerTakesUnusedBudget ? 0 : Math.Max(0, answer));
         // The markers the model writes itself count too: the start marker unless the prompt opened the block.
         int markers = endTokens.Length + (prompt.StartsInReasoning ? 0 : MarkerTokens(_reasoning.Start).Length);
         return (wrapped, (int)Math.Min(int.MaxValue, (long)budget + markers + answer));

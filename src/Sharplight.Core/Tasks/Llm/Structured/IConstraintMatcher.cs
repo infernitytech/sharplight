@@ -14,6 +14,13 @@ public interface IConstraintMatcher
     /// <summary>True when no further token can extend the match (generation must end).</summary>
     public bool IsTerminated { get; }
 
+    /// <summary>
+    /// True when <see cref="IsTerminated"/> comes from a length limit of the constraint itself rather than a complete match (#2668: the answer
+    /// limit after a reasoning block): the engine then ends the output with <see cref="Serving.FinishReason.Length"/> instead of
+    /// <see cref="Serving.FinishReason.Stop"/>. False by default.
+    /// </summary>
+    public bool IsAtLengthLimit => false;
+
     /// <summary>Writes the set of tokens that keep the output a prefix of some match into <paramref name="mask"/> (cleared first).</summary>
     public void FillAllowed(TokenMask mask);
 

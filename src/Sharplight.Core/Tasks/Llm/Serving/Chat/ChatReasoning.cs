@@ -29,14 +29,21 @@ public sealed record ChatReasoning
     /// <summary>
     /// The reasoning token budget (#2642), or null for none. When the model has written this many tokens inside its reasoning block, the engine
     /// writes the template's end-of-reasoning marker (<c>&lt;/think&gt;</c>, Gemma 4's <c>&lt;channel|&gt;</c>) in its place, so the answer
-    /// starts. With a budget, <see cref="ChatRequest.MaxTokens"/> counts the answer: the engine's limit for the whole output is the budget, the
-    /// marker and the answer limit, so finish reason <see cref="FinishReason.Length"/> means the answer limit ended it (and reasoning that ends
-    /// early leaves its unused budget to the answer). With <see cref="Default"/> the budget applies only when the template's default thinks (the
+    /// starts. With a budget, <see cref="ChatRequest.MaxTokens"/> counts the answer: the answer after the block ends with finish reason
+    /// <see cref="FinishReason.Length"/> at that many tokens however much of the budget the reasoning used (#2668), so the whole output is at most the
+    /// budget, the markers and the answer limit (unless <see cref="AnswerTakesUnusedBudget"/>). With <see cref="Default"/> the budget applies only when the template's default thinks (the
     /// prompt opens the reasoning block, or turning thinking on would not change the prompt — Qwen3); a template that does not think by default
     /// (Gemma 4) keeps thinking off and the request's limits as they are (#2652). Applies to templates with reasoning markers (<see cref="ReasoningMarkers"/>, also for models
     /// that steer by effort); Harmony models (gpt-oss) and templates without a reasoning block ignore it. Always null when thinking is off.
     /// </summary>
     public int? MaxTokens { get; }
+
+    /// <summary>
+    /// Whether reasoning that ends before the budget leaves the rest of it to the answer (Anthropic's <c>max_tokens</c>, which bounds thinking
+    /// and answer together): the answer then may have <see cref="ChatRequest.MaxTokens"/> plus the unused budget. False by default: the answer
+    /// limit is the answer's own (#2668). Has no effect without <see cref="MaxTokens"/>.
+    /// </summary>
+    public bool AnswerTakesUnusedBudget { get; init; }
 
     /// <summary>Thinking on, at the model's default effort.</summary>
     public static ChatReasoning On { get; } = new(true, null);
@@ -69,6 +76,6 @@ public sealed record ChatReasoning
             ArgumentOutOfRangeException.ThrowIfNegative(n, nameof(maxTokens));
         }
 
-        return Enabled != false ? new ChatReasoning(Enabled, Effort, maxTokens) : this;
+        return Enabled != false ? new ChatReasoning(Enabled, Effort, maxTokens) { AnswerTakesUnusedBudget = AnswerTakesUnusedBudget } : this;
     }
 }

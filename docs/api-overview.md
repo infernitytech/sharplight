@@ -1075,8 +1075,10 @@ generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatCh
 Reasoning budget (#2642): `ChatReasoning.MaxTokens` (`ChatReasoning.On.WithMaxTokens(512)`) caps the reasoning block. When the model has
 written that many tokens inside it, the engine writes the template's end marker (`</think>`, Gemma 4's `<channel|>`) in its place, so the
 answer starts; the model's own end marker before the budget ends the block as usual. With a budget, `ChatRequest.MaxTokens` (or
-`ModelServiceOptions.DefaultMaxTokens`) counts the answer: the engine's limit is budget + marker tokens + answer limit, so finish reason
-`Length` means the answer limit ended it (a block that ends early leaves its unused budget to the answer). Usage counts reasoning and
+`ModelServiceOptions.DefaultMaxTokens`) counts the answer: the constraint counts the tokens after the end marker and ends the output with
+finish reason `Length` at the answer limit however much of the budget the block used (#2668: a block that ends early, or none, leaves its
+unused budget to nobody; `IConstraintMatcher.IsAtLengthLimit` tells an engine to report `Length`), and the engine's limit is budget + marker
+tokens + answer limit. `ChatReasoning.AnswerTakesUnusedBudget` (Anthropic messages) instead gives the unused budget to the answer. Usage counts reasoning and
 answer together in `CompletionTokens`; the reasoning part, markers included, is `GenerationUsage.ReasoningTokens` (#2648; OpenAI
 `usage.completion_tokens_details.reasoning_tokens`, Responses `usage.output_tokens_details.reasoning_tokens`, MEAI
 `UsageDetails.ReasoningTokenCount`; Anthropic messages have no such field). It is enforced as an output constraint (`ReasoningBudgetConstraint`, wrapping a response format's or
@@ -1085,7 +1087,7 @@ other constrained requests. Templates with reasoning markers only (`ReasoningMar
 models (gpt-oss) and templates without a reasoning block ignore it. HTTP: chat completions `reasoning: {"max_tokens": n}` (OpenRouter's shape,
 also `reasoning.effort` / `reasoning.enabled`; `max_tokens` / `max_completion_tokens` then count the answer), Responses `reasoning.max_tokens`
 (`max_output_tokens` counts the answer), Anthropic messages `thinking: {"type": "enabled", "budget_tokens": n}` (Anthropic's `max_tokens`
-bounds both and must exceed the budget; the answer gets the rest). `Sharplight.Extensions.AI`: the `ServingChatClient.ReasoningMaxTokensProperty`
+bounds both and must exceed the budget; the answer gets the rest, also what the thinking leaves of its budget). `Sharplight.Extensions.AI`: the `ServingChatClient.ReasoningMaxTokensProperty`
 (`"sharplight.reasoning_max_tokens"`) additional property of `ChatOptions` (`MaxOutputTokens` then counts the answer; `SharplightChatClient`
 does not apply it).
 

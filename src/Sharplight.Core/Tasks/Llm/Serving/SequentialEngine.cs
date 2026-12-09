@@ -1183,9 +1183,10 @@ internal sealed class SequentialEngine : IGenerationEngine
             return new Ending(FinishReason.Stop, s.Filter.Matched, false);
         }
 
-        if (s.Matcher is { IsTerminated: true })
+        if (s.Matcher is { IsTerminated: true } ended)
         {
-            return new Ending(FinishReason.Stop, null, true);
+            // A constraint's own length limit (the answer limit after a reasoning block, #2668) ends like the request's.
+            return new Ending(ended.IsAtLengthLimit ? FinishReason.Length : FinishReason.Stop, null, true);
         }
 
         if (s.Generated >= s.MaxTokens || contextAfter + 1 > _contextLength)
