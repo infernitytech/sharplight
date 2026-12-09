@@ -643,7 +643,7 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                         gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
                     }
                     if (!live) continue;
-                    uint64_t row = uint64_t(p.ys) + uint64_t(t) * Y_SPLIT_ROW_BYTES(N);
+                    addr_t row = uint64_t(p.ys) + uint64_t(t) * Y_SPLIT_ROW_BYTES(N);
                     [ForceUnroll]
                     for (uint f = 0; f < 2; f++)
                     {

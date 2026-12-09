@@ -513,6 +513,13 @@ struct SlPtr<SlE : ISlElem>
         o = address & SL_WG_OFFSET_MASK;
     }
 
+    /// `(T*)address` of an SlAddr (#2482): the slot stays what it was.
+    __init(SlAddr address)
+    {
+        b = address.b;
+        o = address.o;
+    }
+
     /// `nullptr`; callees never read through it.
     __implicit_conversion(150)
     __init(SlNullPtr n)
@@ -578,7 +585,7 @@ SlPtr<SlE> operator -(SlPtr<SlE> p, int i)
     return SlPtr<SlE>(p.b, uint(int(p.o) - i * int(SlE.slSize())));
 }
 
-/// `uint64_t(ptr)` (rewritten to `uint(ptr)`): the integer address of a pointer.
+/// The integer address of a pointer (`uint(ptr)`).
 extension uint
 {
     __generic<SlE : ISlElem>
@@ -587,6 +594,65 @@ extension uint
         this = (p.b << SL_WG_OFFSET_BITS) | p.o;
     }
 }
+
+/// An integer address that keeps the slot apart from the offset (#2482): `uint64_t(ptr)` (rewritten to `sl_u64(ptr)`) and the kernels'
+/// `addr_t` (common.slang). As one word (slot << SL_WG_OFFSET_BITS | offset) the slot of `(T*)(uint64_t(p) + n)` would come back as
+/// `(address + n) >> SL_WG_OFFSET_BITS`, which no compiler folds (the add could carry into the slot bits): the constant slots of
+/// WgslSlotSpecialization were lost and every load through the result branched over the slots. Adding or subtracting an integer moves
+/// the offset only (an address stays inside its binding). Everything else (masks, compares, `%`, passing it as a `uint64_t`) sees the
+/// one-word form through the implicit conversion to uint, and a uint converts back the way `(T*)address` does.
+struct SlAddr
+{
+    uint b;
+    uint o;
+
+    __init(uint slot, uint offset)
+    {
+        b = slot;
+        o = offset;
+    }
+
+    __implicit_conversion(150)
+    __init(uint address)
+    {
+        b = address >> SL_WG_OFFSET_BITS;
+        o = address & SL_WG_OFFSET_MASK;
+    }
+
+    __implicit_conversion(150)
+    __init(int address)
+    {
+        b = uint(address) >> SL_WG_OFFSET_BITS;
+        o = uint(address) & SL_WG_OFFSET_MASK;
+    }
+}
+
+extension uint
+{
+    __implicit_conversion(150)
+    __init(SlAddr a)
+    {
+        this = (a.b << SL_WG_OFFSET_BITS) | a.o;
+    }
+}
+
+SlAddr operator +(SlAddr a, uint n) { return SlAddr(a.b, a.o + n); }
+SlAddr operator +(SlAddr a, int n) { return SlAddr(a.b, uint(int(a.o) + n)); }
+SlAddr operator +(uint n, SlAddr a) { return SlAddr(a.b, a.o + n); }
+SlAddr operator +(int n, SlAddr a) { return SlAddr(a.b, uint(int(a.o) + n)); }
+SlAddr operator -(SlAddr a, uint n) { return SlAddr(a.b, a.o - n); }
+SlAddr operator -(SlAddr a, int n) { return SlAddr(a.b, uint(int(a.o) - n)); }
+/// The distance of two addresses in one binding.
+uint operator -(SlAddr a, SlAddr c) { return a.o - c.o; }
+
+/// `uint64_t(x)`: an SlAddr of a pointer or an address, the 32-bit value of a number.
+__generic<SlE : ISlElem>
+SlAddr sl_u64(SlPtr<SlE> p) { return SlAddr(p.b, p.o); }
+SlAddr sl_u64(SlAddr a) { return a; }
+uint sl_u64(uint v) { return v; }
+uint sl_u64(int v) { return uint(v); }
+uint sl_u64(float v) { return uint(v); }
+uint sl_u64(bool v) { return v ? 1u : 0u; }
 
 /// The null pointer (slot 0, offset 0): kernels only pass it where the callee does not read it.
 __generic<SlE : ISlElem>

@@ -6,7 +6,7 @@
 
 groupshared float gRangeMax[8];
 
-uint f16_range_row(float* xr, uint64_t yr, uint tid)
+uint f16_range_row(float* xr, addr_t yr, uint tid)
 {
     #define RANGE_HELD (K <= 8192 ? (K + 2047) / 2048 : 1)
     float4 ha[RANGE_HELD], hb[RANGE_HELD];

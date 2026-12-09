@@ -24,6 +24,12 @@ rewrite or prelude change):
   element (`RAW=uint64_t` → `SlU64`), never a value: nonzero.slang tests an 8-byte element (NonZero over int64 / f64) as its two words
   on WGSL, `any((v & uint2(MASK_LO, MASK_HI)) != 0)`, with the mask words the lowering passes beside `MASK` (#2184).
 - Integer addresses (`uint64_t(p)`, `(T*)addr`) are `slot << SL_WG_OFFSET_BITS | offset` in 32 bits (29 offset bits, 28 above 8 slots).
+  #2482: `uint64_t(x)` is rewritten to the prelude's `sl_u64(x)`, which returns an `SlAddr {slot, offset}` for a pointer (or an
+  `SlAddr`) and a `uint` for a number; `SlAddr ± integer` moves the offset only and `(T*)` of an `SlAddr` keeps the slot, so
+  `(T*)(uint64_t(p) + n)` keeps the constant slot of the specialization. Anything else (masks, compares, `%`, a `uint64_t` variable or
+  parameter) sees the one-word form through implicit conversions both ways (`SlAddr` → `uint` encodes, `uint` → `SlAddr` decodes). An
+  address held in a variable, parameter, array, struct field or return value must be typed `addr_t` (common.slang: `uint64_t`, on WGSL
+  `SlAddr`) to keep its slot; numbers stay `uint64_t`. Align with `a - (uint(a) & 3)`, not `a & ~3` (an `&` gives the one-word form).
 - `*x` → `(x)[0]` (also `*(ptr)` opening a `#define` body), casts, `nullptr` → `SlNull()` (implicit to every `SlPtr`),
   `Interlocked*` on groupshared → `Atomic<uint>`, on pointers → `sl_atomic_*`, 64-bit / 8-bit / 16-bit ints → 32-bit or marker
   element types (`SlU8`, `SlF16`, ...; `int64_t*` → `SlI64`: 8-byte elements read as their low word, stored with the sign-extended
@@ -187,7 +193,11 @@ off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproduci
   into `address >> 28`, which no compiler folds (the add might carry into it), so the constant-slot specialization is lost and every load
   through the result branches over the slots. common.slang's `rowStart` (every `load8` decoder) and `byteAt` use pointer arithmetic on
   WGSL (offsets are 32 bits there anyway; the integer form stays on the other targets for >4 GiB tensors). SmolLM2-135M Q8_0 decode GPU busy
-  821 → 755 µs per step. New kernel code should not round-trip pointers through integers on WGSL; ~50 such sites remain (#2482).
+  821 → 755 µs per step. #2482 made the integer form keep the slot too (`SlAddr`, above): new kernel code that computes addresses on
+  integers holds them in `addr_t`. Count slot decodes in a run's final WGSL (calls of the `SlPtr` / `SlAddr` constructors from a `u32`
+  address; [benchmarks/2482.md](../benchmarks/2482.md)): none left in the decode / prompt kernels of SmolLM2, Qwen3 (Q8_0, Q4_K_M), Qwen2.5
+  (Q4_K_M, f16), Qwen3.5 and Gemma-3 (Q4_K_M) on WebGPU. Still one-word: gemm_kq's row addresses (`kq_row`, `xRow` / `wRow`, where 0
+  marks "no chunk" and `& ~15` aligns), which none of those models runs on WebGPU.
 - **No int-dot matvec**: the f32 split-K matvec of a 1536 → 576 Q8_0 projection costs WebGPU ~65 µs of a barrier-free SmolLM2 step against
   ~29 µs for the Vulkan provider's int-dot matvec. WebGPU now reports `int_dot` (`WebGpuAdapterSummary.IntDot`) for GPUs behind Vulkan /
   D3D12: naga compiles WGSL's `dot4I8Packed` to `OpSDot`. Not behind Metal (no packed int8 dot on Apple GPUs), not on CPU adapters
