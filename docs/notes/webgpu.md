@@ -91,7 +91,11 @@ lowering). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291, [benchmarks/2
 GEMM's K split of a batch below the largest is capped at the partial bytes the largest batch's split needs (`ChooseSimtSplit`,
 `SHARPLIGHT_SIMT_SPLIT_CAP=0` off): the peak came from intermediate batches (Qwen3-0.6B: 30 MiB at 320 rows against 24 MiB at 512),
 arena 56.6 → 50.6 MiB at 512 rows. What is left is the largest batch's own split, which aims at 1,024 workgroups
-(`SimtTargetWorkgroups`, as WebGPU reports no `ConcurrentWorkgroups`): halving it costs the RTX 4090 4-10 % prefill. With `SHARPLIGHT_LOAD_TIMING=1`
+(`SimtTargetWorkgroups`) on discrete GPUs: halving it costs the RTX 4090 4-10 % prefill. WebGPU has no compute-unit count, so
+`WebGpuAdapterSummary.ConcurrentWorkgroups` estimates the hint from the adapter's type and vendor (#2699, [benchmarks/2699.md](../benchmarks/2699.md)):
+64 for integrated GPUs, CPU adapters, Apple GPUs and typeless (browser) adapters whose vendor is not NVIDIA / AMD, 0 (= 1,024) otherwise.
+Apple M6: prefill +9..27 % at 128-512 tokens, arena at 512 rows SmolLM2-135M 25.5 → 15.0 MiB, Qwen3-0.6B 48 → 24 MiB; only the M6 is measured.
+`SHARPLIGHT_CONCURRENT_WORKGROUPS=0` restores 1,024 for an A/B (`bench/s2699/sweep.sh`). With `SHARPLIGHT_LOAD_TIMING=1`
 (`TaskLoadOptions.LoadTiming`) each segment logs its allocated bytes and buffers by kind (`[load] webgpu segment N: ...`).
 Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so arguments may take 236). On wgpu-native they are
 immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they

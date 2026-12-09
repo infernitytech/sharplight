@@ -16,7 +16,9 @@ int context = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture)
 int batch = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 512;
 var provider = new WebGpuProvider(new WebGpuProviderOptions());
 using var services = SharplightDefaults.CreateServiceProvider();
-using var device = provider.OpenDevice(provider.GetDevices()[0]);
+DeviceInfo adapter = provider.GetDevices()[0];
+Console.WriteLine($"adapter: {adapter.Name} | kind {adapter.Kind} | vendor '{adapter.Vendor}' | {adapter.Driver} | concurrent workgroups {adapter.ConcurrentWorkgroups}");
+using var device = provider.OpenDevice(adapter);
 var loader = services.GetRequiredService<ModelLoader>();
 var task = TaskModel.Load(loader, new LlmLoadOptions
 {

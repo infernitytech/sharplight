@@ -94,6 +94,38 @@ internal sealed record WebGpuAdapterSummary(
         _ => DeviceKind.DiscreteGpu,
     };
 
+    /// <summary><see cref="DeviceInfo.ConcurrentWorkgroups"/> of adapters that run a few dozen workgroups at once (as the Vulkan and Metal providers size integrated GPUs).</summary>
+    internal const int SmallDeviceWorkgroups = 64;
+
+    /// <summary>
+    /// <see cref="DeviceInfo.ConcurrentWorkgroups"/> (#2699). WebGPU reports no compute units, so this is an estimate from the adapter's
+    /// type and vendor: 64 for integrated GPUs and CPU implementations, for Apple's GPUs whatever type is reported, and for adapters
+    /// without a type (browsers report none) unless their vendor builds discrete GPUs (<see cref="DiscreteVendor"/>); 0 (unknown: sized
+    /// for a large GPU, 1,024 workgroups) for discrete GPUs. Without it every adapter split the SIMT GEMM over K as an RTX 4090 does:
+    /// on the Apple M6 (wgpu Metal) a target of 64 prefills SmolLM2-135M / Qwen3-0.6B Q8_0 faster at every prompt length and
+    /// takes a third less activation arena at 512 rows (docs/benchmarks/2699.md).
+    /// </summary>
+    public int ConcurrentWorkgroups => Info.AdapterType switch
+    {
+        WgpuAdapterType.IntegratedGPU or WgpuAdapterType.CPU => SmallDeviceWorkgroups,
+        _ when AppleGpu => SmallDeviceWorkgroups,
+        WgpuAdapterType.DiscreteGPU => 0,
+        _ => DiscreteVendor ? 0 : SmallDeviceWorkgroups,
+    };
+
+    /// <summary>True for Apple's GPUs: the vendor name (browsers: <c>apple</c>) or PCI vendor id 0x106B.</summary>
+    private bool AppleGpu => Info.VendorId == 0x106B || Info.Vendor.Equals("apple", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the adapter's vendor (name as browsers report it, or PCI vendor id) builds discrete GPUs: NVIDIA and AMD. An adapter of
+    /// theirs without a type keeps the large GPU's sizing (their integrated GPUs then split more than they need, which costs memory, not
+    /// correctness); Intel, Qualcomm, ARM, Imagination, Samsung and unnamed vendors count as small.
+    /// </summary>
+    private bool DiscreteVendor => Info.VendorId is 0x10DE or 0x1002
+        || Info.Vendor.Equals("nvidia", StringComparison.OrdinalIgnoreCase)
+        || Info.Vendor.Equals("amd", StringComparison.OrdinalIgnoreCase)
+        || Info.Vendor.Equals("ati", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether the shader compiler takes WGSL's <c>packed_4x8_integer_dot_product</c> (<see cref="WebGpuContext.HasPackedIntDot"/>).</summary>
     public bool PackedIntDot { get; init; }
 
@@ -143,6 +175,7 @@ internal sealed record WebGpuAdapterSummary(
         Vendor = Info.Vendor,
         Driver = $"WebGPU ({Info.BackendType}) {Info.Description}".TrimEnd(),
         Features = Features(),
+        ConcurrentWorkgroups = ConcurrentWorkgroups,
         Capabilities = new Dictionary<string, string>
         {
             ["subgroup_size"] = KernelSubgroupSize.ToString(CultureInfo.InvariantCulture),
