@@ -1056,7 +1056,9 @@ public static class PlacementPlanner
     /// inputs, split-K workspace) and reuses freed bytes a dependency level late: on the Q4_K_M GGUFs of Llama-3.2-3B, Qwen3-4B and Gemma 3 1B
     /// at 512 and 2048 rows it measured 1.21-1.33 times the live peak on the Android Adreno Vulkan profile, 1.21-1.37 on Apple family 10 and
     /// 1.41-1.43 on the RTX 4090 CUDA profile (#1153; the earlier bound of four largest outputs counted 4-30 times the arena), so 1.5 times
-    /// covers them. Routed experts add sorted expert rows: 2.5-2.8 times on CUDA (<see cref="ArenaPerLiveBytesTenths"/>), so such graphs count
+    /// covers them. Since #2487 the CUDA lowering skips the separate gate / up products of a pair its fused launches serve at every row count
+    /// (K-quant pairs), so the CUDA arenas of Llama-3.2-3B / Qwen3-4B are 1.0 / 0.95 times the live peak (Gemma 3 1B's Q5_0 pairs, separate
+    /// at 17-1,024 rows: 1.46); the estimate stays device-independent and counts them 1.5 times too. Routed experts add sorted expert rows: 2.5-2.8 times on CUDA (<see cref="ArenaPerLiveBytesTenths"/>), so such graphs count
     /// three times. Two largest intermediate values are the floor for graphs with one dominant node (a node's input and output plus a dense copy),
     /// and so are the values alive at a node plus a scratch matrix the lowering allocates for it that can outweigh them (a Conv1d's im2col
     /// columns, <see cref="ActivationLiveness.NodeScratchBytes"/>: Kokoro's acoustic decoder, 3,680 MiB of CUDA arena against 1,757 MiB live, #2469).
