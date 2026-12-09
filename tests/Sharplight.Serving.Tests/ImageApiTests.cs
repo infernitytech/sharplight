@@ -54,6 +54,7 @@ public sealed class ImageApiTests : IAsyncLifetime
             """);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(42, body.GetProperty("seed").GetInt64());
+        Assert.Equal(3, body.GetProperty("steps").GetInt32());
         var data = body.GetProperty("data");
         Assert.Equal(2, data.GetArrayLength());
         var second = PngCodec.Decode(Convert.FromBase64String(data[1].GetProperty("b64_json").GetString()!));

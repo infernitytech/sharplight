@@ -671,7 +671,8 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
 - HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
   `POST /v1/images/generations` and `POST /v1/images/edits` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
   `negative_prompt`, `steps`, `guidance_scale`, `seed`, `sampler`, `image_guidance_scale`, `aesthetic_score`, `negative_aesthetic_score`,
-  `refiner_start` and `tiny_autoencoder`); `MapSharplightServer()` maps them when a generator is registered (`SharplightEndpointOptions.Images`;
+  `refiner_start` and `tiny_autoencoder`; the answer carries `seed` and `steps`, the denoising steps run per image —
+  `ImageGenerationResult.Steps`, #2276); `MapSharplightServer()` maps them when a generator is registered (`SharplightEndpointOptions.Images`;
   host task models with `ServeHostModels`). Requests to one generator run one at a time. Image inputs (#1151): both routes take a JSON body
   (images as base64 or data URLs; remote URLs are not fetched) or a multipart form (images as file parts, numbers as text, `controls` as a JSON
   text field):

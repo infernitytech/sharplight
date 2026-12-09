@@ -78,10 +78,11 @@ internal sealed class HipDeviceProperties
     /// <summary>
     /// Device features with the neutral names of <see cref="DeviceFeatures"/>: half and bfloat16 arithmetic, wave collectives, the packed
     /// int8 dot product (v_dot4 on RDNA and CDNA) and subgroup size control: 32 lanes by default (the hardware wavefront on RDNA, a logical
-    /// half wavefront on CDNA), 64 on CDNA through <see cref="DeviceOptions.SubgroupSize"/> or the profile (#2077). RDNA 3 and RDNA 4
-    /// (<see cref="HasWmma"/>) add the cooperative-matrix kernels on f16, bf16 and int8: their CUDA forms with the fragment registers of
-    /// <c>mma.sync</c> (<see cref="DeviceFeatures.MatrixMmaLayout"/>), multiplied on WMMA (<c>hip_wmma.slang</c>, #2076). CDNA's MFMA forms
-    /// (#2392) and E4M3 on RDNA 4 are not listed.
+    /// half wavefront on CDNA), 64 on CDNA through <see cref="DeviceOptions.SubgroupSize"/> or the profile (#2077). The architectures with
+    /// matrix cores (<see cref="HasMatrixCores"/>) add the cooperative-matrix kernels on f16, bf16 and int8: their CUDA forms with the
+    /// fragment registers of <c>mma.sync</c> (<see cref="DeviceFeatures.MatrixMmaLayout"/>), multiplied on WMMA on RDNA 3 / 4
+    /// (<c>hip_wmma.slang</c>, #2076) and on MFMA on CDNA (<c>hip_mfma.slang</c>, #2392; lowered for 32-lane subgroups only, see
+    /// <see cref="HipCodeGenerator.FeaturesFor"/>). E4M3 (RDNA 4, gfx950) is not listed.
     /// </summary>
     /// <param name="architecture">The gfx architecture (<c>gfx1100</c>).</param>
     public static IReadOnlySet<string> Features(string architecture)
@@ -90,17 +91,29 @@ internal sealed class HipDeviceProperties
         {
             DeviceFeatures.Float16, DeviceFeatures.BFloat16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot, DeviceFeatures.SubgroupSizeControl,
         };
-        if (HasWmma(architecture))
+        if (HasMatrixCores(architecture))
         {
-            features.UnionWith([DeviceFeatures.MatrixF16, DeviceFeatures.MatrixBF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout]);
+            features.UnionWith(MatrixFeatures);
         }
 
         return features;
     }
 
+    /// <summary>The cooperative-matrix features the matrix cores give (<see cref="Features"/>).</summary>
+    public static IReadOnlyList<string> MatrixFeatures { get; } =
+        [DeviceFeatures.MatrixF16, DeviceFeatures.MatrixBF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout];
+
     /// <summary>True for the wave32 matrix instructions (WMMA) of RDNA 3 / 3.5 (<c>gfx11xx</c>) and RDNA 4 (<c>gfx12xx</c>); RDNA 1 / 2 have none.</summary>
     /// <param name="architecture">The gfx architecture.</param>
     public static bool HasWmma(string architecture) => IsRdna(architecture) && architecture[4] is '1' or '2';
+
+    /// <summary>True for the wave64 matrix instructions (MFMA) of CDNA: every <see cref="IsCdna"/> architecture (gfx908 / gfx90a / gfx942 / gfx950).</summary>
+    /// <param name="architecture">The gfx architecture.</param>
+    public static bool HasMfma(string architecture) => IsCdna(architecture);
+
+    /// <summary>True when the cooperative-matrix kernels run on the architecture's matrix cores: <see cref="HasWmma"/> or <see cref="HasMfma"/>.</summary>
+    /// <param name="architecture">The gfx architecture.</param>
+    public static bool HasMatrixCores(string architecture) => HasWmma(architecture) || HasMfma(architecture);
 
     /// <summary>Reads the properties of HIP device <paramref name="ordinal"/>.</summary>
     /// <exception cref="HipException">A runtime call failed.</exception>

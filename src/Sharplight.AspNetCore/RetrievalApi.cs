@@ -307,7 +307,7 @@ internal static class RetrievalApi
         var inputs = MultiVectorInputs.Parse(b, model, models, inputType == EmbeddingInputType.Query,
             http.RequestServices.GetService<IImageDecoder>());
         var options = new MultiVectorEmbeddingOptions { InputType = inputType, Truncate = b.Bool("truncate") ?? true };
-        using var result = await inputs.EmbedAsync(model, models, options, http.RequestAborted);
+        using var result = await inputs.EmbedAsync(model, models, options, ServerBuffers.Pool(http), http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
         for (int i = 0; i < result.Embeddings.Count; i++)

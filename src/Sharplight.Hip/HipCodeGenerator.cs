@@ -47,7 +47,7 @@ internal sealed class HipCodeGenerator
         Architecture = architecture;
         SubgroupSize = subgroupSize;
         MaxSharedMemory = maxSharedMemory;
-        EnabledFeatures = enabledFeatures;
+        EnabledFeatures = FeaturesFor(enabledFeatures, subgroupSize);
         SubmissionBudgetMs = submissionBudgetMs;
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
@@ -61,6 +61,23 @@ internal sealed class HipCodeGenerator
     /// </summary>
     public static bool SupportsSubgroupSize(string architecture, int subgroupSize)
         => subgroupSize == DefaultSubgroupSize || (subgroupSize == 64 && HipDeviceProperties.IsCdna(architecture));
+
+    /// <summary>
+    /// The features kernels lowered for <paramref name="subgroupSize"/>-lane subgroups may use: all of <paramref name="features"/> at 32 lanes;
+    /// at 64 (CDNA's whole wavefront, #2077) without the cooperative-matrix features, whose fragments are 32-lane ones (cuda_mma.slang,
+    /// multiplied by MFMA for the two logical warps of a wavefront, hip_mfma.slang, #2392).
+    /// </summary>
+    public static IReadOnlySet<string> FeaturesFor(IReadOnlySet<string> features, int subgroupSize)
+    {
+        if (subgroupSize == DefaultSubgroupSize || !HipDeviceProperties.MatrixFeatures.Any(features.Contains))
+        {
+            return features;
+        }
+
+        var result = new HashSet<string>(features, StringComparer.OrdinalIgnoreCase);
+        result.ExceptWith(HipDeviceProperties.MatrixFeatures);
+        return result;
+    }
 
     /// <summary>The code target of an architecture (<c>hsaco_gfx1100</c>).</summary>
     public static string CodeTargetOf(string architecture) => CodeTargetPrefix + architecture;

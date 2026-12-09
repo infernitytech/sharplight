@@ -3,10 +3,10 @@ using Sharplight.Shaders;
 namespace Sharplight.Hip.Tests;
 
 /// <summary>
-/// The WMMA forms of the cooperative-matrix fragments (<c>hip_wmma.slang</c>, #2076): a kernel with every product of
-/// <c>cuda_mma.slang</c> (f16, bf16, int8; E4M3 on RDNA 4, a trap on RDNA 3) compiles through Slang (with <c>SL_TARGET_HIP</c>) and hiprtc
-/// for RDNA 3, RDNA 3.5 and RDNA 4. Compile only: the numbers need an AMD GPU (the exchange between the mma.sync and the WMMA registers is checked by
-/// tools/hip/wmma_exchange_check.py). Skipped without hiprtc.
+/// The WMMA forms of the cooperative-matrix fragments (<c>hip_wmma.slang</c>, #2076) and their MFMA forms on CDNA (<c>hip_mfma.slang</c>,
+/// #2392): a kernel with every product of <c>cuda_mma.slang</c> (f16, bf16, int8; E4M3 on RDNA 4 and gfx950, a trap elsewhere) compiles
+/// through Slang (with <c>SL_TARGET_HIP</c>) and hiprtc for RDNA 3, RDNA 3.5, RDNA 4 and CDNA 1-4. Compile only: the numbers need an AMD GPU
+/// (the register exchanges are checked by tools/hip/wmma_exchange_check.py and tools/hip/mfma_exchange_check.py). Skipped without hiprtc.
 /// </summary>
 public sealed class HipWmmaTests
 {
@@ -55,6 +55,10 @@ public sealed class HipWmmaTests
     [InlineData("gfx1100", false)]
     [InlineData("gfx1151", false)]
     [InlineData("gfx1201", true)]
+    [InlineData("gfx908", false)]
+    [InlineData("gfx90a", false)]
+    [InlineData("gfx942", false)]
+    [InlineData("gfx950", true)]
     public void EveryFragmentProductCompiles(string architecture, bool e4m3)
     {
         HipTestEnvironment.RequireHiprtc();

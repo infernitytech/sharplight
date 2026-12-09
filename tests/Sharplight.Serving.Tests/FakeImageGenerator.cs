@@ -36,7 +36,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
             images.Add(new RgbImage(width, height, rgb));
         }
 
-        return Task.FromResult(new ImageGenerationResult(images, seed));
+        return Task.FromResult(new ImageGenerationResult(images, seed) { Steps = options.Steps ?? Defaults.Steps });
     }
 
     public async IAsyncEnumerable<ImageGenerationUpdate> GenerateStreamingAsync(ImageGenerationRequest request, ImageGenerationOptions? options = null,

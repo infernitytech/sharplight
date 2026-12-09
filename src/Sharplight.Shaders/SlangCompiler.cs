@@ -494,7 +494,7 @@ internal sealed class SlangCompiler : IDisposable
     /// Macros naming the code generation target, for the kernels with target-specific forms: <c>SL_TARGET_CUDA</c> for CUDA C++ (the
     /// cooperative-matrix fragments of <c>cuda_mma.slang</c>), <c>SL_TARGET_METAL</c> for MSL (the IQ4 codebook lookup of
     /// <c>common.slang</c>, #1299). <c>SL_TARGET_HIP</c> for the HIP provider's code (<see cref="ShaderTarget.HipCode"/>), whose Slang
-    /// output is CUDA C++ too (<c>SL_TARGET_CUDA</c> as well): the WMMA forms of the fragments (<c>hip_wmma.slang</c>, #2076). The target is
+    /// output is CUDA C++ too (<c>SL_TARGET_CUDA</c> as well): the WMMA / MFMA forms of the fragments (<c>hip_wmma.slang</c>, #2076; <c>hip_mfma.slang</c>, #2392). The target is
     /// part of every cache key, so they are not.
     /// </summary>
     private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target) => target switch

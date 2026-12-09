@@ -465,7 +465,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             images.Add(refined ?? throw new InvalidOperationException("The refiner produced no image."));
         }
 
-        yield return new ImageGenerationUpdate(total, total, new ImageGenerationResult(images, run.Seed));
+        yield return new ImageGenerationUpdate(total, total, new ImageGenerationResult(images, run.Seed) { Steps = perImage, GuidanceScale = run.Guidance });
     }
 
     /// <summary>Checks that a refiner (<see cref="RefinedImageGenerator"/>) can continue this generator's latents.</summary>
@@ -537,7 +537,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             var image = await Task.Run(() => Decode(run, state, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
-            yield return new ImageGenerationUpdate(before + evaluations - first, total, new ImageGenerationResult([image], run.Seed));
+            yield return new ImageGenerationUpdate(before + evaluations - first, total, new ImageGenerationResult([image], run.Seed) { Steps = evaluations - first, GuidanceScale = run.Guidance });
         }
         finally
         {
