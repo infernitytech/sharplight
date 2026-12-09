@@ -144,6 +144,12 @@ internal sealed record LoadSettings
     public int? DefaultImageTokens { get; init; }
 
     /// <summary>
+    /// The longest input of a text embedder or reranker, special tokens included (<c>TaskLoadOptions.MaxSequenceLength</c>, #2707); null (default) reads up to the
+    /// model's own maximum, which may exceed the batch tokens: the packed graph is then compiled for that many rows. Other models ignore it.
+    /// </summary>
+    public int? MaxSequenceLength { get; init; }
+
+    /// <summary>
     /// The settings file's former reduced-precision switch (<c>AllowReducedPrecision</c>), read only so <see cref="Migrated"/> can turn it into
     /// <see cref="MatrixPrecision"/> <c>Reduced</c>; never written.
     /// </summary>

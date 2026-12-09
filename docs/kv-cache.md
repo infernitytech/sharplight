@@ -34,7 +34,8 @@ session keeps its own context and reuses it for a next turn that continues it (`
   positions. With window-sized caches (section 2.3, `SessionKvLayout`) a cut is kept while the ring still holds the keys the window before
   it sees: position q survives until position q + ring is written, so the context may have grown ring − window rows past the cut
   (about one pass: `MaxBatchTokens` rows) since its last reset; a longer answer dropped this way starts the prompt over. A request that
-  generates computes at least its last prompt token (for the logits); a warm-up (`GenerationRequest.PromptOnly`,
+  generates computes at least its last prompt token (for the logits; the sequential engine runs that row as a step of its own for greedy
+  and seeded requests even when nothing is cached, so a repeated request takes the same one-row kernels as the first, #2725); a warm-up (`GenerationRequest.PromptOnly`,
   `ModelService.WarmUpAsync`) needs none, so a repeated one finds its whole prefix cached. `IBatchDecoder.Truncate` may keep less than
   asked, and the engine continues from `Length`.
 - Storage is `LlmLoadOptions.KvCacheType` / `AdapterOptions.KvCacheType`: F16 (default), F32, Q8_0 or Q4_0 (section 2.4),

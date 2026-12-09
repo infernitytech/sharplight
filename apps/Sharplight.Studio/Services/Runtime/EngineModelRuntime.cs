@@ -478,6 +478,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Performance = request.Settings.Performance ?? PerformanceOptions.Default;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
+        options.MaxSequenceLength = MaxSequenceLengthOf(request.Settings);
         options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         return new TaskModelLoader(taskKind, options,
@@ -518,6 +519,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             WarmUp = settings.WarmUp,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
+            MaxSequenceLength = MaxSequenceLengthOf(settings),
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             Log = LoadLog(model.OnLoadMessage),
@@ -567,6 +569,9 @@ internal sealed class EngineModelRuntime : IModelRuntime
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
     }
+
+    /// <summary>The longest input of a text embedder or reranker the settings ask for (<see cref="LoadSettings.MaxSequenceLength"/>); 0 = the model's own maximum.</summary>
+    internal static int MaxSequenceLengthOf(LoadSettings settings) => settings.MaxSequenceLength is > 0 and var tokens ? tokens : 0;
 
     /// <summary>The compiled per-image token bound the settings ask for (<see cref="LoadSettings.ImageTokens"/>); null keeps the model's own budget.</summary>
     internal static Sharplight.Vision.ImageTokenLimits? ImageTokensOf(LoadSettings settings)

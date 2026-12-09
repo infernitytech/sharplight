@@ -432,6 +432,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - **Image tokens** and **Default image tokens** (language models that take images, #2383): the compiled per-image token bound
     (`LlmLoadOptions.ImageTokens`; 0 = the model's own pixel budget, at most 1,024) and the budget of chat images whose detail is auto
     (`ModelServiceOptions.DefaultImageTokens`; 0 = the compiled bound); `detail: low` keeps its own 256.
+  - **Longest input (tokens)** (only for text embedders and rerankers, #2723): the most tokens one input may have, special tokens included
+    (`TaskLoadOptions.MaxSequenceLength`, #2707; 0 = the model's own maximum, e.g. 32,768 for Qwen3-Embedding). It may exceed the batch
+    tokens: the packed graph is then compiled for that many rows (Qwen3-Embedding-0.6B: ~2.2 GB of activations at 32,768 rows vs ~0.8 GB
+    at 8,192), so a lower value saves memory; longer inputs are truncated (by default). Other kinds send the default.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence

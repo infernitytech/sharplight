@@ -52,6 +52,50 @@ public class SequentialEngineTests
         Assert.All(d.Steps, s => Assert.Single(s));
     }
 
+    /// <summary>
+    /// #2725: the logits of a reproducible request's first token come from a one-row step whether the session held the prompt or not, so the
+    /// same greedy request twice (the second computes only the last prompt row) takes the same arithmetic. A sampled request without a
+    /// seed keeps the whole last chunk in one step.
+    /// </summary>
+    [Theory]
+    [InlineData(0f, null, true)]
+    [InlineData(0.8f, 7L, true)]
+    [InlineData(0.8f, null, false)]
+    public async Task LastPromptRow_OfAReproducibleRequest_RunsAlone(float temperature, long? seed, bool alone)
+    {
+        var d = new FakeBatchDecoder(1, batches: false);
+        d.Script("ok");
+        using var e = Engine([d]);
+        var request = Req("What is the capital of France?") with { Sampling = new SamplingOptions { Temperature = temperature, Seed = seed } };
+        int n = request.PromptTokens.Length;
+        var first = await e.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var prefill = d.Steps.Take(alone ? 2 : 1).Select(s => Assert.Single(s)).ToList();
+        Assert.Equal(alone ? [(0, n - 1, false), (0, 1, true)] : [(0, n, true)], prefill);
+
+        int before = d.Steps.Count;
+        var again = await e.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(first.Text, again.Text);
+        Assert.Equal(n - 1, again.Usage.CachedTokens);
+        Assert.Equal((0, 1, true), Assert.Single(d.Steps[before]));
+    }
+
+    /// <summary>A one-token prompt and a prompt that generates nothing (warm-up) keep their single step.</summary>
+    [Fact]
+    public async Task LastPromptRow_OfAOneTokenPromptOrAWarmUp_TakesNoExtraStep()
+    {
+        var d = new FakeBatchDecoder(1, batches: false);
+        d.Script("ok");
+        using var e = Engine([d]);
+        await e.Submit(new GenerationRequest { PromptTokens = new[] { FakeBatchDecoder.Marker }, MaxTokens = 4, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((0, 1, true), Assert.Single(d.Steps[0]));
+
+        int before = d.Steps.Count;
+        var warm = Req("You are terse.") with { PromptOnly = true };
+        await e.Submit(warm, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((0, warm.PromptTokens.Length, false), Assert.Single(Assert.Single(d.Steps.Skip(before))));
+    }
+
     [Fact]
     public async Task QueueFull_RefusesPastTheLimit()
     {
