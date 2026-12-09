@@ -65,7 +65,10 @@ Embedding and reranking models load through the task loader like every other tas
 `text-embedding` and `text-reranking` with the encoder defaults of `TaskLoadOptions.ForKind`). An `embedding` model without a `task` gets the client of what it
 is (`TaskKindClients.DetectEmbeddingTask`: ColBERT → `IMultiVectorEmbedder`, SPLADE → `ISparseEmbedder`, else `ITextEmbedder`); `task`
 can name it (`text-embedding`, `multi-vector-embedding`, `sparse-embedding`). A `reranker` takes cross-encoders and ColBERT models
-(MaxSim; `task` `text-reranking` or `multi-vector-embedding`). `task` models of the two new kinds are hosted as `Embedding` too. To serve
+(MaxSim; `task` `text-reranking` or `multi-vector-embedding`). Text embedders and rerankers read an input up to the model's own maximum (#2707;
+Qwen3-Embedding: 32,768 tokens), beyond `batchTokens` (8,192 by default for these kinds; the packed graph is then compiled for the longest input and a longer input runs in
+a pass of its own); `maxSequenceLength` lowers that limit and the activations it holds (Qwen3-Embedding-0.6B: 2.2 GB at 32,768 rows, 0.8 GB at 8,192). `contextLength`
+does not reach them. `task` models of the two new kinds are hosted as `Embedding` too. To serve
 one ColBERT file both as embedder and reranker, register it twice (an `embedding` and a `reranker` entry). A lease on any of them is an `ITaskClientModel`
 (`FindClient<ITextReranker>()`, `FindClient<ISpeechRecognizer>()` and the like). `TaskClientInstance` registers clients an application
 created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
@@ -132,12 +135,12 @@ keys are errors):
 | `clearBuffersOnReturn` | wipe pooled buffers when they go back to the pool (#1517): `AddSharplightHosting` registers the `BufferPool` that hosted models (`TaskLoadOptions.BufferPool`), the audio file encoders and the HTTP endpoints' per-request buffers rent from, a clearing `ArrayBufferPool` when true, `BufferPool.Shared` otherwise (default false; an application's own `BufferPool` registration wins). For multi-tenant servers that want no request data left in returned memory; costs a memset per returned buffer |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), its spoken answers' first-audio hold (`spokenFirstAudioHold`, below), queue limit, projector, a vision chat model's image token budgets (`imageTokens`, `defaultImageTokens`, below), chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, an embedder's or reranker's longest input (`maxSequenceLength`), slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), its spoken answers' first-audio hold (`spokenFirstAudioHold`, below), queue limit, projector, a vision chat model's image token budgets (`imageTokens`, `defaultImageTokens`, below), chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
 task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role),
 `description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`,
-`kvCacheTokens`, `kvCacheType`, `projector`, `imageTokens`, `defaultImageTokens`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `performance`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `spokenFirstAudioHold`, `idleTimeout`,
+`kvCacheTokens`, `kvCacheType`, `maxSequenceLength`, `projector`, `imageTokens`, `defaultImageTokens`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `performance`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `spokenFirstAudioHold`, `idleTimeout`,
 `maxQueue`). A model's unset key takes the
 default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
 
@@ -285,7 +288,8 @@ lets the requests that failed with the loss be answered first. Without it (defau
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
-embedding, reranker and task models are sized from their files (weights plus a quarter plus 256 MiB).
+embedding, reranker and task models are sized from their files (weights plus a quarter plus 256 MiB), except the kinds sized from their graphs
+(`TaskFootprint`: image / video generation, upscaling, segmentation, speech, OCR, and text embedders and rerankers at the rows of their longest input, #2707).
 
 ## Status for health checks and coordinators
 

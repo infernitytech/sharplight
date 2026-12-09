@@ -81,7 +81,8 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
         => TaskFootprint.FromGraphs(task, CreateLoadOptions(context, defaultsKind, new DevicePlacement([], null)), context.Sources, context.Services, clients,
             cancellationToken);
 
-    private static TaskLoadOptions CreateLoadOptions(HostedModelLoadContext context, string defaultsKind, DevicePlacement placement)
+    /// <summary>The load options of a hosted task model of kind <paramref name="defaultsKind"/> on <paramref name="placement"/>.</summary>
+    internal static TaskLoadOptions CreateLoadOptions(HostedModelLoadContext context, string defaultsKind, DevicePlacement placement)
     {
         var settings = context.Settings;
         var options = TaskLoadOptions.ForKind(defaultsKind);
@@ -101,6 +102,11 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
         if (settings.BatchTokens > 0)
         {
             options.MaxBatchTokens = settings.BatchTokens;
+        }
+
+        if (settings.MaxSequenceLength is { } longest)
+        {
+            options.MaxSequenceLength = longest;
         }
 
         context.Options.ConfigureLoad?.Invoke(settings, options);

@@ -228,6 +228,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
     and the default passes loosely.
   Checkpoint in `~/models/hf/esmfold_v1` on fedora-blackwell (15.7 GB); reference `Fixtures/make_esmfold_reference.py` with `~/.venvs/hfmain`
   (needs no openfold: transformers vendors it).
+- Longest input of text embedders / rerankers (#2707): `EncoderLoadDefaults.ResolveSequenceLength` (model maximum, lowered by `TaskLoadOptions.MaxSequenceLength`), not
+  the batch tokens; `TextEmbedderClient.Compile(longest:)` compiles `max(batch, longest)` rows and `PackedBatchRunner.PackTokens` keeps batches of several inputs at
+  the batch tokens (a longer one runs alone). Other packed encoders (classifiers, sparse / multi-vector, bio) still take `ResolveMaxLength(def, 0, MaxBatchTokens)`;
+  sparse must stay capped (its [T, vocab] logits). Hosting sizes text embedders / rerankers from their graphs (`TaskFootprint`, `TextEmbedderClient.EstimateFootprint`).
+  Tests: Embeddings `LongInputTests`.
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,

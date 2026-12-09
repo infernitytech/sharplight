@@ -12,7 +12,8 @@ namespace Sharplight.Hosting.Loaders;
 /// does not have). Video generators (#2449) follow frames × width × height, upscalers their tile window and segmenters their input size the same
 /// way. Speech recognizers, speech synthesizers and OCR models (#2469) count the graphs and language-model sessions their clients compile outside
 /// <see cref="TaskModel.CompileComponent"/> too (Qwen3-ASR's session, Kokoro's acoustic decoder at its frame bound, GOT-OCR's session and
-/// vision tower: the file rule was 1.2-6 times under them). Depth estimation, object detection and image classification stay on the file rule, which
+/// vision tower: the file rule was 1.2-6 times under them). Text embedders and rerankers (#2707) count their packed graph at its rows (the model's
+/// longest input when above the batch tokens). Depth estimation, object detection and image classification stay on the file rule, which
 /// is above their peaks. Other kinds, factories without an estimate and models whose definition does not load keep <see cref="FileFootprint"/>.
 /// </summary>
 internal static class TaskFootprint
@@ -28,6 +29,10 @@ internal static class TaskFootprint
         ModelKinds.SpeechRecognition,
         ModelKinds.SpeechSynthesis,
         ModelKinds.Ocr,
+        // Text embedders and rerankers compile their packed graph for the model's longest input when it exceeds the batch tokens (#2707): a
+        // Qwen3-Embedding at 32,768 rows holds activations the file rule's quarter misses.
+        ModelKinds.TextEmbedding,
+        ModelKinds.TextReranking,
     };
 
     /// <summary>
@@ -59,6 +64,7 @@ internal static class TaskFootprint
             MatrixPrecision = options.MatrixPrecision,
             Performance = options.Performance,
             MaxBatchTokens = options.MaxBatchTokens,
+            MaxSequenceLength = options.MaxSequenceLength,
             ContextLength = options.ContextLength,
             AudioFeatureExtraction = options.AudioFeatureExtraction,
             WarmUp = false,
