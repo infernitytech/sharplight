@@ -142,6 +142,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial string HuggingFaceToken { get; set; } = "";
 
+    /// <summary>The feed is offered (#2603: off for now): its channel, address and the model update check are shown.</summary>
+    public bool IsFeedAvailable => _services.Feed.Enabled;
+
     /// <summary>The channels of the Sharplight model feed to pick from.</summary>
     public IReadOnlyList<FeedChannelChoice> FeedChannels => FeedChannelChoice.All;
 

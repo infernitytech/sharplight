@@ -151,12 +151,12 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsListingVerified { get; set; }
 
-    /// <summary>Loads the listing once (off the UI thread).</summary>
-    public Task LoadAsync() => _load ??= LoadCoreAsync();
+    /// <summary>Loads the listing once (off the UI thread); nothing while the feed is off (#2603).</summary>
+    public Task LoadAsync() => _services.Feed.Enabled ? _load ??= LoadCoreAsync() : Task.CompletedTask;
 
-    /// <summary>Reads the feed again.</summary>
+    /// <summary>Reads the feed again; nothing while the feed is off (#2603).</summary>
     [RelayCommand]
-    public Task RefreshAsync() => _load = LoadCoreAsync();
+    public Task RefreshAsync() => _services.Feed.Enabled ? _load = LoadCoreAsync() : Task.CompletedTask;
 
     /// <summary>Marks the packages that are in the model store, and their versions.</summary>
     public void RefreshInstalled()

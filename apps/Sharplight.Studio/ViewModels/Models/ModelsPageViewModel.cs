@@ -117,7 +117,7 @@ internal sealed partial class ModelsPageViewModel : PageViewModel
 
     private void StartOrStopWatcher()
     {
-        if (_backgroundChecks && _services.Settings.Current.CheckModelUpdates)
+        if (_backgroundChecks && _services.Feed.Enabled && _services.Settings.Current.CheckModelUpdates)
         {
             _watcher.Start();
         }

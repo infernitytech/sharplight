@@ -166,6 +166,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   ![Verified models](images/studio/studio-discover-verified.png)
   ![Verified image model with companions](images/studio/studio-discover-verified-companions.png)
 
+- **Off for now (#2603).** The model feed is not offered: Discover has no *Sharplight feed* source, Settings shows no feed channel /
+  address or model update check, the welcome flow (which installs feed packages) is skipped (a first start and the chat's *Get a model*
+  open Discover), and nothing is read from the feed. `SHARPLIGHT_STUDIO_FEED=1` turns all of it back on (`IFeedService.Enabled`,
+  `FeedOptions.EnabledByEnvironment`); the rest of this section describes the feed when it is on.
 - **Sharplight feed.** The third Discover source, next to *Verified models* and *Hub search*, lists the packages of Sharplight's model
   feed ([model-feed.md](model-feed.md)): preconverted `.slm` files with signed manifests that install without conversion. Each row shows
   the name and variant, the task, the version, the size, a *Verified* badge (the package is listed in the signed index; the install

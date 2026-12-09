@@ -55,6 +55,7 @@ public sealed class WelcomeLiveTests
         using var fakes = new TestServices();
         using var feed = new FeedService(fakes.Settings, new FeedOptions
         {
+            Enabled = true,
             TrustedRoots = [FeedOptions.OfficialRootKey()],
             StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
             CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),
@@ -103,6 +104,7 @@ public sealed class WelcomeLiveTests
         using var fakes = new TestServices();
         using var feed = new FeedService(fakes.Settings, new FeedOptions
         {
+            Enabled = true,
             TrustedRoots = [FeedOptions.OfficialRootKey()],
             StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
             CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),
@@ -132,6 +134,7 @@ public sealed class WelcomeLiveTests
         using var fakes = new TestServices();
         using var feed = new FeedService(fakes.Settings, new FeedOptions
         {
+            Enabled = true,
             TrustedRoots = [FeedOptions.OfficialRootKey()],
             StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
             CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),

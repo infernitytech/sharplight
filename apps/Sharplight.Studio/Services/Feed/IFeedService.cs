@@ -5,6 +5,12 @@ namespace Sharplight.Studio.Services.Feed;
 /// <summary>The Sharplight model feed: signed, preconverted <c>.slm</c> packages that install into the model store without conversion.</summary>
 internal interface IFeedService
 {
+    /// <summary>
+    /// Whether the feed is offered at all. Off by default for now (#2603): Discover, the welcome flow, the settings and the update check leave
+    /// the feed out and nothing is read from it; <c>SHARPLIGHT_STUDIO_FEED=1</c> turns it on (<see cref="FeedOptions.EnabledByEnvironment"/>).
+    /// </summary>
+    public bool Enabled { get; }
+
     /// <summary>The feed address in use (the setting, else the official feed).</summary>
     public string Url { get; }
 

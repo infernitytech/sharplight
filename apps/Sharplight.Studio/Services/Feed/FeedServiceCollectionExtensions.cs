@@ -27,6 +27,7 @@ internal static class FeedServiceCollectionExtensions
                 var paths = provider.GetRequiredService<StudioPaths>();
                 return new FeedOptions
                 {
+                    Enabled = FeedOptions.EnabledByEnvironment(),
                     TrustedRoots = [FeedOptions.OfficialRootKey()],
                     StateFile = paths.FeedStateFile,
                     CacheDirectory = paths.FeedCacheDirectory,

@@ -177,13 +177,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
     /// <summary>The main device, for the status bar.</summary>
     public string DeviceText => _services.Runtime.Devices.FirstOrDefault()?.Name ?? "No device";
 
-    /// <summary>Offers to move the models of a previous store, then shows the first page: the welcome flow on a first start, else the chat or the models.</summary>
+    /// <summary>
+    /// Offers to move the models of a previous store, then shows the first page: the welcome flow on a first start, else the chat or the models.
+    /// The welcome flow recommends feed packages, so while the feed is off (#2603) a first start opens Discover instead.
+    /// </summary>
     public async Task StartAsync()
     {
         StoreMigration.Check();
         StorageNotice = _services.StorageLocation.Current.Notice;
         _ = Updates.StartAsync();
-        if (_services.Runtime.LoadedModels.Count == 0 && !_services.Settings.Current.FirstRunDone)
+        if (_services.Runtime.LoadedModels.Count == 0 && !_services.Settings.Current.FirstRunDone && _services.Feed.Enabled)
         {
             var library = await _services.Library.ListAsync(CancellationToken.None);
             if (library.Count == 0)
@@ -250,6 +253,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
     /// <inheritdoc/>
     public void OpenWelcome()
     {
+        if (!_services.Feed.Enabled)
+        {
+            // The welcome flow installs feed packages; while the feed is off (#2603) "Get a model" opens Discover.
+            OpenDiscover();
+            return;
+        }
+
         _ = NavigateAsync(Welcome);
     }
 

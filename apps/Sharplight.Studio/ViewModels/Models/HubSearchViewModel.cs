@@ -69,6 +69,9 @@ internal sealed partial class HubSearchViewModel : ObservableObject
     /// <summary>The Sharplight model feed: signed, preconverted <c>.slm</c> packages.</summary>
     public FeedCatalogViewModel Feed { get; }
 
+    /// <summary>The feed is offered (#2603: off for now): the "Sharplight feed" mode is shown.</summary>
+    public bool IsFeedAvailable => _services.Feed.Enabled;
+
     /// <summary>Discover shows the verified catalog.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsHubMode))]
@@ -101,6 +104,11 @@ internal sealed partial class HubSearchViewModel : ObservableObject
     [RelayCommand]
     private void ShowFeed()
     {
+        if (!IsFeedAvailable)
+        {
+            return;
+        }
+
         _modeChosen = true;
         IsVerifiedMode = false;
         IsFeedMode = true;

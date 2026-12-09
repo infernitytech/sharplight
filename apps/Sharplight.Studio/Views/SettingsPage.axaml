@@ -283,7 +283,7 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,4,0,0"
                            Text="Optional, for gated repositories (accept their terms on huggingface.co first) and higher rate limits. It is sent only to huggingface.co, never to other hosts. Studio does not use the operating system's keyring yet, so the token is kept in the settings file as plain text." />
               </StackPanel>
-              <StackPanel Spacing="6">
+              <StackPanel Spacing="6" x:Name="FeedSettings" IsVisible="{Binding IsFeedAvailable}">
                 <TextBlock Classes="label" Text="Sharplight model feed" />
                 <ComboBox x:Name="FeedChannelBox" ItemsSource="{Binding FeedChannels}" SelectedItem="{Binding FeedChannel}" MinWidth="240" HorizontalAlignment="Left">
                   <ComboBox.ItemTemplate>
@@ -296,7 +296,7 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="Signed, preconverted .slm packages (Discover, Sharplight feed). Unstable lists new packages before they are promoted to stable. The address can be another feed or a local folder; its signatures are always checked against Sharplight's key." />
               </StackPanel>
-              <StackPanel Spacing="2">
+              <StackPanel Spacing="2" IsVisible="{Binding IsFeedAvailable}">
                 <ToggleSwitch x:Name="CheckModelUpdatesSwitch" Content="Check for model updates daily" IsChecked="{Binding CheckModelUpdates}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="Looks in the feed for newer versions of installed models once a day; a badge on Models shows how many." />
               </StackPanel>
