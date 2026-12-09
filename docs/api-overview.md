@@ -1078,6 +1078,9 @@ The sequential engine takes queued requests in arrival order (`Priority` and `Te
 feeds a prompt in chunks of the decoder's batch size. A cancelled request (token or client disconnect) frees its session at the next
 step boundary, a queued one leaves the queue. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
+A chat request whose last message is a tool result (and is not continued) gets `MinTokens` of at least 1 (#2639): the answer after a tool
+result never ends before its first token. End-of-generation tokens are the declared EOS ids plus llama.cpp's well-known end names
+(`<eos>`, `<turn|>`, `<|im_end|>`, ...) also when a GGUF types them normal, except a normal `</s>` (HTML text in Gemma 4's vocabulary).
 
 ### Structured outputs
 

@@ -3,6 +3,9 @@ namespace Sharplight.Tokenizers;
 /// <summary>Constructor steps shared by the tokenizer implementations.</summary>
 internal static class TokenizerSetup
 {
+    // The one well-known end name that is also ordinary text (an HTML closing tag) when the vocabulary types it normal.
+    private const string TextTagName = "</s>";
+
     /// <summary>The <see cref="TokenType"/> of every token; missing or undefined entries count as <see cref="TokenType.Normal"/>.</summary>
     public static TokenType[] ResolveTypes(TokenizerData data)
     {
@@ -20,8 +23,11 @@ internal static class TokenizerSetup
     public static int? ValidId(int? id, int vocabSize) => id is int v && v >= 0 && v < vocabSize ? v : null;
 
     /// <summary>
-    /// End-of-generation ids, sorted: the ids declared by the data, the EOS id, and well-known end-of-turn token names that are
-    /// control or user-defined tokens of the vocabulary (llama.cpp's heuristic).
+    /// End-of-generation ids, sorted: the ids declared by the data, the EOS id, and well-known end-of-turn token names of the vocabulary
+    /// (llama.cpp's heuristic). Like llama.cpp, a well-known name counts also when the vocabulary types it as a normal token: Gemma 4 GGUFs
+    /// declare <c>&lt;eos&gt;</c> (id 1) normal and only <c>&lt;turn|&gt;</c> as EOS, so a sampled <c>&lt;eos&gt;</c> did not end the answer
+    /// and was written as the text "&lt;eos&gt;" (#2639). <c>&lt;/s&gt;</c> is the exception: a normal <c>&lt;/s&gt;</c> is an HTML closing tag
+    /// (Gemma 4's vocabulary has one), so it ends generation only as a control or user-defined token.
     /// </summary>
     /// <param name="data">The tokenizer description.</param>
     /// <param name="eosId">The validated EOS id.</param>
@@ -46,7 +52,8 @@ internal static class TokenizerSetup
 
         foreach (string name in knownNames)
         {
-            if (lookup(name) is int id && types[id] is TokenType.Control or TokenType.UserDefined && !eog.Contains(id))
+            if (lookup(name) is int id && (types[id] is TokenType.Control or TokenType.UserDefined || types[id] == TokenType.Normal && name != TextTagName)
+                && !eog.Contains(id))
             {
                 eog.Add(id);
             }
