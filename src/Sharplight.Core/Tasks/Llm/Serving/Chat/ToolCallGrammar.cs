@@ -19,9 +19,14 @@ internal static class ToolCallGrammar
     /// <param name="format">The model's tool-call syntax.</param>
     /// <param name="tools">The callable tools.</param>
     /// <param name="afterStartMarker">The start marker was already written (the grammar is triggered by it).</param>
+    /// <param name="oneCall">
+    /// Exactly one call (a named forced function, <see cref="ToolChoiceMode.Function"/>: "call exactly this function", as OpenAI's named tool
+    /// choice); else one or more. #2725: with more calls allowed, SmolLM2-135M wrote its complete call and then began the same call again
+    /// instead of ending, until the token limit cut it off (finish "length").
+    /// </param>
     /// <exception cref="NotSupportedException">A parameter schema uses an unsupported construct.</exception>
     /// <exception cref="JsonException">A parameter schema is not JSON.</exception>
-    public static GrammarExpr? Calls(GrammarBuilder builder, IToolCallFormat format, IReadOnlyList<ToolSpec> tools, bool afterStartMarker)
+    public static GrammarExpr? Calls(GrammarBuilder builder, IToolCallFormat format, IReadOnlyList<ToolSpec> tools, bool afterStartMarker, bool oneCall = false)
     {
         JsonSchemaCompiler.DefineCommonRules(builder);
         var ws = JsonSchemaCompiler.Whitespace();
@@ -33,13 +38,15 @@ internal static class ToolCallGrammar
                 var call = Call(builder, tools, "arguments");
                 var rest = GrammarExpr.Seq(ws, call, ws, lit("</tool_call>"));
                 var block = GrammarExpr.Seq(lit("<tool_call>"), rest);
-                return GrammarExpr.Seq(afterStartMarker ? rest : block, GrammarExpr.Star(GrammarExpr.Seq(ws, block)));
+                var first = afterStartMarker ? rest : block;
+                return oneCall ? first : GrammarExpr.Seq(first, GrammarExpr.Star(GrammarExpr.Seq(ws, block)));
             }
 
             case "mistral":
             {
                 var call = Call(builder, tools, "arguments");
-                var list = GrammarExpr.Seq(lit("["), ws, call, GrammarExpr.Star(GrammarExpr.Seq(ws, lit(","), ws, call)), ws, lit("]"));
+                var list = oneCall ? GrammarExpr.Seq(lit("["), ws, call, ws, lit("]"))
+                    : GrammarExpr.Seq(lit("["), ws, call, GrammarExpr.Star(GrammarExpr.Seq(ws, lit(","), ws, call)), ws, lit("]"));
                 return afterStartMarker ? GrammarExpr.Seq(ws, list) : GrammarExpr.Seq(lit("[TOOL_CALLS]"), ws, list);
             }
 
@@ -56,7 +63,8 @@ internal static class ToolCallGrammar
                 var call = GrammarExpr.Choice(tools.Select(t => GrammarExpr.Seq(lit("call:" + t.Name), arguments.Arguments(t.ParametersJson))));
                 var rest = GrammarExpr.Seq(call, lit("<tool_call|>"));
                 var block = GrammarExpr.Seq(lit("<|tool_call>"), rest);
-                return GrammarExpr.Seq(afterStartMarker ? rest : block, GrammarExpr.Star(block));
+                var first = afterStartMarker ? rest : block;
+                return oneCall ? first : GrammarExpr.Seq(first, GrammarExpr.Star(block));
             }
 
             default:

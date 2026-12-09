@@ -656,7 +656,7 @@ reports the prompt tokens it reused from a session's previous request (`cached_t
   the speech of a complete text (`CANCELLED`); a failed speech after a complete text is `INTERNAL`.
 - **Tool calling** (#1492): `tools` (`sharplight_tool`: `name`, `description`, `parameters` as a JSON schema object,
   `SHARPLIGHT_TOOL_STRICT`) are offered through the chat template; `tool_choice` is `AUTO` (default), `NONE`, `REQUIRED` or `FUNCTION`
-  (`tool_choice_function`). Forced calls (and strict tools) are enforced by constrained decoding, so even a small model produces a
+  (`tool_choice_function`: exactly one call of that function, #2725; `REQUIRED` one or more). Forced calls (and strict tools) are enforced by constrained decoding, so even a small model produces a
   well-formed call. The model's calls come back in the result's `tool_calls` (`id`, `name`, `arguments` as a JSON object; read them
   through `sharplight_chat_tool_call_at()`) with `SHARPLIGHT_FINISH_TOOL_CALLS`. Send them back as history: an `assistant` message with
   `tool_calls`, then one `tool` message per call with `tool_call_id` and the result as `content`.

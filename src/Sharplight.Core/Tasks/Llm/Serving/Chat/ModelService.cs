@@ -834,6 +834,8 @@ public sealed class ModelService
 
         bool forced = useTools && r.ToolChoice.Mode is ToolChoiceMode.Required or ToolChoiceMode.Function;
         bool strict = useTools && r.ToolChoice.Mode == ToolChoiceMode.Auto && r.Tools.Any(t => t.Strict);
+        // A named function is called exactly once (#2725); "required" and strict tools may make several calls.
+        bool oneCall = useTools && r.ToolChoice.Mode == ToolChoiceMode.Function;
         var format = r.ResponseFormat;
         // Only a template-specific format tells which syntax the model writes by itself (an unknown template lists all of them, and the parser
         // reads each): strict tools are enforced in that syntax only. A forced call has to be made whatever the template says, so a template
@@ -856,10 +858,10 @@ public sealed class ModelService
                 new GrammarConstraintOptions { Trigger = marker, TriggerOptional = true, SpecialTokens = ToolCallGrammar.Markers });
         }
 
-        string key = $"chat|{format?.CacheKey}|{forced}|{strict}|{prompt.StartsInReasoning}|{(callFormat is not null && (forced || strict) ? ToolsKey(callFormat, tools) : "")}";
+        string key = $"chat|{format?.CacheKey}|{forced}|{oneCall}|{strict}|{prompt.StartsInReasoning}|{(callFormat is not null && (forced || strict) ? ToolsKey(callFormat, tools) : "")}";
         return Compile(key, b =>
         {
-            var calls = callFormat is not null && (forced || strict) ? ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: false) : null;
+            var calls = callFormat is not null && (forced || strict) ? ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: false, oneCall) : null;
             var body = forced && calls is not null ? calls
                 : calls is not null ? GrammarExpr.Choice(format!.AddChatAnswerTo(b), calls)
                 : format!.AddChatAnswerTo(b);
@@ -867,7 +869,7 @@ public sealed class ModelService
             // call's start marker, whichever comes first.
             GrammarExpr Reasoning(GrammarExpr afterEnd) =>
                 calls is not null && _reasoning.EndsAtToolCall && callFormat!.StartMarker is { } start && start != _reasoning.End
-                    ? b.UntilAny([(_reasoning.End, afterEnd), (start, ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: true)!)])
+                    ? b.UntilAny([(_reasoning.End, afterEnd), (start, ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: true, oneCall)!)])
                     : GrammarExpr.Seq(b.Until(_reasoning.End), afterEnd);
             // Templates such as Qwen's write "\n\n" after the end marker; any other blank lets a model that would rather write prose
             // stall before the forced answer (#987: Gemma 4 12B spent 80 blanks of the former JSON whitespace allowance).

@@ -236,6 +236,27 @@ public class StructuredOutputTests
         AssertCity(fn.GetProperty("arguments").GetString()!);
     }
 
+    /// <summary>
+    /// #2725: a named tool choice ("call exactly this function") ends after one call, "required" may make several. SmolLM2-135M began the
+    /// same call again after a complete one and ran into the token limit (finish "length") while more calls were allowed.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"type":"function","function":{"name":"get_weather"}}""", 1)]
+    [InlineData("\"required\"", 2)]
+    public async Task NamedToolChoice_MakesExactlyOneCall(string toolChoice, int calls)
+    {
+        await using var h = await Host();
+        const string Call = "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Vienna\"}}\n</tool_call>";
+        h.Decoder.Script(Call + "\n" + Call);
+        var (status, body) = await h.PostJson("/v1/chat/completions", Chat($$""","tools":[{{WeatherTool}}],"tool_choice":{{toolChoice}}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        var choice = body.GetProperty("choices")[0];
+        Assert.Equal("tool_calls", choice.GetProperty("finish_reason").GetString());
+        var made = choice.GetProperty("message").GetProperty("tool_calls");
+        Assert.Equal(calls, made.GetArrayLength());
+        Assert.All(made.EnumerateArray(), c => Assert.Equal("get_weather", c.GetProperty("function").GetProperty("name").GetString()));
+    }
+
     [Fact]
     public async Task StrictTool_TextAnswerStaysFree_CallIsConstrained()
     {

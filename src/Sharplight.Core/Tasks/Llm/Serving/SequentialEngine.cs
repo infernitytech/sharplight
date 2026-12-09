@@ -938,7 +938,13 @@ internal sealed class SequentialEngine : IGenerationEngine
         var decoder = session.Decoder;
         int n = s.Prompt.Length;
         int pos = s.PromptPos;
-        int chunk = ClipToWholeMedia(decoder, s, pos, Math.Min(Math.Max(1, decoder.MaxBatchTokens), n - pos));
+        int chunk = Math.Min(Math.Max(1, decoder.MaxBatchTokens), n - pos);
+        if (pos + chunk == n && chunk > 1 && LastRowAlone(decoder, s))
+        {
+            chunk--;
+        }
+
+        chunk = ClipToWholeMedia(decoder, s, pos, chunk);
         bool last = pos + chunk == n;
         // A request that generates nothing needs no logits of its prompt.
         bool first = last && !s.Request.PromptOnly;
@@ -960,6 +966,27 @@ internal sealed class SequentialEngine : IGenerationEngine
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether the prompt's last row of a reproducible request (greedy or seeded) runs as a step of its own (#2725). A prompt the session holds
+    /// up to its last token (the same request again, a warmed-up prefix) computes only that row (<see cref="Reusable"/>), and a one-row step
+    /// takes other kernels than a prompt chunk (the CPU's int-dot rows instead of its integer GEMM, GPU decode kernels instead of prompt
+    /// tiles): the same values in another float order, which 8-bit activations and 30 layers amplify into logits that differ by tenths
+    /// (SmolLM2-135M Q8_0 on the CPU: 0.45), enough to flip a greedy answer. So the first token always comes from a one-row step, whatever
+    /// the session held, at the cost of one extra step per new prompt. Not for a last row that shares a bidirectional block with the row
+    /// before it (the block's rows go into one step).
+    /// </summary>
+    private static bool LastRowAlone(IBatchDecoder decoder, EngineSequence s)
+    {
+        var r = s.Request;
+        if (r.PromptOnly || r.Sampling is { Temperature: > 0, Seed: null })
+        {
+            return false;
+        }
+
+        int n = s.Prompt.Length;
+        return !decoder.BidirectionalMediaRows || s.Layout is not { } layout || !layout.BidirectionalSpans.Any(b => b.Start <= n - 2 && b.End >= n);
     }
 
     /// <summary>
