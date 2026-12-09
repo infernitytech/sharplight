@@ -191,9 +191,16 @@ off is level), the barriers' stage masks / buffer barriers (0-5 %, not reproduci
   wgpu-native v29's `wgpuInstanceHasWGSLLanguageFeature` aborts the process, "not implemented"). K-quants gain (Qwen3-0.6B Q4_K_M decode
   ~435 → ~610 tok/s with the slot fix). Single rows of Q8_0 stay on the f32 matvec (`ExactSingleRowActivations`, as on every non-SPIR-V target): the
   int-dot path's separate `quantize_q8_1` launch adds a barrier-separated dispatch per input, which costs more than the matvec saves
-  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free; #2481). Norms write the
+  (`--exact-q8 false`: SmolLM2 / Qwen3-0.6B Q8_0 decode 4-9 % slower, though 251 → 217 µs barrier-free). Norms write the
   q8_1 rows of their int-dot readers only from the readers' first int-dot row count on (`Q8ReaderRow`). The 2-8-row int-dot launches
   still cost Q8_0-only models 3-5 % of decode in per-step variant selection on the host (#2484).
+- **Self-quantizing single-row int-dot matvec** (#2481, [benchmarks/2481.md](../benchmarks/2481.md)): on WGSL the single-row mmvq quantizes
+  x into workgroup memory itself (`MQ_XS`; `SHARPLIGHT_MMVQ_SHARED_X=0` off, `SHARPLIGHT_MMVQ_SHARED_X_LAYOUT` forces its layout) where no norm
+  wrote the q8_1 row, up to 16,384 outputs, without row-invariant rows. It needs several output rows per workgroup (8: 4 subgroups, 16
+  lanes per row; one row per workgroup re-reads x N times) and its first weight loads issued before the quantization's barrier; then it
+  costs about what the separate launch did, with one dispatch less. q / k / v run as one `mmvq_multi` launch on WGSL compiles without
+  row-invariant rows or batch invariance. Q8_0 single rows still stay on the f32 matvec: on int-dot they cost 2-4 % more GPU time per
+  step with wgpu's barriers (SmolLM2 772 vs 756 µs), the rest being the norms' q8_1 copies and the down projection.
 
 The rest of the barrier-free gap (SmolLM2 ~251 vs 178 µs) is codegen in the same kernels (dual gate / up matvec, mmvq; #2483).
 
