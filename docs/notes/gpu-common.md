@@ -609,3 +609,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   one pass that rescales the accumulator rows in registers (`FSL_ONEPASS`, CUDA and `MatrixMmaLayout` Vulkan; else a max / sum pass first).
   Each form computes a row independently of the pass's other rows, but the two forms round differently: batch-invariant compiles take `fsel`
   (else unsplit `main`) for every row count. Compressed attention and the score-bias / per-row-sink plans stay on unsplit `main`.
+- IndexerTopK mean groups (Qwen4 QSA; #2660, docs/benchmarks/2660.md): with `BLOCK_KEYS` (`GraphLowerer.IndexerBlockKeys`: raw keys, no
+  compressed cache / candidates row, 1 / 2 / 4 / 8 heads, D a multiple of 16 dividing 256, group-aligned slots / pages) `index_block_keys`
+  writes each group's normed, rotated mean key once per launch into `indexer-block-keys` (f32, at the group's first cache row / group:
+  cache rows / group × D), and `index_scores` is a SIMT tile product (32 rows × 4 heads by 64 groups, 32 channels per stage; a tile with
+  rows of several runs takes them one run after another). Before, every (row, group) rebuilt the mean key, its norm and its rotation
+  (~3,000 key loads): 351 ms per layer at pp32K. Rows with at most budget / group candidate groups are not scored at all (every form).
+  The sums keep the per-row form's order (squares in channel order, dot products in 8-channel partials), yet the selections still
+  differ in rare near-ties (FMA contraction): Qwen4-35B-A3B's logits are that sensitive (a 1.2e-7 relative score change in the old form
+  gives mean KL 1.1e-2, the new form 5.7e-3; PPL unchanged). `SHARPLIGHT_INDEXER_BLOCK_KEYS=0` keeps the per-row form.

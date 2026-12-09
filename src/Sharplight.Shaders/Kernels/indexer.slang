@@ -13,6 +13,10 @@
 //                 all of them), listed with their positions (-1 where the row cannot see), then with TAIL the visible positions of the row's
 //                 incomplete group (OWN_GROUP: the row's own group is never a candidate, the tail lists its visible positions), -1 padded to
 //                 WIDTH entries.
+// BLOCK_KEYS (GROUP_MEAN of raw keys, #2660): a third launch first, index_block_keys, writes the normed, rotated mean key of every group the
+// batch sees into `blocks` (at the group's first cache row / GROUP), and index_scores is a tiled product of the rows' query heads with
+// them, instead of rebuilding each group's mean key per query row (Qwen4-35B-A3B pp32K: 351 ms per layer -> a few ms).
+// Rows with at most BUDGET / GROUP candidate groups are not scored (index_select keeps all their groups without reading scores).
 // q: [T, H, D] dense f32; keys: the cache [ctx, 1, D] (pooled: [ctx, 1, 2D], key | gate) in KEY_F16 ? f16 : f32; w: [T, H] dense f32 (not PER_HEAD);
 // gate: [GROUP, D] dense f32 (GROUP_POOLED) or the pool norm weight [D] (GROUP_MEAN with POOL_NORM); out: [T, SH, WIDTH] i32.
 // CAND_GROUP > 0 (plain selection): only the visible positions of the groups of CAND_GROUP positions that the candidates row cand[t] (CAND_M
@@ -46,6 +50,9 @@
 #endif
 #ifndef POOL_MROPE
 #define POOL_MROPE 0
+#endif
+#ifndef BLOCK_KEYS
+#define BLOCK_KEYS 0
 #endif
 
 #if PER_HEAD
@@ -91,6 +98,7 @@ struct IndexerParams
     int* cand;   // CAND_GROUP: [T, CAND_M] candidate positions
     float* ppos;   // POOL_MROPE: the position cache [ctx, 1, 4] (time, row, column, extra of each key cache row)
     float* scores;
+    float* blocks;   // BLOCK_KEYS: the mean keys [cache rows / GROUP, D] f32 (index_block_keys), at the cache row of a group's first member / GROUP
     int* out;
     uint* rt;
 #if MULTI_SEQ
@@ -237,6 +245,113 @@ bool is_candidate(IndexerParams p, uint t, uint j)
 }
 #endif
 
+#if BLOCK_KEYS
+// The block whose mean key group g of `slot` keeps in `blocks`: its first member's cache row / GROUP (the host checks that slot ranges and
+// pages start at multiples of GROUP).
+uint64_t block_index(IndexerParams p, uint slot, uint g)
+{
+    return key_row(p, slot, g * GROUP) / GROUP;
+}
+
+// Run of query row t (MULTI_SEQ: the run index of the row table; one run otherwise).
+uint row_run(IndexerParams p, uint t)
+{
+#if MULTI_SEQ
+    return uint(p.seq[t * 4 + 3]);
+#else
+    return 0;
+#endif
+}
+#endif
+
+#ifdef KERNEL_INDEX_BLOCK_KEYS
+// index_block_keys (BLOCK_KEYS, GROUP_MEAN): the mean key of every complete group the last row of a run sees, RMS-normed (POOL_NORM, weight
+// `gate`) and its first POOL_ROPE channels rotated as neox pairs at the group's first position (or POOL_MROPE positions), into `blocks` —
+// once per launch instead of once per (query row, group) in index_scores. One thread per channel, WG / D groups per workgroup;
+// grid (ceil(NG / (WG / D)), MULTI_SEQ ? T : 1): with MULTI_SEQ only the last row of each run works (it sees the most of its slot).
+#define BK_GPW (WG / D)
+groupshared float sMean[WG];
+groupshared float sSquares[BK_GPW];
+
+[shader("compute")]
+[numthreads(WG, 1, 1)]
+void index_block_keys(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform IndexerParams p)
+{
+    uint tid = ltid.x;
+#if MULTI_SEQ
+    uint t = gid.y;
+    uint next = uint(p.seq[min(t + 1, p.T - 1) * 4 + 3]);   // the next row's run (t's own after the last row)
+    if (SL_UNIFORM(t + 1 < p.T && next == uint(p.seq[t * 4 + 3])))
+    {
+        return;
+    }
+#else
+    uint t = p.T - 1;
+#endif
+    uint slot;
+    uint L = SL_UNIFORM(visible_keys(p, t, slot));
+    uint groups = candidate_groups(L);
+    if (gid.x * BK_GPW >= groups)
+    {
+        return;
+    }
+    uint local = tid / D;
+    uint c = tid % D;
+    uint g = gid.x * BK_GPW + local;
+    bool valid = g < groups;
+    float m = 0;
+    if (valid)
+    {
+        for (uint i = 0; i < GROUP; i++)
+        {
+            uint64_t row = key_row(p, slot, g * GROUP + i);
+#if KEY_F16
+            uint u = *(uint*)(p.keys + (row * ROW_VALUES + (c & ~1u)) * 2);
+            m += f16tof32((c & 1) != 0 ? u >> 16 : u & 0xFFFF);
+#else
+            m += *(float*)(p.keys + (row * ROW_VALUES + c) * 4);
+#endif
+        }
+        m *= 1.0 / GROUP;
+    }
+#if POOL_NORM
+    // The sum of squares in channel order (one thread per group), so the keys round as the per-row form's (SHARPLIGHT_INDEXER_BLOCK_KEYS=0).
+    sMean[tid] = m;
+    GroupMemoryBarrierWithGroupSync();
+    if (c == 0)
+    {
+        float squares = 0;
+        for (uint d = 0; d < D; d++)
+        {
+            squares += sMean[tid + d] * sMean[tid + d];
+        }
+        sSquares[local] = squares;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    m *= rsqrt(sSquares[local] / D + POOL_EPS) * p.gate[c];
+    GroupMemoryBarrierWithGroupSync();   // sMean is written again below
+#endif
+#if POOL_ROPE > 0
+    sMean[tid] = m;
+    GroupMemoryBarrierWithGroupSync();
+    if (c < POOL_ROPE)
+    {
+        bool low = c < POOL_ROPE / 2;
+        uint i = low ? c : c - POOL_ROPE / 2;
+        float other = sMean[low ? tid + POOL_ROPE / 2 : tid - POOL_ROPE / 2];
+        float theta = valid ? pool_position(p, slot, g, i) * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE)) : 0.0;
+        float cs = cos(theta);
+        float sn = sin(theta);
+        m = low ? m * cs - other * sn : m * cs + other * sn;
+    }
+#endif
+    if (valid)
+    {
+        p.blocks[block_index(p, slot, g) * D + c] = m;
+    }
+}
+#endif
+
 #ifdef KERNEL_INDEX_SCORES
 // Per-head dot products of the row's queries with the key of cache row `row`, added to acc.
 void dot_heads(IndexerParams p, float* qr, uint64_t row, inout float acc[H])
@@ -292,6 +407,140 @@ void head_scores(IndexerParams p, uint t, float acc[H], out float score[SH])
 #endif
 }
 
+#if BLOCK_KEYS
+// index_scores over the mean keys of index_block_keys: a tiled product of the rows' query heads [TILE_R rows x H, D] with the block keys
+// [TILE_G, D] (Σ_h w[t][h] · relu(q[t][h] · key), or per selection head), staged through shared memory in BK_KC channels. A workgroup
+// takes TILE_R rows and TILE_G groups; each thread BK_RPT rows (lr + 16 j) and 4 groups (lg + 16 m). Rows of different runs (MULTI_SEQ)
+// see different slots: the tile goes over the runs among its rows one after another. Rows with at most KG candidate groups keep them all
+// (index_select reads no scores), so they are not scored. Grid (ceil(NG / TILE_G), ceil(rows / TILE_R)).
+#define BK_RPT (H >= 8 ? 1 : 8 / H)
+#define TILE_R (16 * BK_RPT)
+#define TILE_G 64
+#define BK_QV (TILE_R * H)
+groupshared float sQ[BK_KC][BK_QV];
+groupshared float sK[BK_KC][TILE_G];
+
+[shader("compute")]
+[numthreads(WG, 1, 1)]
+void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform IndexerParams p)
+{
+    uint tid = ltid.x;
+    uint lr = tid / 16;
+    uint lg = tid % 16;
+    uint g0 = gid.x * TILE_G;
+    uint tileFirst = p.row0 + gid.y * TILE_R;
+    uint tileEnd = min(tileFirst + TILE_R, min(p.row0 + SLICE_ROWS, p.T));
+    uint a = tileFirst;
+    while (a < tileEnd)
+    {
+        // The rows [a, b) of a's run; the last of them sees the most groups.
+#if MULTI_SEQ
+        uint b = a + 1;
+        uint run = row_run(p, a);
+        while (b < tileEnd && row_run(p, b) == run)
+        {
+            b++;
+        }
+        b = SL_UNIFORM(b);
+#else
+        uint b = tileEnd;
+#endif
+        uint slot;
+        uint most = candidate_groups(SL_UNIFORM(visible_keys(p, b - 1, slot)));
+        if (most > KG && g0 < most)
+        {
+            float acc[BK_RPT][H][4];
+            [ForceUnroll] for (uint j = 0; j < BK_RPT; j++) [ForceUnroll] for (uint h = 0; h < H; h++) [ForceUnroll] for (uint m = 0; m < 4; m++) acc[j][h][m] = 0;
+            for (uint kc = 0; kc < D; kc += BK_KC)
+            {
+                for (uint e = tid; e < BK_QV * BK_KC; e += WG)
+                {
+                    uint qv = e / BK_KC;
+                    uint k = e % BK_KC;
+                    uint t = tileFirst + qv / H;
+                    sQ[k][qv] = t >= a && t < b ? p.q[(uint64_t(t) * H + qv % H) * D + kc + k] : 0.0;
+                }
+                for (uint e = tid; e < TILE_G * BK_KC; e += WG)
+                {
+                    uint gl = e / BK_KC;
+                    uint k = e % BK_KC;
+                    uint g = g0 + gl;
+                    sK[k][gl] = g < most ? p.blocks[block_index(p, slot, g) * D + kc + k] : 0.0;
+                }
+                GroupMemoryBarrierWithGroupSync();
+                for (uint k8 = 0; k8 < BK_KC; k8 += 8)
+                {
+                    // Partial sums over 8 channels added to the dot products, the per-row form's rounding.
+                    float part[BK_RPT][H][4];
+                    [ForceUnroll] for (uint j = 0; j < BK_RPT; j++) [ForceUnroll] for (uint h = 0; h < H; h++) [ForceUnroll] for (uint m = 0; m < 4; m++) part[j][h][m] = 0;
+                    [ForceUnroll]
+                    for (uint e = 0; e < 8; e++)
+                    {
+                        uint k = k8 + e;
+                        float kv[4];
+                        [ForceUnroll] for (uint m = 0; m < 4; m++) kv[m] = sK[k][lg + 16 * m];
+                        [ForceUnroll]
+                        for (uint j = 0; j < BK_RPT; j++)
+                        {
+                            [ForceUnroll]
+                            for (uint h = 0; h < H; h++)
+                            {
+                                float qv = sQ[k][(lr + 16 * j) * H + h];
+                                [ForceUnroll] for (uint m = 0; m < 4; m++) part[j][h][m] += qv * kv[m];
+                            }
+                        }
+                    }
+                    [ForceUnroll] for (uint j = 0; j < BK_RPT; j++) [ForceUnroll] for (uint h = 0; h < H; h++) [ForceUnroll] for (uint m = 0; m < 4; m++) acc[j][h][m] += part[j][h][m];
+                }
+                GroupMemoryBarrierWithGroupSync();
+            }
+            [ForceUnroll]
+            for (uint j = 0; j < BK_RPT; j++)
+            {
+                uint t = tileFirst + lr + 16 * j;
+                if (t < a || t >= b)
+                {
+                    continue;
+                }
+                uint rowSlot;
+                uint L = visible_keys(p, t, rowSlot);
+                uint candidates = candidate_groups(L);
+                if (candidates <= KG)
+                {
+                    continue;
+                }
+                [ForceUnroll]
+                for (uint m = 0; m < 4; m++)
+                {
+                    uint g = g0 + lg + 16 * m;
+                    if (g >= candidates)
+                    {
+                        continue;
+                    }
+                    float dots[H];
+                    [ForceUnroll] for (uint h = 0; h < H; h++) dots[h] = acc[j][h][m];
+                    float best[SH];
+                    head_scores(p, t, dots, best);
+#if LOCAL > 0
+                    if (g + LOCAL > (L - 1) / GROUP)
+                    {
+                        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
+                    }
+#endif
+#if SINK > 0
+                    if (g < SINK)
+                    {
+                        [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
+                    }
+#endif
+                    [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = best[s];
+                }
+            }
+        }
+        a = b;
+    }
+}
+#else
 [shader("compute")]
 [numthreads(WG, 1, 1)]
 void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform IndexerParams p)
@@ -324,7 +573,8 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = forcedScore[s];
     return;
 #else
-    if (g >= candidate_groups(L))
+    // A row with at most KG candidate groups keeps them all: index_select reads none of its scores.
+    if (g >= candidate_groups(L) || candidate_groups(L) <= KG)
     {
         return;
     }
@@ -552,6 +802,7 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = best[s];
 #endif
 }
+#endif
 #endif
 
 #ifdef KERNEL_INDEX_SELECT

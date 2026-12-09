@@ -5,7 +5,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The IndexerTopK kernels (indexer.slang) of every selection form compile to SPIR-V, CUDA C++ and Metal without a device: Kolibri 1.1's
 /// NVFP4 pools of mean blocks and its selection with sink and latest positions next to candidate blocks, on one sequence and on paged slots,
-/// besides the older forms, and Hunyuan v4 Flash's M-RoPE pooled keys (#478: rotated at their first row's stored positions, paged).
+/// besides the older forms, Hunyuan v4 Flash's M-RoPE pooled keys (#478: rotated at their first row's stored positions, paged) and Qwen QSA's
+/// mean groups scored through block keys (#2660).
 /// </summary>
 public sealed class IndexerKernelCodeTests
 {
@@ -29,6 +30,20 @@ public sealed class IndexerKernelCodeTests
         }
 
         yield return ("hy_v4_flash M-RoPE pooled keys, paged", mrope);
+        foreach (bool paged in new[] { false, true })
+        {
+            var blocks = Macros(budget: 8, group: 4, mean: true, paged: paged, f16: paged);
+            foreach (var (key, value) in new Dictionary<string, string>
+            {
+                ["POOL_NORM"] = "1", ["POOL_EPS"] = "1e-6", ["POOL_ROPE"] = "8", ["TAIL"] = "1", ["WIDTH"] = "11", ["BLOCK_KEYS"] = "1", ["BK_KC"] = "16",
+                ["SLICE_ROWS"] = "64",
+            })
+            {
+                blocks[key] = value;
+            }
+
+            yield return ($"Qwen QSA mean groups through block keys (#2660){(paged ? ", paged" : "")}", blocks);
+        }
     }
 
     [Fact]
@@ -37,9 +52,9 @@ public sealed class IndexerKernelCodeTests
         var compiler = new SlangCompiler();
         foreach (var (name, macros) in Forms())
         {
-            foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
+            foreach (var target in macros.ContainsKey("BLOCK_KEYS") ? [ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal, ShaderTarget.Wgsl] : new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource, ShaderTarget.Metal })
             {
-                foreach (string entry in new[] { "index_scores", "index_select" })
+                foreach (string entry in macros.ContainsKey("BLOCK_KEYS") ? ["index_block_keys", "index_scores", "index_select"] : new[] { "index_scores", "index_select" })
                 {
                     var kernel = compiler.CompileLibrary("indexer.slang", entry, target, macros, null, TestContext.Current.CancellationToken);
                     Assert.True(kernel.Code.Length > 0, $"{name} {entry} {target}");

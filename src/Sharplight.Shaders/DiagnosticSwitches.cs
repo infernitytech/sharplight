@@ -226,10 +226,15 @@ namespace Sharplight.Shaders;
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
 /// <item><c>SHARPLIGHT_DFT_DIRECT=1</c>: lower every <c>Dft</c> to the direct O(L²) kernel instead of the mixed-radix FFT (#1022).</item>
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE=0</c>: max / min reductions of few outputs over many values stay on one workgroup per output (#1716).</item>
+/// <item><c>SHARPLIGHT_INDEXER_BLOCK_KEYS=0</c>: IndexerTopK mean groups recompute each group's normed, rotated mean key per query row instead
+/// of scoring the keys index_block_keys computes once per launch (#2660).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
+    /// <summary>False (<c>SHARPLIGHT_INDEXER_BLOCK_KEYS=0</c>) when IndexerTopK mean groups keep the per-row mean keys (#2660).</summary>
+    public static bool IndexerBlockKeys { get; } = ReadBool("SHARPLIGHT_INDEXER_BLOCK_KEYS") is not false;
+
     /// <summary>Directory receiving every compiled kernel's source, or null.</summary>
     /// <summary>False (<c>SHARPLIGHT_GEMM_SG=0</c>) when devices with 8x8 subgroup matrices keep the SIMT GEMM for prefill.</summary>
     public static bool SmallMatrixGemm { get; } = ReadBool("SHARPLIGHT_GEMM_SG") is not false;

@@ -148,6 +148,25 @@ public sealed class SparseAttentionTests
     }
 
     /// <summary>
+    /// Mean groups (Qwen QSA form: RMS-normed, the first channels rotated in neox pairs, here at M-RoPE positions) through the block keys computed
+    /// once per launch (#2660): the mean keys sit at their first member's cache row / group, so contiguous slots and shuffled pages each read
+    /// their own; exact positions against the CPU oracle.
+    /// </summary>
+    [Theory]
+    [InlineData("f32", "single")]
+    [InlineData("f16", "multi")]
+    [InlineData("f32", "paged")]
+    [InlineData("f16", "paged")]
+    public void IndexerTopKMeanGroupsAcrossSequences(string cacheType, string mode)
+    {
+        Gpu.Require();
+        var graph = MRopePooledGraph(cacheType, true, true, mean: true);
+        var steps = mode == "single" ? MRopeSingleSteps(graph, MRopePositions) : MRopeMultiSteps(ref graph, mode == "paged");
+        long ctx = mode switch { "single" => MRopeSlotContext, "multi" => MRopeSlots * MRopeSlotContext, _ => MRopePoolBlocks * MRopeBlockSize };
+        Diff.Check("IndexerTopK.mean", graph, steps, maxTokens: 96, ctx: ctx, what: $"{cacheType} mean {mode}");
+    }
+
+    /// <summary>
     /// With every axis of a row at its cache row the M-RoPE pooled keys rotate as the plain form's (at the pool's first position), on the CPU;
     /// with an image's positions the selections differ (so the positions are read).
     /// </summary>
@@ -173,7 +192,8 @@ public sealed class SparseAttentionTests
 
     // q, k (value | gate rows), w and the rows' M-RoPE positions "pos" [T, 4] into a pooled-own IndexerTopK (rope over the last 16 channels in
     // gptj pairs: 8 pairs over sections [2, 3, 3, 0]); without mrope the pooled keys rotate at their first cache row (and "pos" goes unread).
-    private static ComputeGraph MRopePooledGraph(string cacheType, bool interleaved, bool mrope)
+    // mean: mean groups of the k rows' first MRopeDims channels (normed, the first 16 channels rotated in neox pairs) instead.
+    private static ComputeGraph MRopePooledGraph(string cacheType, bool interleaved, bool mrope, bool mean = false)
     {
         var tg = new TG();
         var T = TG.T;
@@ -181,13 +201,19 @@ public sealed class SparseAttentionTests
         var ki = tg.InF("k", T, 1, 2 * MRopeDims);
         var wi = tg.InF("w", T, MRopeHeads);
         var pos = tg.In("pos", DataType.I32, T, 4);
-        var keys = tg.State("keys", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 1, 2 * MRopeDims);
-        tg.B.CacheWrite(keys, ki);
+        int rowValues = mean ? MRopeDims : 2 * MRopeDims;
+        var keys = tg.State("keys", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 1, rowValues);
+        tg.B.CacheWrite(keys, mean ? tg.B.Slice(ki, 2, 0, MRopeDims) : ki);
         tg.B.RuntimeScalar("n_past");
-        List<Value> inputs = [qi, keys, wi, tg.WF("gate", Rnd.F(MRopeGroup * MRopeDims, 11), MRopeGroup, MRopeDims), tg.WF("norm", Rnd.F(MRopeDims, 12), MRopeDims)];
-        var attributes = Attributes.From(("k", (long)MRopeBudget), ("offset", "n_past"), ("group", (long)MRopeGroup), ("group_score", "pooled"), ("tail", true),
-            ("own_group", true), ("pool_norm_eps", 1e-5f), ("pool_rope_dims", (long)MRopeDims / 2), ("pool_rope_base", 1e4f), ("pool_rope_style", "gptj"),
-            ("pool_rope_last", true));
+        List<Value> inputs = mean
+            ? [qi, keys, wi, tg.WF("norm", Rnd.F(MRopeDims, 12), MRopeDims)]
+            : [qi, keys, wi, tg.WF("gate", Rnd.F(MRopeGroup * MRopeDims, 11), MRopeGroup, MRopeDims), tg.WF("norm", Rnd.F(MRopeDims, 12), MRopeDims)];
+        var attributes = mean
+            ? Attributes.From(("k", (long)MRopeBudget), ("offset", "n_past"), ("group", (long)MRopeGroup), ("group_score", "mean"), ("tail", true),
+                ("pool_norm_eps", 1e-6f), ("pool_rope_dims", (long)MRopeDims / 2), ("pool_rope_base", 1e7f))
+            : Attributes.From(("k", (long)MRopeBudget), ("offset", "n_past"), ("group", (long)MRopeGroup), ("group_score", "pooled"), ("tail", true),
+                ("own_group", true), ("pool_norm_eps", 1e-5f), ("pool_rope_dims", (long)MRopeDims / 2), ("pool_rope_base", 1e4f), ("pool_rope_style", "gptj"),
+                ("pool_rope_last", true));
         if (mrope)
         {
             var positions = tg.State("positions", DataType.F32, StateKind.KeyCache, Dim.Sym("ctx"), 1, 4);

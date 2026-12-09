@@ -21,7 +21,23 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const long MaxIndexerCandidateWords = 2048;
 
+    /// <summary>Groups per workgroup of the block-key score kernel (indexer.slang <c>TILE_G</c>).</summary>
+    private const int IndexerTileGroups = 64;
+
     private BufferDecl? _indexerScratch;
+    private BufferDecl? _indexerBlockKeys;
+
+    /// <summary>
+    /// Whether an IndexerTopK scores its mean groups through keys computed once per launch (indexer.slang <c>BLOCK_KEYS</c>: index_block_keys,
+    /// then a tiled product of the query heads with them, #2660) instead of recomputing each group's normed, rotated mean key per query row:
+    /// mean groups of raw keys (not NVFP4, no compressed cache, no candidates row), 1 / 2 / 4 / 8 heads, D a multiple of 16 that divides the
+    /// workgroup, and slot ranges / pages that start at multiples of the group (the mean keys sit at their first member's cache row / group).
+    /// </summary>
+    private static bool IndexerBlockKeys(IndexerSelection selection, long heads, long dims, long compression, bool candidates, TensorRef? seq,
+        TensorRef? pages, long blockSize, long slotContext)
+        => DiagnosticSwitches.IndexerBlockKeys && selection.Mean && !selection.Nvfp4 && compression == 1 && !candidates
+            && heads is 1 or 2 or 4 or 8 && dims % 16 == 0 && IndexerWorkgroup % dims == 0
+            && (pages is not null ? blockSize % selection.Group == 0 : seq is null || slotContext % selection.Group == 0);
 
     /// <summary>
     /// Scores every candidate group of each query row (and selection head) into a scratch row of the per-sequence context, then selects the best
@@ -65,6 +81,16 @@ internal sealed partial class GraphLowerer
         _indexerScratch ??= NewBuffer(BufferKind.Activations, "indexer-scores", 0);
         _indexerScratch.Bytes = Math.Max(_indexerScratch.Bytes, sliceRows * rowBytes);
         var scores = new TensorRef(_indexerScratch, 0, DataType.F32, [sliceRows * rowBytes / 4], [1], null);
+        bool blockKeys = IndexerBlockKeys(selection, heads, dims, compression, candidates is not null, seq, pages, blockSize, seq is null ? 0 : SlotContext(n, keys));
+        TensorRef? blocks = null;
+        long tileRows = 16 * (heads >= 8 ? 1 : 8 / heads);
+        if (blockKeys)
+        {
+            long blockBytes = (keys.Shape[0] + selection.Group - 1) / selection.Group * dims * 4;
+            _indexerBlockKeys ??= NewBuffer(BufferKind.Activations, "indexer-block-keys", 0);
+            _indexerBlockKeys.Bytes = Math.Max(_indexerBlockKeys.Bytes, blockBytes);
+            blocks = new TensorRef(_indexerBlockKeys, 0, DataType.F32, [blockBytes / 4], [1], null);
+        }
 
         var macros = Macros([.. PageMacros(n, pages), ("MULTI_SEQ", seq is not null), ("SLOT_CTX", seq is null ? 0 : SlotContext(n, keys)),
             ("H", heads), ("D", dims), ("BUDGET", selection.Budget), ("GROUP", selection.Group), ("GROUP_POOLED", selection.Pooled),
@@ -75,21 +101,35 @@ internal sealed partial class GraphLowerer
             ("LOCAL", selection.Local), ("SINK", selection.Sink), ("KEY_NVFP4", selection.Nvfp4), ("TAIL", selection.Tail), ("PER_HEAD", selection.PerHead), ("WIDTH", selection.Width), ("CTX", context),
             ("KEY_F16", keys.Type == DataType.F16), ("WG", IndexerWorkgroup), ("RT_N_PAST", seq is null ? Slot(n) : 0),
             ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compression == 1 ? 0 : SlotContext(n, keys)),
-            .. candidates is null ? [] : (IEnumerable<(string, object)>)[("CAND_GROUP", (long)selection.CandidateGroup), ("CAND_M", candidates.Shape[^1])]]);
+            .. candidates is null ? [] : (IEnumerable<(string, object)>)[("CAND_GROUP", (long)selection.CandidateGroup), ("CAND_M", candidates.Shape[^1])],
+            .. blockKeys ? (IEnumerable<(string, object)>)[("BLOCK_KEYS", true), ("BK_KC", dims % 32 == 0 ? 32L : 16L), ("SLICE_ROWS", sliceRows)] : []]);
         var scoreKernel = Lib("indexer.slang", "index_scores", macros);
         var selectKernel = Lib("indexer.slang", "index_select", macros);
+        TensorRef[] tables = PresentTables(seq, pages);
+        TensorRef[] keyInputs = [keys, .. gate is null ? [] : (TensorRef[])[gate], .. poolNorm is null ? [] : (TensorRef[])[poolNorm],
+            .. candidates is null ? [] : (TensorRef[])[candidates], .. positions is null ? [] : (TensorRef[])[positions]];
+        KernelArg[] Args(long first) => [Pointer(q), Pointer(keys), Pointer(weights ?? q), Pointer(gate ?? q), Pointer(poolNorm ?? q), Pointer(candidates ?? q),
+            Pointer(positions ?? q), Pointer(scores), Pointer(blocks ?? scores), Pointer(output), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(q),
+            new UIntArg((uint)first)];
+        if (blocks is not null)
+        {
+            // The mean keys of every group the batch sees, once for all row slices.
+            var blockKernel = Lib("indexer.slang", "index_block_keys", macros);
+            Emit($"indexer block keys {n.Output.Name}", [n],
+                [new KernelVariant(b => Rows(b, q) > 0, blockKernel, b => new Grid(Grid.Div(groups, IndexerWorkgroup / dims), seq is null ? 1u : (uint)Rows(b, q)))],
+                Args(0), [.. keyInputs, .. tables], [blocks]);
+        }
+
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
-            KernelArg[] args = [Pointer(q), Pointer(keys), Pointer(weights ?? q), Pointer(gate ?? q), Pointer(poolNorm ?? q), Pointer(candidates ?? q), Pointer(positions ?? q), Pointer(scores), Pointer(output),
-                new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(q), new UIntArg((uint)first)];
-            TensorRef[] tables = PresentTables(seq, pages);
-            TensorRef[] inputs = [q, keys, .. weights is null ? [] : (TensorRef[])[weights], .. gate is null ? [] : (TensorRef[])[gate], .. poolNorm is null ? [] : (TensorRef[])[poolNorm],
-                .. candidates is null ? [] : (TensorRef[])[candidates], .. positions is null ? [] : (TensorRef[])[positions], .. tables];
+            KernelArg[] args = Args(first);
+            TensorRef[] inputs = [q, .. blocks is null ? keyInputs : (TensorRef[])[blocks], .. weights is null ? [] : (TensorRef[])[weights], .. tables];
             Func<Bindings, long> rows = b => Math.Min(sliceRows, Rows(b, q) - first);
-            Emit($"indexer scores {n.Output.Name}", [n],
-                [new KernelVariant(b => Rows(b, q) > first, scoreKernel, b => new Grid(Grid.Div(groups, IndexerWorkgroup), (uint)rows(b)))],
-                args, inputs, [scores]);
+            Func<Bindings, Grid> grid = blocks is null
+                ? b => new Grid(Grid.Div(groups, IndexerWorkgroup), (uint)rows(b))
+                : b => new Grid(Grid.Div(groups, IndexerTileGroups), Grid.Div(rows(b), tileRows));
+            Emit($"indexer scores {n.Output.Name}", [n], [new KernelVariant(b => Rows(b, q) > first, scoreKernel, grid)], args, inputs, [scores]);
             Emit($"indexer select {n.Output.Name}", [n],
                 [new KernelVariant(b => Rows(b, q) > first, selectKernel, b => new Grid((uint)(rows(b) * selectionHeads)))],
                 args, [scores, .. candidates is null ? [] : (TensorRef[])[candidates], .. tables], [output]);
