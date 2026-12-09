@@ -703,6 +703,21 @@ float add_chunk(float acc, WChunk w, XChunk x, uint ch)
 #define MQ_GROUP_ROWS MQ_ROWS
 #endif
 
+// Chunk step of a thread in the chunk loop (chStep in mmvq), and with MQ_XS the chunks a thread loads before quantizing x: up to 4
+// iterations of the loop (MQ_XS_PRE).
+#if MQ_LPR < SG
+#define MQ_CHSTEP MQ_LPR
+#else
+#define MQ_CHSTEP MQ_THREADS
+#endif
+#ifndef MQ_XS_PRE
+#if (CHUNKS + MQ_CHSTEP - 1) / MQ_CHSTEP < 4
+#define MQ_XS_PRE ((CHUNKS + MQ_CHSTEP - 1) / MQ_CHSTEP)
+#else
+#define MQ_XS_PRE 4
+#endif
+#endif
+
 #if MQ_SG > 1 && MQ_LPR == SG && defined(KERNEL_MMVQ)
 groupshared float mqPart[MQ_SG][MQ_OUT * (1 + DUAL)];
 #endif
@@ -853,9 +868,6 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 {
     GRID_BIND(p);
     uint tid = ltid.x;
-#if MQ_XS
-    mq_quantize_x(p.xf, tid);
-#endif
     uint lane = tid % SG;
 #if MQ_LPR < SG
     uint row0 = gid.x * MQ_GROUP_ROWS + (tid / MQ_LPR) * MQ_ROWS;
@@ -871,6 +883,48 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if DUAL
     float acc2[MQ_OUT];
     [ForceUnroll] for (int i = 0; i < MQ_OUT; i++) acc2[i] = 0;
+#endif
+
+#if MQ_XS
+    // The thread's first MQ_XS_PRE weight chunks are loaded before the quantization of x, so that they are in flight while the
+    // workgroup quantizes and waits at its barrier (with them loaded after it, the matvec took ~2-3 us longer per launch than the f32
+    // split-K matvec on WebGPU, #2481). The chunks are summed in the loop's order.
+    WChunk pre[MQ_XS_PRE][MQ_ROWS];
+#if DUAL
+    WChunk pre2[MQ_XS_PRE][MQ_ROWS];
+#endif
+    [ForceUnroll]
+    for (int i = 0; i < MQ_XS_PRE; i++)
+    {
+        [ForceUnroll]
+        for (int r = 0; r < MQ_ROWS; r++)
+        {
+            uint row = min(row0 + r, uint(N - 1));
+            pre[i][r] = load_chunk(p.w, row, min(chBegin + i * chStep, uint(CHUNKS - 1)));
+#if DUAL
+            pre2[i][r] = load_chunk(p.w2, row, min(chBegin + i * chStep, uint(CHUNKS - 1)));
+#endif
+        }
+    }
+    mq_quantize_x(p.xf, tid);
+    [ForceUnroll]
+    for (int i = 0; i < MQ_XS_PRE; i++)
+    {
+        uint ch = chBegin + i * chStep;
+        if (ch < CHUNKS)
+        {
+            XChunk xc = load_xchunk(p.xq, ch);
+            [ForceUnroll]
+            for (int r = 0; r < MQ_ROWS; r++)
+            {
+                acc[r] = add_chunk(acc[r], pre[i][r], xc, ch);
+#if DUAL
+                acc2[r] = add_chunk(acc2[r], pre2[i][r], xc, ch);
+#endif
+            }
+        }
+    }
+    chBegin += MQ_XS_PRE * chStep;
 #endif
 
     [unroll(MQ_UNROLL)]

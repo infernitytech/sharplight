@@ -10,16 +10,17 @@ namespace Sharplight.WebGpu.Tests;
 
 /// <summary>
 /// On WGSL the single-row int-dot matvec quantizes its activation row into shared memory itself (mmvq.slang <c>MQ_XS</c>, #2481): a decode
-/// step launches no quantize_q8_1 for x that no norm wrote as q8_1 rows (the down projection's input, a plain input), and single rows of
-/// Q8_0 weights take the int-dot matvec by default (they stayed on the f32 matvec before, #2462). Steps of 2+ rows keep the quantize launch.
+/// step launches no quantize_q8_1 for x that no norm wrote as q8_1 rows (the down projection's input, a plain input). Single rows of Q8_0
+/// weights still stay on the f32 matvec by default (<c>ExactSingleRowActivations</c>; faster with wgpu's barriers). Steps of 2+ rows keep
+/// the quantize launch.
 /// Lowers without a device.
 /// </summary>
 public sealed class WgslIntDotSharedXTests
 {
     [Theory]
-    [InlineData("q8_0", null)]
+    [InlineData("q8_0", false)]
     [InlineData("q4_k", null)]
-    [InlineData("q8_0", true)]
+    [InlineData("q8_0", null)]
     public void SingleRowsQuantizeInTheMatvec(string fmt, bool? exactSingleRows)
     {
         Assert.SkipWhen(!DiagnosticSwitches.IntDotSharedX, "SHARPLIGHT_MMVQ_SHARED_X=0");
@@ -41,7 +42,7 @@ public sealed class WgslIntDotSharedXTests
             int quantizes = names.Count(n => n.EndsWith("x→q8", StringComparison.Ordinal));
             int intDot = names.Count(n => n.EndsWith("int-dot", StringComparison.Ordinal));
             string all = string.Join(", ", names);
-            if (rows == 1 && exactSingleRows == true)
+            if (rows == 1 && fmt == "q8_0" && exactSingleRows != false)
             {
                 // Q8_0 single rows on the f32 matvec: no int-dot launch at all.
                 Assert.True(quantizes == 0 && intDot == 0, $"{rows} rows: {all}");
@@ -81,7 +82,7 @@ public sealed class WgslIntDotSharedXTests
 
         var graph = tg.B.Build();
         var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [.. outputs], DeviceSlot = 0 };
-        var program = GraphLowerer.Lower(segment, new SlangCompiler(), WgslOptions(new CompileOptions { MaxTokens = 8, RowInvariantRows = invariantRows }));
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), WgslOptions(new CompileOptions { MaxTokens = 8, ExactSingleRowActivations = false, RowInvariantRows = invariantRows }));
         var b = new Bindings(new Dictionary<string, long> { ["T"] = 1, [WellKnown.RowInvariantStepSymbol] = 0 });
         var names = program.Launches.Where(l => l.Select(b) is not null).Select(l => l.Name).ToList();
         var multi = names.Where(n => n.StartsWith("matmul multi", StringComparison.Ordinal) && n.EndsWith("int-dot", StringComparison.Ordinal)).ToList();
