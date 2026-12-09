@@ -432,13 +432,24 @@ internal static class OpenAiApi
         // reasoning_effort and chat_template_kwargs.enable_thinking are one option on the request (ChatRequest.Reasoning, #1082);
         // an explicit effort wins.
         bool? thinking = kwargs is not null && kwargs.Remove("enable_thinking", out var et) && et is bool eb ? eb : null;
-        var reasoning = (b.Str("reasoning_effort"), thinking) switch
+        // OpenRouter's reasoning object (#2642): reasoning.effort like reasoning_effort, reasoning.max_tokens a reasoning budget
+        // (ChatReasoning.MaxTokens; max_tokens then counts the answer), reasoning.enabled on / off.
+        var reasoningObj = b.Obj("reasoning");
+        int? budget = reasoningObj?.Int("max_tokens");
+        if (budget < 0)
+        {
+            throw ApiException.BadRequest("reasoning.max_tokens must be 0 or more.", "reasoning.max_tokens");
+        }
+
+        thinking = reasoningObj?.Bool("enabled") ?? thinking ?? (budget is not null ? true : null);
+        var reasoning = (b.Str("reasoning_effort") ?? reasoningObj?.Str("effort"), thinking) switch
         {
             ({ Length: > 0 } effort, _) => ChatReasoning.WithEffort(effort),
             (_, false) => ChatReasoning.Off,
             (_, true) => ChatReasoning.On,
             _ => null,
         };
+        reasoning = budget is not null ? reasoning?.WithMaxTokens(budget) : reasoning;
 
         int top = b.Int("top_logprobs") ?? 0;
         return new ChatRequest
