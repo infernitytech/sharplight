@@ -107,7 +107,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when matmul <paramref name="p"/> runs on <c>gemm_sg</c> (tensor operations, any weight format it stages) and its unsplit store
     /// adds the residual Add <paramref name="epilogue"/> (<c>MM_EPI</c>, #2318), as its split-K reduction does; the few-row launches below
-    /// the GEMM keep the norm's add. Apple M6, Qwen3-1.7B (MLX 4-bit) at 2,048 rows: the <c>[Add]+RmsNorm</c> launch moves 58.8 MB per
+    /// the GEMM keep the norm's add, as do the rows of an int-dot matvec (#2701: K-quants, Q8_0). Apple M6, Qwen3-1.7B (MLX 4-bit) at 2,048 rows: the <c>[Add]+RmsNorm</c> launch moves 58.8 MB per
     /// layer half at the GPU's ~130 GB/s, the norm of the stored sum 25.2 MB (docs/benchmarks/2318.md).
     /// </summary>
     private bool UseResidualSmallGemm(MatMulPlan p, MatMulEpilogue epilogue)

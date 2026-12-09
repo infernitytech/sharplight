@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
+using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -18,8 +20,8 @@ public sealed class SmallMatrixResidualGemmTests
     private const int Hidden = 512;
     private const int Cases = 4;
 
-    /// <summary>Step sizes: unsplit GEMM tiles (150, 200, 300, 600), split-K (40, 17, 65), matvec and few-row kernels (1, 8, 12).</summary>
-    private static readonly int[] s_steps = [150, 1, 40, 8, 200, 12, 65, 17, 300, 600];
+    /// <summary>Step sizes: unsplit GEMM tiles (150-600 on large devices, 2048 on every one), split-K (40, 17, 65), matvec and few-row kernels (1, 8, 12).</summary>
+    private static readonly int[] s_steps = [150, 1, 40, 8, 200, 12, 65, 17, 300, 600, 2048];
 
     private static (TG Tg, Value[] Inputs) Build(string format, int k)
     {
@@ -101,6 +103,68 @@ public sealed class SmallMatrixResidualGemmTests
         finally
         {
             Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The lowering for Metal's tensor operations (no device): over weights with an int-dot matvec too (#2701: K-quants, Q8_0) the unsplit
+    /// <c>gemm_sg</c> stores the residual sum at its steps and the norm reads it there; the int-dot matvec's rows keep the norm's add.
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 1024)]
+    [InlineData("q8_0", 1024)]
+    [InlineData("q4_0", 2048)]
+    [InlineData("f16", 1024)]
+    public void UnsplitStepsStoreTheResidual(string format, int k)
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.SmallMatrixResidual && Sharplight.Shaders.DiagnosticSwitches.SmallMatrixEpilogue
+            && Sharplight.Shaders.DiagnosticSwitches.TensorOpsGemm && Sharplight.Shaders.DiagnosticSwitches.TensorOpsGemmForm == 2, "the toggles turn the store off");
+        var (tg, inputs) = Build(format, k);
+        var graph = tg.B.Build();
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = inputs, Outputs = [.. graph.Outputs.Select(o => o.Value)], DeviceSlot = 0 };
+        KernelProgram program;
+        try
+        {
+            program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+            {
+                Target = ShaderTarget.Metal,
+                Features = new HashSet<string>
+                {
+                    DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot, DeviceFeatures.MatrixF16Small, DeviceFeatures.MatrixTensorOps,
+                },
+                MaxSharedMemory = 32768,
+                ComputeUnits = 12,
+                ConcurrentWorkgroups = 64,
+                Compile = new CompileOptions { MaxTokens = 2048 },
+            });
+        }
+        catch (DllNotFoundException e)
+        {
+            Assert.Skip(e.Message);
+            return;
+        }
+
+        List<CompiledKernel>? addNorms = null;
+        foreach (int rows in new[] { 1, 2, 600, 1536, 2048 })
+        {
+            var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
+            var selected = program.Launches.Select(l => (l.Name, Kernel: l.Select(b)?.Kernel)).Where(l => l.Kernel is not null).ToList();
+            // 600 rows of 512 columns split K (the reduction adds the residual), 1,536 and 2,048 fill the GPU unsplit.
+            var stores = selected.Where(l => l.Name.StartsWith("matmul", StringComparison.Ordinal) && l.Name.Contains(" fused[Add]", StringComparison.Ordinal)).ToList();
+            // The row norm's launch keeps its label; its stored form reads the sum (another kernel than at the rows with the norm's add).
+            var norms = selected.Where(l => l.Name.Contains("RmsNorm", StringComparison.Ordinal)).Select(l => l.Kernel!).ToList();
+            Assert.Equal(2, norms.Count);
+            if (rows <= 2)
+            {
+                Assert.Empty(stores);
+                addNorms = norms;
+            }
+            else
+            {
+                Assert.True(stores.Count == 2 && stores.All(l => l.Kernel!.EntryPoint == (rows > 600 ? "gemm_sg" : "splitk_reduce")),
+                    $"{format} at {rows} rows: {string.Join(" | ", selected.Select(l => l.Name + " (" + l.Kernel!.EntryPoint + ")"))}");
+                Assert.All(norms, kernel => Assert.DoesNotContain(kernel, addNorms!));
+            }
         }
     }
 }

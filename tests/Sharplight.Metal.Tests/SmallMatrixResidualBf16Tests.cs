@@ -24,6 +24,8 @@ public sealed class SmallMatrixResidualBf16Tests
     [InlineData("q8_1_g64", 2048)]
     [InlineData("f16", 2048)]
     [InlineData("bf16", 1024)]
+    [InlineData("q4_k", 1024)] // #2701: weights with an int-dot matvec take the store too
+    [InlineData("q8_0", 1024)]
     public void StreamRoundsTheResidualOnlyAtUnsplitSteps(string format, int k)
     {
         var provider = new MetalProvider();

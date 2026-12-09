@@ -1049,9 +1049,10 @@ internal sealed partial class GraphLowerer
         bool residualF16 = residualNorm && epilogue is not null && !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseResidualF16Gemm(plan, epilogue);
         bool residualFp8 = residualNorm && epilogue is not null && fp8Gemm && UseResidualFp8Gemm(plan, epilogue);
         bool residualFp4 = residualNorm && epilogue is not null && fp4Gemm && UseResidualFp4Gemm(plan, epilogue);
-        // #2318: Metal's gemm_sg on tensor operations adds it in its unsplit store (MM_EPI).
+        // #2318: Metal's gemm_sg on tensor operations adds it in its unsplit store (MM_EPI). #2701: also over weights with an int-dot
+        // matvec (K-quants, Q8_0), whose few rows keep the norm's add: the store's launch runs outside the matvec's rows.
         bool residualSmall = residualNorm && epilogue is not null && !invariant && !mmq && !fp8Gemm && !fp4Gemm && !residualF16
-                             && !UseIntDotMatvec(n, plan.W.Type, plan.K) && UseResidualSmallGemm(plan, epilogue);
+                             && UseResidualSmallGemm(plan, epilogue);
         if (residualNorm && !residualF16 && !residualFp8 && !residualFp4 && !residualSmall)
         {
             epilogue = null;
@@ -1283,7 +1284,8 @@ internal sealed partial class GraphLowerer
         if (residualSmall && epilogue is not null && outer is null && !skinnyHere && !library && belowFrom == long.MaxValue)
         {
             // #2427: the store may read / write the residual as bf16 planes from the rows every step of which it serves.
-            _smallResidualStores[n] = (epilogue, Math.Max(MatvecMaxRows, wideMmaRows) + 1);
+            long intDotRows = intDot ? IntDotMaxRows(plan.W.Type, plan.K, plan.N) : 0;
+            _smallResidualStores[n] = (epilogue, Math.Max(Math.Max(MatvecMaxRows, wideMmaRows), intDotRows) + 1);
         }
 
         var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias, elsewhere) : null;

@@ -302,9 +302,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   no runtime test; split-K reductions and the norm's own add below it stay f32 (bit-identical to the f32 stream there). Measured on the M6,
   Qwen3-4B MLX 4-bit, 2,048 rows: norm launches 16.0 -> 10.1 ms per pass (212 -> 122 µs each), **the residual stores do not get faster**
   (305 ms either way: their residual read / sum write hide behind the products), pp2048 944.7 -> 936 ms (+0.9 %), pp4096 within the spread;
-  KL to the f32 stream 1.1e-4, top-1 99.61 %, wikitext-2 PPL 13.695 -> 13.700. Not worth a default. Weights with an int-dot matvec (K-quants, Q8_0:
-  `UseIntDotMatvec`) take no residual store at all in `LowerMatMul` — neither #2318's f32 one — so nothing changes for them
-  (`SmallMatrixResidualBf16Tests` uses q4_1_g64 / q8_1_g64 / f16 / bf16 weights).
+  KL to the f32 stream 1.1e-4, top-1 99.61 %, wikitext-2 PPL 13.695 -> 13.700. Not worth a default. Weights with an int-dot matvec (K-quants, Q8_0, Q4_0:
+  `UseIntDotMatvec`) take the residual store and with it this option since #2701 (benchmarks/2701.md; until then `LowerMatMul` left them out
+  at every row count): the matvec's 1-2 rows (Q8_0 1-4) keep the norm's add, the launch conditions select per row count. Qwen3-4B Q4_K_M:
+  norm launches 37.8 -> 15.8 ms per 2,048-row pass, pp512 +1.5 %. On the M6 (64 concurrent workgroups) a [K → 512] product splits K up to
+  ~600 rows (the reduction adds the residual), so tests of the unsplit store need 1,536+ rows (`SmallMatrixResidualGemmTests`).
   Deep-cache `fm` parts at 8K keys (#2318): score product and P·V ~235 ms each of 518 (~16.4 TFLOPS), softmax ~82. Tried without gain
   (`bench/results/2318/fm-experiments.patch`): P·V split over two halves of the SIMD groups, K / V from a 512-key window (not memory-bound),
   multiply mode with a manual accumulate, half-precision `exp` / `exp2`. MLX's kernels (`sdpa_blocked.h`, `steel_gemm_fused_nax.h`) run
