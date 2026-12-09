@@ -16,6 +16,13 @@ namespace Sharplight.Shaders.Lowering;
 /// the other's check and act (#2157: a thread that checked the mark, then lost the CPU while the copy loop read, uploaded and released the
 /// weight, produced it a second time). No derived copy survives the upload. A later read of a released source (another segment or
 /// compiled model filling its own buffer) produces the data again.
+/// <para>
+/// A weight the lowering computes from a model weight (<see cref="TransientWeightSource.Reads"/>: the split-f16 parts and scales of an
+/// f32 projection, tap-major convolution weights) counts as a reader of that weight: the model weight's data is released after the last
+/// buffer that reads it directly or through such a weight. Released after its own buffer alone, a derived model weight was produced
+/// again for the split parts whenever the copy loop got there before the background threads (a load whose kernels compile at the same
+/// time), and that second copy stayed in the managed heap, since nothing released it (#2550).
+/// </para>
 /// </remarks>
 internal sealed class WeightMaterialization
 {
@@ -29,7 +36,7 @@ internal sealed class WeightMaterialization
 
     private WeightMaterialization(List<BufferDecl> weights, CancellationToken ct)
     {
-        foreach (var source in weights.Select(b => b.Weight?.Source).OfType<IWeightSource>())
+        foreach (var source in weights.Select(b => b.Weight?.Source).OfType<IWeightSource>().SelectMany(Read))
         {
             _remaining[source] = _remaining.GetValueOrDefault(source) + 1;
             _gates.TryAdd(source, new Lock());
@@ -48,7 +55,25 @@ internal sealed class WeightMaterialization
     /// </summary>
     internal void Uploaded(BufferDecl buffer)
     {
-        if (buffer.Weight?.Source is not { } source || !_remaining.TryGetValue(source, out int left))
+        if (buffer.Weight?.Source is not { } uploaded)
+        {
+            return;
+        }
+
+        foreach (var source in Read(uploaded))
+        {
+            Done(source);
+        }
+    }
+
+    /// <summary>The sources an upload of <paramref name="source"/> reads: itself and the model weight it is computed from, if any.</summary>
+    private static IEnumerable<IWeightSource> Read(IWeightSource source)
+        => source is TransientWeightSource { Reads: { } original } ? [source, original] : [source];
+
+    /// <summary>One reader of <paramref name="source"/> was uploaded: releases its data after the last one.</summary>
+    private void Done(IWeightSource source)
+    {
+        if (!_remaining.TryGetValue(source, out int left))
         {
             return;
         }
