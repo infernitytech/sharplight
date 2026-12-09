@@ -87,7 +87,11 @@ unit whose launches use them (`GraphLowerer.SplitScratch` / `FreeSplitScratch`; 
 lowering). `DeviceMemoryBytes` at 2,048 context / 512 rows (#2291, [benchmarks/2291.md](../benchmarks/2291.md)): SmolLM2-135M
 269.0 → 221.0 MiB, Qwen3-0.6B 947.8 → 887.8 MiB. The arena placement saves little on top (#2453,
 [benchmarks/2453.md](../benchmarks/2453.md), Apple M6: SmolLM2-135M 215.0 → 209.0 MiB, Qwen3-0.6B unchanged): the largest partials
-(the MLP's gate / up) are needed where the arena has its peak anyway. With `SHARPLIGHT_LOAD_TIMING=1`
+(the MLP's gate / up) are needed where the arena has its peak anyway. Since #2470 ([benchmarks/2470.md](../benchmarks/2470.md)) the SIMT
+GEMM's K split of a batch below the largest is capped at the partial bytes the largest batch's split needs (`ChooseSimtSplit`,
+`SHARPLIGHT_SIMT_SPLIT_CAP=0` off): the peak came from intermediate batches (Qwen3-0.6B: 30 MiB at 320 rows against 24 MiB at 512),
+arena 56.6 → 50.6 MiB at 512 rows. What is left is the largest batch's own split, which aims at 1,024 workgroups
+(`SimtTargetWorkgroups`, as WebGPU reports no `ConcurrentWorkgroups`): halving it costs the RTX 4090 4-10 % prefill. With `SHARPLIGHT_LOAD_TIMING=1`
 (`TaskLoadOptions.LoadTiming`) each segment logs its allocated bytes and buffers by kind (`[load] webgpu segment N: ...`).
 Params are 256-byte blocks (the last 20 bytes are reserved for a folded grid, so arguments may take 236). On wgpu-native they are
 immediate data (#2292, below): no binding 0, `wgpuComputePassEncoderSetImmediates` before every dispatch. Elsewhere (Dawn, the browser) they

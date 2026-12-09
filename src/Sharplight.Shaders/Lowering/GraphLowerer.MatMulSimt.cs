@@ -116,10 +116,36 @@ internal sealed partial class GraphLowerer
     ];
 
     /// <summary>
-    /// K split of the SIMT gemm for <paramref name="rows"/> activation rows: doubles while the grid is below the target
+    /// K split of the SIMT gemm for <paramref name="rows"/> activation rows of a matmul whose batches reach <paramref name="rowsMax"/>
+    /// rows (0: unknown): <see cref="ChooseSimtGridSplit"/>, and where the split-K partials are an allocation of the activation arena
+    /// (<see cref="LoweringOptions.OrdersEveryDispatch"/>, #2453) at most the split whose partials fit the bytes the largest batch's
+    /// split needs (its output's bytes when that batch is unsplit) (#2470). The arena is laid out once for the largest batch, so partials
+    /// sized for a smaller batch with a larger split are what set its peak: Qwen3-0.6B at 512 rows asked for 28 MiB at 448 rows (q / k / v,
+    /// output, down: splits 8-16) and 30 MiB at 320 rows (gate / up, split 8) where its 512-row batch needs 16 / 24 MiB. The cap leaves the
+    /// largest batch's split and the small batches' (whose partials are small) alone. <c>SHARPLIGHT_SIMT_SPLIT_CAP=0</c>: no cap.
+    /// </summary>
+    private int ChooseSimtSplit(long N, long K, long rows, long rowsMax = 0)
+    {
+        int split = ChooseSimtGridSplit(N, K, rows);
+        if (!_opt.OrdersEveryDispatch || !DiagnosticSwitches.SimtSplitCap || rowsMax <= rows || split == 1)
+        {
+            return split;
+        }
+
+        long capRows = ChooseSimtGridSplit(N, K, rowsMax) * rowsMax;
+        while (split > 1 && split * rows > capRows)
+        {
+            split /= 2;
+        }
+
+        return split;
+    }
+
+    /// <summary>
+    /// K split of the SIMT gemm's grid for <paramref name="rows"/> activation rows: doubles while the grid is below the target
     /// and every split keeps at least two K steps; 1 for rows the matvecs handle.
     /// </summary>
-    private int ChooseSimtSplit(long N, long K, long rows)
+    private int ChooseSimtGridSplit(long N, long K, long rows)
     {
         if (rows <= MatvecMaxRows)
         {
