@@ -1,21 +1,24 @@
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>
-/// Thinking of a chat request (<see cref="ChatRequest.Reasoning"/>): on or off, the reasoning effort of models that steer by it, and an optional
+/// Thinking of a chat request (<see cref="ChatRequest.Reasoning"/>): on, off or as the chat template defaults it, the reasoning effort of models that steer by it, and an optional
 /// reasoning token budget (<see cref="MaxTokens"/>). One option for what OpenAI calls <c>reasoning_effort</c>, chat templates
 /// <c>enable_thinking</c> and Anthropic <c>thinking.budget_tokens</c>. Immutable.
 /// </summary>
 public sealed record ChatReasoning
 {
-    private ChatReasoning(bool enabled, string? effort, int? maxTokens = null)
+    private ChatReasoning(bool? enabled, string? effort, int? maxTokens = null)
     {
         Enabled = enabled;
         Effort = effort;
         MaxTokens = maxTokens;
     }
 
-    /// <summary>Whether the model thinks before it answers (the chat template's <c>enable_thinking</c>).</summary>
-    public bool Enabled { get; }
+    /// <summary>
+    /// Whether the model thinks before it answers (the chat template's <c>enable_thinking</c>); null = as the template defaults it
+    /// (<see cref="Default"/>: <c>enable_thinking</c> is not set, Qwen3 thinks, Gemma 4 does not).
+    /// </summary>
+    public bool? Enabled { get; }
 
     /// <summary>
     /// The reasoning effort (<c>low</c>, <c>medium</c>, <c>high</c>, ...) for models that steer by it (<see cref="GenerationRequest.ReasoningEffort"/>);
@@ -28,13 +31,22 @@ public sealed record ChatReasoning
     /// writes the template's end-of-reasoning marker (<c>&lt;/think&gt;</c>, Gemma 4's <c>&lt;channel|&gt;</c>) in its place, so the answer
     /// starts. With a budget, <see cref="ChatRequest.MaxTokens"/> counts the answer: the engine's limit for the whole output is the budget, the
     /// marker and the answer limit, so finish reason <see cref="FinishReason.Length"/> means the answer limit ended it (and reasoning that ends
-    /// early leaves its unused budget to the answer). Applies to templates with reasoning markers (<see cref="ReasoningMarkers"/>, also for models
+    /// early leaves its unused budget to the answer). With <see cref="Default"/> the budget applies only when the template's default thinks (the
+    /// prompt opens the reasoning block, or turning thinking on would not change the prompt — Qwen3); a template that does not think by default
+    /// (Gemma 4) keeps thinking off and the request's limits as they are (#2652). Applies to templates with reasoning markers (<see cref="ReasoningMarkers"/>, also for models
     /// that steer by effort); Harmony models (gpt-oss) and templates without a reasoning block ignore it. Always null when thinking is off.
     /// </summary>
     public int? MaxTokens { get; }
 
     /// <summary>Thinking on, at the model's default effort.</summary>
     public static ChatReasoning On { get; } = new(true, null);
+
+    /// <summary>
+    /// Thinking as the chat template defaults it (#2652): <c>enable_thinking</c> is not set and the model's default effort applies, as without
+    /// a reasoning option. What it adds is a budget that keeps that default: <c>Default.WithMaxTokens(n)</c> caps the reasoning of a model that
+    /// thinks by default without turning thinking on for one that does not (see <see cref="MaxTokens"/>).
+    /// </summary>
+    public static ChatReasoning Default { get; } = new(null, null);
 
     /// <summary>Thinking off (effort <c>none</c>).</summary>
     public static ChatReasoning Off { get; } = new(false, ReasoningEffortSteering.None);
@@ -57,6 +69,6 @@ public sealed record ChatReasoning
             ArgumentOutOfRangeException.ThrowIfNegative(n, nameof(maxTokens));
         }
 
-        return Enabled ? new ChatReasoning(true, Effort, maxTokens) : this;
+        return Enabled != false ? new ChatReasoning(Enabled, Effort, maxTokens) : this;
     }
 }
