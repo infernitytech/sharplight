@@ -90,15 +90,36 @@ internal sealed partial class GraphLowerer
         }
     }
 
-    private Dictionary<string, string> SimtMacros(MatMulPlan p, long tileRows, int split) => new(p.Macros)
+    private Dictionary<string, string> SimtMacros(MatMulPlan p, long tileRows, int split, bool sliceZeroInOutput = false)
     {
-        ["GEMM_BM"] = tileRows.ToString(CultureInfo.InvariantCulture),
-        ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture),
-    };
+        var macros = new Dictionary<string, string>(p.Macros)
+        {
+            ["GEMM_BM"] = tileRows.ToString(CultureInfo.InvariantCulture),
+            ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture),
+        };
+        if (sliceZeroInOutput)
+        {
+            macros["SPLITK_Y0"] = "1";
+        }
 
-    /// <summary>The SIMT kernel for tiles of <paramref name="tileRows"/> tokens: <c>gemm_wide</c> for 128, else <c>gemm</c>.</summary>
-    private CompiledKernel SimtKernel(MatMulPlan p, long tileRows, int split)
-        => tileRows == SimtWideTile ? Lib("matmul.slang", "gemm_wide", SimtMacros(p, tileRows, split)) : Lib("matmul.slang", "gemm", SimtMacros(p, tileRows, split));
+        return macros;
+    }
+
+    /// <summary>
+    /// The SIMT kernel for tiles of <paramref name="tileRows"/> tokens: <c>gemm_wide</c> for 128, else <c>gemm</c>. <paramref name="sliceZeroInOutput"/>:
+    /// K slice 0 stores into the output (<c>SPLITK_Y0</c>, <see cref="SimtSliceZeroInOutput"/>).
+    /// </summary>
+    private CompiledKernel SimtKernel(MatMulPlan p, long tileRows, int split, bool sliceZeroInOutput = false)
+        => Lib("matmul.slang", tileRows == SimtWideTile ? "gemm_wide" : "gemm", SimtMacros(p, tileRows, split, sliceZeroInOutput));
+
+    /// <summary>
+    /// True when the split SIMT GEMM stores K slice 0's raw sums into the output and only the other slices into partials, which the
+    /// reduction adds to the output in place (<c>SPLITK_Y0</c>, #2700): where the partials are an allocation of the activation arena
+    /// (<see cref="LoweringOptions.OrdersEveryDispatch"/>, #2453) they set its peak (#2470), and this saves a slice of them (Qwen3-0.6B gate / up
+    /// at 512 rows, split 4: 24 → 18 MiB). Elsewhere the partials are one shared scratch buffer and the kernels stay as they were.
+    /// <c>SHARPLIGHT_SPLITK_Y0=0</c>: off.
+    /// </summary>
+    private bool SimtSliceZeroInOutput => _opt.OrdersEveryDispatch && DiagnosticSwitches.SplitKSliceZeroInOutput;
 
     private Grid SimtGrid(MatMulPlan p, Bindings b, uint split)
     {
@@ -122,7 +143,9 @@ internal sealed partial class GraphLowerer
     /// split needs (its output's bytes when that batch is unsplit) (#2470). The arena is laid out once for the largest batch, so partials
     /// sized for a smaller batch with a larger split are what set its peak: Qwen3-0.6B at 512 rows asked for 28 MiB at 448 rows (q / k / v,
     /// output, down: splits 8-16) and 30 MiB at 320 rows (gate / up, split 8) where its 512-row batch needs 16 / 24 MiB. The cap leaves the
-    /// largest batch's split and the small batches' (whose partials are small) alone. <c>SHARPLIGHT_SIMT_SPLIT_CAP=0</c>: no cap.
+    /// largest batch's split and the small batches' (whose partials are small) alone. With <see cref="SimtSliceZeroInOutput"/> (#2700) the
+    /// partials hold split - 1 slices, and the cap counts those (at least one slice of the largest batch, as for an unsplit one): else a small
+    /// batch's split 16 (Qwen3-0.6B gate / up at 128 rows: 15 x 128 rows) outgrew the largest batch's 3 x 512. <c>SHARPLIGHT_SIMT_SPLIT_CAP=0</c>: no cap.
     /// </summary>
     private int ChooseSimtSplit(long N, long K, long rows, long rowsMax = 0)
     {
@@ -132,8 +155,9 @@ internal sealed partial class GraphLowerer
             return split;
         }
 
-        long capRows = ChooseSimtGridSplit(N, K, rowsMax) * rowsMax;
-        while (split > 1 && split * rows > capRows)
+        int inOutput = SimtSliceZeroInOutput ? 1 : 0;
+        long capRows = Math.Max(ChooseSimtGridSplit(N, K, rowsMax) - inOutput, 1) * rowsMax;
+        while (split > 1 && (split - inOutput) * rows > capRows)
         {
             split /= 2;
         }
@@ -178,7 +202,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>. <paramref name="activations"/>: what the
-    /// GEMM reads (x, or the f16 copy <c>gemm_sg</c> reads).
+    /// GEMM reads (x, or the f16 copy <c>gemm_sg</c> reads). With <see cref="SimtSliceZeroInOutput"/> K slice 0 goes into the output and
+    /// the scratch holds only the other slices.
     /// </summary>
     private Func<Bindings, bool>? EmitSimtSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue = null)
     {
@@ -189,6 +214,7 @@ internal sealed partial class GraphLowerer
 
         long N = p.N;
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
+        bool sliceZeroInOutput = SimtSliceZeroInOutput;
         long scratchBytes = 0;
         var configs = new SortedSet<(long TileRows, int Split)>();
         // The split depends on rows only through the tile height and count: probing every 16 rows covers every
@@ -200,7 +226,7 @@ internal sealed partial class GraphLowerer
             if (probe > MatvecMaxRows && split > 1)
             {
                 configs.Add((SimtTileRows(probe, N), split));
-                scratchBytes = Math.Max(scratchBytes, split * probe * N * 4);
+                scratchBytes = Math.Max(scratchBytes, (sliceZeroInOutput ? split - 1 : split) * probe * N * 4);
             }
         }
 
@@ -213,18 +239,31 @@ internal sealed partial class GraphLowerer
         bool Selected(Bindings b, long tileRows, int split)
             => p.RowCount(b) > MatvecMaxRows && SimtTileRows(p.RowCount(b), p.N) == tileRows && p.Split(b) == split;
 
+        // SPLITK_Y0: the GEMM's yout (after y) is the output, which slice 0 writes and the reduction reads and completes.
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
             [.. configs.Select(c => new KernelVariant(b => Selected(b, c.TileRows, c.Split),
-                SimtKernel(p, c.TileRows, c.Split), b => SimtGrid(p, b, (uint)c.Split)))],
-            [Pointer(p.X), Pointer(p.W), Pointer(partial), TokenArg(p.X, p.RowsPerLead)],
-            [p.X, p.W], [partial]);
+                SimtKernel(p, c.TileRows, c.Split, sliceZeroInOutput), b => SimtGrid(p, b, (uint)c.Split)))],
+            sliceZeroInOutput
+                ? [Pointer(p.X), Pointer(p.W), Pointer(partial), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)]
+                : [Pointer(p.X), Pointer(p.W), Pointer(partial), TokenArg(p.X, p.RowsPerLead)],
+            [p.X, p.W], sliceZeroInOutput ? [partial, p.Y] : [partial]);
 
         Emit($"matmul {p.Node.Output.Name} split-k reduce", [p.Node],
             [.. configs.Select(c => c.Split).Distinct().Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
-                Lib("matmul.slang", "splitk_reduce", new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) }),
-                b => new Grid(Grid.Div(p.RowCount(b) * N, 256))))],
+                Lib("matmul.slang", "splitk_reduce", ReduceMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))))],
             [Pointer(partial), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [partial], [p.Y]);
+            sliceZeroInOutput ? [partial, p.Y] : [partial], [p.Y]);
         return null;
+
+        Dictionary<string, string> ReduceMacros(int split)
+        {
+            var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+            if (sliceZeroInOutput)
+            {
+                macros["SPLITK_Y0"] = "1";
+            }
+
+            return macros;
+        }
     }
 }

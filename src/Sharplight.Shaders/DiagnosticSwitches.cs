@@ -2823,6 +2823,12 @@ internal static class DiagnosticSwitches
     public static bool SimtSplitCap { get; } = IsNotZero("SHARPLIGHT_SIMT_SPLIT_CAP");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_SPLITK_Y0=0</c>): where the split-K partials live in the activation arena (WebGPU, #2453) the SIMT GEMM's K
+    /// slice 0 goes to the partials like the others (as before #2700) instead of into the output, which the reduction then completes in place.
+    /// </summary>
+    public static bool SplitKSliceZeroInOutput { get; } = IsNotZero("SHARPLIGHT_SPLITK_Y0");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K
     /// products of many tiles split K in two where the half waves save 10 %.
     /// </summary>
