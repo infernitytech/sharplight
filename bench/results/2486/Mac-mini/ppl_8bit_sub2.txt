@@ -1,0 +1,6 @@
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+[mtl] matvec (Apple family 10): matvec_sk sg=8 from K=2048, q4_0 half-block steps, codes unpacked four at a time, nvfp4 sub-block steps, iq2 / iq3 sub-block steps, q4_1_g64 run steps, codes unpacked four at a time, scale and offset on the sums, q4_k / q5_k / q6_k run steps, codes unpacked four at a time, scales and mins on the sums, q8_1_g64 / q6_1_g64 16-weight steps, codes unpacked four at a time, scale and offset on the sums
+sequence 0: 511 tokens, mean NLL 2.47760, PPL 11.9127
+sequence 1: 511 tokens, mean NLL 3.07977, PPL 21.7534
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 1022 predictions, mean NLL 2.77869, PPL 16.0979
+argmax hash c97f7ddb685e46d8

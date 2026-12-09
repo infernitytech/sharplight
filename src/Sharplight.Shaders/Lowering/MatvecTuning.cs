@@ -82,6 +82,18 @@ internal sealed record MatvecTuning
     /// </summary>
     public int KQuantRunSteps { get; init; }
 
+    /// <summary>
+    /// Q8_1_G64 / Q8_1B_G64 / Q6_1_G64 (MLX affine 8-bit / 6-bit, group 64) split-K steps with the codes decoded four at a time
+    /// (<c>MV_G64B_SUB</c>, #2486), in every split-K matvec of the compile like <see cref="Q4HalfSteps"/>: one
+    /// <c>unpack_unorm4x8_to_float</c> per four weights (8-bit: the code word as it is; 6-bit: the four codes assembled as bytes
+    /// <c>4 q</c> with word operations) and the block's scale and offset applied to the sums (<c>d * sum(q x) + m * sum(x)</c>), instead of
+    /// a shift, a mask, a conversion and a multiply-add per weight. 0: the 8-weight groups decoded per weight; 1: steps of one 8-weight
+    /// group; 2: steps of 16 weights with one load of the block's scale and offset (8-bit: two consecutive groups; 6-bit: one 8-byte run
+    /// of <c>ql</c>, its low and high nibbles, with the run's <c>qh</c> bytes loaded once). Rounds differently from 0.
+    /// docs/benchmarks/2486.md.
+    /// </summary>
+    public int GroupByteSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -137,6 +149,13 @@ internal sealed record MatvecTuning
                 2 => "q4_k / q5_k / q6_k run steps, scales and mins on the sums",
                 _ => "q4_k / q5_k / q6_k run steps",
             });
+        }
+
+        if (GroupByteSteps != 0)
+        {
+            parts.Add(GroupByteSteps == 2
+                ? "q8_1_g64 / q6_1_g64 16-weight steps, codes unpacked four at a time, scale and offset on the sums"
+                : "q8_1_g64 / q6_1_g64 group steps, codes unpacked four at a time, scale and offset on the sums");
         }
 
         if (ExtraMacros.Count > 0)

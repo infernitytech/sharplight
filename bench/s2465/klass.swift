@@ -6,7 +6,8 @@
 //   field (in the order of the kernel's Params struct): f32:<values> (a float buffer, random in [-1, 1)), g64:<rows>x<K> (a q4_1_g64
 //         weight: 36-byte blocks of 64 values, f16 scale 1/64 and offset -1/8, random codes), q4k:<rows>x<K> / q6k:<rows>x<K> (ggml
 //         Q4_K / Q6_K weights, #2474: 144- / 210-byte super-blocks of 256 values, f16 d 1/1024 (Q4_K: dmin 1/1024 too), random scales
-//         and codes; q5k: ggml Q5_K, 176-byte super-blocks, #2476), f16:<values> (random halves in [-1, 1), counted as the launch's bytes: an f16 K / V cache, #2473), zero:<bytes>,
+//         and codes; q5k: ggml Q5_K, 176-byte super-blocks, #2476; q8g / q6g: q8_1_g64 / q6_1_g64 weights, #2486: 68- / 52-byte blocks of 64
+//         values, f16 scale 1/1024 / 1/256 and offset -1/8, random codes), f16:<values> (random halves in [-1, 1), counted as the launch's bytes: an f16 K / V cache, #2473), zero:<bytes>,
 //         u32s:<v>/<v>/... (a buffer of these words, e.g. the attention's run-time table), u32:<value> (a scalar)
 //   threadgroups: a count, or <x>x<y>x<z> for a 3-D grid (decode attention: workgroups per key range x rows x key ranges)
 //   e.g. gateup@matmul_dual_matvec_sk_86562abf9580.metal@9728@36@f32:2560,g64:9728x2560,g64:9728x2560,f32:9728,u32:1
@@ -60,7 +61,7 @@ for phase in args[2...] {
             }
             var length = 0
             // Bytes per block and values per block of the weight kinds.
-            let weightKinds = ["g64": (36, 64), "q4k": (144, 256), "q5k": (176, 256), "q6k": (210, 256)]
+            let weightKinds = ["g64": (36, 64), "q4k": (144, 256), "q5k": (176, 256), "q6k": (210, 256), "q8g": (68, 64), "q6g": (52, 64)]
             if let (blockBytes, blockValues) = weightKinds[kv[0]] {
                 let dims = kv[1].split(separator: "x").map { Int($0)! }
                 length = dims[0] * dims[1] / blockValues * blockBytes
@@ -79,6 +80,13 @@ for phase in args[2...] {
                 for b in 0..<(length / 36) {
                     words[b * 9] = 0xB000_2400   // f16 scale 1 / 64, offset -1 / 8
                     for i in 1..<9 { words[b * 9 + i] = next() &* 2654435761 }
+                }
+            } else if kv[0] == "q8g" || kv[0] == "q6g" {
+                // #2486: f16 scale 1 / 1024 (8-bit) or 1 / 256 (6-bit), offset -1 / 8, random codes.
+                let blockWords = kv[0] == "q8g" ? 17 : 13
+                for b in 0..<(length / (4 * blockWords)) {
+                    words[b * blockWords] = kv[0] == "q8g" ? 0xB000_1400 : 0xB000_1C00
+                    for i in 1..<blockWords { words[b * blockWords + i] = next() &* 2654435761 }
                 }
             } else if kv[0] == "q4k" || kv[0] == "q5k" || kv[0] == "q6k" {
                 // Random bytes are valid scales and codes; the f16 block scales (Q4_K / Q5_K: d and dmin at bytes 0 and 2, Q6_K: d at byte 208) are 1 / 1024.

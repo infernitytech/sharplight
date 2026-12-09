@@ -1,0 +1,6 @@
+phase              ms/dispatch  GB/s GPU idle ms     W active  state  residency
+gateup                  0.2843   142       0.206   6.9   100%   P7.0  P7 100%
+down                    0.1470   138       0.159   6.0   100%   P7.0  P7 100%
+qkv                     0.0914   140       0.141   6.9   100%   P7.0  P7 100%
+o                       0.0589   145       0.133   6.3   100%   P7.0  P7 100%
+logits                  2.1119   150       0.186   7.2   100%   P7.0  P7 100%
