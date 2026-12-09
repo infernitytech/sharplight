@@ -268,6 +268,35 @@ TEST(a_string_with_nul_is_an_invalid_argument) {
     CHECK(error.status() == sl::Status::invalid_argument);
 }
 
+TEST(image_parts_carry_their_token_budget) {
+    sl::ChatRequest request;
+    request.messages.push_back(sl::ChatMessage::with_parts("user", {
+        sl::ChatPart::image({1, 2, 3}),
+        sl::ChatPart::image({1, 2, 3}).with_detail(sl::ImageDetail::low),
+        sl::ChatPart::image({1, 2, 3}).with_detail(sl::ImageDetail::high),
+        sl::ChatPart::image({1, 2, 3}).with_max_tokens(300),
+        sl::ChatPart::image({1, 2, 3}).with_detail(sl::ImageDetail::low).with_max_tokens(300), // max_tokens wins
+        sl::ChatPart::audio({1, 2, 3}),
+    }));
+    sl::detail::ChatCall call(request);
+    const sharplight_chat_part *parts = call.raw().messages[0].parts;
+    CHECK(parts[0].image_tokens == 0 && parts[1].image_tokens == SHARPLIGHT_IMAGE_DETAIL_LOW && parts[2].image_tokens == SHARPLIGHT_IMAGE_DETAIL_HIGH);
+    CHECK(parts[3].image_tokens == 300 && parts[4].image_tokens == 300 && parts[5].image_tokens == 0);
+    request.messages[0].parts[0].max_tokens = -1;
+    sl::Error error = expect_error([&] { sl::detail::ChatCall refused(request); });
+    CHECK(error.status() == sl::Status::invalid_argument);
+}
+
+TEST(model_options_carry_the_image_budgets) {
+    sl::ModelOptions options("model.gguf");
+    sharplight_model_options plain = sl::detail::model_options(options);
+    CHECK(plain.image_tokens == 0 && plain.default_image_tokens == 0);
+    options.image_tokens = 2048;
+    options.default_image_tokens = 512;
+    sharplight_model_options raw = sl::detail::model_options(options);
+    CHECK(raw.struct_size == sizeof(sharplight_model_options) && raw.image_tokens == 2048 && raw.default_image_tokens == 512);
+}
+
 TEST(log_callback_receives_messages) {
     auto lines = std::make_shared<std::vector<std::string>>();
     auto mutex = std::make_shared<std::mutex>();

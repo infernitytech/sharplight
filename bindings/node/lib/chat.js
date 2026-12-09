@@ -57,6 +57,29 @@ function bytesOf(data) {
   return data;
 }
 
+/**
+ * `sharplight_chat_part.image_tokens` of an image part: `maxTokens` (the most tokens the image becomes) wins over `detail` ('auto', 'low',
+ * 'high'; OpenAI's `image_url.detail`).
+ */
+export function imageBudget(part) {
+  if (part.maxTokens !== undefined && part.maxTokens !== null) {
+    if (!Number.isInteger(part.maxTokens) || part.maxTokens < 1 || part.maxTokens > 0x7fffffff) {
+      throw invalid(`an image part's maxTokens is a positive token count, not ${part.maxTokens}`);
+    }
+    return part.maxTokens;
+  }
+  switch (part.detail ?? 'auto') {
+    case 'auto':
+      return 0;
+    case 'low':
+      return native.IMAGE_DETAIL_LOW;
+    case 'high':
+      return native.IMAGE_DETAIL_HIGH;
+    default:
+      throw invalid(`an image part's detail is "auto", "low" or "high", not ${part.detail}`);
+  }
+}
+
 async function encodePart(arena, part) {
   if (typeof part === 'string') {
     return { type: PART_TEXT, text: arena.str(part, 'a text part') };
@@ -69,7 +92,13 @@ async function encodePart(arena, part) {
       if (!bytes || bytes.byteLength === 0) {
         throw invalid('an image part needs `data` (the encoded file) or `path`');
       }
-      return { type: PART_IMAGE, data: arena.bytes(bytes), data_size: bytes.byteLength, format: arena.str(part.format) };
+      return {
+        type: PART_IMAGE,
+        data: arena.bytes(bytes),
+        data_size: bytes.byteLength,
+        format: arena.str(part.format),
+        image_tokens: imageBudget(part),
+      };
     }
     case 'audio': {
       if (part.samples) {

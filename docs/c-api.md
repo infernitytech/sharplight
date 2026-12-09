@@ -396,6 +396,8 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `batch_tokens` | automatic | prompt tokens per step |
 | `flags` | 0 | `SHARPLIGHT_MODEL_CPU_OFFLOAD`: layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
+| `image_tokens` | the model's own budget (at most 1,024) | vision chat models: the most tokens one image becomes, the bound the vision encoder is compiled for (#2704; hosting's `imageTokens`); fixed at load. Raise it for document pages |
+| `default_image_tokens` | the compiled bound | vision chat models: the budget of image parts with `image_tokens` 0 (#2704; hosting's `defaultImageTokens`), within the bound |
 | `task` | `chat` | any task kind of the engine ("Tasks"), e.g. `speech-recognition`, `text-embedding`, `speech-synthesis`; an unknown name is `INVALID_ARGUMENT` (the message lists the known ones) |
 
 Speculative decoding (prompt lookup, draft heads) is a Sharplight Server feature (#1947): the C API has no option for it, and the sequential engine decodes one token per step.
@@ -637,7 +639,14 @@ reports the prompt tokens it reused from a session's previous request (`cached_t
   model's default (`auto`: the compiled bound), or a level: `SHARPLIGHT_IMAGE_DETAIL_LOW` (256 tokens) or `SHARPLIGHT_IMAGE_DETAIL_HIGH` (the
   compiled bound). Values above `INT32_MAX` other than the two levels, and `image_tokens` on parts that are no image, are `INVALID_ARGUMENT`.
   Towers with a fixed image size or tile grid (CogVLM, PaliGemma, Idefics3, InternVL, MiniCPM-V, LFM2-VL, Llama 4, DeepSeek-OCR) ignore it.
-  The field was `reserved` (always 0) before, so the layout and the ABI number are unchanged.
+  The field was `reserved` (always 0) before, so the layout and the ABI number are unchanged. The bound itself and the budget of `0`
+  are load options (#2704): `sharplight_model_options.image_tokens` / `default_image_tokens` ("Models"); negative values are
+  `INVALID_ARGUMENT`. `image_tokens` there took the place of that struct's `reserved` (same offset; `default_image_tokens` and a new
+  `reserved` follow, 72 → 80 bytes), so hosts built with the older header keep working. The bindings expose both: an image part's
+  `detail` (`auto` / `low` / `high`) and `max_tokens` (which wins), and the two load options (Python `detail=` / `max_tokens` keys and
+  `load_model(image_tokens=, default_image_tokens=)`; Node `detail` / `maxTokens`, `imageTokens` / `defaultImageTokens`; C++
+  `ChatPart::with_detail` / `with_max_tokens`, `ModelOptions::image_tokens`; Rust `Part::detail` / `Part::max_tokens`,
+  `ModelOptions::image_tokens`).
 - **Video** (#1500): a `SHARPLIGHT_PART_VIDEO` part's `data` points to a `sharplight_chat_video` (`SHARPLIGHT_CHAT_VIDEO_INIT`): decoded
   frames (`sharplight_image`, any `SHARPLIGHT_PIXEL_*` format, all of one size, in display order) and their `frames_per_second`, sampled
   as the model expects them (Qwen2.5-VL / Omni: 2 frames per second; the frames' rate gives their timestamps). The native library has no

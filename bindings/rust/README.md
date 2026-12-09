@@ -90,6 +90,10 @@ let result = model.chat(&request)?;
 model.chat(&ChatRequest::user("Name a city.").json_schema(r#"{"type":"object","properties":{"city":{"type":"string"}}}"#))?;
 model.chat(&ChatRequest::user("Weather in Paris?").tool(Tool::new("weather", "The weather", r#"{"type":"object"}"#)))?.tool_calls;
 model.chat(&ChatRequest::new([Message::with_parts("user", [Part::text("What is in this picture?"), Part::image_file("cat.jpg")?])]))?;
+// An image's token budget: a detail level (Auto, Low = 256 tokens, High = the model's bound) or the most tokens it becomes (wins).
+// ModelOptions::image_tokens raises the bound the vision encoder is compiled for, default_image_tokens sets the budget of Auto images.
+model.chat(&ChatRequest::new([Message::with_parts("user", [Part::image_file("page.png")?.max_tokens(512), Part::text("Read it.")])]))?;
+model.chat(&ChatRequest::new([Message::with_parts("user", [Part::image_file("cat.jpg")?.detail(ImageDetail::Low), Part::text("A cat?")])]))?;
 model.chat(&ChatRequest::new([Message::with_parts("user", [Part::video(frames, 2.0), Part::text("What happens?")])]))?; // Vec<Image>
 model.chat(&ChatRequest::user("Think first: 17 * 23?").thinking(true))?.reasoning;
 model.warm_up(&ChatRequest::new([Message::system(long_system_prompt)]))?;   // prefill a shared prefix

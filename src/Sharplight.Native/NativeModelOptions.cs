@@ -17,5 +17,7 @@ internal unsafe struct NativeModelOptions
     public int ContextLength;
     public int Slots;
     public int BatchTokens;
+    public int ImageTokens;
+    public int DefaultImageTokens;
     public uint Reserved;
 }

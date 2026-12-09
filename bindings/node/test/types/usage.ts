@@ -23,6 +23,8 @@ export async function usage(): Promise<void> {
       content: [
         { type: 'text', text: 'What is this?' },
         { type: 'image', path: 'cat.jpg' },
+        { type: 'image', path: 'page.png', detail: 'low' },
+        { type: 'image', path: 'page.png', maxTokens: 512 },
       ],
     },
   ]);

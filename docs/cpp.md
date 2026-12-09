@@ -12,7 +12,7 @@ guide; this page is the maintainer's view.
 | `output.hpp` | `Output` (a caller's `std::vector` / buffer / callback for one float array), `detail::Buffers` (the per-call allocator that places large arrays in the result's vectors) |
 | `image.hpp` | `PixelFormat`, `Image` (packed rows; `copy_of` takes a stride), `detail::image_arg` / `image_result` |
 | `engine.hpp` | versions, `Cancellation`, `EngineOptions`, `Engine`, devices, plan-fit, precompile, `ModelOptions`, model state / statistics / task info types |
-| `chat.hpp` | `Audio`, `AudioChunk`, `ChatPart` (text / image / audio / video), `ChatMessage`, `Tool`, `ToolChoice`, `ChatRequest`, `ChatResult`, the C request builder (`detail::ChatCall`) |
+| `chat.hpp` | `Audio`, `AudioChunk`, `ChatPart` (text / image / audio / video; `ImageDetail` and `max_tokens`, an image's token budget, #2704), `ChatMessage`, `Tool`, `ToolChoice`, `ChatRequest`, `ChatResult`, the C request builder (`detail::ChatCall`) |
 | `tasks.hpp` | options and results of transcription, embeddings, reranking, text classification, speech synthesis |
 | `text_tasks.hpp` | multi-vector and sparse embeddings, zero-shot and token classification, entities, span scoring, decisions |
 | `time_series.hpp` | forecasts |

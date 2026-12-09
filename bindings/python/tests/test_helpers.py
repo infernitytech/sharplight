@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from sharplight import QuestionKind, SegmentRole, _core, _text_tasks
+from sharplight import QuestionKind, SegmentRole, _core, _engine, _native, _text_tasks
 
 
 def test_image_from_dict_and_numpy() -> None:
@@ -37,3 +37,26 @@ def test_segments() -> None:
     assert _text_tasks._segment({"text": "o", "role": "option"}) == ("o", SegmentRole.OPTION, 0)
     with pytest.raises(ValueError, match="unknown SegmentRole"):
         _text_tasks._segment(("x", "answer"))
+
+
+def test_image_part_budget() -> None:
+    builder = _engine._ChatBuilder()
+    assert builder.part({"type": "image", "data": b"png"}).image_tokens == 0
+    assert builder.part({"type": "image", "data": b"png", "detail": "auto"}).image_tokens == 0
+    assert builder.part({"type": "image", "data": b"png", "detail": "low"}).image_tokens == _native.IMAGE_DETAIL_LOW == 0xFFFFFFFE
+    assert builder.part({"type": "image", "data": b"png", "detail": "high"}).image_tokens == _native.IMAGE_DETAIL_HIGH == 0xFFFFFFFF
+    assert builder.part({"type": "image", "data": b"png", "max_tokens": 300}).image_tokens == 300
+    assert builder.part({"type": "image", "data": b"png", "detail": "low", "max_tokens": 300}).image_tokens == 300  # max_tokens wins
+    assert builder.part({"type": "audio", "data": b"wav", "detail": "low"}).image_tokens == 0  # only images have a budget
+    with pytest.raises(ValueError, match="'detail'"):
+        builder.part({"type": "image", "data": b"png", "detail": "medium"})
+    for bad in (0, -1, 2**31, 1.5, True):
+        with pytest.raises(ValueError, match="'max_tokens'"):
+            builder.part({"type": "image", "data": b"png", "max_tokens": bad})
+
+
+def test_model_options_image_tokens() -> None:
+    options = _engine._model_options("model.gguf", None, None, 0, 0, 0, None, 0, None, False)
+    assert (options.image_tokens, options.default_image_tokens) == (0, 0)
+    options = _engine._model_options("model.gguf", None, None, 0, 0, 0, None, 0, None, False, image_tokens=2048, default_image_tokens=512)
+    assert (options.image_tokens, options.default_image_tokens, options.struct_size) == (2048, 512, 80)
