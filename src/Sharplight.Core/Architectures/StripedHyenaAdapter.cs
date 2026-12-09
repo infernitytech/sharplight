@@ -77,6 +77,10 @@ internal sealed class StripedHyenaAdapter : IModelAdapter
         var embedding = src.Weight("token_embedding.weight")!.Shape;
         int vocab = embedding[0].IsSymbolic ? 0 : (int)embedding[0].Fixed;
 
+        // The short-filter and FIR windows stay f32 whatever options.RecurrentStateType says (#2455, docs/benchmarks/2455.md): a 16-bit
+        // window rounds every row's conv input, also in prefill, where the window costs nothing — and DNA models mostly score long
+        // prefills (tiny-random-evo / -evo2 with bf16 windows: log-likelihood error per token 6e-5 / 2e-4 -> 1.1e-2 against the remote
+        // code). The gain would be in many-row decode steps only (a 128-tap window at 64 rows: -27 % per launch on an Apple M6).
         var states = new List<StateDefinition>();
         var kCache = new Dictionary<int, StateDefinition>();
         var vCache = new Dictionary<int, StateDefinition>();

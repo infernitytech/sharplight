@@ -1,0 +1,127 @@
+pass	cell	channels	taps	layers	rows	process	window	mean_us_per_launch	min_us
+pass 1	hcm7b	4096	128	9	64	1	f32	2566.7	2194.5
+pass 1	hcm7b	4096	128	9	64	1	bf16	1870.0	1290.5
+pass 1	hcm7b	4096	128	9	64	2	f32	2572.4	2224.8
+pass 1	hcm7b	4096	128	9	64	2	bf16	1906.4	1305.6
+pass 1	hcm7b	4096	128	9	64	3	f32	2505.9	2205.0
+pass 1	hcm7b	4096	128	9	64	3	bf16	1635.3	1298.6
+pass 1	hcm7b	4096	128	9	16	1	f32	954.0	641.9
+pass 1	hcm7b	4096	128	9	16	1	bf16	1118.1	664.8
+pass 1	hcm7b	4096	128	9	16	2	f32	964.6	656.8
+pass 1	hcm7b	4096	128	9	16	2	bf16	932.0	654.6
+pass 1	hcm7b	4096	128	9	16	3	f32	904.0	642.4
+pass 1	hcm7b	4096	128	9	16	3	bf16	813.9	684.7
+pass 1	hcm7b	4096	128	9	1	1	f32	103.4	98.5
+pass 1	hcm7b	4096	128	9	1	1	bf16	101.4	97.8
+pass 1	hcm7b	4096	128	9	1	2	f32	101.9	98.8
+pass 1	hcm7b	4096	128	9	1	2	bf16	102.1	98.9
+pass 1	hcm7b	4096	128	9	1	3	f32	102.4	95.6
+pass 1	hcm7b	4096	128	9	1	3	bf16	101.2	98.0
+pass 1	hcm1b	1920	128	7	64	1	f32	1056.8	1012.7
+pass 1	hcm1b	1920	128	7	64	1	bf16	856.7	736.2
+pass 1	hcm1b	1920	128	7	64	2	f32	1053.2	1007.4
+pass 1	hcm1b	1920	128	7	64	2	bf16	636.9	591.7
+pass 1	hcm1b	1920	128	7	64	3	f32	1039.9	1007.3
+pass 1	hcm1b	1920	128	7	64	3	bf16	804.6	585.9
+pass 1	hcm1b	1920	128	7	1	1	f32	16.2	13.8
+pass 1	hcm1b	1920	128	7	1	1	bf16	16.9	15.9
+pass 1	hcm1b	1920	128	7	1	2	f32	23.6	14.2
+pass 1	hcm1b	1920	128	7	1	2	bf16	24.5	15.5
+pass 1	hcm1b	1920	128	7	1	3	f32	16.2	14.2
+pass 1	hcm1b	1920	128	7	1	3	bf16	18.2	15.6
+pass 1	hcs7b	4096	7	9	64	1	f32	98.9	88.2
+pass 1	hcs7b	4096	7	9	64	1	bf16	54.3	42.6
+pass 1	hcs7b	4096	7	9	64	2	f32	99.5	89.2
+pass 1	hcs7b	4096	7	9	64	2	bf16	49.9	40.3
+pass 1	hcs7b	4096	7	9	64	3	f32	98.3	82.2
+pass 1	hcs7b	4096	7	9	64	3	bf16	53.2	40.8
+pass 1	hcs7b	4096	7	9	1	1	f32	5.9	3.2
+pass 1	hcs7b	4096	7	9	1	1	bf16	2.6	2.2
+pass 1	hcs7b	4096	7	9	1	2	f32	2.4	2.1
+pass 1	hcs7b	4096	7	9	1	2	bf16	3.5	2.2
+pass 1	hcs7b	4096	7	9	1	3	f32	2.7	2.2
+pass 1	hcs7b	4096	7	9	1	3	bf16	2.7	2.2
+pass 1	short7b	12288	3	27	64	1	f32	127.9	96.3
+pass 1	short7b	12288	3	27	64	1	bf16	57.8	46.9
+pass 1	short7b	12288	3	27	64	2	f32	128.4	100.2
+pass 1	short7b	12288	3	27	64	2	bf16	76.8	71.2
+pass 1	short7b	12288	3	27	64	3	f32	128.5	103.2
+pass 1	short7b	12288	3	27	64	3	bf16	77.0	71.5
+pass 1	short7b	12288	3	27	1	1	f32	4.5	2.3
+pass 1	short7b	12288	3	27	1	1	bf16	3.6	2.0
+pass 1	short7b	12288	3	27	1	2	f32	5.3	2.2
+pass 1	short7b	12288	3	27	1	2	bf16	3.9	2.0
+pass 1	short7b	12288	3	27	1	3	f32	5.5	3.5
+pass 1	short7b	12288	3	27	1	3	bf16	5.2	2.0
+pass 1	pertoken	6144	4	24	64	1	f32	75.5	64.5
+pass 1	pertoken	6144	4	24	64	1	bf16	38.8	31.8
+pass 1	pertoken	6144	4	24	64	2	f32	77.5	64.6
+pass 1	pertoken	6144	4	24	64	2	bf16	39.8	33.4
+pass 1	pertoken	6144	4	24	64	3	f32	76.9	64.2
+pass 1	pertoken	6144	4	24	64	3	bf16	39.1	32.3
+pass 1	pertoken	6144	4	24	1	1	f32	3.0	1.9
+pass 1	pertoken	6144	4	24	1	1	bf16	3.3	1.9
+pass 1	pertoken	6144	4	24	1	2	f32	5.6	5.0
+pass 1	pertoken	6144	4	24	1	2	bf16	5.5	4.9
+pass 1	pertoken	6144	4	24	1	3	f32	5.8	5.1
+pass 1	pertoken	6144	4	24	1	3	bf16	5.6	5.0
+pass 2 (load average 17)	hcm7b	4096	128	9	16	1	f32	1046.1	636.7
+pass 2 (load average 17)	hcm7b	4096	128	9	16	1	bf16	825.0	358.5
+pass 2 (load average 17)	hcm7b	4096	128	9	16	2	f32	964.2	655.2
+pass 2 (load average 17)	hcm7b	4096	128	9	16	2	bf16	1141.6	669.5
+pass 2 (load average 17)	hcm7b	4096	128	9	16	3	f32	985.9	648.5
+pass 2 (load average 17)	hcm7b	4096	128	9	16	3	bf16	1152.3	683.2
+pass 2 (load average 17)	hcm1b	1920	128	7	64	1	f32	1631.6	1143.6
+pass 2 (load average 17)	hcm1b	1920	128	7	64	1	bf16	1430.2	849.8
+pass 2 (load average 17)	hcm1b	1920	128	7	64	2	f32	1535.0	1093.8
+pass 2 (load average 17)	hcm1b	1920	128	7	64	2	bf16	1592.9	874.2
+pass 2 (load average 17)	hcm1b	1920	128	7	64	3	f32	1275.7	1140.2
+pass 2 (load average 17)	hcm1b	1920	128	7	64	3	bf16	1140.1	837.7
+pass 2 (load average 17)	hcm1b	1920	128	7	1	1	f32	44.3	40.0
+pass 2 (load average 17)	hcm1b	1920	128	7	1	1	bf16	48.5	45.7
+pass 2 (load average 17)	hcm1b	1920	128	7	1	2	f32	41.8	39.5
+pass 2 (load average 17)	hcm1b	1920	128	7	1	2	bf16	47.7	45.8
+pass 2 (load average 17)	hcm1b	1920	128	7	1	3	f32	41.1	39.2
+pass 2 (load average 17)	hcm1b	1920	128	7	1	3	bf16	47.6	46.0
+pass 2 (load average 17)	hcs7b	4096	7	9	1	1	f32	6.3	5.6
+pass 2 (load average 17)	hcs7b	4096	7	9	1	1	bf16	6.1	5.6
+pass 2 (load average 17)	hcs7b	4096	7	9	1	2	f32	6.5	6.0
+pass 2 (load average 17)	hcs7b	4096	7	9	1	2	bf16	6.3	5.8
+pass 2 (load average 17)	hcs7b	4096	7	9	1	3	f32	6.5	6.0
+pass 2 (load average 17)	hcs7b	4096	7	9	1	3	bf16	6.4	5.8
+pass 2 (load average 17)	short7b	12288	3	27	64	1	f32	116.0	104.4
+pass 2 (load average 17)	short7b	12288	3	27	64	1	bf16	75.8	71.4
+pass 2 (load average 17)	short7b	12288	3	27	64	2	f32	124.0	98.7
+pass 2 (load average 17)	short7b	12288	3	27	64	2	bf16	75.8	71.3
+pass 2 (load average 17)	short7b	12288	3	27	64	3	f32	129.4	101.0
+pass 2 (load average 17)	short7b	12288	3	27	64	3	bf16	76.2	71.2
+pass 2 (load average 17)	short7b	12288	3	27	1	1	f32	5.9	5.4
+pass 2 (load average 17)	short7b	12288	3	27	1	1	bf16	5.6	5.2
+pass 2 (load average 17)	short7b	12288	3	27	1	2	f32	6.0	5.5
+pass 2 (load average 17)	short7b	12288	3	27	1	2	bf16	5.7	5.2
+pass 2 (load average 17)	short7b	12288	3	27	1	3	f32	6.2	5.4
+pass 2 (load average 17)	short7b	12288	3	27	1	3	bf16	5.9	5.2
+pass 2 (load average 17)	pertoken	6144	4	24	1	1	f32	5.6	5.0
+pass 2 (load average 17)	pertoken	6144	4	24	1	1	bf16	5.3	4.9
+pass 2 (load average 17)	pertoken	6144	4	24	1	2	f32	4.8	1.9
+pass 2 (load average 17)	pertoken	6144	4	24	1	2	bf16	2.7	1.9
+pass 2 (load average 17)	pertoken	6144	4	24	1	3	f32	2.2	1.9
+pass 2 (load average 17)	pertoken	6144	4	24	1	3	bf16	2.8	1.9
+pass 3	hcm7b	4096	128	9	16	1	f32	745.2	625.5
+pass 3	hcm7b	4096	128	9	16	1	bf16	777.5	362.7
+pass 3	hcm7b	4096	128	9	16	2	f32	769.2	626.2
+pass 3	hcm7b	4096	128	9	16	2	bf16	918.4	375.2
+pass 3	hcm7b	4096	128	9	16	3	f32	814.6	580.4
+pass 3	hcm7b	4096	128	9	16	3	bf16	879.9	685.2
+pass 3	hcm1b	1920	128	7	64	1	f32	1112.9	1022.6
+pass 3	hcm1b	1920	128	7	64	1	bf16	645.4	597.4
+pass 3	hcm1b	1920	128	7	64	2	f32	1043.1	1006.1
+pass 3	hcm1b	1920	128	7	64	2	bf16	643.4	591.8
+pass 3	hcm1b	1920	128	7	64	3	f32	1030.0	1005.8
+pass 3	hcm1b	1920	128	7	64	3	bf16	638.9	594.6
+pass 3	hcm1b	1920	128	7	1	1	f32	23.4	15.1
+pass 3	hcm1b	1920	128	7	1	1	bf16	18.0	15.8
+pass 3	hcm1b	1920	128	7	1	2	f32	21.2	13.8
+pass 3	hcm1b	1920	128	7	1	2	bf16	18.4	16.0
+pass 3	hcm1b	1920	128	7	1	3	f32	22.0	14.3
+pass 3	hcm1b	1920	128	7	1	3	bf16	23.2	15.5
