@@ -1018,11 +1018,13 @@ public sealed class MetalCodeTests
     /// <summary>
     /// Metal decode steps of 3-8 rows run the few-row MMA kernel <c>matvec_mma</c> (#825; f32 8x8 simdgroup matrices) for single matmuls and
     /// gate / up pairs, but only where the device has simdgroup matrices and K is a multiple of 64; otherwise they keep the f32 matvec. Kernels
-    /// are counted per compiled source (a pair compiles its dual form and the single form its members share).
+    /// are counted per compiled source: a pair whose fused launches serve every row count of the compile (here up to 8 rows) compiles its dual
+    /// form only — since #2487 the lowering leaves out the members' own products, which never ran there (#2548; before, their single form
+    /// was compiled too and never launched).
     /// </summary>
     [Theory]
     [InlineData("q4_k", 4096, false, true, 1)]
-    [InlineData("q4_k", 4096, true, true, 2)]   // the pair's dual kernel and the members' own (their launches above the fused rows)
+    [InlineData("q4_k", 4096, true, true, 1)]
     [InlineData("q4_0", 3840, false, true, 1)]
     [InlineData("f16", 4128, false, true, 0)]
     [InlineData("q4_k", 4096, false, false, 0)]
@@ -1054,14 +1056,16 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// Metal steps of 9-16 rows run the two-tile form of the few-row MMA kernel (#907, <c>MM_RT</c> 2) as their own launch: a compile for up to
-    /// 16 rows has one more <c>matvec_mma</c> source per matrix form than one for up to 8 (single matrices 1 → 2; pairs 2 → 4: the dual form and
-    /// the members' own), none where the device has no simdgroup matrices.
+    /// 16 rows has one more <c>matvec_mma</c> source per matrix form than one for up to 8 (single matrices 1 → 2, pairs' dual form 1 → 2), none
+    /// where the device has no simdgroup matrices. A pair compiles its members' own one- and two-tile forms only where rows above the fused
+    /// launches' 16 exist (32 rows: 4 sources; up to 16 rows the separate products are not lowered since #2487, #2548).
     /// </summary>
     [Theory]
     [InlineData(false, true, 8, 1)]
     [InlineData(false, true, 16, 2)]
-    [InlineData(true, true, 8, 2)]
-    [InlineData(true, true, 16, 4)]
+    [InlineData(true, true, 8, 1)]
+    [InlineData(true, true, 16, 2)]
+    [InlineData(true, true, 32, 4)]
     [InlineData(false, false, 16, 0)]
     public async Task NineToSixteenRowStepsRunTheTwoTileMmaKernel(bool dual, bool simdgroupMatrix, int maxTokens, int mmaKernels)
     {
