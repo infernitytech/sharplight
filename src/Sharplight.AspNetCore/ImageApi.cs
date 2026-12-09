@@ -218,6 +218,8 @@ internal static class ImageApi
             ["created"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ["data"] = data,
             ["seed"] = result.Seed,
+            // The denoising steps run per image (#2276; the model's default when the request named none, fewer for image-to-image).
+            ["steps"] = result.Steps,
         });
     }
 

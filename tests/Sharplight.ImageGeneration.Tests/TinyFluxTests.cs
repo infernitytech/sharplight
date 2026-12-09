@@ -151,6 +151,39 @@ public sealed class TinyFluxTests
         Assert.True(psnr > 40, $"{variant} from {source} on {device}: PSNR {psnr:F1} dB");
     }
 
+    /// <summary>
+    /// The result names the denoising steps run per image and the guidance in effect (#2276): the requested values, the model's defaults when
+    /// the request names none, and only the end of the schedule for image-to-image below strength 1.
+    /// </summary>
+    [Fact]
+    public async Task ResultReportsTheStepsRunAndTheGuidance()
+    {
+        Assert.SkipUnless(Present("schnell"), "tiny-random-flux missing");
+        using var model = Load("schnell", "diffusers", Env.Cpu());
+        using var generator = Env.Clients.Create<IImageGenerator>(model);
+        var ct = TestContext.Current.CancellationToken;
+        var request = new ImageGenerationRequest { Prompt = "a red cube" };
+        using var asked = await generator.GenerateAsync(request,
+            new ImageGenerationOptions { Width = 32, Height = 32, Steps = 3, GuidanceScale = 2.5f, Count = 2, Seed = 3 }, ct);
+        Assert.Equal((2, 3, 2.5f), (asked.Images.Count, asked.Steps, asked.GuidanceScale));
+
+        using var defaults = await generator.GenerateAsync(request, new ImageGenerationOptions { Width = 32, Height = 32, Seed = 3 }, ct);
+        Assert.Equal((generator.Defaults.Steps, generator.Defaults.GuidanceScale), (defaults.Steps, defaults.GuidanceScale));
+
+        ImageGenerationResult? streamed = null;
+        int updates = 0;
+        await foreach (var update in generator.GenerateStreamingAsync(request with { Image = asked.Images[0], Strength = 0.5f },
+            new ImageGenerationOptions { Steps = 4, Seed = 3 }, ct))
+        {
+            updates++;
+            streamed = update.Result ?? streamed;
+        }
+
+        using var edited = streamed!;
+        // Strength 0.5 of 4 steps runs the last 2: as many step updates, plus the one with the result.
+        Assert.Equal((2, 3), (edited.Steps, updates));
+    }
+
     [Fact]
     public void StandaloneT5FileUsesTheEmbeddedVocabulary()
     {

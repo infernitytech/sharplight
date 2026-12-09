@@ -77,6 +77,12 @@ public sealed class TinyPipelineTests
         var first = updates[^1].Result!;
         Assert.Equal(2, first.Images.Count);
         Assert.Equal(7, first.Seed);
+        // The steps run per image and the guidance in effect (#2276): the requested 4, the model's defaults when the request names none.
+        Assert.Equal(4, first.Steps);
+        Assert.Equal(generator.Defaults.GuidanceScale, first.GuidanceScale);
+        using var defaults = await generator.GenerateAsync(request, new ImageGenerationOptions { Seed = 7, GuidanceScale = 3f }, TestContext.Current.CancellationToken);
+        Assert.Equal(generator.Defaults.Steps, defaults.Steps);
+        Assert.Equal(3f, defaults.GuidanceScale);
         Assert.Equal(64, first.Images[0].Width);
         Assert.NotEqual(first.Images[0].Rgb, first.Images[1].Rgb);
 
@@ -105,6 +111,8 @@ public sealed class TinyPipelineTests
         var low = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 0.25f }, options, ct);
         var high = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 1f }, options, ct);
         Assert.Equal(source.Width, low.Images[0].Width);
+        // Image-to-image runs only the end of the schedule (#2276): 1 of 4 steps at strength 0.25, all 4 at 1.
+        Assert.Equal((1, 4), (low.Steps, high.Steps));
         Assert.True(Env.Psnr(low.Images[0].Rgb.AsArray(), roundTrip.Rgb.AsArray()) > Env.Psnr(high.Images[0].Rgb.AsArray(), roundTrip.Rgb.AsArray()), "a lower strength keeps more of the input");
 
         // Keep the left half: the mask is white (regenerate) only on the right.
