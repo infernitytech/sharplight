@@ -29,6 +29,13 @@ public sealed record MemoryRequirement
     public long Overhead { get; init; }
 
     /// <summary>
+    /// For packed-sequence encoders that compile their pass for their longest input (text embedders and rerankers, #2722): the input length
+    /// <see cref="Overhead"/> counts and the activations per token of it, so a host can size a load with a shorter longest input
+    /// (<see cref="OverheadFor(int)"/>); <see langword="null"/> for other models and encoders whose longest input fits a batch pass.
+    /// </summary>
+    public InputActivationMemory? LongestInput { get; init; }
+
+    /// <summary>
     /// Bytes of <see cref="Weights"/> that are routed experts of a mixture-of-experts model (expert banks of which a token selects only a few), or
     /// <see langword="null"/> when unknown or the model has none. These are the weights the engine can leave on disk and read on demand
     /// (<c>TaskLoadOptions.Experts</c>) when the model is larger than the memory of the host; the rest (<see cref="Weights"/> minus these)
@@ -41,6 +48,24 @@ public sealed record MemoryRequirement
     /// <see langword="null"/> when unknown: what one decode step reads from disk when none of them is cached.
     /// </summary>
     public long? ExpertBytesPerToken { get; init; }
+
+    /// <summary>
+    /// <see cref="Overhead"/> for a load whose longest input is <paramref name="longestInput"/> tokens (#2722): less the activations of the tokens
+    /// between it and <see cref="InputActivationMemory.Tokens"/>, never below a batch pass; <see cref="Overhead"/> without <see cref="LongestInput"/>
+    /// or for a non-positive length (the model's maximum).
+    /// </summary>
+    /// <param name="longestInput">The longest input in tokens, or 0 for the model's maximum.</param>
+    /// <returns>Bytes.</returns>
+    public long OverheadFor(int longestInput)
+    {
+        if (LongestInput is not { } input || longestInput <= 0 || longestInput >= input.Tokens)
+        {
+            return Overhead;
+        }
+
+        long rows = Math.Max(longestInput, Math.Min(input.BatchTokens, input.Tokens));
+        return Math.Max(0, Overhead - (Math.Max(0, input.BytesPerToken) * (input.Tokens - rows)));
+    }
 
     /// <summary>Bytes for <paramref name="slots"/> slots at the default context length.</summary>
     /// <param name="slots">Number of slots.</param>

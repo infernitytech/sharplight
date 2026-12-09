@@ -349,7 +349,13 @@ fetch):
   - `weights`: weight bytes of the package (companions included).
   - `overhead`: activations and scratch of a single-sequence session for a 512-token prefill batch at the default context
     (`LlmModel.EstimateSessionFootprint`; one logits row) plus 384 MiB runtime (at least what the catalog's estimate leaves beyond weights
-    and one default context); conservative.
+    and one default context); conservative. Text embedders and rerankers (#2722): the activations of their packed graph (`embed` /
+    `classify`) at the rows the engine compiles it for — the batch tokens (8,192), or the model's longest input when longer (#2707) —
+    plus the runtime (`CatalogPackageInspector.MeasureEncoder`; Qwen3-Embedding-0.6B: 2.2 GB of activations at 32,768 rows).
+  - `longestInput` (text embedders and rerankers whose longest input exceeds the batch tokens, optional): `tokens` (the longest input
+    `overhead` counts, the model's maximum), `batchTokens` (the batch pass, which is always compiled) and `bytesPerToken` (activations per
+    token between the two). A load with a shorter longest input (`TaskLoadOptions.MaxSequenceLength`, a server instance's chosen context)
+    needs `overhead - bytesPerToken * (tokens - max(longest, batchTokens))` (`MemoryRequirement.OverheadFor(longest)`).
   - `kvBytesPerToken`: KV cache bytes per context token of one slot over every layer whose cache grows with the context, at a 16-bit
     cache (an 8-bit cache, `kv-type q8_0`, needs about 0.53x, `q4_0` 0.28x).
   - `stateBytesPerSlot`: bytes per slot that do not grow with the context: recurrent state (linear-attention / SSM layers of hybrid

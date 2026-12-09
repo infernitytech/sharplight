@@ -165,7 +165,8 @@ public static class CatalogManifestFactory
 
     /// <summary>
     /// Memory per device kind: the package's weights, the overhead (activations of a prefill batch plus the runtime, at least what the
-    /// catalog's estimate leaves beyond the weights) and, for decoders, the per-slot state at the default and the maximum context with the
+    /// catalog's estimate leaves beyond the weights; for text embedders and rerankers the measured activations of a pass of the longest input plus
+    /// the runtime, with their growth per token as <c>longestInput</c>, #2722) and, for decoders, the per-slot state at the default and the maximum context with the
     /// KV bytes per token and the routed experts. The same figures are given for <c>gpu</c> and <c>cpu</c>: the engine keeps one copy of the
     /// weights on the device that runs them.
     /// </summary>
@@ -176,18 +177,27 @@ public static class CatalogManifestFactory
     {
         ArgumentNullException.ThrowIfNull(inspection);
         var context = inspection.Context;
-        if (catalogMemoryBytes <= 0 && context is null)
+        var encoder = inspection.Encoder;
+        if (catalogMemoryBytes <= 0 && context is null && encoder is null)
         {
             return [];
         }
 
         long catalogOverhead = Math.Max(0, catalogMemoryBytes - inspection.WeightBytes);
-        long overhead = context is null ? catalogOverhead : Math.Max(context.ActivationBytes + RuntimeBytes, catalogOverhead - context.DefaultBytes);
+        // A text embedder / reranker holds the activations of a pass of its longest input (#2707, #2722): measured, not the catalog's estimate, which
+        // predates passes beyond the batch tokens.
+        long overhead = encoder is not null ? encoder.MaxActivationBytes + RuntimeBytes
+            : context is null ? catalogOverhead
+            : Math.Max(context.ActivationBytes + RuntimeBytes, catalogOverhead - context.DefaultBytes);
+        var longestInput = encoder is { BytesPerToken: > 0 }
+            ? new InputActivationMemory { Tokens = encoder.MaxTokens, BatchTokens = encoder.BatchTokens, BytesPerToken = encoder.BytesPerToken }
+            : null;
         MemoryRequirement For(string device) => new()
         {
             Device = device,
             Weights = inspection.WeightBytes,
             Overhead = overhead,
+            LongestInput = longestInput,
             PerSlotContext = context is null ? null : new SlotContextMemory { Tokens = context.DefaultTokens, Bytes = context.DefaultBytes },
             PerSlotContextMax = context is null ? null : new SlotContextMemory { Tokens = context.MaxTokens, Bytes = context.MaxBytes },
             KvBytesPerToken = context?.KvBytesPerToken,

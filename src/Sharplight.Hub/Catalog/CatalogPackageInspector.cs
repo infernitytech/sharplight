@@ -1,14 +1,19 @@
 using System.Globalization;
 using Sharplight.Graph;
+using Sharplight.Embeddings;
 using Sharplight.Llm;
+using Sharplight.ModelFeed;
 using Sharplight.Models;
 using Sharplight.Package;
+using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Hub.Catalog;
 
 /// <summary>
 /// Opens a built package with the engine's reader (no weights are loaded) and reads what the manifest of a catalog variant needs
-/// (<see cref="CatalogManifestFactory"/>): the model, the weight bytes per type and, for decoders, the measured per-slot state and routed experts.
+/// (<see cref="CatalogManifestFactory"/>): the model, the weight bytes per type and, for decoders, the measured per-slot state and routed experts,
+/// for text embedders and rerankers the activations of their packed graph at the longest input (#2722).
 /// The model feed's tool and Sharplight Server's verified-catalog installs use it, so both describe a package the same way.
 /// </summary>
 public static class CatalogPackageInspector
@@ -25,7 +30,18 @@ public static class CatalogPackageInspector
     /// <param name="path">The <c>.slm</c> file.</param>
     /// <returns>The inspection.</returns>
     /// <exception cref="InvalidDataException">The file is not a readable package.</exception>
-    public static CatalogPackageInspection Inspect(string path)
+    public static CatalogPackageInspection Inspect(string path) => Inspect(path, null);
+
+    /// <summary>
+    /// Inspects <paramref name="path"/> as a package serving <paramref name="tasks"/>: a text embedder or reranker (the <c>embedding</c> / <c>rerank</c>
+    /// task, else the description's kind) gets the activations of its packed graph (<see cref="CatalogPackageInspection.Encoder"/>, #2722) instead of a
+    /// decoder's state — packages rarely describe their kind, and a decoder embedder (Qwen3-Embedding) also carries a decode graph it never runs as one.
+    /// </summary>
+    /// <param name="path">The <c>.slm</c> file.</param>
+    /// <param name="tasks">The package's tasks (<see cref="PackageTasks"/>; the catalog entry's, an installed package's), or <see langword="null"/>.</param>
+    /// <returns>The inspection.</returns>
+    /// <exception cref="InvalidDataException">The file is not a readable package.</exception>
+    public static CatalogPackageInspection Inspect(string path, IEnumerable<string>? tasks)
     {
         var info = Sharplight.Package.ModelPackage.Inspect(path);
         var definition = info.Definition;
@@ -52,18 +68,78 @@ public static class CatalogPackageInspector
             HasVisionTower = definition.Graphs.Any(graph => graph.Name == WellKnown.VisionEncodeGraph),
             HasAudioTower = definition.Graphs.Any(graph => graph.Name == Architectures.ChunkedAudioTowerGraph.AudioEncodeGraph),
         };
-        return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph) ? MeasureDecoder(path, contextLength ?? DefaultContextTokens, inspection) : inspection;
+        if (EncoderKind(tasks, inspection.Kind) is { } kind && definition.Graphs.Any(graph => graph.Name == EncoderGraph(kind)))
+        {
+            return WithDefinition(path, inspection, full => inspection with { Encoder = MeasureEncoder(full, kind) });
+        }
+
+        return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph)
+            ? WithDefinition(path, inspection, full => full.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
+                ? inspection with { Context = Measure(decode, contextLength ?? DefaultContextTokens), Experts = MeasureExperts(decode) }
+                : inspection)
+            : inspection;
     }
 
-    // Opens the full definition (weights stay in the file) to size the decode graph's state and its routed experts.
-    private static CatalogPackageInspection MeasureDecoder(string path, int maxTokens, CatalogPackageInspection inspection)
+    /// <summary>
+    /// The packed graph's activations of a text embedder (<c>embed</c>) or reranker (<c>classify</c>) as the engine loads it with the kind's defaults
+    /// (<see cref="TaskLoadOptions.ForKind"/>, #2722): the graph is compiled for the batch tokens, or for the model's longest input when longer
+    /// (<c>EncoderLoadDefaults.ResolveSequenceLength</c> / <c>PassRows</c>, #2707); both passes are estimated (PlacementPlanner, no device), so the
+    /// growth per token gives the activations of a shorter longest input.
+    /// </summary>
+    /// <param name="definition">The model's full definition.</param>
+    /// <param name="kind">The model kind (<see cref="ModelKinds.TextEmbedding"/> or <see cref="ModelKinds.TextReranking"/>).</param>
+    /// <param name="options">Load options in place of the kind's defaults (their <see cref="TaskLoadOptions.MaxBatchTokens"/> / <see cref="TaskLoadOptions.MaxSequenceLength"/>), or <see langword="null"/>.</param>
+    /// <returns>The figures, or <see langword="null"/> for other kinds and models without the graph.</returns>
+    public static PackageEncoderMemory? MeasureEncoder(ModelDefinition definition, string kind, TaskLoadOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (EncoderGraph(kind) is not { } name || !definition.Graphs.TryGetValue(name, out var graph))
+        {
+            return null;
+        }
+
+        options ??= TaskLoadOptions.ForKind(kind);
+        int longest = EncoderLoadDefaults.ResolveSequenceLength(definition, options);
+        int batch = options.MaxBatchTokens;
+        int rows = EncoderLoadDefaults.PassRows(options, longest);
+        long atBatch = PassActivations(graph, batch);
+        return new PackageEncoderMemory(batch, atBatch, longest, rows == batch ? atBatch : PassActivations(graph, rows));
+    }
+
+    // The packed graph of TextEmbedderClient.Compile: rows tokens over up to MaxBatchSequences sequences, no context.
+    private static long PassActivations(ComputeGraph graph, int rows) =>
+        PlacementPlanner.Estimate(graph, new CompileOptions
+        {
+            MaxTokens = rows,
+            ContextLength = 1,
+            SymbolBounds = new Dictionary<string, long> { [WellKnown.SequenceSymbol] = TextEmbedderClient.MaxBatchSequences },
+        }).ActivationBytes;
+
+    // The encoder kind of a package: from its tasks (chat / completion: a decoder), else from its description's kind.
+    private static string? EncoderKind(IEnumerable<string>? tasks, string kind)
+    {
+        var list = tasks?.ToList() ?? [];
+        bool Has(string task) => list.Contains(task, StringComparer.OrdinalIgnoreCase);
+        return Has(PackageTasks.Chat) || Has(PackageTasks.Completion) ? null
+            : Has(PackageTasks.Rerank) ? ModelKinds.TextReranking
+            : Has(PackageTasks.Embedding) ? ModelKinds.TextEmbedding
+            : EncoderGraph(kind) is null ? null : kind;
+    }
+
+    private static string? EncoderGraph(string kind) => kind switch
+    {
+        ModelKinds.TextEmbedding => WellKnown.EmbedGraph,
+        ModelKinds.TextReranking => WellKnown.ClassifyGraph,
+        _ => null,
+    };
+
+    // Opens the full definition (weights stay in the file) to size its graphs.
+    private static CatalogPackageInspection WithDefinition(string path, CatalogPackageInspection inspection, Func<ModelDefinition, CatalogPackageInspection> measure)
     {
         var source = new ModelPackageImporter().Open(path);
         try
         {
-            return source.Definition is { } full && full.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
-                ? inspection with { Context = Measure(decode, maxTokens), Experts = MeasureExperts(decode) }
-                : inspection;
+            return source.Definition is { } full ? measure(full) : inspection;
         }
         finally
         {

@@ -106,7 +106,7 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
     private async Task<string> StageAsync(FeedBuildPlan plan, string packagePath, bool move, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, ImportanceCalibrationResult? importance, CancellationToken cancellationToken)
     {
         var id = plan.PackageId;
-        var inspection = CatalogPackageInspector.Inspect(packagePath);
+        var inspection = CatalogPackageInspector.Inspect(packagePath, CatalogManifestFactory.Describe(plan.Entry).Tasks);
         var described = await PackageFileHasher.DescribeAsync(packagePath, "pending.slm", cancellationToken: cancellationToken).ConfigureAwait(false);
         var engineVersion = EngineVersion();
         var draft = ManifestFactory.Create(plan, inspection, described, "1.0.0", overlay.For(plan.ModelId, id), engineVersion, feedUrl, DateTimeOffset.UtcNow, importance);

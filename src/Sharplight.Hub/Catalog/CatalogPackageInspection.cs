@@ -1,6 +1,6 @@
 namespace Sharplight.Hub.Catalog;
 
-/// <summary>What a built <c>.slm</c> says about itself, as the package manifest of a catalog variant needs it (<see cref="CatalogPackageInspector.Inspect"/>).</summary>
+/// <summary>What a built <c>.slm</c> says about itself, as the package manifest of a catalog variant needs it (<see cref="CatalogPackageInspector.Inspect(string, IEnumerable{string})"/>).</summary>
 /// <param name="Name">Model name.</param>
 /// <param name="Kind">Engine model kind from the description.</param>
 /// <param name="Architecture">Architecture, or <see langword="null"/>.</param>
@@ -16,6 +16,12 @@ public sealed record CatalogPackageInspection(string Name, string Kind, string? 
 
     /// <summary>Context memory of the decode graph, or <see langword="null"/> for models without one (encoders, diffusion, ...).</summary>
     public PackageContextMemory? Context { get; init; }
+
+    /// <summary>
+    /// The packed-graph activations of a text embedder or reranker (#2722), or <see langword="null"/> for other models: the manifest's overhead of such a
+    /// package counts a pass of its longest input.
+    /// </summary>
+    public PackageEncoderMemory? Encoder { get; init; }
 
     /// <summary>The routed experts of the decode graph, or <see langword="null"/> for models without (dense models, models without a decode graph).</summary>
     public PackageExpertMemory? Experts { get; init; }
