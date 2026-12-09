@@ -63,17 +63,30 @@ public sealed class TaskModelFootprintTests
         Assert.NotNull(one);
         Assert.True(one.Value.WeightBytes > 0 && one.Value.ActivationBytes > 0, one.Value.ToString());
 
-        // The sum of the graphs the generator compiles at load, each with the component's default bounds.
+        // The graphs the generator compiles at load, each with the component's default bounds, added up by GraphFootprint: the weights once by
+        // name and the pool granule once (#2552), not each graph's whole estimate.
         using var model = TaskModel.Load(services.GetRequiredService<ModelLoader>(), options, token);
         var graphs = LatentDiffusionGenerator.PreparedGraphs(model.Description).ToList();
         Assert.Contains((ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise), graphs);
         Assert.Contains((ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode), graphs);
-        Assert.Equal(graphs.Sum(g => model.EstimateComponent(g.Role, g.Graph).Total), one.Value.Total);
+        var held = new GraphFootprint(model);
+        foreach (var (role, graph) in graphs)
+        {
+            held.Hold(role, graph);
+        }
 
-        // Activations once per client, the weights once.
+        Assert.Equal(held.Total, one.Value);
+        var parts = graphs.Select(g => model.EstimateComponent(g.Role, g.Graph)).ToList();
+        // The tiny model's split partials are far below the granule: the sum of the whole estimates is above by about a granule per extra graph.
+        Assert.True(one.Value.ActivationBytes + (graphs.Count - 1) * PlacementPlanner.GranuleBytes / 2 < parts.Sum(p => p.ActivationBytes),
+            $"{one.Value} counts the granule per graph");
+        Assert.True(one.Value.ActivationBytes >= PlacementPlanner.GranuleBytes, one.Value.ToString());
+
+        // Activations once per client, the weights and the pool granule once.
         var two = TaskFootprint.FromGraphs(ModelKinds.ImageGeneration, options, null, services, 2, token)!.Value;
         Assert.Equal(one.Value.WeightBytes, two.WeightBytes);
-        Assert.Equal(2 * one.Value.ActivationBytes, two.ActivationBytes);
+        Assert.Equal(2 * one.Value.StateBytes, two.StateBytes);
+        Assert.Equal(2 * one.Value.ActivationBytes - PlacementPlanner.GranuleBytes, two.ActivationBytes);
 
         // Kinds without a graph estimate keep the file sizes.
         Assert.Null(TaskFootprint.FromGraphs(ModelKinds.ObjectDetection, options, null, services, 1, token));
@@ -105,10 +118,10 @@ public sealed class TaskModelFootprintTests
             $"{one.Value} counts no decoder");
         Assert.True(one.Value.WeightBytes >= text.WeightBytes + transformer.WeightBytes, one.Value.ToString());
 
-        // Two clients: the activations twice, the weights once.
+        // Two clients: the activations twice, the weights and the pool granule once (#2552).
         var two = TaskFootprint.FromGraphs(ModelKinds.VideoGeneration, options, null, services, 2, token)!.Value;
         Assert.Equal(one.Value.WeightBytes, two.WeightBytes);
-        Assert.Equal(2 * one.Value.ActivationBytes, two.ActivationBytes);
+        Assert.Equal(2 * one.Value.ActivationBytes - PlacementPlanner.GranuleBytes, two.ActivationBytes);
     }
 
     [Fact]

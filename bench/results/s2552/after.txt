@@ -1,0 +1,30 @@
+model /home/bglueck/models/sd/gguf/stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf
+baseline: process 386 MiB, device used 434 MiB
+estimate 3538 MiB (TaskModelLoader.Prepare)
+loaded + prepared (98800 ms): process 3756 MiB (+3370), device used +3342 MiB, UsedByUs +3126 MiB, tracked 3124 MiB, resident 3126 MiB
+1 image(s) 512x512 (2141 ms): process 3780 MiB (+3394), device used +3366 MiB, UsedByUs +3133 MiB, tracked 3124 MiB, resident 3126 MiB
+4 image(s) 512x512 (7795 ms): process 3780 MiB (+3394), device used +3366 MiB, UsedByUs +3134 MiB, tracked 3124 MiB, resident 3126 MiB
+model /home/bglueck/models/sd/gguf/sd_xl_turbo_1.0.q8_0.gguf
+baseline: process 386 MiB, device used 434 MiB
+estimate 5912 MiB (TaskModelLoader.Prepare)
+loaded + prepared (16961 ms): process 6498 MiB (+6112), device used +6092 MiB, UsedByUs +5378 MiB, tracked 5375 MiB, resident 5378 MiB
+1 image(s) 512x512 (507 ms): process 6518 MiB (+6132), device used +6112 MiB, UsedByUs +5390 MiB, tracked 5375 MiB, resident 5378 MiB
+4 image(s) 512x512 (1372 ms): process 6518 MiB (+6132), device used +6112 MiB, UsedByUs +5390 MiB, tracked 5375 MiB, resident 5378 MiB
+model /home/bglueck/models/sd/gguf/stable-diffusion-xl-base-1.0-Q8_0.gguf
+baseline: process 386 MiB, device used 434 MiB
+estimate 10805 MiB (TaskModelLoader.Prepare)
+loaded + prepared (42795 ms): process 10720 MiB (+10334), device used +10312 MiB, UsedByUs +9579 MiB, tracked 9577 MiB, resident 9579 MiB
+1 image(s) 1024x1024 (8207 ms): process 10740 MiB (+10354), device used +10332 MiB, UsedByUs +9591 MiB, tracked 9577 MiB, resident 9579 MiB
+4 image(s) 1024x1024 (32305 ms): process 10740 MiB (+10354), device used +10332 MiB, UsedByUs +9591 MiB, tracked 9577 MiB, resident 9579 MiB
+model /home/bglueck/models/flux/schnell-gguf-t5q5/flux1-schnell-Q8_0.gguf
+baseline: process 386 MiB, device used 434 MiB
+estimate 22728 MiB (TaskModelLoader.Prepare)
+loaded + prepared (29716 ms): process 21940 MiB (+21554), device used +21542 MiB, UsedByUs +20994 MiB, tracked 20992 MiB, resident 20994 MiB
+1 image(s) 1024x1024 (2540 ms): process 21952 MiB (+21566), device used +21554 MiB, UsedByUs +21002 MiB, tracked 20992 MiB, resident 20994 MiB
+4 image(s) 1024x1024 (9313 ms): process 21968 MiB (+21582), device used +21570 MiB, UsedByUs +21003 MiB, tracked 20992 MiB, resident 20994 MiB
+model /home/bglueck/models/flux/schnell-gguf/flux1-schnell-Q8_0.gguf
+baseline: process 386 MiB, device used 434 MiB
+estimate 24389 MiB (TaskModelLoader.Prepare)
+loaded + prepared (17569 ms): process 23598 MiB (+23212), device used +23200 MiB, UsedByUs +22591 MiB, tracked 22589 MiB, resident 22591 MiB
+1 image(s) 1024x1024 (2519 ms): process 23610 MiB (+23224), device used +23212 MiB, UsedByUs +22599 MiB, tracked 22589 MiB, resident 22591 MiB
+4 image(s) 1024x1024 (9412 ms): process 23626 MiB (+23240), device used +23228 MiB, UsedByUs +22600 MiB, tracked 22589 MiB, resident 22591 MiB
