@@ -1002,6 +1002,19 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_KQ_STEPS 0
 #endif
+// Q8_1_G64 / Q8_1B_G64 / Q6_1_G64 (MLX affine 8-bit / 6-bit, group 64; MV_G64B_SUB; MatvecTuning.GroupByteSteps, #2486): the codes
+// decoded four at a time as MV_G64_SUB 3 (mv_unorm4) with the block's scale and offset on the sums, acc + d * sum(q x) + m * sum(x),
+// where load8 spends a shift, a mask, a conversion and a multiply-add on every weight. 8-bit: a 32-bit code word goes through the unpack
+// as it is (q / 255), d * 255 is the scale. 6-bit: the four codes of a word are assembled as bytes 4 q with word operations (the ql
+// nibbles shifted to bits 2..5, the two qh bits to bits 6..7, as Q6_K's in MV_KQ_SUB 3), one unpack gives 4 q / 255, d * 255 / 4 is the
+// scale. 1: a step is one 8-weight group (load8's group). 2: a step is 16 weights with one load of the block's scale and offset:
+// 8-bit two consecutive groups (four code words), 6-bit one 8-byte run of ql, its low nibbles group 0 and its high ones group 1
+// (values 32 further on), with the run's 8 qh bytes loaded once for both. Rounds differently from load8's weights.
+#if defined(WFMT) && (WFMT == FMT_Q8_1_G64 || WFMT == FMT_Q8_1B_G64 || WFMT == FMT_Q6_1_G64) && defined(MV_G64B_SUB) && MV_G64B_SUB
+#define MV_G64B_STEPS MV_G64B_SUB
+#else
+#define MV_G64B_STEPS 0
+#endif
 // MV_KQ_MINS: a run step of a format with sub-block mins (Q4_K, Q5_K).
 #if MV_KQ_STEPS && (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K)
 #define MV_KQ_MINS 1
@@ -1017,12 +1030,12 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #define MV_Q4_UNORM 0
 #endif
 // MV_STEP_ONE_OFFSET: the step's groups share one offset (wm[0]).
-#if MV_G64_STEPS || MV_Q4_UNORM
+#if MV_G64_STEPS || MV_Q4_UNORM || MV_G64B_STEPS == 2
 #define MV_STEP_ONE_OFFSET 1
 #else
 #define MV_STEP_ONE_OFFSET 0
 #endif
-#if MV_G64_STEPS >= 2 || MV_KQ_STEPS >= 2 && MV_KQ_MINS || MV_KQ_STEPS == 4 || MV_Q4_UNORM
+#if MV_G64_STEPS >= 2 || MV_KQ_STEPS >= 2 && MV_KQ_MINS || MV_KQ_STEPS == 4 || MV_Q4_UNORM || MV_G64B_STEPS
 #define MV_STEP_OFFSET 1
 #else
 #define MV_STEP_OFFSET 0
@@ -1032,7 +1045,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_STEP_SCALED 0
 #endif
-#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS || MV_G64_STEPS || MV_KQ_STEPS
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS || MV_G64_STEPS || MV_KQ_STEPS || MV_G64B_STEPS == 2
 #define MV_STEP_GROUPS 2
 #elif MV_IQ_STEPS
 #define MV_STEP_GROUPS MV_IQ_STEPS
@@ -1189,7 +1202,7 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 
 // The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
 // wm: the groups' offsets (MV_STEP_OFFSET; else 0 and unused).
-#if MV_G64_STEPS == 3 || MV_KQ_STEPS >= 3 || MV_Q4_UNORM
+#if MV_G64_STEPS == 3 || MV_KQ_STEPS >= 3 || MV_Q4_UNORM || MV_G64B_STEPS
 // The four bytes of v as floats over 255 (MSL's unpack_unorm4x8_to_float: one conversion for four codes).
 float4 mv_unorm4(uint v)
 {
@@ -1408,6 +1421,51 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     ws[1] = d;
     wm[0] = m;
 #endif
+#elif MV_G64B_STEPS
+    // Group u & 7 (1) or groups / ql run u & 3 (2) of block u >> 3 / u >> 2 (68 / 52 bytes, 4-byte aligned).
+#if WFMT == FMT_Q6_1_G64
+    uint8_t* blk = base + rowBytes * row + uint64_t(u / (8 / MV_STEP_GROUPS)) * 52;
+#else
+    uint8_t* blk = base + rowBytes * row + uint64_t(u / (8 / MV_STEP_GROUPS)) * 68;
+#endif
+    uint* bw = (uint*)blk;
+    uint dm = bw[0];
+#if WFMT == FMT_Q8_1B_G64
+    float d = asfloat(dm << 16), m = asfloat(dm & 0xFFFF0000);
+#else
+    float d = f16tof32(dm & 0xFFFF), m = f16tof32(dm >> 16);
+#endif
+    [ForceUnroll]
+    for (uint i = 0; i < MV_STEP_GROUPS; i++)
+    {
+#if WFMT == FMT_Q6_1_G64
+        // Value group s of the block: the low (s < 4) or high nibbles of the ql run s & 3 and the bits 2 (s >> 1) of the qh bytes
+        // 8 (s & 1) .. as bytes 4 q; what a shift carries in from the neighbouring byte lies outside the masks.
+#if MV_STEP_GROUPS == 2
+        uint s = (u & 3) + 4 * i;
+#else
+        uint s = u & 7;
+#endif
+        uint ql0 = bw[1 + 2 * (s & 3)], ql1 = bw[2 + 2 * (s & 3)];
+        uint qh0 = bw[9 + 2 * (s & 1)], qh1 = bw[10 + 2 * (s & 1)];
+        uint hs = 2 * (s >> 1);
+        uint n0 = s < 4 ? ql0 << 2 : ql0 >> 2, n1 = s < 4 ? ql1 << 2 : ql1 >> 2;
+        float4 v0 = mv_unorm4((n0 & 0x3C3C3C3C) | ((qh0 << (6 - hs)) & 0xC0C0C0C0));
+        float4 v1 = mv_unorm4((n1 & 0x3C3C3C3C) | ((qh1 << (6 - hs)) & 0xC0C0C0C0));
+        ws[i] = d * (255.0 / 4.0);
+#else
+        uint g = (u * MV_STEP_GROUPS + i) & 7;
+        float4 v0 = mv_unorm4(bw[1 + 2 * g]), v1 = mv_unorm4(bw[2 + 2 * g]);
+        ws[i] = d * 255.0;
+#endif
+        [ForceUnroll]
+        for (uint k = 0; k < 4; k++)
+        {
+            w[i][k] = v0[k];
+            w[i][4 + k] = v1[k];
+        }
+    }
+    wm[0] = m;
 #elif MV_FP4_STEPS
     // Sub-block u: its scale (times the global scale of the _GS formats) and its 8 code bytes (4-byte aligned in every layout).
 #if WFMT == FMT_NVFP4
@@ -1502,7 +1560,9 @@ uint step_x(uint u, int i)
     return (u >> 3) * 128 + ((u >> 2) & 1) * 32 + (u & 3) * 8 + uint(i) * 64;
 #elif MV_G64_STEPS
     return (u >> 2) * 64 + ((u >> 1) & 1) * 32 + (u & 1) * 8 + uint(i) * 16;
-#elif MV_FP4_STEPS || MV_IQ_STEPS
+#elif MV_G64B_STEPS == 2 && WFMT == FMT_Q6_1_G64
+    return (u >> 2) * 64 + (u & 3) * 8 + uint(i) * 32;
+#elif MV_FP4_STEPS || MV_IQ_STEPS || MV_G64B_STEPS
     return u * (8 * MV_STEP_GROUPS) + uint(i) * 8;
 #elif MV_STEP_GROUPS == 2
     return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;

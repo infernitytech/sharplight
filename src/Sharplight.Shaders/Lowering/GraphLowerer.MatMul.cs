@@ -301,7 +301,7 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Adds the device's split-K step and experiment macros (<see cref="MatvecTuning.Q4HalfSteps"/>, <see cref="MatvecTuning.Fp4SubBlockSteps"/>, <see cref="MatvecTuning.GridSubBlockSteps"/>, <see cref="MatvecTuning.GroupRunSteps"/>, <see cref="MatvecTuning.KQuantRunSteps"/>,
+    /// Adds the device's split-K step and experiment macros (<see cref="MatvecTuning.Q4HalfSteps"/>, <see cref="MatvecTuning.Fp4SubBlockSteps"/>, <see cref="MatvecTuning.GridSubBlockSteps"/>, <see cref="MatvecTuning.GroupRunSteps"/>, <see cref="MatvecTuning.KQuantRunSteps"/>, <see cref="MatvecTuning.GroupByteSteps"/>,
     /// <see cref="MatvecTuning.ExtraMacros"/>) to a
     /// single-row matvec's: every split-K matvec of a compile takes them (single rows, row-invariant buckets, the multi-output and fused-bias
     /// launches), so a row's sum stays the same in all of them.
@@ -331,6 +331,11 @@ internal sealed partial class GraphLowerer
         if (_opt.Matvec.KQuantRunSteps != 0)
         {
             macros["MV_KQ_SUB"] = $"{_opt.Matvec.KQuantRunSteps}";
+        }
+
+        if (_opt.Matvec.GroupByteSteps != 0)
+        {
+            macros["MV_G64B_SUB"] = $"{_opt.Matvec.GroupByteSteps}";
         }
 
         foreach (var (name, value) in _opt.Matvec.ExtraMacros)
@@ -577,12 +582,27 @@ internal sealed partial class GraphLowerer
         var dualSmall = dualFp8 || dualGemm2 is not null ? null : EmitDualSmallMatrixGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]",
             [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueSource(a, bNode, group, output, "matmul.slang"),
             output, fusedBelow);
-        _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow && !(dualFp8 && dualFp8Serves(rows(b))) && !nativeDual(rows(b))
-                                && !(dualGemm2?.Invoke(rows(b)) ?? false) && !(dualSmall?.Invoke(rows(b)) ?? false) && !(kquantDual?.Invoke(rows(b)) ?? false)
-                                && !(mmqDual?.Invoke(rows(b)) ?? false) && !fp4Dual(rows(b));
-        LowerMatMul(a);
-        LowerMatMul(bNode);
-        LowerElementwise(group, [output]);
+        bool FusedServes(long r) => (dualFp8 && dualFp8Serves(r)) || nativeDual(r) || (dualGemm2?.Invoke(r) ?? false) || (dualSmall?.Invoke(r) ?? false)
+                                    || (kquantDual?.Invoke(r) ?? false) || (mmqDual?.Invoke(r) ?? false) || fp4Dual(r);
+        // #2487: where the fused launches serve every row count up to x's bound (K-quant pairs on CUDA: the int-dot matvec, the K-quant
+        // decode GEMM's and the int8 MMA GEMM's dual forms), the separate products never run. Lowering them anyway placed both [rows, N]
+        // f32 products in the arena next to the group's output and its f16 / q8_1 copies: the RTX 4090 decode arena of Llama-3.2-3B /
+        // Qwen3-4B Q4_K_M at 2048 rows 344 / 387 MiB, without them 216 / 235.
+        long maxRows = x.Shape[0] * rowsPerLead;
+        bool separate = false;
+        for (long r = fusedBelow + 1; r <= maxRows && !separate; r++)
+        {
+            separate = !FusedServes(r);
+        }
+
+        if (separate)
+        {
+            _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) > fusedBelow && !FusedServes(rows(b));
+            LowerMatMul(a);
+            LowerMatMul(bNode);
+            LowerElementwise(group, [output]);
+        }
+
         _launchCondition = outer;
     }
 

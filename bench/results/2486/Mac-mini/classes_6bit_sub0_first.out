@@ -1,0 +1,5 @@
+phase gateup 468435592.3 468439597.8 dispatches 14256 ms/dispatch median 0.2732 min 0.2727 first 0.4418 idle 0.197 148 GB/s
+phase down 468439642.7 468443645.5 dispatches 27756 ms/dispatch median 0.1391 min 0.1378 first 0.1419 idle 0.168 145 GB/s
+phase qkv 468443693.6 468447694.4 dispatches 43020 ms/dispatch median 0.0878 min 0.0863 first 0.0896 idle 0.177 145 GB/s
+phase o 468447728.3 468451730.3 dispatches 61740 ms/dispatch median 0.0601 min 0.0588 first 0.0685 idle 0.167 142 GB/s
+phase logits 468452101.7 468456105.3 dispatches 1860 ms/dispatch median 2.0870 min 2.0844 first 3.6887 idle 0.191 151 GB/s

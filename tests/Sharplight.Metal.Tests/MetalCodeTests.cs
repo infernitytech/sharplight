@@ -1140,6 +1140,7 @@ public sealed class MetalCodeTests
         Assert.False(m1.GridSubBlockSteps);
         Assert.Equal(0, m1.GroupRunSteps);
         Assert.Equal(0, m1.KQuantRunSteps);
+        Assert.Equal(0, m1.GroupByteSteps);
         Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.Equal(2, m6.Q4HalfSteps);
@@ -1147,6 +1148,7 @@ public sealed class MetalCodeTests
         Assert.True(m6.GridSubBlockSteps);
         Assert.Equal(3, m6.GroupRunSteps);
         Assert.Equal(3, m6.KQuantRunSteps);
+        Assert.Equal(2, m6.GroupByteSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
         Assert.Equal(2048, m6.SplitKSubgroupsMinK);
         Assert.Empty(m6.RowsPerSubgroupFormats);
