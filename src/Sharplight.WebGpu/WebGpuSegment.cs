@@ -63,6 +63,17 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     // a launch faster than the GPU runs it, so later pieces can be larger while the GPU still never waits for the host.
     private static readonly double s_submitGrowth = Math.Max(1, FeatureToggles.ReadDouble("SHARPLIGHT_WEBGPU_SUBMIT_GROWTH") ?? 1.5);
 
+    // SHARPLIGHT_WEBGPU_READBACK_IN_RUN=0 reads every output with a submission of its own after the execution (#2475; an A/B switch).
+    // On: the ranges a caller read after the last execution are copied into the segment's read-back buffer in the execution's last piece,
+    // so reading them maps that buffer without one more submission (~19 µs of GPU time each on an RTX 4090, #2461).
+    private static readonly bool s_readBackInRun = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_READBACK_IN_RUN") ?? true;
+
+    /// <summary>Ranges above this size are not copied ahead (#2475): read-back memory and copy time for reads that are rare and large.</summary>
+    private const ulong MaxReadBackBytes = 16 << 20;
+
+    /// <summary>Offset alignment of the ranges in the read-back buffer (mapping needs 8; 256 keeps copies on whole cache lines).</summary>
+    private const ulong ReadBackAlignment = 256;
+
     // SHARPLIGHT_WEBGPU_CONSTANT_SLOTS=0 leaves the pointer arguments' slots to the parameters instead of compiling them in (#2132; A/B).
     private static readonly bool s_constantSlots = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_CONSTANT_SLOTS") ?? true;
 
@@ -148,6 +159,12 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
     private Task? _pendingRun;
     private bool _weightsResident;
     private bool _disposed;
+    /// <summary>The ranges read after executions (#2475): those read since the last execution are copied ahead at the end of the next.</summary>
+    private readonly List<ReadBackRange> _readBacks = [];
+    private nint _readBackBuffer;
+    private ulong _readBackSize;
+    /// <summary>The context's <see cref="WebGpuContext.WorkEpoch"/> after the last execution's read-back copies; -1 when none hold.</summary>
+    private long _readBackEpoch = -1;
 
     internal WebGpuSegment(WebGpuDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
     {
@@ -606,7 +623,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             Span<byte> count = stackalloc byte[4];
             foreach (var (symbol, slot) in _program.ProducedSymbols)
             {
-                Read(_buffers[slot.Buffer], (ulong)slot.ByteOffset, count);
+                ReadOutput(_buffers[slot.Buffer], (ulong)slot.ByteOffset, count);
                 parameters.Symbols[symbol] = Math.Clamp(BitConverter.ToInt32(count), 0, _options.Bound(symbol));
             }
 
@@ -634,7 +651,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
 
         var rt = _buffers[_program.RuntimeBuffer];
         Write(rt, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(slots.AsSpan(0, (int)Math.Min(64, rt.Size / 4))));
-        Run(_program.Launches, new Bindings(symbols));
+        Run(_program.Launches, new Bindings(symbols), readBack: s_readBackInRun);
     }
 
     // Waits for the execution a sparse segment runs on a worker thread (rethrowing its failure).
@@ -655,7 +672,7 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var r = _program.OutputRefs[value];
-            Read(_buffers[r.Buffer], (ulong)r.ByteOffset, destination);
+            ReadOutput(_buffers[r.Buffer], (ulong)r.ByteOffset, destination);
         }
     }
 
@@ -779,8 +796,11 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         return new LaunchPlan(order, windows, readOnly, pointerSlots, arguments, symbolWords, handles);
     }
 
-    private void Run(IReadOnlyList<KernelLaunch> launches, Bindings bindings)
+    // Records and submits the launches; `readBack` (an execution's) also copies the ranges read after the last execution into the
+    // read-back buffer before the last submission (#2475).
+    private void Run(IReadOnlyList<KernelLaunch> launches, Bindings bindings, bool readBack = false)
     {
+        _readBackEpoch = -1;
         if (launches.Count == 0)
         {
             return;
@@ -888,8 +908,10 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             }
         }
 
+        bool copied = readBack && RecordReadBacks();
         long recorded = Stopwatch.GetTimestamp();
         ctx.Flush();
+        _readBackEpoch = copied ? ctx.WorkEpoch : -1;
         _lastRunTimings = new SegmentRunTimings(_profileMs, Stopwatch.GetElapsedTime(started, recorded).TotalMilliseconds,
             Stopwatch.GetElapsedTime(recorded).TotalMilliseconds, 0, false, false);
     }
@@ -1524,6 +1546,93 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
         words.AsSpan((int)(offset - start), destination.Length).CopyTo(destination);
     }
 
+    // Reads an output or a produced symbol after an execution (#2475): from the read-back buffer when the execution copied the range there
+    // and nothing that can change a buffer was recorded since, otherwise with a submission of its own. Either way the range is copied
+    // ahead at the end of the next execution, at the size read now.
+    private void ReadOutput(WebGpuBuffer buffer, ulong offset, Span<byte> destination)
+    {
+        if (destination.IsEmpty)
+        {
+            return;
+        }
+
+        ulong start = offset / 4 * 4;
+        ulong end = Math.Min(buffer.Size, AlignUp(offset + (ulong)destination.Length, 4));
+        ulong at = buffer.Offset + start, length = end - start;
+        var range = _readBacks.Find(r => r.Handle == buffer.Handle && r.Start == at);
+        if (range is not null && range.Copied >= length && _readBackEpoch >= 0 && _readBackEpoch == _dev.Context.WorkEpoch)
+        {
+            if (start == offset && length == (ulong)destination.Length)
+            {
+                _dev.Context.ReadMapped(_readBackBuffer, range.StagingOffset, destination);
+            }
+            else
+            {
+                var words = new byte[length];
+                _dev.Context.ReadMapped(_readBackBuffer, range.StagingOffset, words);
+                words.AsSpan((int)(offset - start), destination.Length).CopyTo(destination);
+            }
+        }
+        else
+        {
+            Read(buffer, offset, destination);
+        }
+
+        if (!s_readBackInRun || length > MaxReadBackBytes)
+        {
+            return;
+        }
+
+        if (range is null)
+        {
+            range = new ReadBackRange(buffer.Handle, at);
+            _readBacks.Add(range);
+        }
+
+        range.Length = length;
+        range.Read = true;
+    }
+
+    // Copies the ranges read since the last execution into the read-back buffer (in the open command batch) and drops the others; false
+    // when there are none.
+    private bool RecordReadBacks()
+    {
+        _readBacks.RemoveAll(r => !r.Read);
+        if (_readBacks.Count == 0)
+        {
+            return false;
+        }
+
+        ulong total = 0;
+        foreach (var range in _readBacks)
+        {
+            range.StagingOffset = total;
+            total = AlignUp(total + range.Length, ReadBackAlignment);
+        }
+
+        var ctx = _dev.Context;
+        if (_readBackSize < total)
+        {
+            if (_readBackBuffer != 0)
+            {
+                ctx.ReleaseBuffer(_readBackBuffer);
+            }
+
+            _readBackBuffer = 0;
+            _readBackBuffer = ctx.CreateBuffer(total, WgpuBufferUsage.MapRead | WgpuBufferUsage.CopyDst);
+            _readBackSize = total;
+        }
+
+        foreach (var range in _readBacks)
+        {
+            ctx.CopyBuffer(range.Handle, range.Start, _readBackBuffer, range.StagingOffset, range.Length);
+            range.Copied = range.Length;
+            range.Read = false;
+        }
+
+        return true;
+    }
+
     private static ulong AlignUp(ulong value, ulong alignment) => (value + alignment - 1) / alignment * alignment;
 
     private void ReleaseBindGroups()
@@ -1595,6 +1704,11 @@ internal sealed class WebGpuSegment : IDiskExpertBankSegment, IProfiledSegment
             if (_parameters != 0)
             {
                 _dev.Context.ReleaseBuffer(_parameters);
+            }
+
+            if (_readBackBuffer != 0)
+            {
+                _dev.Context.ReleaseBuffer(_readBackBuffer);
             }
 
             if (_querySet != 0)

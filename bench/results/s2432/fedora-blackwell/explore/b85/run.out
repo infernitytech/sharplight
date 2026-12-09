@@ -1,0 +1,6 @@
+00:33:48 qwen27b-nvfp4.sharplight-cuda try 1
+foreign mean max secs: 0.5 16 150; mean host load 5.0
+{"concurrency": 64, "requests": 256, "errors": 0, "wall_s": 97.93303242098773, "agg_tok_s": 669.1919812947116, "out_tokens": 65536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.015625, "shared_prefix_words": 0, "per_stream_tok_s": 33.424378498043275, "ttft_p50_ms": 176.18458569631912, "ttft_p9
+done qwen27b-nvfp4.sharplight-cuda
+rc=0
+ALLDONE

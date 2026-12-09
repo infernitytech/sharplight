@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/parakeet-tdt-0.6b-v3 (speech-recognition)
+baseline: process 386 MiB
+estimate 3247 MiB (TaskModelLoader.Prepare)
+loaded + prepared (20305 ms): process 3088 MiB (+2702), UsedByUs +2675 MiB (peak +2675), tracked 2670 MiB (peak 2670), resident 2675 MiB
+transcribe obama-45s.wav (45.0 s, 675 chars, 105 ms): process 3088 MiB (+2702), UsedByUs +2675 MiB (peak +2675), tracked 2670 MiB (peak 2670), resident 2675 MiB
+peak: UsedByUs +2675 MiB, compilations 2670 MiB; estimate 3247 MiB (at or above the peak)

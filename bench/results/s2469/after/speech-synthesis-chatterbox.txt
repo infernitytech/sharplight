@@ -1,0 +1,6 @@
+model /home/bglueck/models/tts/chatterbox (speech-synthesis)
+baseline: process 386 MiB
+estimate 9190 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6274 ms): process 6938 MiB (+6552), UsedByUs +6452 MiB (peak +6452), tracked 2414 MiB (peak 2414), resident 6452 MiB
+synthesize 169 chars (2611 ms): process 6950 MiB (+6564), UsedByUs +6459 MiB (peak +6472), tracked 2414 MiB (peak 2414), resident 6452 MiB
+peak: UsedByUs +6472 MiB, compilations 2414 MiB; estimate 9190 MiB (at or above the peak)

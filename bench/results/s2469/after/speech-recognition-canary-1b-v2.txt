@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/canary-1b-v2 (speech-recognition)
+baseline: process 386 MiB
+estimate 4789 MiB (TaskModelLoader.Prepare)
+loaded + prepared (3862 ms): process 4608 MiB (+4222), UsedByUs +4204 MiB (peak +4204), tracked 4199 MiB (peak 4199), resident 4204 MiB
+transcribe obama-45s.wav (45.0 s, 677 chars, 326 ms): process 4610 MiB (+4224), UsedByUs +4205 MiB (peak +4205), tracked 4199 MiB (peak 4199), resident 4204 MiB
+peak: UsedByUs +4205 MiB, compilations 4199 MiB; estimate 4789 MiB (at or above the peak)

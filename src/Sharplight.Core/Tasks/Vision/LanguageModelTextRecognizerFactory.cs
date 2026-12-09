@@ -1,4 +1,6 @@
+using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Vision;
@@ -20,4 +22,16 @@ internal sealed class LanguageModelTextRecognizerFactory : ITaskClientFactory
            && model.Definition.SourceMetadata.ContainsKey(CanonicalKeys.RecognitionTasks);
 
     public ITaskClient Create(TaskModel model) => new LanguageModelTextRecognizerClient(model);
+
+    /// <summary>
+    /// The client's session on <see cref="WellKnown.DecodeMultimodalGraph"/> and its vision encoder, both kept from the first request on (#2469). The
+    /// compilations go through the <see cref="LlmModel"/> view, so the model's tracked compilations do not see them; sized as the view compiles them.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model)
+    {
+        using var llm = new LlmModel(model, leaveOpen: true);
+        var session = llm.EstimateSession(WellKnown.DecodeMultimodalGraph);
+        var vision = llm.EstimateVisionFootprint();
+        return new ModelFootprint(session.WeightBytes + vision.WeightBytes, session.StateBytes + vision.StateBytes, session.ActivationBytes + vision.ActivationBytes);
+    }
 }

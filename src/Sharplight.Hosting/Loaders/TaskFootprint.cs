@@ -10,7 +10,10 @@ namespace Sharplight.Hosting.Loaders;
 /// an image generator's activations follow its native image size and the denoiser's width, which a share of the files misses (SDXL base at
 /// 1024² holds 9.6 GB of compilations against 6.3 GB from its files; FLUX.1-schnell counted its T5 encoder's 3.4 GB at 25 % for activations it
 /// does not have). Video generators (#2449) follow frames × width × height, upscalers their tile window and segmenters their input size the same
-/// way. Other kinds, factories without an estimate and models whose definition does not load keep <see cref="FileFootprint"/>.
+/// way. Speech recognizers, speech synthesizers and OCR models (#2469) count the graphs and language-model sessions their clients compile outside
+/// <see cref="TaskModel.CompileComponent"/> too (Qwen3-ASR's session, Kokoro's acoustic decoder at its frame bound, GOT-OCR's session and
+/// vision tower: the file rule was 1.2-6 times under them). Depth estimation, object detection and image classification stay on the file rule, which
+/// is above their peaks. Other kinds, factories without an estimate and models whose definition does not load keep <see cref="FileFootprint"/>.
 /// </summary>
 internal static class TaskFootprint
 {
@@ -22,6 +25,9 @@ internal static class TaskFootprint
         ModelKinds.ImageUpscaling,
         ModelKinds.ImageSegmentation,
         ModelKinds.SemanticSegmentation,
+        ModelKinds.SpeechRecognition,
+        ModelKinds.SpeechSynthesis,
+        ModelKinds.Ocr,
     };
 
     /// <summary>

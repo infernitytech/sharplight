@@ -1,0 +1,7 @@
+model /home/bglueck/models/vision/dinat-mini-in1k-224 (image-classification)
+baseline: process 386 MiB
+estimate 351 MiB (TaskModelLoader.Prepare)
+loaded + prepared (6404 ms): process 512 MiB (+126), UsedByUs +92 MiB (peak +92), tracked 92 MiB (peak 92), resident 92 MiB
+image-classification 1024x768 (12 ms): process 512 MiB (+126), UsedByUs +96 MiB (peak +96), tracked 92 MiB (peak 92), resident 92 MiB
+image-classification 640x480 (2 ms): process 512 MiB (+126), UsedByUs +96 MiB (peak +96), tracked 92 MiB (peak 92), resident 92 MiB
+peak: UsedByUs +96 MiB, compilations 92 MiB; estimate 351 MiB (at or above the peak)

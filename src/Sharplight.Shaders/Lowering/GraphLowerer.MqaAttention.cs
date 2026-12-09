@@ -143,7 +143,7 @@ internal sealed partial class GraphLowerer
         long maxRows = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
         var part = DecodeScratch(plan, mqa, maxRows);
         var kernel = Lib("attention.slang", "fa_mqa", mqa.Macros);
-        List<KernelVariant> variants = [Always(kernel, b => new Grid((uint)mqa.Groups, (uint)Rows(b, q), (uint)mqa.MaxSplits(Rows(b, q))))];
+        List<KernelVariant> variants = [Always(kernel, b => Grid.DecodeRows(mqa.Groups, Rows(b, q), mqa.MaxSplits(Rows(b, q))))];
         EmitAttentionLaunch(plan, variants, part, 0, split: true);
         EmitDecodeCombine(plan, part, mqa, mqa.When);
     }

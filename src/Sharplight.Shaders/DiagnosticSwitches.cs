@@ -499,6 +499,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool IntDotQ8Copy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_SHARED_X=0</c>: on WGSL the single-row int-dot matvec reads the q8_1 row of a <c>quantize_q8_1</c> launch of its own
+    /// instead of quantizing the f32 row into shared memory per workgroup (<c>MQ_XS</c>, #2481).
+    /// </summary>
+    public static bool IntDotSharedX { get; } = IsNotZero("SHARPLIGHT_MMVQ_SHARED_X");
+
     /// <summary>False keeps the grid formats (IQ2 / IQ3) of routed experts off the integer-dot expert matvec (<c>SHARPLIGHT_MMVQ_GRID=0</c>).</summary>
     public static bool IntDotGridFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_GRID");
 
@@ -633,6 +639,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced integer-dot matvec layout (weight rows per workgroup, subgroups per workgroup), or null.</summary>
     public static int[]? IntDotLayout { get; } = Read("SHARPLIGHT_MMVQ_LAYOUT")?.Split(',').Select(int.Parse).ToArray();
+
+    /// <summary>
+    /// Forced layout of the single-row int-dot matvec that quantizes x itself (<c>MQ_XS</c>, #2481): weight rows per lane group, subgroups
+    /// per workgroup and lanes per row group (<c>SHARPLIGHT_MMVQ_SHARED_X_LAYOUT=rows,subgroups,lanes</c>), or null.
+    /// </summary>
+    public static int[]? IntDotSharedXLayout { get; } = Read("SHARPLIGHT_MMVQ_SHARED_X_LAYOUT")?.Split(',').Select(int.Parse).ToArray();
 
     /// <summary>Weight formats of the int8 tensor-core GEMM ("0", "all" or a comma-separated list), or null for the default.</summary>
     public static string? MmqFormats { get; } = Read("SHARPLIGHT_MMQ");

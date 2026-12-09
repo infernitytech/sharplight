@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Speech;
@@ -33,4 +34,10 @@ internal sealed class FrameSpeechRecognizerFactory : ITaskClientFactory
     }
 
     public ITaskClient Create(TaskModel model) => new FrameSpeechRecognizer(model, _services);
+
+    /// <summary>
+    /// The encoder graph and, for transducers, the prediction and joint graphs <see cref="FrameSpeechRecognizer"/> compiles at its warm-up and keeps
+    /// (<see cref="SpeechFootprints.Frame"/>; #2469). The window and streaming encoders of live transcription compile beside them.
+    /// </summary>
+    public ModelFootprint? EstimateFootprint(TaskModel model) => SpeechFootprints.Frame(model);
 }

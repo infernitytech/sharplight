@@ -1,0 +1,6 @@
+model /home/bglueck/models/hf/GigaAM-v3-rnnt (speech-recognition)
+baseline: process 386 MiB
+estimate 1251 MiB (TaskModelLoader.Prepare)
+loaded + prepared (2448 ms): process 1134 MiB (+748), UsedByUs +544 MiB (peak +544), tracked 539 MiB (peak 539), resident 544 MiB
+transcribe obama-45s.wav (45.0 s, 26 chars, 155 ms): process 1134 MiB (+748), UsedByUs +544 MiB (peak +544), tracked 539 MiB (peak 539), resident 544 MiB
+peak: UsedByUs +544 MiB, compilations 539 MiB; estimate 1251 MiB (at or above the peak)

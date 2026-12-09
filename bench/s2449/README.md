@@ -17,3 +17,8 @@ PROBE_GRAPHS=1 ...   # also each component graph's estimate and the client facto
 ```
 
 Output of the #2449 runs: `bench/results/s2449/{video,vision}.txt`; report docs/benchmarks/2449.md.
+
+#2469 added speech recognition (`PROBE_AUDIO`, default `~/models/audio/obama-45s.wav`; `PROBE_LANGUAGE`, default `en`), speech synthesis
+(`PROBE_VOICE` / `PROBE_VOICE_TEXT` for voice-cloning models), depth estimation, object detection, OCR, image classification and embedding
+requests, and `PROBE_COMPILE=1` (with `PROBE_GRAPHS=1`: each graph compiled alone, its size beside its estimate). Output: `bench/results/s2469/`,
+report docs/benchmarks/2469.md.

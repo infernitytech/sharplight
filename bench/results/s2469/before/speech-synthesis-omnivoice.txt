@@ -1,0 +1,6 @@
+model /home/bglueck/models/tts/omnivoice (speech-synthesis)
+baseline: process 386 MiB
+estimate 4151 MiB (TaskModelLoader.Prepare)
+loaded + prepared (21933 ms): process 3746 MiB (+3360), UsedByUs +3326 MiB (peak +3326), tracked 3320 MiB (peak 3320), resident 3326 MiB
+synthesize 169 chars (1610 ms): process 3750 MiB (+3364), UsedByUs +3328 MiB (peak +3331), tracked 3320 MiB (peak 3320), resident 3326 MiB
+peak: UsedByUs +3331 MiB, compilations 3320 MiB; estimate 4151 MiB (at or above the peak)

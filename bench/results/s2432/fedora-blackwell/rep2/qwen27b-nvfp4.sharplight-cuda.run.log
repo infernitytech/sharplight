@@ -1,0 +1,7 @@
+ready=1 after 18 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 51.689885915024206, "agg_tok_s": 950.9016924665616, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 16.520815071928897, "ttft_p50_ms": 821.1881339957472, "
+== poisson c64 rate 2.6001/s
+{"concurrency": 64, "requests": 256, "errors": 0, "wall_s": 110.25618200900499, "agg_tok_s": 594.397509562298, "out_tokens": 65536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.015625, "shared_prefix_words": 0, "per_stream_tok_s": 35.94742349276176, "ttft_p50_ms": 170.65945820650086, "ttft_p95
+done qwen27b-nvfp4.sharplight-cuda
+rc=0
