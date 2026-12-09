@@ -1876,7 +1876,7 @@ internal sealed partial class GraphLowerer
                     return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
                         ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, wave, reduceCost: !splitHalf));
                 }
-                : rows => ChooseSimtSplit(N, K, rows);
+                : rows => ChooseSimtSplit(N, K, rows, x.Shape[0] * rowsPerLead);
 
         // Batch-invariant serving (#1471): gemm_cm2 from one row where the plan reaches it (BatchInvariantMatMul), with one K split for every
         // row count: the split of BatchInvariantSplitRows rows (decode batches fill the GPU), so the partials and their reduction sum each

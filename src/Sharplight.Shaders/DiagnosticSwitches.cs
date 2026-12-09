@@ -2810,6 +2810,12 @@ internal static class DiagnosticSwitches
     public static bool SmallMatrixResidual { get; } = IsNotZero("SHARPLIGHT_SG_RESIDUAL");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_SIMT_SPLIT_CAP=0</c>): where the split-K partials live in the activation arena (WebGPU, #2453) the SIMT GEMM's
+    /// K split of a batch below the largest is not capped at the partial bytes the largest batch needs (as before #2470).
+    /// </summary>
+    public static bool SimtSplitCap { get; } = IsNotZero("SHARPLIGHT_SIMT_SPLIT_CAP");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K
     /// products of many tiles split K in two where the half waves save 10 %.
     /// </summary>

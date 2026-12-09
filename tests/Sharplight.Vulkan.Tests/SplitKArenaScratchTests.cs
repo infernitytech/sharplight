@@ -68,8 +68,11 @@ public sealed class SplitKArenaScratchTests
             Assert.DoesNotContain(launch.Reads.Concat(launch.Writes), r => !r.Equals(partial) && r.Overlaps(partial));
         }
 
-        // The arena holds the largest partials beside the values live with them, and no more than the two buffers together did.
-        Assert.True(arena.Bytes >= scratchBytes, $"arena {arena.Bytes} < partials {scratchBytes}");
+        // The arena holds the largest partials beside the values live with them, and no more than the two buffers together did (its
+        // partials can be smaller than the rotating buffers': OrderedDevicesCapTheSplitAtTheLargestBatchsPartials).
+        long orderedScratch = split.Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal))
+            .Max(l => l.Writes.Where(r => r.Buffer == arena).Max(r => r.End - r.Start));
+        Assert.True(arena.Bytes >= orderedScratch, $"arena {arena.Bytes} < partials {orderedScratch}");
         Assert.True(arena.Bytes <= rotatingArena + scratchBytes, $"arena {arena.Bytes} > {rotatingArena} + {scratchBytes}");
 
         // The partials are read by their own matmul only: a later launch reading those bytes reads what a launch in between wrote there.
@@ -98,5 +101,34 @@ public sealed class SplitKArenaScratchTests
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// #2470: where the partials are in the arena, no batch's SIMT split asks for more partial bytes than the largest batch's split (the
+    /// arena is laid out once for the largest batch): the [1024 → 4096] product splits 448 rows in 4 (1,792 rows of partials) on devices
+    /// with their own buffers, against 2 x 512 at 512 rows; ordered devices split 448 rows in 2.
+    /// </summary>
+    [Fact]
+    public void OrderedDevicesCapTheSplitAtTheLargestBatchsPartials()
+    {
+        static (long Worst, long AtMax) PartialRows(KernelLaunch launch)
+        {
+            long PartialRowsAt(long rows)
+            {
+                var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
+                return launch.Select(b) is { } variant ? variant.Grid(b).Z * rows : rows;
+            }
+
+            return (Enumerable.Range(1, MaxRows).Max(r => PartialRowsAt(r)), PartialRowsAt(MaxRows));
+        }
+
+        var rotating = SplitLaunches(Lower(ordered: false, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(PartialRows).ToList();
+        var ordered = SplitLaunches(Lower(ordered: true, out _)).Where(l => !l.Name.EndsWith("reduce", StringComparison.Ordinal)).Select(PartialRows).ToList();
+        Assert.Equal(rotating.Count, ordered.Count);
+        Assert.Contains(rotating, p => p.Worst > p.AtMax);
+        Assert.All(ordered, p => Assert.True(p.Worst <= p.AtMax, $"{p.Worst} partial rows at a smaller batch, {p.AtMax} at {MaxRows} rows"));
+
+        // The largest batch keeps its split.
+        Assert.Equal(rotating.Select(p => p.AtMax), ordered.Select(p => p.AtMax));
     }
 }
