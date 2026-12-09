@@ -1280,7 +1280,14 @@ internal sealed partial class GraphLowerer
             multiBias = null;
         }
 
+        if (residualSmall && epilogue is not null && outer is null && !skinnyHere && !library && belowFrom == long.MaxValue)
+        {
+            // #2427: the store may read / write the residual as bf16 planes from the rows every step of which it serves.
+            _smallResidualStores[n] = (epilogue, Math.Max(MatvecMaxRows, wideMmaRows) + 1);
+        }
+
         var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias, elsewhere) : null;
+        _smallResidualStores.Remove(n);
         _launchCondition = outer;
         if (cacheStore is { } stored)
         {

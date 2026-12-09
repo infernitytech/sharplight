@@ -100,6 +100,11 @@ void mm_store_split(Params p, uint64_t t, uint n, float v)
 // Kernels with the split form store through mm_store_split (gemm_mmq, splitk_reduce); MM_STORE keeps the others of the file compiling.
 #define MM_STORE(v, t, n) (v)
 #elif MM_EPI
+// RES16_IN (gemm_sg's unsplit MM_EPI store on tensor operations, #2427: the bf16 residual stream of #1483 on Metal): epilogue tensor e0
+// (the residual rows, kind 2) holds bf16 values, element (t, n) at 16-bit word t N + n of its bytes.
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
 // Element of epilogue tensor e for output (t, n): kind 0 one scalar, 1 a row vector over the output columns, 2 a dense
 // tensor of the output's shape.
 float mm_epi_arg(float* e, uint kind, uint64_t t, uint n)
@@ -111,7 +116,9 @@ float mm_epi_arg(float* e, uint kind, uint64_t t, uint n)
 float mm_store_value(float v, Params p, uint64_t t, uint n)
 {
     float a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0;
-#if MM_EPI_ARGS > 0
+#if MM_EPI_ARGS > 0 && RES16_IN
+    a0 = bf2f(((uint16_t*)p.e0)[t * N + n]);
+#elif MM_EPI_ARGS > 0
     a0 = mm_epi_arg(p.e0, MM_EPI_K0, t, n);
 #endif
 #if MM_EPI_ARGS > 1

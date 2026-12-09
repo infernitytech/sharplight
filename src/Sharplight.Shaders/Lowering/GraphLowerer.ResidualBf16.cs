@@ -24,14 +24,24 @@ internal sealed partial class GraphLowerer
     /// found on FP8 models), for f16 / bf16 weights only under <see cref="MatrixPrecision.Fast"/> / <see cref="MatrixPrecision.Reduced"/>
     /// (<see cref="MatrixPrecision.Strict"/> promises float32 accuracy for dense BF16 models; #1483: KL to Full 4-6e-6 -> 6-8e-5 with bf16);
     /// <see cref="PerformanceOptions.Bf16ResidualStream"/> forces it for a load (#1966), <c>SHARPLIGHT_RESIDUAL_BF16</c> for the process.
+    /// <paramref name="smallMatrix"/>: the store is Metal's <c>gemm_sg</c> on tensor operations (#2427), where the stream is opt-in under
+    /// every precision — Apple M6, Qwen3-4B (MLX 4-bit): the norm launches of a 2,048-row pass 16.0 -> 10.1 ms of 947, pp2048 +0.9 %, the
+    /// residual stores themselves unchanged; KL to the f32 stream 1.1e-4, wikitext-2 PPL 13.695 -> 13.700 (docs/benchmarks/2427.md).
     /// </summary>
-    private bool ResidualBf16Stream(bool quantizedWeights)
-        => DiagnosticSwitches.ResidualBf16 ?? _opt.Compile.Performance.Bf16ResidualStream ?? _opt.Compile.MatrixPrecision switch
+    private bool ResidualBf16Stream(bool quantizedWeights, bool smallMatrix = false)
+        => DiagnosticSwitches.ResidualBf16 ?? _opt.Compile.Performance.Bf16ResidualStream ?? (!smallMatrix && _opt.Compile.MatrixPrecision switch
         {
             MatrixPrecision.Full => false,
             MatrixPrecision.Strict => quantizedWeights,
             _ => true,
-        };
+        });
+
+    /// <summary>
+    /// The residual stores of Metal's <c>gemm_sg</c> on tensor operations (#2318) noted while their matmul is lowered, by matmul: the residual
+    /// Add and the first row count from which the launches before the GEMM (matvecs, the two-tile few-row MMA) leave every step to it (#2427,
+    /// <see cref="SmallMatrixResidualBf16"/>).
+    /// </summary>
+    private readonly Dictionary<Node, (MatMulEpilogue Residual, long Floor)> _smallResidualStores = [];
 
     /// <summary>
     /// The first step (in rows) from which the residual store of matmul <paramref name="p"/> writes the residual Add <paramref name="residual"/>'s
@@ -42,11 +52,12 @@ internal sealed partial class GraphLowerer
     /// is the store's own residual input's (<see cref="ResidualBf16ReadRows"/>): y and the input overlap only with the same rows.
     /// <paramref name="quantizedWeights"/>: the store is an FP8 / NVFP4 GEMM's (<see cref="ResidualBf16Stream"/>).
     /// </summary>
-    private long ResidualBf16MinRows(MatMulPlan p, MatMulEpilogue residual, TensorRef y, TensorRef res, long readRows, long storeMin, bool quantizedWeights)
+    private long ResidualBf16MinRows(MatMulPlan p, MatMulEpilogue residual, TensorRef y, TensorRef res, long readRows, long storeMin, bool quantizedWeights,
+        bool smallMatrix = false)
     {
         var sum = residual.Output;
         // Batch-invariant serving (#1472): no bf16 store that only steps from storeMin rows take.
-        if (!ResidualBf16Stream(quantizedWeights) || _opt.Compile.BatchInvariant || _opt.MatMulInputStatistics is not null
+        if (!ResidualBf16Stream(quantizedWeights, smallMatrix) || _opt.Compile.BatchInvariant || _opt.MatMulInputStatistics is not null
             || y.Type != DataType.F32 || !y.IsDense || y.Rank != 2 || y.Buffer != _arena || p.N % 2 != 0 || _segmentOutputs.Contains(sum) || _bf16Planes.ContainsKey(sum)
             || storeMin > p.X.Shape[0] * p.RowsPerLead || (Range(res).Overlaps(Range(y)) && readRows != storeMin)
             || ResidualBf16Readers(sum) is not { } readers)
