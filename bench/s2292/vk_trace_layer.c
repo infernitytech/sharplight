@@ -4,8 +4,9 @@
 //                instead of the buffer barriers, 4 a global memory barrier with the original stages, 3 dropped (wrong results: a bound only)
 //   BL_FORCE=1   a compute-to-compute barrier before every vkCmdDispatch (the Vulkan provider with WebGPU's ordering)
 //   BL_NOROBUST  1 robustBufferAccess2 off, 2 also robustBufferAccess off (in vkCreateDevice)
-//   BL_TIMELINE  1 timestamps at the start / end of every command buffer of the last device created; prints per cluster of command
-//                buffers (split at GPU gaps > 40 us, i.e. one decode step) its span, busy and idle time; 2 also the command buffers of a few
+//   BL_TIMELINE  1 timestamps before / after every command buffer submitted to a compute queue of the last device created (in small
+//                command buffers of the layer around it, so replayed command buffers are timed too, #2543); prints per cluster of command
+//                buffers (split at GPU gaps > 40 us, i.e. one decode step) its span, busy and idle time; 2 also the command buffers of a few clusters
 //   BL_GAP_US=n  (with BL_TIMELINE) clusters split at GPU gaps > n us instead of 40, so a decode step whose GPU waits longer for the host
 //                inside the step (large submissions, #2461) stays one cluster, its waits counted as idle
 //   BL_DUMP=dir  writes every shader module's SPIR-V to dir/<fnv1a-64>.spv; BL_SUBST=dir replaces a module by dir/<same name>.spv
@@ -15,6 +16,7 @@
 //                shared / local memory, instructions on NVIDIA) with its module hash and entry point (#2462)
 //   BL_MEM=1     prints every vkAllocateMemory (size, memory type, its property flags and heap; #2483) and with BL_MEM=2 also every
 //                vkBindBufferMemory (buffer size and usage, the memory's offset)
+//   BL_SEQ=n     prints the first n recorded dispatches in order (module hash, entry point, workgroups), to map modules to launches (#2543)
 //   BL_SKIP=h,.. drops every dispatch of the pipelines built from these modules (wrong results): with BL_MODE=3 the busy time that
 //                goes away is that kernel's share of the barrier-free GPU time (#2462)
 #include <vulkan/vulkan.h>
@@ -22,6 +24,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
+#include <pthread.h>
 
 static PFN_vkGetInstanceProcAddr next_gipa;
 static PFN_vkGetDeviceProcAddr next_gdpa;
@@ -61,19 +65,46 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateShaderModule(VkDevice dev, const 
     return r;
 }
 static int mode = -1;
-// GPU timeline (BL_TIMELINE=1): timestamps at the start / end of every command buffer.
+// GPU timeline (BL_TIMELINE=1): timestamps at the start / end of every command buffer, inside it (written at vkBeginCommandBuffer /
+// vkEndCommandBuffer), a query pair per recording. Every submission to a compute-capable queue of the timed device appends an entry to
+// a log, which the report reads in submission order. A command buffer recorded once and replayed (the Vulkan provider, #2543) keeps its
+// query pair, so before it is submitted again the layer copies its previous submission's timestamps into that submission's log entry
+// (vkGetQueryPoolResults with WAIT: the host waits for that submission if it is still running; the Vulkan provider has already waited
+// for its fence). Timestamps in small command buffers of the layer around each submitted one (tried first) add ~2.7 us of command
+// buffer switch per wrapped buffer to the busy time.
 #define TL_PAIRS 65536
+#define TL_LOG 65536
+#define TL_MAXFAM 16
+#define TL_CBMAP 65536
 static VkDevice tl_dev; static VkQueryPool tl_pool; static int tl_on = -1;
 static PFN_vkBeginCommandBuffer next_begin; static PFN_vkEndCommandBuffer next_end; static PFN_vkQueueSubmit next_submit;
 static PFN_vkCmdWriteTimestamp next_ts; static PFN_vkCmdResetQueryPool next_reset; static PFN_vkGetQueryPoolResults next_results;
 static PFN_vkCreateQueryPool next_cqp; static PFN_vkDeviceWaitIdle next_wait;
-static unsigned tl_next; static struct { VkCommandBuffer cb; unsigned idx; } tl_open[4096]; static int tl_nopen;
-static unsigned tl_order[TL_PAIRS]; static unsigned tl_submitted; static unsigned tl_reported;
+static PFN_vkGetDeviceQueue next_gdq; static PFN_vkGetDeviceQueue2 next_gdq2;
+static pthread_mutex_t tl_lock = PTHREAD_MUTEX_INITIALIZER;
+// Queues of the timed device and their family; queues of families with VK_QUEUE_COMPUTE_BIT are timed (not the Vulkan provider's
+// transfer queue, whose downloads would join the step's cluster).
+static struct { VkQueue q; uint32_t family; } tl_queues[64]; static int tl_nqueues;
+static VkQueueFamilyProperties tl_famprops[TL_MAXFAM]; static uint32_t tl_nfam;
+static unsigned tl_next;
+// The log: per submitted command buffer its query pair, the dispatches / barriers between two dispatches recorded in it (#2460) and,
+// once copied before a replay, its timestamps.
+static struct { unsigned pair, barriers, dispatches; int have; uint64_t t[2]; } tl_log[TL_LOG];
+static unsigned tl_submitted, tl_reported;
 static double tl_period = 1.0;
 static void tl_report(int final);
-// Barriers between two dispatches and dispatches recorded per timed command buffer (BL_TIMELINE; the cluster lines sum them, #2460).
-static unsigned tl_barriers[TL_PAIRS / 2], tl_dispatches[TL_PAIRS / 2];
-static unsigned tl_idx_of(VkCommandBuffer cb);
+// Per recorded command buffer (open-addressed by handle): its query pair, counts, and the log entry of its last submission (~0u: not
+// submitted since it was recorded).
+static struct { VkCommandBuffer cb; unsigned pair, barriers, dispatches, last; } tl_rec[TL_CBMAP];
+static int tl_rec_of(VkCommandBuffer cb, int add)
+{
+    unsigned h = (unsigned)(((uintptr_t)cb >> 4) * 2654435761u) % TL_CBMAP;
+    for (unsigned n = 0; n < TL_CBMAP; n++, h = (h + 1) % TL_CBMAP) {
+        if (tl_rec[h].cb == cb) return (int)h;
+        if (tl_rec[h].cb == NULL) { if (!add) return -1; tl_rec[h].cb = cb; return (int)h; }
+    }
+    return -1;
+}
 
 static long n_in, n_rewritten, n_dispatch, n_empty, n_ordered;
 // BL_COUNT also reports at process exit: wgpu-native does not destroy its device before the process ends (#2460). A barrier that
@@ -90,7 +121,7 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdPipelineBarrier(VkCommandBuffer cb, VkPi
 {
     int m = get_mode();
     n_in++;
-    if (bl_last_dispatch) { n_ordered++; if (tl_on > 0 && tl_pool) { unsigned idx = tl_idx_of(cb); if (idx != ~0u) tl_barriers[idx]++; } }
+    if (bl_last_dispatch) { n_ordered++; if (tl_on > 0 && tl_pool) { pthread_mutex_lock(&tl_lock); int k = tl_rec_of(cb, 0); if (k >= 0) tl_rec[k].barriers++; pthread_mutex_unlock(&tl_lock); } }
     bl_last_dispatch = 0;
     int computeOnly = ic == 0 && (src & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) && (dst & VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
         && !(src & VK_PIPELINE_STAGE_TRANSFER_BIT) && !(dst & VK_PIPELINE_STAGE_TRANSFER_BIT) && !(dst & VK_PIPELINE_STAGE_HOST_BIT);
@@ -108,59 +139,108 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_BeginCommandBuffer(VkCommandBuffer cb, 
 {
     VkResult r = next_begin(cb, bi);
     if (tl_on > 0 && tl_pool) {
-        unsigned idx = tl_next++ % (TL_PAIRS / 2);
-        next_reset(cb, tl_pool, 2 * idx, 2);
-        next_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, tl_pool, 2 * idx);
-        tl_barriers[idx] = tl_dispatches[idx] = 0;
-        int k; for (k = 0; k < tl_nopen && tl_open[k].cb != cb; k++) {}
-        if (k == tl_nopen && tl_nopen < 4096) tl_nopen++;
-        tl_open[k].cb = cb; tl_open[k].idx = idx;
+        pthread_mutex_lock(&tl_lock);
+        int k = tl_rec_of(cb, 1);
+        if (k >= 0) {
+            unsigned pair = tl_next++ % (TL_PAIRS / 2);
+            tl_rec[k].pair = pair; tl_rec[k].barriers = tl_rec[k].dispatches = 0; tl_rec[k].last = ~0u;
+            next_reset(cb, tl_pool, 2 * pair, 2);
+            next_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, tl_pool, 2 * pair);
+        }
+        pthread_mutex_unlock(&tl_lock);
     }
     return r;
 }
-static unsigned tl_idx_of(VkCommandBuffer cb) { for (int k = 0; k < tl_nopen; k++) if (tl_open[k].cb == cb) return tl_open[k].idx; return ~0u; }
 static VKAPI_ATTR VkResult VKAPI_CALL bl_EndCommandBuffer(VkCommandBuffer cb)
 {
-    if (tl_on > 0 && tl_pool) { unsigned idx = tl_idx_of(cb); if (idx != ~0u) next_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, tl_pool, 2 * idx + 1); }
+    if (tl_on > 0 && tl_pool) {
+        pthread_mutex_lock(&tl_lock);
+        int k = tl_rec_of(cb, 0); if (k >= 0) { next_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, tl_pool, 2 * tl_rec[k].pair + 1); }
+        pthread_mutex_unlock(&tl_lock);
+    }
     return next_end(cb);
+}
+static void tl_note_queue(VkDevice dev, uint32_t family, VkQueue q)
+{
+    if (dev != tl_dev || !q) return;
+    pthread_mutex_lock(&tl_lock);
+    int k; for (k = 0; k < tl_nqueues && tl_queues[k].q != q; k++) {}
+    if (k == tl_nqueues && tl_nqueues < 64) { tl_nqueues++; }
+    if (k < 64) { tl_queues[k].q = q; tl_queues[k].family = family; }
+    pthread_mutex_unlock(&tl_lock);
+}
+static VKAPI_ATTR void VKAPI_CALL bl_GetDeviceQueue(VkDevice dev, uint32_t family, uint32_t index, VkQueue* q)
+{
+    next_gdq(dev, family, index, q);
+    tl_note_queue(dev, family, *q);
+}
+static VKAPI_ATTR void VKAPI_CALL bl_GetDeviceQueue2(VkDevice dev, const VkDeviceQueueInfo2* qi, VkQueue* q)
+{
+    next_gdq2(dev, qi, q);
+    tl_note_queue(dev, qi->queueFamilyIndex, *q);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL bl_QueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* si, VkFence f)
 {
-    VkResult r = next_submit(q, n, si, f);
     if (tl_on > 0 && tl_pool) {
-        for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < si[i].commandBufferCount; j++) {
-            unsigned idx = tl_idx_of(si[i].pCommandBuffers[j]); if (idx != ~0u) tl_order[tl_submitted++ % TL_PAIRS] = idx;
+        pthread_mutex_lock(&tl_lock);
+        int k; for (k = 0; k < tl_nqueues && tl_queues[k].q != q; k++) {}
+        uint32_t family = k < tl_nqueues ? tl_queues[k].family : ~0u;
+        if (family < tl_nfam && (tl_famprops[family].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+            for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < si[i].commandBufferCount; j++) {
+                int r = tl_rec_of(si[i].pCommandBuffers[j], 0);
+                if (r < 0) continue;
+                unsigned last = tl_rec[r].last;
+                if (last != ~0u && tl_submitted - last < TL_LOG && !tl_log[last % TL_LOG].have) {
+                    // A replay: the previous submission's timestamps before this one overwrites them.
+                    if (next_results(tl_dev, tl_pool, 2 * tl_rec[r].pair, 2, 16, tl_log[last % TL_LOG].t, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+                        tl_log[last % TL_LOG].have = 1;
+                    }
+                }
+                unsigned e = tl_submitted % TL_LOG;
+                tl_log[e].pair = tl_rec[r].pair; tl_log[e].barriers = tl_rec[r].barriers; tl_log[e].dispatches = tl_rec[r].dispatches; tl_log[e].have = 0;
+                tl_rec[r].last = tl_submitted++;
+            }
+            if (tl_submitted - tl_reported > 600) tl_report(0);
         }
-        if (tl_submitted - tl_reported > 600) tl_report(0);
+        pthread_mutex_unlock(&tl_lock);
     }
-    return r;
+    return next_submit(q, n, si, f);
 }
-// Prints, per cluster of command buffers (split at GPU gaps > 40 us or BL_GAP_US): span, busy time, idle time, count.
+// Prints, per cluster of command buffers (split at GPU gaps > 40 us or BL_GAP_US): span, busy time, idle time, count. Not final:
+// up to 300 entries behind the last submission, stopping at the first one whose timestamps are not available yet.
 static void tl_report(int final)
 {
     unsigned from = tl_reported, to = tl_submitted - (final ? 0 : 300);
-    if (to <= from) return;
+    if ((int)(to - from) <= 0) return;
+    if (to - from > TL_LOG) { from = to - TL_LOG; }  // overwritten entries: lost
     static uint64_t prevEnd = 0; static double span = 0, busy = 0; static int ncb = 0; static uint64_t clusterStart = 0;
     static unsigned nbar = 0, ndis = 0;
     static int printed = 0;
     static double splitUs = -1;
     if (splitUs < 0) { splitUs = getenv("BL_GAP_US") ? atof(getenv("BL_GAP_US")) : 40.0; }
-    for (unsigned k = from; k < to; k++) {
-        unsigned idx = tl_order[k % TL_PAIRS]; uint64_t t[2];
-        if (next_results(tl_dev, tl_pool, 2 * idx, 2, 16, t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
+    unsigned k;
+    for (k = from; k != to; k++) {
+        unsigned e = k % TL_LOG; uint64_t t[2];
+        if (tl_log[e].have) { t[0] = tl_log[e].t[0]; t[1] = tl_log[e].t[1]; }
+        else {
+            VkResult r = next_results(tl_dev, tl_pool, 2 * tl_log[e].pair, 2, 16, t, 8, VK_QUERY_RESULT_64_BIT | (final ? VK_QUERY_RESULT_WAIT_BIT : 0));
+            if (r == VK_NOT_READY && !final) break;
+            if (r != VK_SUCCESS) continue;
+        }
         if (t[1] < t[0]) continue;
         double gapUs = prevEnd ? ((double)(int64_t)(t[0] - prevEnd)) * tl_period / 1000.0 : 1e9;
         if (gapUs > splitUs) {
             if (ncb > 0 && printed < 4000) { printf("[tl] cluster: %d cbs, span %.1f us, busy %.1f us, idle %.1f us, %u dispatches, %u barriers between dispatches\n", ncb, span, busy, span - busy, ndis, nbar); printed++; }
             clusterStart = t[0]; busy = 0; ncb = 0; nbar = 0; ndis = 0;
         }
-        if (tl_on == 2 && printed >= 60 && printed < 63) printf("[tlcb] +%.1f us: %.1f us\n", (double)(t[0] - clusterStart) / 1000.0, (double)(t[1] - t[0]) / 1000.0);
-        busy += (double)(t[1] - t[0]) * tl_period / 1000.0; ncb++; nbar += tl_barriers[idx]; ndis += tl_dispatches[idx];
+        if (tl_on == 2 && printed >= 60 && printed < 63) printf("[tlcb] +%.1f us: %.1f us\n", (double)(t[0] - clusterStart) * tl_period / 1000.0, (double)(t[1] - t[0]) * tl_period / 1000.0);
+        busy += (double)(t[1] - t[0]) * tl_period / 1000.0; ncb++; nbar += tl_log[e].barriers; ndis += tl_log[e].dispatches;
         span = (double)(t[1] - clusterStart) * tl_period / 1000.0;
         prevEnd = t[1];
     }
+    if (final && ncb > 0 && printed < 4000) { printf("[tl] cluster: %d cbs, span %.1f us, busy %.1f us, idle %.1f us, %u dispatches, %u barriers between dispatches\n", ncb, span, busy, span - busy, ndis, nbar); printed++; ncb = 0; }
     fflush(stdout);
-    tl_reported = to;
+    tl_reported = k;
 }
 
 // Prints the counts since the last report and starts over (a report per destroyed device, the rest at exit).
@@ -244,6 +324,8 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdDispatch(VkCommandBuffer cb, uint32_t x,
 {
     static int force = -1; if (force < 0) { force = getenv("BL_FORCE") ? atoi(getenv("BL_FORCE")) : 0; }
     n_dispatch++;
+    static long seq = -1; if (seq < 0) { seq = getenv("BL_SEQ") ? atol(getenv("BL_SEQ")) : 0; }
+    if (n_dispatch <= seq) { fprintf(stderr, "[seq] %ld %016llx %s %ux%ux%u%s\n", n_dispatch, bl_cur_hash, bl_cur_entry, x, y, z, bl_skipped() ? " skipped" : ""); }
     if (bl_skipped()) { return; }
     static int modules = -1; if (modules < 0) { modules = getenv("BL_MODULES") ? atoi(getenv("BL_MODULES")) : 0; }
     if (modules) {
@@ -251,7 +333,7 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdDispatch(VkCommandBuffer cb, uint32_t x,
         if (k == bl_ndisp && bl_ndisp < BL_MAXOBJ) { bl_ndisp++; bl_disp[k].hash = bl_cur_hash; memcpy(bl_disp[k].entry, bl_cur_entry, 64); bl_disp[k].n = 0; }
         if (k < BL_MAXOBJ) { bl_disp[k].n++; }
     }
-    if (tl_on > 0 && tl_pool) { unsigned idx = tl_idx_of(cb); if (idx != ~0u) tl_dispatches[idx]++; }
+    if (tl_on > 0 && tl_pool) { pthread_mutex_lock(&tl_lock); int k = tl_rec_of(cb, 0); if (k >= 0) tl_rec[k].dispatches++; pthread_mutex_unlock(&tl_lock); }
     if (x == 0 || y == 0 || z == 0) { n_empty++; }
     bl_last_dispatch = 1;
     if (force) {
@@ -263,11 +345,36 @@ static VKAPI_ATTR void VKAPI_CALL bl_CmdDispatch(VkCommandBuffer cb, uint32_t x,
 
 static VKAPI_ATTR void VKAPI_CALL bl_DestroyDevice(VkDevice dev, const VkAllocationCallbacks* a)
 {
-    if (tl_on > 0 && tl_pool) { next_wait(dev); tl_report(1); }
+    if (tl_on > 0 && tl_pool && dev == tl_dev) {
+        next_wait(dev);
+        pthread_mutex_lock(&tl_lock);
+        tl_report(1);
+        PFN_vkDestroyQueryPool dqp = (PFN_vkDestroyQueryPool)next_gdpa(dev, "vkDestroyQueryPool");
+        dqp(dev, tl_pool, NULL);
+        tl_pool = VK_NULL_HANDLE; tl_dev = VK_NULL_HANDLE;
+        pthread_mutex_unlock(&tl_lock);
+    }
     bl_print_counts();
     next_destroy_device(dev, a);
 }
 
+static VkInstance bl_instance;
+// Physical device -> instance (vkEnumeratePhysicalDevices): applications keep several instances alive (a probe, the provider's).
+static struct { VkPhysicalDevice pd; VkInstance inst; } bl_pds[64]; static int bl_npds;
+static VKAPI_ATTR VkResult VKAPI_CALL bl_EnumeratePhysicalDevices(VkInstance inst, uint32_t* n, VkPhysicalDevice* pds)
+{
+    PFN_vkEnumeratePhysicalDevices next = (PFN_vkEnumeratePhysicalDevices)next_gipa(inst, "vkEnumeratePhysicalDevices");
+    VkResult r = next(inst, n, pds);
+    if (pds && (r == VK_SUCCESS || r == VK_INCOMPLETE)) {
+        for (uint32_t i = 0; i < *n; i++) {
+            int k; for (k = 0; k < bl_npds && bl_pds[k].pd != pds[i]; k++) {}
+            if (k == bl_npds && bl_npds < 64) { bl_npds++; }
+            if (k < 64) { bl_pds[k].pd = pds[i]; bl_pds[k].inst = inst; }
+        }
+    }
+    return r;
+}
+static VkInstance bl_instance_of(VkPhysicalDevice pd) { for (int k = 0; k < bl_npds; k++) if (bl_pds[k].pd == pd) return bl_pds[k].inst; return bl_instance; }
 static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateInstance(const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* a, VkInstance* inst)
 {
     VkLayerInstanceCreateInfo* li = (VkLayerInstanceCreateInfo*)ci->pNext;
@@ -276,7 +383,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateInstance(const VkInstanceCreateIn
     next_gipa = li->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     li->u.pLayerInfo = li->u.pLayerInfo->pNext;
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)next_gipa(VK_NULL_HANDLE, "vkCreateInstance");
-    return create(ci, a, inst);
+    VkResult r = create(ci, a, inst);
+    if (r == VK_SUCCESS) { bl_instance = *inst; }
+    return r;
 }
 
 // Memory allocations (BL_MEM, #2483): which memory types an application takes for its buffers.
@@ -378,11 +487,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL bl_CreateDevice(VkPhysicalDevice pd, const
         next_results = (PFN_vkGetQueryPoolResults)next_gdpa(*dev, "vkGetQueryPoolResults");
         next_cqp = (PFN_vkCreateQueryPool)next_gdpa(*dev, "vkCreateQueryPool");
         next_wait = (PFN_vkDeviceWaitIdle)next_gdpa(*dev, "vkDeviceWaitIdle");
+        next_gdq = (PFN_vkGetDeviceQueue)next_gdpa(*dev, "vkGetDeviceQueue");
+        next_gdq2 = (PFN_vkGetDeviceQueue2)next_gdpa(*dev, "vkGetDeviceQueue2");
         if (tl_on < 0) { tl_on = getenv("BL_TIMELINE") ? atoi(getenv("BL_TIMELINE")) : 0; }
         if (tl_on > 0) {
             // The last device created gets the timeline (the run's device; earlier ones were probes).
+            // Queues of the families with VK_QUEUE_COMPUTE_BIT are timed (vkGetDeviceQueue tells which queue is which family), with the
+            // device's timestamp period.
             VkQueryPoolCreateInfo qi = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, TL_PAIRS, 0 };
-            VkQueryPool pool; if (next_cqp(*dev, &qi, NULL, &pool) == VK_SUCCESS) { tl_dev = *dev; tl_pool = pool; tl_next = 0; tl_nopen = 0; tl_submitted = tl_reported = 0; }
+            VkQueryPool pool;
+            PFN_vkGetPhysicalDeviceQueueFamilyProperties gqf = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)next_gipa(bl_instance_of(pd), "vkGetPhysicalDeviceQueueFamilyProperties");
+            PFN_vkGetPhysicalDeviceProperties gpp = (PFN_vkGetPhysicalDeviceProperties)next_gipa(bl_instance_of(pd), "vkGetPhysicalDeviceProperties");
+            if (gqf && gpp && next_cqp(*dev, &qi, NULL, &pool) == VK_SUCCESS) {
+                pthread_mutex_lock(&tl_lock);
+                tl_nfam = TL_MAXFAM; gqf(pd, &tl_nfam, tl_famprops);
+                VkPhysicalDeviceProperties pp; gpp(pd, &pp); tl_period = pp.limits.timestampPeriod;
+                tl_dev = *dev; tl_pool = pool; tl_nqueues = 0; tl_next = 0; tl_submitted = tl_reported = 0;
+                memset(tl_rec, 0, sizeof tl_rec);
+                pthread_mutex_unlock(&tl_lock);
+            }
         }
     }
     return r;
@@ -403,6 +526,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bl_GetDeviceProcAddr(VkDevice dev, cons
     if (!strcmp(name, "vkBeginCommandBuffer")) { return (PFN_vkVoidFunction)bl_BeginCommandBuffer; }
     if (!strcmp(name, "vkEndCommandBuffer")) { return (PFN_vkVoidFunction)bl_EndCommandBuffer; }
     if (!strcmp(name, "vkQueueSubmit")) { return (PFN_vkVoidFunction)bl_QueueSubmit; }
+    if (!strcmp(name, "vkGetDeviceQueue")) { return (PFN_vkVoidFunction)bl_GetDeviceQueue; }
+    if (!strcmp(name, "vkGetDeviceQueue2")) { return (PFN_vkVoidFunction)bl_GetDeviceQueue2; }
     return next_gdpa(dev, name);
 }
 
@@ -411,6 +536,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bl_GetInstanceProcAddr(VkInstance inst,
     if (!strcmp(name, "vkGetInstanceProcAddr")) { return (PFN_vkVoidFunction)bl_GetInstanceProcAddr; }
     if (!strcmp(name, "vkCreateInstance")) { return (PFN_vkVoidFunction)bl_CreateInstance; }
     if (!strcmp(name, "vkCreateDevice")) { return (PFN_vkVoidFunction)bl_CreateDevice; }
+    if (!strcmp(name, "vkEnumeratePhysicalDevices")) { return (PFN_vkVoidFunction)bl_EnumeratePhysicalDevices; }
     if (!strcmp(name, "vkGetDeviceProcAddr")) { return (PFN_vkVoidFunction)bl_GetDeviceProcAddr; }
     if (!strcmp(name, "vkCmdPipelineBarrier")) { return (PFN_vkVoidFunction)bl_CmdPipelineBarrier; }
     if (!strcmp(name, "vkAllocateMemory")) { return (PFN_vkVoidFunction)bl_AllocateMemory; }
@@ -424,5 +550,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL bl_GetInstanceProcAddr(VkInstance inst,
     if (!strcmp(name, "vkBeginCommandBuffer")) { return (PFN_vkVoidFunction)bl_BeginCommandBuffer; }
     if (!strcmp(name, "vkEndCommandBuffer")) { return (PFN_vkVoidFunction)bl_EndCommandBuffer; }
     if (!strcmp(name, "vkQueueSubmit")) { return (PFN_vkVoidFunction)bl_QueueSubmit; }
+    if (!strcmp(name, "vkGetDeviceQueue")) { return (PFN_vkVoidFunction)bl_GetDeviceQueue; }
+    if (!strcmp(name, "vkGetDeviceQueue2")) { return (PFN_vkVoidFunction)bl_GetDeviceQueue2; }
     return next_gipa(inst, name);
 }

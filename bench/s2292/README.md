@@ -16,9 +16,12 @@ Tools behind [docs/benchmarks/2292.md](../../docs/benchmarks/2292.md) (and 2460-
   binaries, without shader modules: run it with `SHARPLIGHT_VK_PIPELINE_CACHE=off` for these switches. Slang names the parameter
   struct of each module (`OpName ...Params`), and `SHARPLIGHT_VK_LIST_LAUNCHES=1` / `SHARPLIGHT_WEBGPU_LIST_LAUNCHES=1` name the launches. Needs the Vulkan headers (LunarG SDK `include/`, or a checkout of KhronosGroup/Vulkan-Headers).
   `BL_MEM=1` (#2483) prints every `vkAllocateMemory` (size, memory type, dedicated or not), `BL_MEM=2` also every buffer bound to it
-  (size, usage, offset). The timeline does not work for the Vulkan provider: it replays recorded command buffers, so the layer's
-  per-command-buffer queries are overwritten and the cluster lines are garbage there (spans near 2^64, "busy" 1.5 ms with barriers).
-  Compare the Vulkan provider by its own `GPU ms/step` (10 µs resolution).
+  (size, usage, offset). The timeline times replayed command buffers too (#2543, [docs/benchmarks/2543.md](../../docs/benchmarks/2543.md)):
+  the Vulkan provider records its step once and replays it, so before a command buffer is submitted again the layer copies its
+  previous submission's timestamps into a per-submission log (waiting for that submission if it still runs). Both providers are
+  measured the same way now: only submissions to compute queues are timed (not the Vulkan provider's transfer-queue downloads); with
+  one command buffer per step use the default `BL_GAP_US`. `BL_SEQ=n` prints the first n recorded dispatches (module hash, entry
+  point, workgroups) to map module hashes to launches for `BL_SKIP` on either provider.
 - `kbench.c` (#2483): one SPIR-V module (a `BL_DUMP` file of either provider) dispatched N times in a row over fresh weight copies
   (DRAM, not L2), with or without a barrier between launches, timed with timestamps: the kernel's own throughput / latency outside a
   model step. `wg` mode binds storage buffers and pushes the immediates as wgpu-native does (bind group per launch, robust buffer
