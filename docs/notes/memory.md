@@ -166,7 +166,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the lowering computes from a model weight for the upload (`TransientWeightSource`: split-f16 parts / scales, tap-major and transposed copies,
   int8 conv codes) names that weight as `reads`, so the upload releases the model weight after the computed ones too (#2550: released after its own
   buffer, a derived f32 weight was produced a second time for its split parts whenever the copy loop ran ahead of the background threads — loads
-  whose kernels compile at the same time, i.e. a cold kernel cache — and that copy stayed in the heap). A later read
+  whose kernels compile at the same time, i.e. a cold kernel cache — and that copy stayed in the heap); or whose background producers queue behind other loads on the shared load threads, as in a full GPU test suite: #2545, the flaky CUDA `DerivedWeightUploadTests(f16: False)`). `DerivedWeightUploadCheck`'s `produceAfterUpload` cases force that order (`WeightMaterialization.ProduceAfterUpload`, an `AsyncLocal` test seam: producers start after the copy loop). A later read
   produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).
 - Task-client footprints (`ITaskClientFactory.EstimateFootprint`) go through `GraphFootprint` (Core/Tasks, #2449 / #2469 / #2512): weights once
   by name, per graph its estimate less the 256 MiB pool granule plus its split partial buffers (`PlacementPlanner.SplitPartialBytes`), the

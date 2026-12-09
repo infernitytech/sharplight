@@ -32,7 +32,16 @@ internal sealed class WeightMaterialization
     /// <summary>One gate per source (filled by the constructor, read-only after it): orders a background production against the release.</summary>
     private readonly Dictionary<IWeightSource, Lock> _gates = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<IWeightSource, byte> _uploaded = new(ReferenceEqualityComparer.Instance);
-    private readonly Task _task;
+    private readonly List<IWeightSource> _lazy;
+    private readonly CancellationToken _ct;
+    private Task? _task;
+
+    /// <summary>
+    /// Test seam (#2545): set on the loading thread, the background threads start only once the copy loop is done (in <see cref="Wait"/>), so
+    /// the copy loop reads every weight first — the order a load gets when other loads of the process keep the shared load threads busy
+    /// (<see cref="LoadThreads.ForEachAsync"/>), as in a full GPU test suite. Flows with the execution context, so it affects only that load.
+    /// </summary>
+    internal static readonly AsyncLocal<bool> ProduceAfterUpload = new();
 
     private WeightMaterialization(List<BufferDecl> weights, CancellationToken ct)
     {
@@ -42,8 +51,12 @@ internal sealed class WeightMaterialization
             _gates.TryAdd(source, new Lock());
         }
 
-        var lazy = _remaining.Keys.Where(source => source.TryGetPointer() == 0).ToList();
-        _task = LoadThreads.ForEachAsync(lazy, Parallelism, Produce, ct);
+        _lazy = _remaining.Keys.Where(source => source.TryGetPointer() == 0).ToList();
+        _ct = ct;
+        if (!ProduceAfterUpload.Value)
+        {
+            _task = LoadThreads.ForEachAsync(_lazy, Parallelism, Produce, ct);
+        }
     }
 
     /// <summary>Starts producing the lazily computed weights of <paramref name="weights"/> (the buffers the segment uploads, in upload order).</summary>
@@ -97,6 +110,7 @@ internal sealed class WeightMaterialization
     {
         try
         {
+            _task ??= LoadThreads.ForEachAsync(_lazy, Parallelism, Produce, _ct);
             _task.Wait(CancellationToken.None);
         }
         catch (AggregateException) when (ct.IsCancellationRequested)
