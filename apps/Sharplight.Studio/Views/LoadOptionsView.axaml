@@ -335,6 +335,13 @@
             <TextBlock Classes="caption" TextWrapping="Wrap"
                        Text="Advanced: Automatic rebuilds only when needed. Rebuild applies graph fixes of this Sharplight to an older package; it takes longer to load." />
           </StackPanel>
+          <StackPanel Spacing="2" IsVisible="{Binding IsTextEncoder}">
+            <TextBlock Classes="label" Text="Longest input (tokens)" Margin="0,6,0,0" />
+            <NumericUpDown x:Name="MaxSequenceLengthBox" Value="{Binding MaxSequenceLength}" Minimum="0" Maximum="1048576" Increment="512" FormatString="0"
+                           ToolTip.Tip="Most tokens one text (or query and document) may have; longer inputs are truncated. 0 = the model's own maximum." />
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="0 reads up to the model's maximum (32,768 tokens for Qwen3-Embedding); the model is compiled for that many tokens, so a lower value takes less memory." />
+          </StackPanel>
           <StackPanel Spacing="2" IsVisible="{Binding IsSpeechRecognizer}">
             <TextBlock Classes="label" Text="Audio features" Margin="0,6,0,0" />
             <ComboBox x:Name="AudioFeaturesPicker" ItemsSource="{Binding AudioFeaturesChoices}" SelectedItem="{Binding AudioFeatures}" HorizontalAlignment="Stretch"

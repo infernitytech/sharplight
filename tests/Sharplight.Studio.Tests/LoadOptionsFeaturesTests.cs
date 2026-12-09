@@ -92,6 +92,55 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task MaxSequenceLength_ReachesTheTaskLoad_ForTextEncodersOnly_AndNonPositiveValuesAreUnset()
+    {
+        using var services = new TestServices();
+        var language = await OpenAsync(services);
+        Assert.False(language.IsTextEncoder);
+        language.MaxSequenceLength = 4096;
+        Assert.Null(language.ToRequest().Settings.MaxSequenceLength);
+
+        foreach (var kind in new[] { ModelKindCatalog.Embeddings, ModelKindCatalog.Reranker })
+        {
+            var panel = await OpenAsync(services, Entry(kind));
+            Assert.True(panel.IsTextEncoder);
+            Assert.False(panel.IsLanguageModel);
+            Assert.Null(panel.ToRequest().Settings.MaxSequenceLength);
+            Assert.Equal(0, EngineModelRuntime.MaxSequenceLengthOf(panel.ToRequest().Settings));
+
+            panel.MaxSequenceLength = 32768;
+            var settings = panel.ToRequest().Settings;
+            Assert.Equal(32768, settings.MaxSequenceLength);
+            Assert.Equal(32768, EngineModelRuntime.MaxSequenceLengthOf(settings));
+
+            panel.MaxSequenceLength = -3;
+            settings = panel.ToRequest().Settings;
+            Assert.Null(settings.MaxSequenceLength);
+            Assert.Equal(0, EngineModelRuntime.MaxSequenceLengthOf(settings));
+        }
+
+        // A non-positive remembered value means the model's maximum too.
+        Assert.Equal(0, EngineModelRuntime.MaxSequenceLengthOf(new LoadSettings { MaxSequenceLength = -1 }));
+
+        // The settings file remembers it, and the panel opens with it.
+        var path = Path.Combine(Path.GetTempPath(), $"max-sequence-{Guid.NewGuid():N}.json");
+        try
+        {
+            JsonSettingsService.Save(path, new AppSettings { DefaultLoad = new LoadSettings { MaxSequenceLength = 2048 } });
+            Assert.Equal(2048, JsonSettingsService.Load(path).DefaultLoad.MaxSequenceLength);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        services.Services.Settings.Update(current => current with { DefaultLoad = current.DefaultLoad with { MaxSequenceLength = 1024 } });
+        var reopened = await OpenAsync(services, Entry(ModelKindCatalog.Embeddings));
+        Assert.Equal(1024, reopened.MaxSequenceLength);
+        Assert.Equal(1024, reopened.ToRequest().Settings.MaxSequenceLength);
+    }
+
+    [Fact]
     public async Task LowPrecisionModes_AreOff_OnADeviceWithoutTheTensorCoreFeatures()
     {
         using var services = new TestServices();
@@ -370,6 +419,43 @@ public sealed class LoadOptionsFeaturesTests
             Logger.Sink = null;
         }
 
+        Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
+    });
+
+    [Fact]
+    public Task View_ShowsTheLongestInput_ForTextEncodersOnly() => HeadlessApp.RunAsync(async () =>
+    {
+        var sink = new BindingErrorSink();
+        Logger.Sink = sink;
+        using var services = new TestServices(dispatcher: new AvaloniaDispatcher());
+        foreach (var (kind, shown) in new[] { (ModelKindCatalog.Embeddings, true), (Sharplight.Models.ModelKinds.TextGeneration, false) })
+        {
+            var panel = new LoadOptionsViewModel(new LibraryEntryViewModel(Entry(kind)), services.Services, _ => { }, () => { });
+            var window = new Window { Content = new LoadOptionsView { DataContext = panel }, Width = 520, Height = 1400 };
+            window.Show();
+            try
+            {
+                await panel.WeightProbe;
+                await HeadlessApp.RenderAsync(window);
+                var view = window.GetVisualDescendants().OfType<LoadOptionsView>().Single();
+                var box = view.FindControl<NumericUpDown>("MaxSequenceLengthBox")!;
+                Assert.Equal(shown, box.IsEffectivelyVisible);
+                if (shown)
+                {
+                    box.Value = 4096;
+                    Assert.Equal(4096, panel.MaxSequenceLength);
+                    Assert.Equal(4096, panel.ToRequest().Settings.MaxSequenceLength);
+                }
+            }
+            finally
+            {
+                panel.CloseCommand.Execute(null);
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+
+        Logger.Sink = null;
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 

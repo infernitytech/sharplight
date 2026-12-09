@@ -135,6 +135,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         OwnVoice = defaults.OwnVoice;
         ImageTokens = defaults.ImageTokens ?? 0;
         DefaultImageTokens = defaults.DefaultImageTokens ?? 0;
+        MaxSequenceLength = defaults.MaxSequenceLength ?? 0;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
         _ready = true;
@@ -350,6 +351,17 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial double DefaultImageTokens { get; set; }
 
+    /// <summary>The model embeds or reranks text (<see cref="MaxSequenceLength"/> applies).</summary>
+    public bool IsTextEncoder => Entry.Entry.Kind is ModelKindCatalog.Embeddings or ModelKindCatalog.Reranker
+        or Sharplight.Models.ModelKinds.TextEmbedding or Sharplight.Models.ModelKinds.TextReranking;
+
+    /// <summary>
+    /// Longest input of a text embedder or reranker (<c>TaskLoadOptions.MaxSequenceLength</c>, only for <see cref="IsTextEncoder"/>); 0 (or a non-positive value) leaves
+    /// it unset: the model's own maximum.
+    /// </summary>
+    [ObservableProperty]
+    public partial double MaxSequenceLength { get; set; }
+
     /// <summary>Overall load progress, 0 to 1.</summary>
     [ObservableProperty]
     public partial double Progress { get; set; }
@@ -503,6 +515,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             OwnVoice = !IsLanguageModel || OwnVoice,
             ImageTokens = IsLanguageModel ? PositiveOrNull(ImageTokens) : null,
             DefaultImageTokens = IsLanguageModel ? PositiveOrNull(DefaultImageTokens) : null,
+            MaxSequenceLength = IsTextEncoder ? PositiveOrNull(MaxSequenceLength) : null,
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
         };
