@@ -1945,7 +1945,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
   `--bf16-projection-outputs` / `--fused-attention-gate` / `--f16-reranker-attention on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`);
+  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`, `image-tokens`, `default-image-tokens`);
   Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*.

@@ -624,6 +624,8 @@ const _: () = {
     ["Offset of field: sharplight_chat_video::frames_per_second"]
         [::std::mem::offset_of!(sharplight_chat_video, frames_per_second) - 24usize];
 };
+pub const SHARPLIGHT_IMAGE_DETAIL_LOW: u32 = 4294967294;
+pub const SHARPLIGHT_IMAGE_DETAIL_HIGH: u32 = 4294967295;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct sharplight_chat_part {
@@ -636,7 +638,7 @@ pub struct sharplight_chat_part {
     pub samples: *const f32,
     pub frames: usize,
     pub sample_rate: u32,
-    pub reserved: u32,
+    pub image_tokens: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -651,7 +653,7 @@ const _: () = {
     ["Offset of field: sharplight_chat_part::samples"][::std::mem::offset_of!(sharplight_chat_part, samples) - 40usize];
     ["Offset of field: sharplight_chat_part::frames"][::std::mem::offset_of!(sharplight_chat_part, frames) - 48usize];
     ["Offset of field: sharplight_chat_part::sample_rate"][::std::mem::offset_of!(sharplight_chat_part, sample_rate) - 56usize];
-    ["Offset of field: sharplight_chat_part::reserved"][::std::mem::offset_of!(sharplight_chat_part, reserved) - 60usize];
+    ["Offset of field: sharplight_chat_part::image_tokens"][::std::mem::offset_of!(sharplight_chat_part, image_tokens) - 60usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

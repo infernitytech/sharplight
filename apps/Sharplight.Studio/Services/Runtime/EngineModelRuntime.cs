@@ -540,6 +540,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
             BatchInvariant = settings.BatchInvariant,
+            ImageTokens = ImageTokensOf(settings),
             Performance = settings.Performance ?? PerformanceOptions.Default,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
@@ -556,7 +557,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         {
             MaxConcurrentRequests = Math.Max(1, settings.Slots),
             RequestFinished = finished => OnRequestFinished(id, device, finished),
-            Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
+            Service = ServiceOptions(settings, VideoDecoderFor(_engine.Services)),
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,
             OwnVoice = settings.OwnVoice,
@@ -566,6 +567,19 @@ internal sealed class EngineModelRuntime : IModelRuntime
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
     }
+
+    /// <summary>The compiled per-image token bound the settings ask for (<see cref="LoadSettings.ImageTokens"/>); null keeps the model's own budget.</summary>
+    internal static Sharplight.Vision.ImageTokenLimits? ImageTokensOf(LoadSettings settings)
+        => settings.ImageTokens is > 0 and var tokens ? new Sharplight.Vision.ImageTokenLimits(null, tokens) : null;
+
+    /// <summary>The chat service options of a load: no default answer length, Studio's image and video decoders, and the auto-detail image budget of the settings.</summary>
+    internal static ModelServiceOptions ServiceOptions(LoadSettings settings, Func<VideoData, Sharplight.Video.VideoClip>? videoDecoder) => new()
+    {
+        DefaultMaxTokens = 0,
+        ImageDecoder = ChatRequestMapper.DecodeImage,
+        VideoDecoder = videoDecoder,
+        DefaultImageTokens = settings.DefaultImageTokens is > 0 ? settings.DefaultImageTokens : null,
+    };
 
     /// <summary>Samples chat video parts (2 frames per second, with the audio track) through the container's video decoder; null without one.</summary>
     internal static Func<VideoData, Sharplight.Video.VideoClip>? VideoDecoderFor(IServiceProvider services)

@@ -36,6 +36,8 @@ internal static unsafe class NativeChat
     private const uint PartImage = 2;
     private const uint PartAudio = 3;
     private const uint PartVideo = 4;
+    private const uint ImageDetailLow = 0xFFFFFFFE;
+    private const uint ImageDetailHigh = 0xFFFFFFFF;
     private const uint VideoNoAudio = 1;
 
     /// <summary>Frames of one video part at most.</summary>
@@ -199,9 +201,9 @@ internal static unsafe class NativeChat
 
     private static ChatPart Part(in NativeChatPart part, string name)
     {
-        if (part.Reserved != 0)
+        if (part.ImageTokens != 0 && part.Type != PartImage)
         {
-            throw NativeApiException.InvalidArgument($"{name}.reserved is not 0.");
+            throw NativeApiException.InvalidArgument($"{name}.image_tokens is set on a part that is no image.");
         }
 
         bool hasData = part.Data != null || part.DataSize > 0;
@@ -221,7 +223,7 @@ internal static unsafe class NativeChat
                     throw NativeApiException.InvalidArgument($"{name} is an image part with text or samples.");
                 }
 
-                return ChatPart.FromImage(new ImageData(Data(part, name), Utf8.Read(part.Format, $"{name}.format"), null));
+                return ChatPart.FromImage(ImageBudget(new ImageData(Data(part, name), Utf8.Read(part.Format, $"{name}.format"), null), part.ImageTokens, name));
             case PartAudio:
                 if (part.Text != null)
                 {
@@ -264,6 +266,23 @@ internal static unsafe class NativeChat
             default:
                 throw NativeApiException.InvalidArgument($"{name}.type {part.Type} is not a SHARPLIGHT_PART_* kind this library knows.");
         }
+    }
+
+    /// <summary>
+    /// An image part's token budget (#2383): <c>image_tokens</c> 0 = <see cref="ImageDetail.Auto"/>, <c>SHARPLIGHT_IMAGE_DETAIL_LOW</c> / <c>_HIGH</c> the
+    /// detail levels, any other value <see cref="ImageData.MaxTokens"/> (at most <see cref="int.MaxValue"/>).
+    /// </summary>
+    internal static ImageData ImageBudget(ImageData image, uint imageTokens, string name)
+    {
+        return imageTokens switch
+        {
+            0 => image,
+            ImageDetailLow => image with { Detail = ImageDetail.Low },
+            ImageDetailHigh => image with { Detail = ImageDetail.High },
+            > int.MaxValue => throw NativeApiException.InvalidArgument(
+                $"{name}.image_tokens {imageTokens} is neither a token count (1 .. {int.MaxValue}) nor a SHARPLIGHT_IMAGE_DETAIL_* level."),
+            _ => image with { MaxTokens = (int)imageTokens },
+        };
     }
 
     /// <summary>

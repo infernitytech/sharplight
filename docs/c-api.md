@@ -632,6 +632,12 @@ reports the prompt tokens it reused from a session's previous request (`cached_t
   loaded with its `projector`; an audio part carries an encoded file (WAV; other formats need a decoder the native library does not
   have) or decoded float samples (`samples`, `frames`, `channels`, `sample_rate`) and needs an audio model (Qwen2.5-Omni, MiniCPM-o
   with its audio projector, ...). The bytes are copied during the call. A picture the decoder cannot read is an error.
+- **Image token budgets** (#2383, the C form of #2115's `image_url.detail`): an image part's `image_tokens` is the most tokens the image
+  becomes (larger images are scaled down; capped by the model's compiled bound, its own pixel budget of at most 1,024 tokens), `0` the
+  model's default (`auto`: the compiled bound), or a level: `SHARPLIGHT_IMAGE_DETAIL_LOW` (256 tokens) or `SHARPLIGHT_IMAGE_DETAIL_HIGH` (the
+  compiled bound). Values above `INT32_MAX` other than the two levels, and `image_tokens` on parts that are no image, are `INVALID_ARGUMENT`.
+  Towers with a fixed image size or tile grid (CogVLM, PaliGemma, Idefics3, InternVL, MiniCPM-V, LFM2-VL, Llama 4, DeepSeek-OCR) ignore it.
+  The field was `reserved` (always 0) before, so the layout and the ABI number are unchanged.
 - **Video** (#1500): a `SHARPLIGHT_PART_VIDEO` part's `data` points to a `sharplight_chat_video` (`SHARPLIGHT_CHAT_VIDEO_INIT`): decoded
   frames (`sharplight_image`, any `SHARPLIGHT_PIXEL_*` format, all of one size, in display order) and their `frames_per_second`, sampled
   as the model expects them (Qwen2.5-VL / Omni: 2 frames per second; the frames' rate gives their timestamps). The native library has no

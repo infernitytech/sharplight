@@ -429,6 +429,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - **Own voice** (only for language models, #1187): on by default; a model whose own speech models lie beside it (MiniCPM-o 4.5's
     `tts/` and `token2wav-gguf/`) speaks its answers with them, loaded on the first spoken answer and counted in its memory
     (`ChatModelOptions.OwnVoice`); off leaves them unloaded.
+  - **Image tokens** and **Default image tokens** (language models that take images, #2383): the compiled per-image token bound
+    (`LlmLoadOptions.ImageTokens`; 0 = the model's own pixel budget, at most 1,024) and the budget of chat images whose detail is auto
+    (`ModelServiceOptions.DefaultImageTokens`; 0 = the compiled bound); `detail: low` keeps its own 256.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence

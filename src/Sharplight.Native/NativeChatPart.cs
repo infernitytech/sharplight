@@ -15,5 +15,5 @@ internal unsafe struct NativeChatPart
     public float* Samples;
     public nuint Frames;
     public uint SampleRate;
-    public uint Reserved;
+    public uint ImageTokens;
 }

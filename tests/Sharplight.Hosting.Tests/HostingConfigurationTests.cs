@@ -178,7 +178,7 @@ public sealed class HostingConfigurationTests
         var defaults = new HostedModelTuning
         {
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
-            Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
+            Projector = "/p", ImageTokens = 2560, DefaultImageTokens = 1024, ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false },
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, SpokenFirstAudioHold = TimeSpan.FromMilliseconds(250), IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,

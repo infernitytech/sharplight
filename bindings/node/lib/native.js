@@ -249,7 +249,7 @@ export const ChatPart = koffi.struct('sharplight_chat_part', {
   samples: 'void *',
   frames: 'size_t',
   sample_rate: 'uint32_t',
-  reserved: 'uint32_t',
+  image_tokens: 'uint32_t',
 });
 
 export const ToolCall = koffi.struct('sharplight_tool_call', {
