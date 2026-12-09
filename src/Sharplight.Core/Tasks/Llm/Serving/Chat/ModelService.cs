@@ -551,6 +551,7 @@ public sealed class ModelService
             Constraint = constraint,
             ReasoningEffort = ReasoningEffort(r),
             KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
+            MinTokens = AnswersToolResults(r) ? Math.Max(1, r.MinTokens) : r.MinTokens,
         };
         template = WithAudio(WithImages(template, prompt), prompt);
         if (r.Speech is { } speech)
@@ -580,6 +581,14 @@ public sealed class ModelService
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
+
+    /// <summary>
+    /// Whether the answer follows tool results (the last message is a tool turn and is not continued): such an answer does not end before its first
+    /// token (#2639). Right after a tool result Gemma 4 E4B with thinking off puts up to ~30 % of its first token on end tokens (<c>&lt;|tool_response&gt;</c>,
+    /// <c>&lt;turn|&gt;</c>, <c>&lt;eos&gt;</c>; llama.cpp's logits agree), which left an empty answer under the tool card in ~8 % of the
+    /// answers at its recommended sampling. An answer of no tokens after a tool result is never the one asked for.
+    /// </summary>
+    private static bool AnswersToolResults(ChatRequest r) => !r.ContinueFinalMessage && r.Messages.Count > 0 && r.Messages[^1].Role == "tool";
 
     /// <summary>
     /// Applies <see cref="ChatReasoning.MaxTokens"/> (#2642): wraps the request's constraint in a <see cref="ReasoningBudgetConstraint"/> that
