@@ -6,7 +6,8 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// The control tokens the in-process chat backends keep visible when <see cref="TextGenerationOptions.SkipSpecialTokens"/> hides the rest
-/// (#677): those the chat template writes, the reasoning markers (<see cref="ReasoningMarkers"/>, #693), content markup such as DeepSeek-OCR's
+/// (#677): those the chat template writes, the tool-call markers of the template's formats (<see cref="ToolCallFormats.ForTemplate"/>:
+/// Phi-4-mini's template never writes its <c>&lt;|tool_call|&gt;</c>, #2812), the reasoning markers (<see cref="ReasoningMarkers"/>, #693), content markup such as DeepSeek-OCR's
 /// <c>&lt;td&gt;</c> / <c>&lt;tr&gt;</c> (<see cref="SpecialTokenSets.Markup"/>, #2181) and those named by the request's stop strings, as <see cref="ModelService"/>
 /// does for served chats.
 /// </summary>
@@ -24,7 +25,8 @@ internal sealed class ChatSpecialTokens(ITokenizer tokenizer, string? chatTempla
 
         var keep = _protocol ??= new HashSet<int>([
             .. SpecialTokenSets.ReferencedBy(tokenizer,
-                [chatTemplate, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, .. ReasoningMarkers.ForTemplate(chatTemplate).ControlTokens]),
+                [chatTemplate, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, .. ReasoningMarkers.ForTemplate(chatTemplate).ControlTokens,
+                .. ToolCallFormats.ForTemplate(chatTemplate).SelectMany(f => new[] { f.StartMarker, f.EndMarker })]),
             .. SpecialTokenSets.Markup(tokenizer)]);
         if (options.StopStrings.Count > 0)
         {

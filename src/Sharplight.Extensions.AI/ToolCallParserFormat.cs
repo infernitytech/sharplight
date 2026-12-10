@@ -48,11 +48,11 @@ internal sealed class ToolCallParserFormat : IToolCallFormat
     {
         foreach (var parser in _parsers)
         {
-            if (parser.TryParse(block, _tools) is { } call)
+            if (parser.TryParseAll(block, _tools) is { Count: > 0 } parsed)
             {
-                var arguments = call.Arguments ?? new Dictionary<string, object?>();
-                string json = JsonSerializer.Serialize(arguments, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>)));
-                calls = [new ParsedCall(call.Name, json)];
+                var typeInfo = AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(IDictionary<string, object?>));
+                calls = [.. parsed.Select(call => new ParsedCall(call.Name,
+                    JsonSerializer.Serialize(call.Arguments ?? new Dictionary<string, object?>(), typeInfo)))];
                 return true;
             }
         }
