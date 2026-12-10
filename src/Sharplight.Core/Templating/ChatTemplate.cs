@@ -4,13 +4,14 @@ namespace Sharplight.Templating;
 /// A Hugging Face style chat template (the <c>tokenizer.chat_template</c> GGUF/HF field). Uses the HF Jinja settings:
 /// <c>trim_blocks</c> and <c>lstrip_blocks</c> on, <c>tojson</c> with <c>ensure_ascii=False</c>.
 /// </summary>
-public sealed class ChatTemplate
+public sealed partial class ChatTemplate
 {
     private readonly JinjaTemplate _template;
     private readonly string? _bos;
     private readonly string? _eos;
     private readonly Lazy<bool> _takesImageParts;
     private readonly Lazy<bool> _takesMidConversationSystem;
+    private readonly bool _readsToolsOfSystemMessage;
 
     /// <summary>Compiles <paramref name="source"/>.</summary>
     /// <param name="source">Jinja template text.</param>
@@ -36,7 +37,16 @@ public sealed class ChatTemplate
         _eos = eosToken;
         _takesImageParts = new Lazy<bool>(ProbeImageParts);
         _takesMidConversationSystem = new Lazy<bool>(ProbeMidConversationSystem);
+        _readsToolsOfSystemMessage = ToolsOfMessageRx().IsMatch(source) && !TopLevelToolsRx().IsMatch(source);
     }
+
+    /// <summary>A template that reads tool declarations from a message (<c>message['tools']</c>, Phi-4-mini), not from <c>tools</c>.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"message\s*(\[\s*['""]tools['""]\s*\]|\.tools\b)|['""]tools['""]\s+in\s+message\b")]
+    private static partial System.Text.RegularExpressions.Regex ToolsOfMessageRx();
+
+    /// <summary>A template that reads the <c>tools</c> variable (<c>tools</c> not preceded by a dot, a quote or a word character).</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![\w.'""\[])tools\b(?!['""])")]
+    private static partial System.Text.RegularExpressions.Regex TopLevelToolsRx();
 
     /// <summary>
     /// Whether the template renders image parts of a message's content list (Qwen-VL, Gemma 3, Mistral 3, ...). False for templates that
@@ -137,6 +147,10 @@ public sealed class ChatTemplate
             }
 
             ctx["tools"] = tl;
+            if (_readsToolsOfSystemMessage)
+            {
+                AttachToolsToSystemMessage(msgs, tl);
+            }
         }
         else
         {
@@ -152,6 +166,32 @@ public sealed class ChatTemplate
         }
 
         return _template.Render(ctx);
+    }
+
+    /// <summary>
+    /// For templates that declare tools from the system message's <c>tools</c> field instead of the <c>tools</c> variable (Phi-4-mini:
+    /// <c>&lt;|tool|&gt;{{ message['tools'] }}&lt;|/tool|&gt;</c>, #2811): the function declarations as a JSON list on the first system message
+    /// (as the model card's example passes them), a system message with empty content in front when there is none.
+    /// </summary>
+    private static void AttachToolsToSystemMessage(List<object?> msgs, List<object?> tools)
+    {
+        var functions = new List<object?>(tools.Count);
+        foreach (var t in tools)
+        {
+            functions.Add(t is JinjaDict d && d.TryGetValue("function", out var fn) ? fn : t);
+        }
+
+        string json = JinjaJson.Dumps(functions);
+        foreach (var m in msgs)
+        {
+            if (m is JinjaDict d && d.TryGetValue("role", out var role) && role is "system")
+            {
+                d["tools"] = json;
+                return;
+            }
+        }
+
+        msgs.Insert(0, new JinjaDict { ["role"] = "system", ["content"] = "", ["tools"] = json });
     }
 
     /// <summary>

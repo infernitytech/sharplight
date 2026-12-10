@@ -213,4 +213,36 @@ public sealed class ChatTemplateTests
         var m = new ChatMessage("assistant", "x", ReasoningContent: "r", ToolCalls: [new ChatToolCall("i", "f")], Name: "n", ToolCallId: "t");
         Assert.Equal("role,content,reasoning_content,tool_calls,name,tool_call_id,", t.Render([m], false));
     }
+
+    private const string Phi4MiniTemplate =
+        "{% for message in messages %}{% if message['role'] == 'system' and 'tools' in message and message['tools'] is not none %}"
+        + "{{ '<|' + message['role'] + '|>' + message['content'] + '<|tool|>' + message['tools'] + '<|/tool|>' + '<|end|>' }}"
+        + "{% else %}{{ '<|' + message['role'] + '|>' + message['content'] + '<|end|>' }}{% endif %}{% endfor %}"
+        + "{% if add_generation_prompt %}{{ '<|assistant|>' }}{% else %}{{ eos_token }}{% endif %}";
+
+    private static readonly ToolDefinition[] WeatherTool =
+    [
+        ToolDefinition.FromJson("""{"type":"function","function":{"name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}"""),
+    ];
+
+    private const string WeatherDeclaration =
+        "<|tool|>[{\"name\": \"get_weather\", \"description\": \"Get weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}}}]<|/tool|>";
+
+    [Fact]
+    public void Phi4Mini_tools_are_declared_in_the_system_turn()
+    {
+        // #2811: the template reads message['tools'] of the system message, not the tools variable.
+        var t = new ChatTemplate(Phi4MiniTemplate, null, "<|endoftext|>");
+        Assert.Equal("<|system|>You are helpful." + WeatherDeclaration + "<|end|><|user|>Hi<|end|><|assistant|>", t.Render(Basic, true, null, WeatherTool));
+        Assert.Equal("<|system|>" + WeatherDeclaration + "<|end|><|user|>Hi<|end|><|assistant|>", t.Render([new ChatMessage("user", "Hi")], true, null, WeatherTool));
+        Assert.Equal("<|user|>Hi<|end|><|assistant|>", t.Render([new ChatMessage("user", "Hi")], true));
+    }
+
+    [Fact]
+    public void Templates_reading_the_tools_variable_get_no_tools_on_messages()
+    {
+        var t = new ChatTemplate("{{ tools | tojson }}|{% for m in messages %}{{ m | tojson }}{% endfor %}", null, null);
+        string s = t.Render(Basic, false, null, WeatherTool);
+        Assert.DoesNotContain("\"tools\"", s.Split('|')[1]);
+    }
 }

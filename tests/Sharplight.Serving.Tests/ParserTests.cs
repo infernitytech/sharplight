@@ -6,6 +6,13 @@ public class ParserTests
 {
     private static readonly string[] Tools = ["get_weather", "add"];
 
+    /// <summary>The chat template of Phi-4-mini-instruct (HF tokenizer_config.json, also the GGUF's tokenizer.chat_template).</summary>
+    internal const string Phi4MiniTemplate =
+        "{% for message in messages %}{% if message['role'] == 'system' and 'tools' in message and message['tools'] is not none %}"
+        + "{{ '<|' + message['role'] + '|>' + message['content'] + '<|tool|>' + message['tools'] + '<|/tool|>' + '<|end|>' }}"
+        + "{% else %}{{ '<|' + message['role'] + '|>' + message['content'] + '<|end|>' }}{% endif %}{% endfor %}"
+        + "{% if add_generation_prompt %}{{ '<|assistant|>' }}{% else %}{{ eos_token }}{% endif %}";
+
     /// <summary>Feeds <paramref name="text"/> in pieces of <paramref name="step"/> chars and returns all pieces.</summary>
     private static List<ChatOutputPiece> Parse(string text, int step, IReadOnlyList<IToolCallFormat>? formats = null, bool reasoning = false, string[]? tools = null)
     {
@@ -60,6 +67,28 @@ public class ParserTests
         var ps = Parse("[TOOL_CALLS][{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rome\"}}, {\"name\": \"add\", \"arguments\": {\"a\": 1, \"b\": 2}}]", 5);
         Assert.Equal(["get_weather", "add"], Calls(ps).Select(c => c.Name));
         Assert.Equal("""{"a": 1, "b": 2}""", Calls(ps)[1].ArgumentsJson);
+    }
+
+    [Theory]
+    [InlineData(1)] [InlineData(4)] [InlineData(1000)]
+    public void Phi4_JsonListBetweenToolCallMarkers(int step)
+    {
+        // Phi-4-mini-instruct (#2811): one block with a JSON list of calls; the markers are tokens 200025 / 200026 of its vocabulary.
+        var ps = Parse("Checking.<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Vienna\"}}, {\"name\": \"add\", \"arguments\": {\"a\": 1, \"b\": 2}}]<|/tool_call|>", step,
+            [ToolCallFormats.Phi4]);
+        Assert.Equal("Checking.", Join(ps, ChatOutputPieceKind.Content));
+        Assert.Equal(["get_weather", "add"], Calls(ps).Select(c => c.Name));
+        Assert.Equal("""{"city": "Vienna"}""", Calls(ps)[0].ArgumentsJson);
+        Assert.Equal("""{"a": 1, "b": 2}""", Calls(ps)[1].ArgumentsJson);
+    }
+
+    [Fact]
+    public void Phi4_MarkersAreStrippedAmongAllFormats()
+    {
+        // A template that names no syntax gets every built-in format; Phi-4's markers must not leak into the content there either.
+        var ps = Parse("<|tool_call|>[{\"name\": \"add\", \"arguments\": {\"a\": 3}}]<|/tool_call|>", 3);
+        Assert.Equal("add", Assert.Single(Calls(ps)).Name);
+        Assert.Equal("", Join(ps, ChatOutputPieceKind.Content));
     }
 
     [Fact]
@@ -245,6 +274,7 @@ public class ParserTests
         Assert.Same(ToolCallFormats.Mistral, Assert.Single(ToolCallFormats.ForTemplate("[TOOL_CALLS]")));
         Assert.Same(ToolCallFormats.Llama3, Assert.Single(ToolCallFormats.ForTemplate("Environment: ipython")));
         Assert.Same(ToolCallFormats.Gemma4, Assert.Single(ToolCallFormats.ForTemplate("{{ '<|tool_call>call:' + name }}")));
+        Assert.Same(ToolCallFormats.Phi4, Assert.Single(ToolCallFormats.ForTemplate(Phi4MiniTemplate)));
         Assert.Equal(ToolCallFormats.All, ToolCallFormats.ForTemplate("nothing"));
     }
 

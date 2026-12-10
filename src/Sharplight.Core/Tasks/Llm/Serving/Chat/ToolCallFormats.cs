@@ -18,11 +18,19 @@ public static partial class ToolCallFormats
     /// (<see cref="Gemma4Values"/>), converted to JSON.
     /// </summary>
     public static IToolCallFormat Gemma4 { get; } = new Gemma4Format();
+    /// <summary>
+    /// <c>&lt;|tool_call|&gt;[{json}, ...]&lt;|/tool_call|&gt;</c> (Phi-4-mini): a JSON list of <c>{"name":..,"arguments":{..}}</c> objects between
+    /// the markers; the template declares the tools in <c>&lt;|tool|&gt;..&lt;|/tool|&gt;</c> of the system turn (#2811).
+    /// </summary>
+    public static IToolCallFormat Phi4 { get; } = new Phi4Format();
     /// <summary>All built-in formats.</summary>
-    public static IReadOnlyList<IToolCallFormat> All { get; } = [Hermes, Mistral, Llama3, Gemma4];
+    public static IReadOnlyList<IToolCallFormat> All { get; } = [Hermes, Mistral, Llama3, Gemma4, Phi4];
 
     /// <summary>The template text by which <see cref="ForTemplate"/> recognises Gemma 4's tool calls (as llama.cpp detects them).</summary>
     internal const string Gemma4TemplateMarker = "<|tool_call>call:";
+
+    /// <summary>The template text by which <see cref="ForTemplate"/> recognises Phi-4-mini's tool calls: the end of its tool declarations.</summary>
+    internal const string Phi4TemplateMarker = "<|/tool|>";
 
     /// <summary>Picks the formats a chat template instructs the model to use; all built-in ones when it is unknown.</summary>
     public static IReadOnlyList<IToolCallFormat> ForTemplate(string? template)
@@ -35,6 +43,11 @@ public static partial class ToolCallFormats
         if (template.Contains(Gemma4TemplateMarker, StringComparison.Ordinal))
         {
             return [Gemma4];
+        }
+
+        if (template.Contains(Phi4TemplateMarker, StringComparison.Ordinal))
+        {
+            return [Phi4];
         }
 
         if (template.Contains("<tool_call>", StringComparison.Ordinal))
@@ -312,5 +325,14 @@ public static partial class ToolCallFormats
             calls = [];
             return false;
         }
+    }
+
+    private sealed class Phi4Format : IToolCallFormat
+    {
+        public string Name => "phi4";
+        public string? StartMarker => "<|tool_call|>";
+        public string? EndMarker => "<|/tool_call|>";
+        public bool AllowLeadingJson => false;
+        public bool TryParse(string block, out IReadOnlyList<ParsedCall> calls) => TryParseJsonCalls(block, out calls);
     }
 }

@@ -337,4 +337,19 @@ public class GrammarTests
         Assert.Equal(matches, Matches(b.Build("root"), text));
         Assert.True(Matches(format.ToGrammar(), " {\"answer\": 51}"));
     }
+
+    [Theory]
+    [InlineData("<|tool_call|>[{\"name\": \"add\", \"arguments\": {\"a\": 1}}]<|/tool_call|>", false, true)]
+    [InlineData("<|tool_call|>[{\"name\": \"add\", \"arguments\": {\"a\": 1}}, {\"name\": \"add\", \"arguments\": {\"a\": 2}}]<|/tool_call|>", false, true)]
+    [InlineData("<|tool_call|>[{\"name\": \"add\", \"arguments\": {\"a\": 1}}, {\"name\": \"add\", \"arguments\": {\"a\": 2}}]<|/tool_call|>", true, false)]
+    [InlineData("<|tool_call|>[{\"name\": \"add\", \"arguments\": {\"a\": \"x\"}}]<|/tool_call|>", false, false)]
+    [InlineData("<|tool_call|>[{\"name\": \"sub\", \"arguments\": {\"a\": 1}}]<|/tool_call|>", false, false)]
+    [InlineData("[{\"name\": \"add\", \"arguments\": {\"a\": 1}}]", false, false)]
+    public void Phi4ToolCalls_AreAJsonListBetweenTheMarkers(string text, bool oneCall, bool matches)
+    {
+        var b = new GrammarBuilder();
+        var tools = new[] { new Sharplight.Llm.Serving.Chat.ToolSpec("add", null, """{"type":"object","properties":{"a":{"type":"integer"}},"required":["a"]}""") };
+        b.Add("root", Sharplight.Llm.Serving.Chat.ToolCallGrammar.Calls(b, Sharplight.Llm.Serving.Chat.ToolCallFormats.Phi4, tools, afterStartMarker: false, oneCall)!);
+        Assert.Equal(matches, Matches(b.Build("root"), text));
+    }
 }
