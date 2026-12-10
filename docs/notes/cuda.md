@@ -384,7 +384,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
   SMs < column tiles <= 1.6 SMs; 1.4 before #2404, whose pair ring gains to 1.6 rounds on the RTX PRO 6000) shares all tiles' K steps between one block per SM, head partial continued by the next block
   (bit-identical, F4_SK's handshake; partials in the split scratch, flags in the arrival counters); `MQN_SK=0` in
-  `SHARPLIGHT_NATIVE_MMQ_MACROS` keeps whole tiles. Q4Z 64-row tiles took `MQN_RXN` 3 / `MQN_RWN` 4 until the pair ring (#2361; every step
+  `SHARPLIGHT_NATIVE_MMQ_MACROS` keeps whole tiles. Below one round the chained form cannot gain: with fewer steps per block than per
+  tile the tail waits for its head's whole piece, so a tile stays one 40-step chain (#2404). `MQN_SK 2` (#2477, `NativeMmqStreamKPieces`,
+  64-row tiles; `SHARPLIGHT_NATIVE_MMQ_SK_PIECES=0` off) runs a tile's pieces side by side and the tile's owner (the block with its last
+  steps) sums them in K order: not bit-identical to whole tiles (as the K split is not) but deterministic and row-invariant across 33-64
+  rows; it also replaces 3- / 4-way K splits (down / out) and serves the q / k / v form (members unsplit; the 27B's in_proj and q / k / v
+  are multi-output launches: profiles drop the label's word "multi"). At 64 rows the GEMM is compute-bound per SM, not DRAM-bound (16 rows read the
+  same bytes ~30 % faster), so deeper weight rings (`MQN_RWN` 6: 94 KiB) gain nothing. Q4Z 64-row tiles took `MQN_RXN` 3 / `MQN_RWN` 4 until the pair ring (#2361; every step
   commits a group, the top of a step waits `MQN_RPEND` groups); the pair ring's 2 / 4 also wins on Blackwell (#2404: 3 / 4 level in the
   harness, 3 / 5 does not fit 99 KiB for `q4z_g32c`). q / k / v groups whose own splits overflow one round take one common
   split (`NativeMmqGroupSplit`). Time these shapes with `bench/s216_mmq/bench_mmq.cu -DLAYERS=n` (sustained, the model's pace), not

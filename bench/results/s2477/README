@@ -1,0 +1,5 @@
+#2477 (docs/benchmarks/2477.md), RTX PRO 6000 Blackwell Max-Q, Qwen3.8-27B-AWQ-INT4 (q4z_g32c).
+harness.sh -> harness.txt        the 27B's int8 GEMMs, before (whole tiles / split 4) vs stream-K with summed pieces (MQN_SK 2)
+sweep.txt                        whole tiles / K split vs MQN_SK 2 over tile counts and K (the NativeMmqStreamKPieces rule)
+step.sh -> step.log              BatchBench decode steps, MQN_SK 2 (default) vs SHARPLIGHT_NATIVE_MMQ_SK_PIECES=0, profiles in batchbench/
+batchbench-v1/                   the same before the multi-output form took MQN_SK 2 (single / dual forms only: down, out)

@@ -400,7 +400,7 @@ internal sealed partial class GraphLowerer
             : ((string, Func<bool>)?)null;
         var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
             y8From: long.MaxValue, NativeMmqIntegerZero(p.W), tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax),
-            halfOnly);
+            halfOnly, pieces: NativeMmqGroupWidths(p.Node) is null);
         if (epilogue is not null)
         {
             // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output, then their f16 copies (yh_0 .. yh_2, #2429).
@@ -707,41 +707,45 @@ internal sealed partial class GraphLowerer
     /// its K split (<see cref="NativeMmqSplitOf"/>). <paramref name="rowCounts"/> are the row counts in that range a batch can have
     /// (<see cref="ReachableRowCounts(TensorRef, long, long, long)"/>): configurations no batch selects are not compiled. With
     /// <paramref name="halfOnly"/> each configuration also compiles with its source instead of <paramref name="prefix"/> (the sliced store that
-    /// skips the f32 rows of the members with f16 copies, <c>MQN_YSPLIT_HO</c>, #2429), taken while its condition holds.
+    /// skips the f32 rows of the members with f16 copies, <c>MQN_YSPLIT_HO</c>, #2429), taken while its condition holds. Without
+    /// <paramref name="pieces"/> no row count takes stream-K with summed pieces (<c>MQN_SK 2</c>; a q / k / v member whose products must equal
+    /// the multi-output form's, which splits K as <see cref="NativeMmqSplitOf"/> does).
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
         Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, bool zint, Func<long, int> tileRowsOf, Func<long, int> splitOf,
-        IEnumerable<long> rowCounts, (string Prefix, Func<bool> When)? halfOnly = null)
+        IEnumerable<long> rowCounts, (string Prefix, Func<bool> When)? halfOnly = null, bool pieces = true)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
-        int Split(long rows) => splitOf(rows);
-        var configs = new SortedSet<(int TileRows, int Split, bool Full, bool StreamK)>();
+        long steps = Grid.Div(k, 128);
+        // MQN_SK 2 takes the place of the grid's K split (pieces of every tile instead of whole slices).
+        int StreamK(long rows) => NativeMmqStreamK(type, columns, rows, tileRowsOf(rows), splitOf(rows), steps, pieces);
+        int Split(long rows) => StreamK(rows) == 2 ? 1 : splitOf(rows);
+        var configs = new SortedSet<(int TileRows, int Split, bool Full, int StreamK)>();
         long scratchBytes = 16;
         long sms = Math.Max(1, _opt.ComputeUnits);
-        bool StreamK(long rows) => NativeMmqStreamK(type, columns, rows, tileRowsOf(rows), Split(rows));
         // Only the row counts a batch can have (#1742): a ViT's multiples of 197 take a few of the tile / split configurations of 33-197.
         foreach (long rows in rowCounts.DefaultIfEmpty(rowsMax))
         {
             int split = Split(rows);
             int tileRows = tileRowsOf(rows);
-            bool streamK = StreamK(rows);
+            int streamK = StreamK(rows);
             configs.Add((tileRows, split, rows % tileRows == 0, streamK));
             if (split > 1)
             {
                 scratchBytes = Math.Max(scratchBytes, split * rows * tileRowsTotal * 4);
             }
 
-            if (streamK)
+            if (streamK > 0)
             {
-                // MQN_SK: one slot of raw accumulators per block (256 threads x tileRows / 32 x 4 float4).
+                // MQN_SK (1 or 2): one slot of raw accumulators per block (256 threads x tileRows / 32 x 4 float4).
                 scratchBytes = Math.Max(scratchBytes, sms * NativeMmqStreamKSlotBytes(tileRows));
             }
         }
 
         var scratch = SplitScratch(scratchBytes);
         // (MQN_SK: one flag per warp and block in the arrival counters.)
-        var arrivals = SplitArrivals(Math.Max(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)), configs.Any(c => c.StreamK) ? sms * 8 : 0));
+        var arrivals = SplitArrivals(Math.Max(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)), configs.Any(c => c.StreamK > 0) ? sms * 8 : 0));
         // The matmul's other launches (the f16 GEMM below minRows, emitted next) take the same slot: they never run in the same step,
         // and keeping the rotation as without this GEMM keeps sibling matmuls (gate / up) on different slots, so they still run side
         // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
@@ -753,9 +757,9 @@ internal sealed partial class GraphLowerer
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
                 ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0), ("MQN_Y8", y8), ("MQN_SKIP", NativeMmqSkip(c.Full)));
-            if (c.StreamK)
+            if (c.StreamK > 0)
             {
-                macros["MQN_SK"] = "1";
+                macros["MQN_SK"] = c.StreamK.ToString(CultureInfo.InvariantCulture);
             }
 
             if (y8 == 0 && q8Only is not null)
@@ -781,16 +785,17 @@ internal sealed partial class GraphLowerer
                                              && rowsOf(b) % c.TileRows == 0 == c.Full && StreamK(rowsOf(b)) == c.StreamK
                                              && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)))
                                              && (halfOnly is null || halfOnly.Value.When() == ho);
-            return new KernelVariant(pick, kernel, c.StreamK ? _ => new Grid(1, (uint)sms, 1) : b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
+            return new KernelVariant(pick, kernel, c.StreamK > 0 ? _ => new Grid(1, (uint)sms, 1) : b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
         }))).ToArray();
         return (variants, scratch, arrivals);
     }
 
     /// <summary>
-    /// True when a launch of the hand-written int8 MMA GEMM over <paramref name="columns"/> column tiles of <paramref name="type"/> weights
-    /// at <paramref name="rows"/> rows (token tiles of <paramref name="tileRows"/>, K split <paramref name="split"/>) shares all tiles' K steps
-    /// evenly between one block per SM (<c>MQN_SK</c>, #1959, docs/benchmarks/1959.md): Q4Z_G32 / Q4Z_G128 on the raw ring, one token tile,
-    /// no K split, and more tiles than SMs but at most <see cref="NativeMmqStreamKMaxTiles"/> times as many. One block per SM streams
+    /// The stream-K form (<c>MQN_SK</c>) of a launch of the hand-written int8 MMA GEMM over <paramref name="columns"/> column tiles of
+    /// <paramref name="steps"/> K steps of <paramref name="type"/> weights at <paramref name="rows"/> rows (token tiles of
+    /// <paramref name="tileRows"/>, K split <paramref name="split"/> of the grid rule), which shares all tiles' K steps evenly between one block
+    /// per SM: 0 none, 1 chained pieces, 2 pieces summed by each tile's owner. Both need Q4Z_G32 / Q4Z_G128 on the raw ring and one token tile.
+    /// 1 (#1959, docs/benchmarks/1959.md): no K split, and more tiles than SMs but at most <see cref="NativeMmqStreamKMaxTiles"/> times as many. One block per SM streams
     /// its tile at a latency-bound pace, so a second round costs about a block's time however few tiles it holds: Qwen3-8B-AWQ gate / up
     /// at 64 rows (192 tiles on the RTX 5090's 170 SMs) 74.8 → 56.4 µs per launch back to back. On #1959's ring from ~1.5 rounds of tiles
     /// the even split no longer gained (260 tiles: 78.6 both ways; 300: 81.2 vs 88.2). With the step-pair ring (#2361) it gains up to 1.6
@@ -801,15 +806,45 @@ internal sealed partial class GraphLowerer
     /// tiles (204 tiles: 33 rows +0.5..+2.7 %, 64 rows −1..−3 %) and still wins on 128-row ones (−6..−8 %), 1.8 loses (+1 %). There
     /// Q4Z_G128 reaches the int8 GEMM from 65 rows only, so Qwen3-8B-AWQ's gate / up (192 tiles) takes stream-K at 65-128 rows: 109.1 → 100.8 µs
     /// per launch at 80 rows, 125.2 → 111.2 at 128, decode steps −2.4..−3.3 %.
-    /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_SK=0</c> keeps whole tiles.
+    /// 2 (#2477, docs/benchmarks/2477.md; with <paramref name="pieces"/>): grids under one round on 64-row tiles, in place of whole tiles or
+    /// the K split, see <see cref="NativeMmqStreamKPieces"/>.
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_SK=0</c> keeps whole tiles (and the K split) for both, <c>SHARPLIGHT_NATIVE_MMQ_SK_PIECES=0</c> for 2.
     /// </summary>
-    private bool NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split)
+    private int NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split, long steps, bool pieces)
     {
         long sms = Math.Max(1, _opt.ComputeUnits);
-        return (IsQ4zG32(type) || type == DataType.Q4Z_G128) && NativeMmqRaw(type) && rows <= tileRows && split == 1
-               && columns > sms && columns <= sms * NativeMmqStreamKMaxTiles
-               && !(DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_SK", out var sk) && sk == "0");
+        if (!(IsQ4zG32(type) || type == DataType.Q4Z_G128) || !NativeMmqRaw(type) || rows > tileRows
+            || (DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_SK", out var sk) && sk == "0"))
+        {
+            return 0;
+        }
+
+        if (split == 1 && columns > sms && columns <= sms * NativeMmqStreamKMaxTiles)
+        {
+            return 1;
+        }
+
+        return pieces && DiagnosticSwitches.NativeMmqStreamKPieces && DiagnosticSwitches.NativeMmqSplit is null && tileRows == 64
+               && NativeMmqStreamKPieces(columns, steps, sms) ? 2 : 0;
     }
+
+    /// <summary>
+    /// True when <paramref name="columns"/> column tiles of <paramref name="steps"/> K steps on <paramref name="sms"/> SMs (one 64-row
+    /// token tile) take stream-K with pieces summed by each tile's owner (<c>MQN_SK 2</c>, #2477, docs/benchmarks/2477.md): under one round,
+    /// where one block per tile leaves SMs idle and each block's steps run as one chain at a latency-bound pace, while stream-K on one
+    /// block per SM gives every block U / G of the U = tiles x steps steps. At least 2 steps per block (no block without a piece). Measured
+    /// on the RTX PRO 6000 (188 SMs, Q4Z_G32C, 64 rows, sustained µs): the K split's grids lose to it from 3-way splits on (down
+    /// [17408 → 5120], 40 tiles, split 4: 68.7 → 62.9; out [6144 → 5120] 27.3 → 24.1; [2048 → 2048] split 4 18.8 → 14.5; dual [4096 → 2048]
+    /// split 4 24.0 → 20.5) and from 24 steps on (dual [5120 → 4096] split 2 34.6 → 33.4); 2-way splits of short reductions are level
+    /// ([2048 → 8192] 18.5 → 17.8, at 48 rows 16.1 → 16.7; dual [2048 → 4096] 17.9 → 18.4). Whole tiles lose to it with long reductions up to
+    /// ~0.8 rounds (K = 5120: 96 tiles 54.4 → 45.9, 128 tiles (in_proj) 63.9 → 58.4, 112 tiles (full-attention q / k / v) 59.0 → 51.9,
+    /// 150 tiles 69.3 → 68.2, 170 tiles 73.9 → 75.7; dual [4096 → 8192] 50.9 → 48.9; K = 4096 / 3072 / 2048 / 1024 at 128 tiles 51.4 → 48.3 /
+    /// 39.4 → 38.2 / 22.7 → 23.6 / 12.6 → 14.8; K = 2048 / 1024 at 96 tiles 22.1 → 19.7 / 12.3 → 13.8). So: from 24 steps up to 0.75 rounds,
+    /// shorter reductions up to a third of a round (the 3- and 4-way splits), and from 16 steps between half a round and 0.55 rounds.
+    /// </summary>
+    private static bool NativeMmqStreamKPieces(long columns, long steps, long sms)
+        => columns * steps >= 2 * sms
+           && (steps >= 24 ? columns <= sms * 0.75 : columns * 3 <= sms || (steps >= 16 && columns * 2 > sms && columns <= sms * 0.55));
 
     /// <summary>Most column tiles per SM of a stream-K launch (<see cref="NativeMmqStreamK"/>).</summary>
     private const double NativeMmqStreamKMaxTiles = 1.6;
@@ -844,7 +879,8 @@ internal sealed partial class GraphLowerer
     /// The K split of the int8 MMA GEMM by row count for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="matmul"/>
     /// (null: the dual form's pair, split as the single form of n rows). Alone, <see cref="NativeMmqSplit"/> of its grid. A member of a
     /// q / k / v group that can take the multi-output form (<see cref="NativeMmqGroupWidths"/>) splits as in that form, whether or not
-    /// it runs: so its own launch and the multi-output form sum each product the same way (bit-identical). There the widest member keeps
+    /// it runs: so its own launch and the multi-output form sum each product the same way (bit-identical; not where the multi-output
+    /// form takes stream-K with summed pieces, <c>MQN_SK 2</c>, whose pieces follow the group's column tiles). There the widest member keeps
     /// its own split and the others split to fill the SMs together (up to 4 ways), as they run after it in the one grid: in their own
     /// launches k / v [4096 → 1024] of Qwen3-8B at 512 rows split 4 ways (32 tiles each), which in the multi-output form is 256
     /// short blocks behind q's 128 (RTX 4090, L2 flushed: 181 µs; split 2: 147 µs; separate launches 188 µs).
@@ -933,9 +969,18 @@ internal sealed partial class GraphLowerer
         var splits = group.Members.Select((m, i) => NativeMmqSplitOf(m, widths[i], k, tileRows)).ToArray();
         long[] memberColumns = [.. widths.Select(w => Grid.Div(w, NativeMmqColumns))];
         var rowsOf = first.Rows;
-        var configs = new SortedSet<(int TileRows, int S0, int S1, int S2, bool Full)>();
-        (int TileRows, int S0, int S1, int S2, bool Full) Config(long rows)
-            => (tileRows(rows), splits[0](rows), splits[1](rows), parts.Count > 2 ? splits[2](rows) : 1, rows % tileRows(rows) == 0);
+        long steps = Grid.Div(k, 128);
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        long columns = memberColumns.Sum();
+        // Stream-K with summed pieces (MQN_SK 2) over the members' concatenated column tiles, every member unsplit, where the group's grid
+        // takes it (#2477: Qwen3.8-27B's in_proj [5120 → 10240 + 6144] and full-attention q / k / v [5120 → 12288 + 1024 + 1024] at 33-64
+        // rows); the chained form (more tiles than SMs) is not a q / k / v form.
+        bool Pieces(long rows) => NativeMmqStreamK(type, columns, rows, tileRows(rows), splits[0](rows), steps, pieces: true) == 2;
+        var configs = new SortedSet<(int TileRows, int S0, int S1, int S2, bool Full, bool Pieces)>();
+        (int TileRows, int S0, int S1, int S2, bool Full, bool Pieces) Config(long rows)
+            => Pieces(rows)
+                ? (tileRows(rows), 1, 1, 1, rows % tileRows(rows) == 0, true)
+                : (tileRows(rows), splits[0](rows), splits[1](rows), parts.Count > 2 ? splits[2](rows) : 1, rows % tileRows(rows) == 0, false);
         long scratchBytes = 16;
         for (long rows = first.MinRows; rows <= first.MaxRows; rows++)
         {
@@ -946,10 +991,15 @@ internal sealed partial class GraphLowerer
             {
                 scratchBytes = Math.Max(scratchBytes, most * rows * n * 4);
             }
+
+            if (c.Pieces)
+            {
+                scratchBytes = Math.Max(scratchBytes, sms * NativeMmqStreamKSlotBytes(c.TileRows));
+            }
         }
 
         var scratch = SplitScratch(scratchBytes);
-        var arrivals = SplitArrivals(Grid.Div(n, NativeMmqColumns) * Grid.Div(first.MaxRows, configs.Min(c => c.TileRows)));
+        var arrivals = SplitArrivals(Math.Max(Grid.Div(n, NativeMmqColumns) * Grid.Div(first.MaxRows, configs.Min(c => c.TileRows)), configs.Any(c => c.Pieces) ? sms * 8 : 0));
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         bool raw = NativeMmqRaw(type);
         bool zint = NativeMmqIntegerZero([.. parts.Select(pt => pt.Weight)]);
@@ -962,6 +1012,11 @@ internal sealed partial class GraphLowerer
             if (parts.Count > 2)
             {
                 macros["MQN_S2"] = c.S2.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (c.Pieces)
+            {
+                macros["MQN_SK"] = "2";
             }
 
             if (zint)
@@ -979,7 +1034,8 @@ internal sealed partial class GraphLowerer
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", "", "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
                 _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             long units = memberColumns[0] * c.S0 + memberColumns[1] * c.S1 + (parts.Count > 2 ? memberColumns[2] * c.S2 : 0);
-            return new KernelVariant(b => serves(b) && Config(rowsOf(b)) == c, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)units, 1));
+            return new KernelVariant(b => serves(b) && Config(rowsOf(b)) == c, kernel,
+                c.Pieces ? _ => new Grid(1, (uint)sms, 1) : b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)units, 1));
         }).ToArray();
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];

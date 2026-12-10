@@ -701,12 +701,18 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_SPLIT=n</c>: forced K split of the hand-written int8 MMA GEMM, or null (chosen per grid).</summary>
     public static int? NativeMmqSplit { get; } = ReadInt("SHARPLIGHT_NATIVE_MMQ_SPLIT");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_SK_PIECES=0</c>: grids of the hand-written int8 MMA GEMM under one round of column tiles keep whole tiles / the
+    /// K split instead of stream-K with pieces summed by each tile's owner (<c>MQN_SK 2</c>, #2477).
+    /// </summary>
+    public static bool NativeMmqStreamKPieces { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_SK_PIECES");
+
     /// <summary><c>SHARPLIGHT_NATIVE_MMQ_DUAL=0</c>: gate / up pairs on the int8 MMA GEMM run two launches and the elementwise launch.</summary>
     public static bool NativeMmqDual { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_MULTI=0</c>: q / k / v groups on the int8 MMA GEMM run one launch per member (with the group's K splits, so
-    /// the products are bit-identical to the multi-output form); <c>=own</c>: one launch per member with its own K split (before #353).
+    /// the products are bit-identical to the multi-output form, except where that takes stream-K with summed pieces, #2477); <c>=own</c>: one launch per member with its own K split (before #353).
     /// </summary>
     public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
 

@@ -1,0 +1,48 @@
+# #2477 sweep: bench_mmq.cu via ../s2386/mmq_cmp.sh, ARCH=120, FMT 161, -DMQN_BM=64 -DMQN_WPAIR=2 -DMQN_RWN=4, single form unless noted,
+# sustained µs (6 weight copies back to back), 1-2 interleaved rounds. "base" = whole tiles or the given K split; "sk2" = -DMQN_SK=2 (188 blocks).
+# Every configuration passed the check (relative rms < 1e-5).
+#
+# scaling of whole tiles, K 5120, 64 rows (one block per tile):
+#   N 8192 (64 tiles) 51.2 | N 16384 (128) 64.1 | N 24064 (188) 77.4 | 16 rows at N 24064: 54.3
+#   -> ~38 µs fixed + 0.2 µs per tile; at 64 rows compute-bound per SM (16 rows stream the same bytes ~30 % faster)
+# ring depth, K 5120, 64 rows: N 16384 RWN 4 64.1 / RWN 6 63.4 / RXN 3 64.4; N 24064 RWN 4 77.1 / RWN 6 77.6 / RXN 3 77.4
+# chained stream-K (MQN_SK=1) below one round: N 16384 SKG 188 69.0 (cycles per block 143k for 27.2 steps: the tails wait), SKG 128 65.1;
+#   N 24064 (188 tiles, one per block) 78.2 vs whole 77.2
+#
+# shape (rows)                          base                  sk2
+# K 5120 N 12288 (96 tiles, 64)         whole 54.4            45.9
+# K 5120 N 14336 (112, 64)              whole 59.0            51.9
+# K 5120 N 16384 (128, 64)              whole 63.9            58.4
+# K 5120 N 16384 (128, 33)              whole 56.1            52.2
+# K 5120 N 19200 (150, 64)              whole 69.3            68.2
+# K 5120 N 21760 (170, 64)              whole 73.9            75.7
+# K 5120 N 21760 (170, 33)              whole 65.1            67.3
+# K 5120 N 24064 (188, 64)              whole 77.1            80.7
+# K 4096 N 16384 (128, 64)              whole 51.4            48.3
+# K 4096 N 12288 (96, 64)               whole 44.1            38.4
+# K 3072 N 16384 (128, 64)              whole 39.4            38.2
+# K 2048 N 16384 (128, 64)              whole 22.7            23.6
+# K 2048 N 12288 (96, 64)               whole 22.1            19.7
+# K 1024 N 16384 (128, 64)              whole 12.6            14.8
+# K 1024 N 12288 (96, 64)               whole 12.3            13.8
+# K 1024 N 12288 (96, 33)               whole 10.6            12.5
+# K 17408 N 5120 (40, 64) down          split 4 68.7          62.9
+# K 17408 N 5120 (40, 33) down          split 4 59.4          56.0
+# K 6144 N 5120 (40, 64) out            split 4 27.3          24.1
+# K 6144 N 5120 (40, 33) out            split 4 21.9          21.4
+# K 4096 N 4096 (32, 64)                split 4 24.5          17.1
+# K 4096 N 1024 (8, 64)                 split 4 23.8          19.9
+# K 2048 N 2048 (16, 64)                split 4 18.8          14.5
+# K 1024 N 4096 (32, 64)                split 4 16.8          11.9
+# K 1024 N 8192 (64, 64)                split 2 13.4          11.4
+# K 2048 N 8192 (64, 64)                split 2 18.5          17.8
+# K 2048 N 8192 (64, 48)                split 2 16.1          16.7
+# K 5120 N 8192 (64, 64)                split 2 36.1          31.6
+# K 5120 N 10240 (80, 64)               split 2 42.9          39.4
+# dual K 4096 N 8192 (128, 64)          whole 50.9            48.9
+# dual K 2048 N 4096 (64, 48)           split 2 16.1          17.6
+# dual K 2048 N 4096 (64, 64)           split 2 17.9          18.4
+# dual K 5120 N 4096 (64, 64)           split 2 34.6          33.4
+# dual K 4096 N 2048 (32, 64)           split 4 24.0          20.5
+# dual K 5120 N 17408 (272, 64)         chained SK 116.5      122.0  (above one round the chained form stays)
+# 128-row tiles, K 5120 N 16384 (128, 128 rows): whole 92.5, sk2 91.4 (level; not taken)

@@ -229,11 +229,24 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 // and resets it, so every launch leaves the flags zero; the partial's L2 lines are discarded without a write-back) and stores the
 // tile. The MMA chain over K is a whole tile's with the f32 partial as the accumulator in between: the same results bit for bit, as
 // gemm_fp4_native.cu's F4_SK (#1961). Heads never wait, so every tail's head completes.
+// MQN_SK 2 (#2477, docs/benchmarks/2477.md; grids under one round of column tiles; also the q / k / v form, MQN_MULTI with every member
+// unsplit, over the concatenated members' column tiles): the same split of the steps, but every piece starts
+// from zero, so no block waits for another's partial before its MMAs. With fewer steps per block than per tile (Qwen3.8-27B's in_proj,
+// 128 tiles of 40 steps on 188 SMs: 27.2 steps per block) the chained form's tail waits for its head's whole piece, so the tile's 40
+// steps stay one serial chain (#2404: slower than whole tiles). Here a tile's pieces (two or three, of adjacent blocks) run side by
+// side: every piece but the tile's last stores its raw accumulators and raises its flags as a head does, and the block holding the
+// tile's last steps (its owner, computing them last) adds the pieces in K order, ((p_first + ...) + own), then stores the tile. A
+// split-K sum with fixed piece boundaries: deterministic, independent of arrival order and of the batch's rows (the boundaries depend
+// on the grid and the column tiles only), but not bit-identical to whole tiles, as the K split (MQN_SPLIT) is not. Every block needs at
+// least one step (U >= G; the lowering: U >= 2 G), or an owner would wait for the flags of a block without a piece.
 #ifndef MQN_SK
 #define MQN_SK 0
 #endif
-#if MQN_SK && (MQN_SPLIT > 1 || MQN_MULTI || MQN_MOE || MQN_YSPLIT || !MQN_RAW || MQN_FMT == 6)
-#error "gemm_mmq_native: MQN_SK is a dense single / dual raw-ring form without K split"
+#if MQN_SK != 0 && MQN_SK != 1 && MQN_SK != 2
+#error "gemm_mmq_native: MQN_SK 0, 1 (chained pieces) or 2 (pieces summed by the tile's owner)"
+#endif
+#if MQN_SK && (MQN_SPLIT > 1 || (MQN_MULTI && MQN_SK != 2) || MQN_MOE || MQN_YSPLIT || !MQN_RAW || MQN_FMT == 6)
+#error "gemm_mmq_native: MQN_SK is a dense single / dual raw-ring form without K split (MQN_SK 2: also the q / k / v form, all splits 1)"
 #endif
 #ifndef MQN_RXN
 #define MQN_RXN 2
@@ -376,6 +389,9 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #define MQN_U1 (MQN_C1 * MQN_S1)
 #if MULTI_O1 % MQN_BN != 0 || (MQN_MULTI > 2 && MQN_N1 % MQN_BN != 0)
 #error "gemm_mmq_native: MULTI_O1 / MULTI_O2 multiples of 128"
+#endif
+#if MQN_SK && (MQN_S0 != 1 || MQN_S1 != 1 || MQN_S2 != 1)
+#error "gemm_mmq_native: the q / k / v form's stream-K (MQN_SK 2) takes no member K splits"
 #endif
 #endif
 
@@ -1135,7 +1151,12 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     MqnW mw;
     float* yp;
     {
+#if MQN_SK
+        // Stream-K (MQN_SK 2, every member unsplit): the piece's tile of the concatenated members' column tiles.
+        const mq_u32 u = skTile;
+#else
         const mq_u32 u = blockIdx.y;
+#endif
         if (u < MQN_U0)
         {
             bc = u % MQN_C0;
@@ -1284,7 +1305,7 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     // Slot b of part: block b's head partial. Plain loads would read it through L1, which is not coherent with the other SM's stores:
     // L2 (.cg) loads and stores.
     constexpr mq_u32 skSlot = MQN_THREADS * MQN_FM * MQN_FN * 4;
-    if (s0 > 0)
+    if (MQN_SK == 1 && s0 > 0)
     {
         // A tail: the accumulators continue from the head's partial (block b - 1's slot), after this warp's flag (reset for the next launch).
         mq_u32* flag = p.arrivals + (blockIdx.y - 1) * (MQN_THREADS / 32) + warp;
@@ -2198,6 +2219,67 @@ MQN_UNROLL(MQN_KB_UNROLL)
         }
         continue;
     }
+#if MQN_SK == 2
+    if (s0 > 0)
+    {
+        // The tile's owner (MQN_SK 2): the pieces of blocks q0 .. b - 1 (q0 holds the tile's first step: the last block whose range starts
+        // at or before it), then its own, in K order. Each warp waits for the flags of its fragments only and resets them.
+        constexpr mq_u32 skU = (mq_u32)((MQN_PN + MQN_BN - 1) / MQN_BN) * MQN_STEPS;
+        const mq_u32 q0 = (mq_u32)((((mq_u64)bc * MQN_STEPS + 1) * gridDim.y - 1) / skU);
+        for (mq_u32 q = q0; q < blockIdx.y; q++)
+        {
+            mq_u32* flag = p.arrivals + q * (MQN_THREADS / 32) + warp;
+            mq_u32 ready;
+            asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+            while (ready == 0)
+            {
+                __nanosleep(64);
+                asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+            }
+            __syncwarp();
+            if (lane == 0)
+            {
+                asm volatile("st.relaxed.gpu.global.u32 [%0], %1;\n" :: "l"(flag), "r"(0u) : "memory");
+            }
+        }
+        // Per accumulator float4 the pieces' sum, then the own piece added (no second set of accumulators in registers).
+        const float4* src = (const float4*)(p.part + (mq_u64)q0 * skSlot) + tid;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                float4 v = __ldcg(src + (i * MQN_FN + j) * MQN_THREADS);
+                for (mq_u32 q = q0 + 1; q < blockIdx.y; q++)
+                {
+                    const float4 w = __ldcg(src + (mq_u64)(q - q0) * skSlot / 4 + (i * MQN_FN + j) * MQN_THREADS);
+                    v.x += w.x;
+                    v.y += w.y;
+                    v.z += w.z;
+                    v.w += w.w;
+                }
+                acc[i][j][0] = v.x + acc[i][j][0];
+                acc[i][j][1] = v.y + acc[i][j][1];
+                acc[i][j][2] = v.z + acc[i][j][2];
+                acc[i][j][3] = v.w + acc[i][j][3];
+            }
+        }
+        // The partials are dead now: their L2 lines go without a write-back (as the chained form's tail).
+        __syncwarp();
+        if (lane < 4)
+        {
+            for (mq_u32 q = q0; q < blockIdx.y; q++)
+            {
+#pragma unroll
+                for (int r = 0; r < MQN_FM * MQN_FN; r++)
+                {
+                    asm volatile("discard.global.L2 [%0], 128;\n" :: "l"(src + (mq_u64)(q - q0) * skSlot / 4 - lane + r * MQN_THREADS + lane * 8) : "memory");
+                }
+            }
+        }
+    }
+#endif
 #endif
 #if MQN_SPLIT > 1
     if (split > 1)

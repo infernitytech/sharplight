@@ -3,7 +3,8 @@
 // nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DMQN_FMT=4 -DK=12288 -DN=4096 -DTT=2048 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_mmq_native.cu"' bench_mmq.cu -o b && ./b
 // -DLAYERS=n: also the sustained time of n weight copies launched back to back (no flush; a decode step's weight stream).
-// -DMQN_SK=1 [-DSKG=g]: the stream-K form on g blocks (default: the SM count; #1959).
+// -DMQN_SK=1 [-DSKG=g]: the stream-K form on g blocks (default: the SM count; #1959). -DMQN_SK=2: its pieces summed by each tile's
+// owner (#2477; also with -DMQN_MULTI, every member's split 1).
 // -DMQN_FMT=61|62 -DMQN_ZINT=1: Q4Z_G32 / Q4Z_G128 (AWQ / GPTQ int4, integer zero points; #1959); 161: Q4Z_G32C (#2344's compact blocks).
 // -DMQN_WPAIR=2 -DMQN_RWN=4: weights copied in step pairs (#2361: Q4Z_G32 / Q4Z_G32C; #2405: Q4_K / Q5_K / Q4Z_G128).
 // -DMQN_FMT=161 with the pair ring on even MQN_RWN takes block slots (#2386, MQN_WBLK); -DMQN_WBLK=0: the steps' 6-chunk windows.
@@ -287,7 +288,7 @@ int main()
 #define SMEM MQN_SMEM_BYTES
 #endif
     CK(cudaFuncSetAttribute(gemm_mmq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM));
-#if MQN_MULTI
+#if MQN_MULTI && !MQN_SK
     dim3 grid((T + MQN_BM - 1) / MQN_BM, MQN_U0 + MQN_U1 + MQN_C2 * MQN_S2, 1);
 #elif MQN_SK
     // Stream-K (#1959): SKG blocks (default: the SMs) share all tiles' K steps.
