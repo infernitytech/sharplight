@@ -16,8 +16,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   conv1d_tokens (`GraphLowerer.ConvTokensNative`). A lane computes 4 channels × `CTN_TOK` rows. It loads x before the run lookup, and the
   lookup itself is warp-cooperative (ballot, then shuffles). Warps whose taps never reach before their run's first row skip the carried-state
   path. Edge warps load the state per tap: a select over a register array spills to local memory and doubled the multi-sequence time.
-  The second is `delta_chunk_prep_native.cu`: mma.sync for KK^T / QK^T, then a 2×2 blocked triangular solve. It is latency-bound and only
-  ~10 % faster than Slang's.
+  The second is `delta_chunk_prep_native.cu`: mma.sync for KK^T / QK^T, then the triangular solve. It is latency-bound: one wave of
+  blocks, so the kernel time is one block's chain. Since #2437 (benchmarks/2437.md, 50 → 29 µs on the 27B) the solve runs on the
+  tensor cores by 16-row block rows, in two f16 parts (~22 bits), with -L straight from the KK^T accumulators and Z transposed by
+  movmatrix; only each warp's 16 × 16 diagonal inverse is f32 forward substitution (`DCP_SOLVE_MMA=0` via
+  `SHARPLIGHT_DELTA_CHUNK_MACROS` gives the #2312 solve back). Keep it at 3 blocks per SM: ≤ 168 registers and ~32 KB of shared memory.
+  Spills came from 64-bit store addresses that nvcc hoisted out of the head loop: address rows from one base pointer.
+  `delta_chunk_rows.cu` is tensor-bound at two blocks per SM: ~232 mma.m16n8k16 per warp and chunk at ~17 cycles each. At 8 × 256 rows,
+  its 768 blocks need 3 waves of 376, and the third wave holds 16 blocks (~15 µs). Below that (2 × 1024, 1 × 2048) one block per SM
+  leaves ~40 % of the chunk as exposed latency (#2841).
   Forms must stay bit-identical (RecurrentFormInvarianceTests), so the q / k L2 norm sums in exactly Slang's `WaveActiveSum` order: an xor
   butterfly 16 → 1 over the lanes, then the 32-channel slices summed in order from 0. The kernels need 16-byte-aligned planes and run only
   without rollback / STATE_FUSED. Toggles: `SHARPLIGHT_CONV_TOKENS_NATIVE=0`, `SHARPLIGHT_DELTA_CHUNK_PREP_NATIVE=0`.
