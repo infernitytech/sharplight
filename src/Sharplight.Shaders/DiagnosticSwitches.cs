@@ -2756,6 +2756,12 @@ internal static class DiagnosticSwitches
     public static int? NativeFp4MoeTile { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TILE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_DUAL16_WIDE=0</c> gives the grouped dual FP4 GEMM's (gate / up) 16-row routing tiles with tensor copies 64 weight rows (32
+    /// outputs) per block again instead of 128 (64 outputs; default since #2769: the same products bit for bit, fewer (routing tile, weight tile) pairs).
+    /// </summary>
+    public static bool NativeFp4MoeDual16Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_DUAL16_WIDE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_BF16_ROWS=0</c>: the grouped FP4 GEMM of an MoE layer's down projection stores its per-item rows as f32 instead
     /// of bf16 where the fused residual Add + RmsNorm sums them over the slots (#1354).
     /// </summary>

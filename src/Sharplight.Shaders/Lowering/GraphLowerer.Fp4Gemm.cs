@@ -503,12 +503,17 @@ internal sealed partial class GraphLowerer
     /// The dense dual form up to 16 rows takes 32-row weight tiles of two warps (16 outputs per block, three blocks per SM): RTX PRO 6000
     /// Max-Q, dual [4096 → 12288] x 2 at 16 rows 48.1 → 42.2 µs (the 64-row tiles of four warps run two blocks per SM since #1106's
     /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 360). The expert-grouped form
-    /// (<paramref name="moe"/>) keeps the 64-row tiles. The dense forms' 17-64 row tiles without tensor copies come from
+    /// (<paramref name="moe"/>) keeps the 64-row tiles; with tensor copies its dual form takes 128 weight rows (64 outputs, four warps of 16 x 32,
+    /// two blocks per SM; #2769, docs/benchmarks/2769.md): the products are the same, the block walks half as many (routing tile, weight tile)
+    /// pairs. RTX PRO 6000 Max-Q, Qwen4-35B-A3B's gate / up [256 x 2048 → 512] x 2 at 64 tokens (cold weights): 75 experts 66.8 → 62.7 µs,
+    /// 256 experts uniform 170.8 → 167.4, 146-150 experts (the model's BatchBench routing) 118.1 → 118.2 (`SHARPLIGHT_NATIVE_FP4_MOE_DUAL16_WIDE=0`
+    /// for the 64-row tile). The dense forms' 17-64 row tiles without tensor copies come from
     /// <see cref="NativeFp4DecodeTile"/> (stages by the grid's waves on the device); the entries here serve the grouped form.
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false, bool moe = false) => rows switch
     {
         <= 16 when dual && !moe => (16, 32, 1, 2, 4, 3),
+        <= 16 when dual && tma && DiagnosticSwitches.NativeFp4MoeDual16Wide => (16, 128, 1, 4, 4, 2),
         <= 16 => (16, dual ? 64 : 32, 1, 4, 4, dual ? 2 : 3),
         <= 32 => (32, 64, 1, 4, 4, 2),
         <= 64 => (64, 64, 2, 4, 4, 1),

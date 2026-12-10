@@ -441,6 +441,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   epilogues with per-slot tables also emit `NM_EPI1R` / `NM_EPI_ROW` (`MoeEpilogueWriter.SingleRows`), loaded once per routing tile
   (`F4_EPIROW`). Shared memory (96.4 of 99 KB) leaves no room for a staged TMA store, and three groups or 64 × 64 warp tiles spill.
   Harness: `bench/results/s1954/harness` (`EPIR=1` for the per-row form).
+  #2769 (docs/benchmarks/2769.md): at batched decode (16-64 tokens, a few items per expert) the grouped GEMM streams the routed experts'
+  weights at 91-95 % of a plain read (~1.6 TB/s on the RTX PRO 6000 Max-Q), so its time is the number of distinct experts times their bytes.
+  Compare decode MoE kernels across engines only at the same routing: greedy random-word prompts collapse vLLM's text into repeated words
+  (few experts), while BatchBench `--text` routed to ~146 of 256 experts. Harness with routing subsets: `bench/results/s2769/harness`
+  (FlashInfer's CUTLASS MoE at the same routings: `bench/results/s2769/flashinfer/fi_moe.py`). The dual form's 16-row tensor-copy tile
+  is 16 x 128 (64 outputs per block, `SHARPLIGHT_NATIVE_FP4_MOE_DUAL16_WIDE=0` for 16 x 64); the down projection's 16 x 32 was at its bound.
   #1965 (docs/benchmarks/1965.md): what the harness-vs-balanced gap is. The copy pipeline alone is ~81 µs under both routings (DRAM-bound
   weights); partial routing tiles cost by count because each weight tile's 6 K steps cycle through a 4-stage ring per group, so a tile with
   few products waits on the ring's turnaround (release fence, refill, landing). Anything that shortens that loop helps (`F4_RLOADS`: release
