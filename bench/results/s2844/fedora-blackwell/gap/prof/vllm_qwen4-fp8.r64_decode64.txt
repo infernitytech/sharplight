@@ -1,0 +1,366 @@
+W1210 20:57:16.786000 2742487 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1210 20:57:16.787000 2742487 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1210 20:57:16.787000 2742487 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+(MainProcess pid=2742487) INFO 12-10 20:57:19 [startup.py:96] non-default args: {'max_model_len': 1024, 'enable_prefix_caching': False, 'gpu_memory_utilization': 0.85, 'max_num_seqs': 64, 'disable_log_stats': True, 'profiler_config': ProfilerConfig(profiler='torch', torch_profiler_dir='/tmp/vllm-prof-klazn7i1', torch_profiler_activities=None, proton_profiler_dir='', proton_context='shadow', proton_data='tree', proton_backend=None, proton_mode=None, proton_hook=None, proton_output_format=None, proton_graph_attribution=False, torch_profiler_with_stack=True, torch_profiler_with_flops=False, torch_profiler_use_gzip=True, torch_profiler_dump_cuda_time_total=True, torch_profiler_record_shapes=False, torch_profiler_with_memory=False, capture_torch_profiler=False, detailed_trace_annotation=False, ignore_frontend=False, delay_iterations=0, max_iterations=0, warmup_iterations=0, active_iterations=5, wait_iterations=0), 'model': '~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat'}
+(MainProcess pid=2742487) WARNING 12-10 20:57:19 [interface.py:1469] Unknown vLLM environment variable detected: VLLM_MODEL
+(MainProcess pid=2742487) INFO 12-10 20:57:19 [model.py:744] Resolved architecture: Qwen4ExpForConditionalGeneration
+(MainProcess pid=2742487) INFO 12-10 20:57:19 [model.py:2170] Using max model len 1024
+(MainProcess pid=2742487) INFO 12-10 20:57:21 [scheduler.py:310] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(MainProcess pid=2742487) INFO 12-10 20:57:21 [vllm.py:1490] Resolved Engram configuration: EngramConfig(cpu_offload=True, embedding_across_dp=False, dp_shared_memory=False, use_thp=False)
+(MainProcess pid=2742487) INFO 12-10 20:57:21 [vllm.py:848] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+(MainProcess pid=2742487) INFO 12-10 20:57:21 [kernel.py:480] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])
+(MainProcess pid=2742487) INFO 12-10 20:57:21 [compilation.py:317] Enabled custom fusions: norm_quant, act_quant
+(MainProcess pid=2742487) WARNING 12-10 20:57:26 [system_utils.py:154] We must use the `spawn` multiprocessing start method. Overriding VLLM_WORKER_MULTIPROC_METHOD to 'spawn'. See https://docs.vllm.ai/en/latest/usage/troubleshooting.html#python-multiprocessing for more information. Reasons: CUDA is initialized
+W1210 20:57:28.238000 2742660 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1210 20:57:28.239000 2742660 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1210 20:57:28.239000 2742660 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+(EngineCore pid=2742660) INFO 12-10 20:57:31 [core.py:139] Initializing a V1 LLM engine (v0.33.0) with config: model='~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat', speculative_config=None, tokenizer='~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.bfloat16, max_seq_len=1024, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=fp8, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.NONE: 0>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['+quant_fp8', 'all', '+quant_fp8'], 'ir_enable_torch_wrap': False, 'splitting_ops': [], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [16384], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 128, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(EngineCore pid=2742660) INFO 12-10 20:57:31 [parallel_state.py:1929] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_2c5e6cb2ca5745b6a6d8a1d46207d2a0 backend=nccl
+(EngineCore pid=2742660) INFO 12-10 20:57:31 [parallel_state.py:2385] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank 0, EPLB rank N/A
+(EngineCore pid=2742660) INFO 12-10 20:57:31 [gpu_worker.py:513] Using V2 Model Runner
+(EngineCore pid=2742660) WARNING 12-10 20:57:31 [flashinfer.py:143] FlashInfer's precompiled kernels are missing or do not match flashinfer-python 0.7.2.post1 (flashinfer-cubin not installed, flashinfer-jit-cache not installed). FlashInfer then downloads and compiles kernels at startup, which can take several minutes, or fails to import mismatched ones. Run `vllm download-kernels` in this Python environment to install them.
+(EngineCore pid=2742660) INFO 12-10 20:57:32 [model_runner.py:399] Loading model from scratch...
+(EngineCore pid=2742660) INFO 12-10 20:57:33 [cuda.py:567] Using backend AttentionBackendEnum.FLASH_ATTN for vit attention
+(EngineCore pid=2742660) INFO 12-10 20:57:33 [mm_encoder_attention.py:372] Using AttentionBackendEnum.FLASH_ATTN for MMEncoderAttention.
+(EngineCore pid=2742660) INFO 12-10 20:57:33 [qwen_gdn_linear_attn.py:300] Using FlashInfer GDN prefill kernel (requested=auto, head_k_dim=128).
+(EngineCore pid=2742660) INFO 12-10 20:57:33 [fp8.py:536] Using TRITON Fp8 MoE backend out of potential backends: ['AITER', 'FLASHINFER_TRTLLM', 'FLASHINFER_CUTLASS', 'TRITON', 'MARLIN', 'HUMMING', 'BATCHED_TRITON', 'XPU', 'CPU_W8A8', 'CPU', 'HPC'].
+[transformers] Qwen3VL video processing does not apply the per-frame pixel cap the reference implementation (qwen-vl-utils) applies, so some videos cost far more tokens than they would there. In v5.22 the capped behavior will become the default and `cap_pixels_per_frame` will be removed. Pass `cap_pixels_per_frame=True` to adopt the reference behavior now, or `False` to keep the current behavior and silence this warning.
+(MainProcess pid=2742487) INFO 12-10 20:57:40 [base.py:283] Multi-modal warmup completed in 14.154s
+(EngineCore pid=2742660) INFO 12-10 20:57:40 [ngram_embedding.py:246] Initialized PLE embedding language_model.model.layers.1.ple.ple_embedding.ngram_embedding: quantization_config=Fp8Config, quantization_method=Qwen4ExpPLEFp8EmbeddingMethod, weight_dtype=torch.float8_e4m3fn, weight_device=cpu, pinned=True
+(EngineCore pid=2742660) INFO 12-10 20:57:40 [flash_attn.py:1122] Using FlashAttention version 2
+(EngineCore pid=2742660) WARNING 12-10 20:57:41 [compilation.py:1355] Op 'quant_fp8' not present in model, enabling with '+quant_fp8' has no effect
+(EngineCore pid=2742660) INFO 12-10 20:57:41 [base_loader.py:82] Initializing model took 8.640754 seconds
+(EngineCore pid=2742660) INFO 12-10 20:57:41 [weight_utils.py:1144] Filesystem type for checkpoints: BTRFS. Checkpoint size: 56.03 GiB. Available RAM: 16.07 GiB.
+(EngineCore pid=2742660) INFO 12-10 20:57:41 [weight_utils.py:1174] Auto-prefetch is disabled because the filesystem (BTRFS) is not a recognized network FS (NFS/Lustre) and the checkpoint size (56.03 GiB) exceeds 90% of available RAM (16.07 GiB).
+Loading safetensors checkpoint shards:   0% Completed | 0/33 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards:   3% Completed | 1/33 [00:00<00:11,  2.75it/s]
+Loading safetensors checkpoint shards:   6% Completed | 2/33 [00:00<00:11,  2.78it/s]
+Loading safetensors checkpoint shards:   9% Completed | 3/33 [00:01<00:11,  2.73it/s]
+Loading safetensors checkpoint shards:  12% Completed | 4/33 [00:01<00:10,  2.71it/s]
+Loading safetensors checkpoint shards:  15% Completed | 5/33 [00:01<00:10,  2.75it/s]
+Loading safetensors checkpoint shards:  18% Completed | 6/33 [00:02<00:09,  2.82it/s]
+Loading safetensors checkpoint shards:  21% Completed | 7/33 [00:02<00:10,  2.56it/s]
+Loading safetensors checkpoint shards:  24% Completed | 8/33 [00:03<00:10,  2.48it/s]
+Loading safetensors checkpoint shards:  27% Completed | 9/33 [00:03<00:09,  2.53it/s]
+Loading safetensors checkpoint shards:  30% Completed | 10/33 [00:03<00:08,  2.56it/s]
+Loading safetensors checkpoint shards:  33% Completed | 11/33 [00:04<00:09,  2.43it/s]
+Loading safetensors checkpoint shards:  36% Completed | 12/33 [00:04<00:10,  2.06it/s]
+Loading safetensors checkpoint shards:  39% Completed | 13/33 [00:05<00:10,  1.92it/s]
+Loading safetensors checkpoint shards:  42% Completed | 14/33 [00:06<00:10,  1.75it/s]
+Loading safetensors checkpoint shards:  45% Completed | 15/33 [00:06<00:10,  1.72it/s]
+Loading safetensors checkpoint shards:  48% Completed | 16/33 [00:07<00:10,  1.66it/s]
+Loading safetensors checkpoint shards:  52% Completed | 17/33 [00:08<00:09,  1.61it/s]
+Loading safetensors checkpoint shards:  55% Completed | 18/33 [00:08<00:09,  1.56it/s]
+Loading safetensors checkpoint shards:  58% Completed | 19/33 [00:09<00:09,  1.55it/s]
+Loading safetensors checkpoint shards:  61% Completed | 20/33 [00:10<00:08,  1.59it/s]
+Loading safetensors checkpoint shards:  64% Completed | 21/33 [00:10<00:07,  1.65it/s]
+Loading safetensors checkpoint shards:  67% Completed | 22/33 [00:11<00:06,  1.66it/s]
+Loading safetensors checkpoint shards:  70% Completed | 23/33 [00:11<00:06,  1.65it/s]
+Loading safetensors checkpoint shards:  73% Completed | 24/33 [00:12<00:05,  1.61it/s]
+Loading safetensors checkpoint shards:  76% Completed | 25/33 [00:13<00:04,  1.60it/s]
+Loading safetensors checkpoint shards:  79% Completed | 26/33 [00:13<00:04,  1.59it/s]
+Loading safetensors checkpoint shards:  82% Completed | 27/33 [00:14<00:03,  1.53it/s]
+Loading safetensors checkpoint shards:  85% Completed | 28/33 [00:15<00:03,  1.55it/s]
+Loading safetensors checkpoint shards:  88% Completed | 29/33 [00:15<00:02,  1.53it/s]
+Loading safetensors checkpoint shards:  91% Completed | 30/33 [00:16<00:01,  1.60it/s]
+Loading safetensors checkpoint shards:  94% Completed | 31/33 [00:17<00:01,  1.51it/s]
+Loading safetensors checkpoint shards:  97% Completed | 32/33 [00:18<00:00,  1.14it/s]
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:19<00:00,  1.21it/s]
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:19<00:00,  1.72it/s]
+
+(EngineCore pid=2742660) INFO 12-10 20:58:00 [default_loader.py:506] Loading weights took 19.20 seconds
+(EngineCore pid=2742660) INFO 12-10 20:58:00 [fp8.py:880] Using MoEPrepareAndFinalizeNoDPEPModular
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [model_runner.py:428] Model loading took 37.54 GiB memory and 30.009961 seconds
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [topk_topp_sampler.py:121] FlashInfer top-p/top-k sampling disabled via VLLM_USE_FLASHINFER_SAMPLER=0.
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [torch_utils.py:281] Reducing Torch threads from 16 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [interface.py:1108] Setting attention block size to 1056 tokens to ensure that attention page size is >= mamba page size.
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [interface.py:1132] Padding mamba page size by 0.76% to ensure that mamba page size and attention page size are exactly equal.
+(EngineCore pid=2742660) INFO 12-10 20:58:02 [utils.py:381] Using BLNHC KV cache layout.
+(EngineCore pid=2742660) INFO 12-10 20:58:06 [encoder_runner.py:131] Encoder cache will be initialized with a budget of 16384 tokens, and profiled with 1 image items of the maximum feature size.
+(EngineCore pid=2742660) WARNING 12-10 20:58:18 [fused_moe.py:1165] Using default MoE config. Performance might be sub-optimal! Config file not found at ~/.venvs/vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=NVIDIA_RTX_PRO_6000_Blackwell_Max-Q_Workstation_Edition,dtype=fp8_w8a8,block_shape=[128,128].json
+(EngineCore pid=2742660) INFO 12-10 20:58:20 [breakable_cudagraph.py:294] Breakable CUDA graph enabled
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):   5%|▌         | 1/19 [00:00<00:03,  5.04it/s]Capturing CUDA graphs (PIECEWISE):  16%|█▌        | 3/19 [00:00<00:01,  8.40it/s]Capturing CUDA graphs (PIECEWISE):  26%|██▋       | 5/19 [00:00<00:01, 10.05it/s]Capturing CUDA graphs (PIECEWISE):  37%|███▋      | 7/19 [00:00<00:01, 10.93it/s]Capturing CUDA graphs (PIECEWISE):  47%|████▋     | 9/19 [00:00<00:00, 10.57it/s]Capturing CUDA graphs (PIECEWISE):  58%|█████▊    | 11/19 [00:01<00:01,  7.55it/s]Capturing CUDA graphs (PIECEWISE):  68%|██████▊   | 13/19 [00:01<00:00,  6.81it/s]Capturing CUDA graphs (PIECEWISE):  79%|███████▉  | 15/19 [00:01<00:00,  6.49it/s]Capturing CUDA graphs (PIECEWISE):  89%|████████▉ | 17/19 [00:02<00:00,  6.11it/s]Capturing CUDA graphs (PIECEWISE):  95%|█████████▍| 18/19 [00:02<00:00,  5.79it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:02<00:00,  5.53it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:02<00:00,  6.80it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/2 [00:00<?, ?it/s]Capturing CUDA graphs (FULL): 100%|██████████| 2/2 [00:00<00:00, 14.18it/s]Capturing CUDA graphs (FULL): 100%|██████████| 2/2 [00:00<00:00, 14.17it/s]
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [model_runner.py:1163] Graph capturing finished in 4 secs, took 0.33 GiB
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [gpu_worker.py:772] Available KV cache memory: 39.88 GiB
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [gpu_worker.py:787] CUDA graph memory profiling is enabled (default since v0.21.0). The current --gpu-memory-utilization=0.8500 is equivalent to --gpu-memory-utilization=0.8462 without CUDA graph memory profiling. To maintain the same effective KV cache size as before, increase --gpu-memory-utilization to 0.8538. To disable, set VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0.
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [kv_cache_utils.py:1147] GPU KV cache size: 327,509 tokens, Maximum concurrency for 1,024 tokens per request: 319.83x
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [kv_cache_utils.py:865] kv cache group sizes (1024, 1024, 1024, 1024, 4, 1056)
+(EngineCore pid=2742660) INFO 12-10 20:58:24 [kv_cache_utils.py:866] kv lcm block sizes 33792
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [kernel_warmup.py:179] JIT kernel warmup starting.
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [kernel_warmup.py:192] JIT kernel warmup finished in 0.00s.
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [qwen_triton_warmup.py:370] Warming up Qwen GDN Triton kernels for model_type=qwen4_exp_text.
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [qwen_vl_triton_warmup.py:57] Warmed position embedding and vision rotary kernels on grids=[(1, 16, 16), (1, 16, 2), (1, 2, 16), (1, 2, 2)].
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [qwen_vl_triton_warmup.py:102] Warmed M-RoPE Triton kernels.
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [mamba_triton_warmup.py:42] Warmed Mamba batch_memcpy_kernel.
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [qwen4_exp_qsa_warmup.py:71] Warmed up Qwen4Exp QSA decode kernels: ((1, 1),).
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [qwen4_exp_qsa_warmup.py:85] Warmed up Qwen4Exp QSA sparse attention kernels: ((32, 4, 1), (32, 8, 1), (32, 8, 8), (64, 2, 2), (64, 4, 2), (64, 8, 8), (64, 33, 8)).
+(EngineCore pid=2742660) INFO 12-10 20:58:25 [kernel_warmup.py:100] Warming up ll_bf16 router GEMM kernels for shapes: ((2048, 256),).
+(EngineCore pid=2742660) INFO 12-10 20:58:26 [cutedsl_warmup.py:107] Warming up CuTeDSL compile_units=6 names=('Qwen4Exp HC down+SiLU GEMM',).
+Compiling CuTeDSL kernels:   0%|          | 0/6 [00:00<?, ?it/s]Compiling CuTeDSL kernels:  33%|███▎      | 2/6 [00:00<00:00, 13.24it/s]Compiling CuTeDSL kernels:  67%|██████▋   | 4/6 [00:00<00:00,  5.73it/s]Compiling CuTeDSL kernels:  83%|████████▎ | 5/6 [00:00<00:00,  4.67it/s]Compiling CuTeDSL kernels: 100%|██████████| 6/6 [00:01<00:00,  4.50it/s]Compiling CuTeDSL kernels: 100%|██████████| 6/6 [00:01<00:00,  5.05it/s]
+(EngineCore pid=2742660) INFO 12-10 20:58:27 [kernel_warmup.py:485] Using FlashInfer managed autotune cache (root=flashinfer default). Pass --disable-flashinfer-autotune to skip autotuning.
+2026-12-10 20:58:27,295 - INFO - autotuner.py:1048 - flashinfer.jit: [Autotuner]: Autotuning process starts ...
+2026-12-10 20:58:27,447 - INFO - autotune_cache.py:495 - flashinfer.jit: [Autotuner]: Managed autotune cache attached for this process: ManagedAutotuneCache(env_dir='~/.cache/flashinfer/autotune/v2/11fb6311d7965218', hits=0, misses=0)
+2026-12-10 20:58:27,455 - INFO - autotune_cache.py:528 - flashinfer.jit: [Autotuner]: Preloaded 214/214 managed cache entries into memory
+(EngineCore pid=2742660) INFO 12-10 20:58:27 [kernel_warmup.py:371] Running FlashInfer autotune with 16384 tokens and token buckets (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 8192, 16384).
+2026-12-10 20:58:27,627 - INFO - autotuner.py:1071 - flashinfer.jit: [Autotuner]: Autotuning process ends
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):  11%|█         | 2/19 [00:00<00:01, 12.75it/s]Capturing CUDA graphs (PIECEWISE):  21%|██        | 4/19 [00:00<00:01, 12.68it/s]Capturing CUDA graphs (PIECEWISE):  32%|███▏      | 6/19 [00:00<00:01, 12.58it/s]Capturing CUDA graphs (PIECEWISE):  42%|████▏     | 8/19 [00:00<00:00, 12.28it/s]Capturing CUDA graphs (PIECEWISE):  53%|█████▎    | 10/19 [00:00<00:00, 13.27it/s]Capturing CUDA graphs (PIECEWISE):  63%|██████▎   | 12/19 [00:00<00:00, 13.89it/s]Capturing CUDA graphs (PIECEWISE):  74%|███████▎  | 14/19 [00:01<00:00, 14.48it/s]Capturing CUDA graphs (PIECEWISE):  84%|████████▍ | 16/19 [00:01<00:00, 15.00it/s]Capturing CUDA graphs (PIECEWISE):  95%|█████████▍| 18/19 [00:01<00:00, 15.44it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:01<00:00, 14.24it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/11 [00:00<?, ?it/s]Capturing CUDA graphs (FULL):  18%|█▊        | 2/11 [00:00<00:00, 15.46it/s]Capturing CUDA graphs (FULL):  36%|███▋      | 4/11 [00:00<00:00, 15.49it/s]Capturing CUDA graphs (FULL):  55%|█████▍    | 6/11 [00:00<00:00, 15.72it/s]Capturing CUDA graphs (FULL):  73%|███████▎  | 8/11 [00:00<00:00, 15.99it/s]Capturing CUDA graphs (FULL):  91%|█████████ | 10/11 [00:00<00:00, 16.20it/s]Capturing CUDA graphs (FULL): 100%|██████████| 11/11 [00:00<00:00, 16.16it/s]
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [model_runner.py:1163] Graph capturing finished in 3 secs, took 0.12 GiB
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [gpu_worker.py:1003] CUDA graph pool memory: 0.12 GiB (actual), 0.36 GiB (estimated), difference: 0.24 GiB (193.7%).
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [gpu_worker.py:1066] Free memory on device (88.78/95.01 GiB) on startup. Desired GPU memory utilization is (0.85, 80.76 GiB). Actual usage is 38.98 GiB for consumed memory (weights + non-torch), 1.89 GiB for peak activation, and 0.12 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=42528115917` (39.61 GiB) to fit into requested memory, or `--kv-cache-memory=51144753152` (47.63 GiB) to fully utilize gpu memory. Current kv cache memory in use is 39.88 GiB.
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [jit_monitor.py:84] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [core.py:412] init engine (profile, create kv cache, warmup model) took 29.67 s
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [vllm.py:1490] Resolved Engram configuration: EngramConfig(cpu_offload=True, embedding_across_dp=False, dp_shared_memory=False, use_thp=False)
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [kernel.py:480] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['triton', 'native'])
+(EngineCore pid=2742660) INFO 12-10 20:58:31 [compilation.py:317] Enabled custom fusions: norm_quant, act_quant
+(MainProcess pid=2742487) INFO 12-10 20:58:31 [hf.py:736] Detected the chat template content format to be 'openai'. You can set `--chat-template-content-format` to override this.
+(EngineCore pid=2742660) WARNING 12-10 20:58:31 [jit_monitor.py:140] Triton kernel JIT compilation during inference: fused_moe_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(EngineCore pid=2742660) WARNING 12-10 20:58:31 [jit_monitor.py:140] Triton kernel JIT compilation during inference: _ple_conv_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(EngineCore pid=2742660) WARNING 12-10 20:58:31 [jit_monitor.py:140] Triton kernel JIT compilation during inference: _ple_conv_writeback_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(EngineCore pid=2742660) WARNING 12-10 20:58:31 [jit_monitor.py:140] Triton kernel JIT compilation during inference: _qsa_mqa_paged_prefill_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(EngineCore pid=2742660) INFO 12-10 20:58:33 [wrapper.py:248] Torch profiling enabled. Traces will be saved to: /tmp/vllm-prof-klazn7i1
+USDT:2026-12-10 20:58:33 2742660:2742660 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-10 20:58:36 2742660:2742660 SyncActivityProfilerHandler.cpp:46] profiler_stop
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                 execute_context_0(0)_generation_64(64)         0.00%       0.000us         0.00%       0.000us       0.000us        2.908s       160.81%        2.908s      15.635ms           186  
+              execute_context_63(16128)_generation_1(1)         0.00%       0.000us         0.00%       0.000us       0.000us     663.145ms        36.67%     663.145ms     331.573ms             2  
+                                       fused_moe_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     451.721ms        24.98%     451.721ms      86.869us          5200  
+                                               aten::mm         0.74%       9.365ms         9.20%     117.160ms     125.843us     307.496ms        17.00%     307.496ms     330.286us           931  
+fused_recurrent_gated_delta_rule_packed_decode_kerne...         0.00%       0.000us         0.00%       0.000us       0.000us     275.182ms        15.22%     275.182ms     145.599us          1890  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us     181.704ms        10.05%     181.704ms     750.843us           242  
+                 execute_context_1(256)_generation_0(0)         0.00%       0.000us         0.00%       0.000us       0.000us     163.863ms         9.06%     163.863ms      54.621ms             3  
+                               vllm::moe_forward_shared         0.02%     300.034us         6.68%      85.054ms       1.063ms     132.203ms         7.31%     204.563ms       2.557ms            80  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      74.052ms         4.09%      74.052ms     490.411us           151  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      71.564ms         3.96%      71.564ms       9.466us          7560  
+                                _hc_combine_norm_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      69.882ms         3.86%      69.882ms      13.609us          5135  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      68.310ms         3.78%      68.310ms      36.143us          1890  
+                 execute_context_0(0)_generation_63(63)         0.00%       0.000us         0.00%       0.000us       0.000us      49.557ms         2.74%      49.557ms      16.519ms             3  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      44.212ms         2.44%      44.212ms     690.819us            64  
+                          vllm::qwen_gdn_attention_core         0.02%     248.720us         8.48%     107.962ms       1.799ms      43.596ms         2.41%      69.899ms       1.165ms            60  
+                                    _hc_gate_mix_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      42.649ms         2.36%      42.649ms       8.101us          5265  
+                    _qsa_sparse_paged_gqa_splitk_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      40.409ms         2.23%      40.409ms      62.168us           650  
+void cublasLt::splitKreduce_kernel<32, 16, int, __nv...         0.00%       0.000us         0.00%       0.000us       0.000us      32.007ms         1.77%      32.007ms       2.630us         12171  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      30.441ms         1.68%      30.441ms       5.965us          5103  
+void vllm::silu_and_mul_per_block_quant_kernel<c10::...         0.00%       0.000us         0.00%       0.000us       0.000us      28.217ms         1.56%      28.217ms      10.853us          2600  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      22.343ms         1.24%      22.343ms       3.777us          5915  
+void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, in...         0.00%       0.000us         0.00%       0.000us       0.000us      22.008ms         1.22%      22.008ms       8.465us          2600  
+void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm...         0.00%       0.000us         0.00%       0.000us       0.000us      21.467ms         1.19%      21.467ms       8.215us          2613  
+                       _C::silu_and_mul_per_block_quant         0.03%     369.447us         0.06%     761.823us       9.523us      20.336ms         1.12%      20.336ms     254.197us            80  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      20.291ms         1.12%      20.291ms      27.682us           733  
+void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_...         0.00%       0.000us         0.00%       0.000us       0.000us      18.940ms         1.05%      18.940ms       4.295us          4410  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      17.172ms         0.95%      17.172ms       6.708us          2560  
+kernel_cutlass_kernel_flashinfergdn_kernelsdelta_rul...         0.00%       0.000us         0.00%       0.000us       0.000us      17.100ms         0.95%      17.100ms     569.995us            30  
+                                        _hc_silu_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      16.817ms         0.93%      16.817ms       3.194us          5265  
+void per_token_group_quant_8bit_register_kernel<c10:...         0.00%       0.000us         0.00%       0.000us       0.000us      16.788ms         0.93%      16.788ms       6.457us          2600  
+                                        _moe_C::moe_sum         0.02%     204.222us         0.03%     394.740us       4.934us      16.241ms         0.90%      16.241ms     203.011us            80  
+void vllm::moe::topkGating<8, 256, 4, 16, 32, int, _...         0.00%       0.000us         0.00%       0.000us       0.000us      14.633ms         0.81%      14.633ms       5.628us          2600  
+               _lookup_ple_embedding_from_pinned_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      14.205ms         0.79%      14.205ms     218.536us            65  
+                                            aten::copy_         0.31%       3.891ms         3.05%      38.881ms      16.680us      13.695ms         0.76%      13.700ms       5.877us          2331  
+void vllm::moe::moe_align_block_size_kernel<int>(int...         0.00%       0.000us         0.00%       0.000us       0.000us      13.348ms         0.74%      13.348ms       5.134us          2600  
+                              _causal_conv1d_fwd_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      12.301ms         0.68%      12.301ms     205.017us            60  
+                                  layer_norm_fwd_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      12.212ms         0.68%      12.212ms       6.262us          1950  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      11.846ms         0.66%      11.846ms       4.445us          2665  
+                                _fused_post_conv_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      11.816ms         0.65%      11.816ms     196.930us            60  
+                           _causal_conv1d_update_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      10.633ms         0.59%      10.633ms       5.626us          1890  
+std::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us       9.190ms         0.51%       9.190ms       3.588us          2561  
+                               vllm::fla_rms_norm_gated         0.02%     253.069us         0.54%       6.876ms     114.592us       7.919ms         0.44%      14.164ms     236.071us            60  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       7.609ms         0.42%       7.609ms       2.926us          2600  
+void cublasLt::splitKreduce_kernel<32, 16, int, floa...         0.00%       0.000us         0.00%       0.000us       0.000us       7.487ms         0.41%       7.487ms       2.865us          2613  
+void vllm::moe::count_and_sort_expert_tokens_kernel<...         0.00%       0.000us         0.00%       0.000us       0.000us       7.437ms         0.41%       7.437ms       2.860us          2600  
+                               _qsa_merge_splitk_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       7.308ms         0.40%       7.308ms      11.243us           650  
+                                    _qsa_prepare_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       7.219ms         0.40%       7.219ms      11.106us           650  
+                          _grouped_gemma_rmsnorm_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       6.935ms         0.38%       6.935ms      53.348us           130  
+                                            aten::index         0.27%       3.428ms         0.63%       8.036ms      15.664us       6.767ms         0.37%       6.938ms      13.525us           513  
+void at::native::vectorized_gather_kernel<16, long>(...         0.00%       0.000us         0.00%       0.000us       0.000us       6.049ms         0.33%       6.049ms      38.045us           159  
+                         Memcpy DtoD (Device -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us       5.821ms         0.32%       5.821ms       9.167us           635  
+                                 aten::_index_put_impl_         0.05%     579.984us         0.15%       1.961ms      16.344us       5.727ms         0.32%       9.202ms      76.684us           120  
+void at::native::index_elementwise_kernel<128, 4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       5.727ms         0.32%       5.727ms      95.457us            60  
+                                              aten::cat         0.03%     376.115us         0.29%       3.676ms      58.346us       5.468ms         0.30%       5.468ms      86.798us            63  
+void at::native::(anonymous namespace)::CatArrayBatc...         0.00%       0.000us         0.00%       0.000us       0.000us       5.397ms         0.30%       5.397ms     179.905us            30  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       5.226ms         0.29%       5.226ms       2.010us          2600  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       4.977ms         0.28%       4.977ms       1.914us          2600  
+void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bf...         0.00%       0.000us         0.00%       0.000us       0.000us       4.717ms         0.26%       4.717ms       1.872us          2520  
+                                              aten::add         0.07%     848.469us         0.09%       1.200ms       8.166us       3.997ms         0.22%       3.997ms      27.190us           147  
+                                       cuLaunchKernelEx         0.38%       4.806ms         5.66%      72.098ms      42.212us       3.858ms         0.21%       3.858ms       2.259us          1708  
+                           _moe_C::moe_align_block_size         0.04%     532.430us         0.24%       2.993ms      37.415us       3.742ms         0.21%       3.742ms      46.779us            80  
+                                  _gumbel_sample_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       3.738ms         0.21%       3.738ms      57.504us            65  
+                                              aten::mul         0.04%     479.340us         0.35%       4.475ms      54.577us       3.646ms         0.20%       3.646ms      44.458us            82  
+                                     aten::masked_fill_         0.02%     297.197us         0.04%     508.150us       8.469us       3.370ms         0.19%       3.370ms      56.160us            60  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       3.370ms         0.19%       3.370ms      56.160us            60  
+                                            aten::fill_         0.16%       1.998ms         0.41%       5.267ms       4.024us       3.093ms         0.17%       3.093ms       2.363us          1309  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       2.590ms         0.14%       2.590ms      12.159us           213  
+                          _C::per_token_group_fp8_quant         0.02%     289.657us         0.07%     829.756us      10.372us       2.385ms         0.13%       2.385ms      29.815us            80  
+                          _qsa_mqa_paged_uniform_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       2.300ms         0.13%       2.300ms       3.594us           640  
+                             _expand_qsa_indices_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       2.024ms         0.11%       2.024ms       3.114us           650  
+void gemv2T_kernel_val<int, int, __nv_bfloat16, __nv...         0.00%       0.000us         0.00%       0.000us       0.000us       1.931ms         0.11%       1.931ms      48.271us            40  
+                                       _ple_conv_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       1.800ms         0.10%       1.800ms      27.267us            66  
+void vllm::persistent::persistent_topk_kernel<512, 4...         0.00%       0.000us         0.00%       0.000us       0.000us       1.368ms         0.08%       1.368ms       2.073us           660  
+                                   _moe_C::topk_softmax         0.06%     712.925us         0.41%       5.264ms      65.795us       1.239ms         0.07%       1.239ms      15.488us            80  
+                                       _ple_gate_kernel         0.00%       0.000us         0.00%       0.000us       0.000us       1.138ms         0.06%       1.138ms      17.515us            65  
+kernel_cutlass_kernel_flashinfergdn_kernelsdelta_rul...         0.00%       0.000us         0.00%       0.000us       0.000us       1.089ms         0.06%       1.089ms      36.307us            30  
+                                 _zero_kv_blocks_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     938.309us         0.05%     938.309us     469.154us             2  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us     790.628us         0.04%     790.628us      26.354us            30  
+kernel_cutlass_kernel_flashinfergdn_kernelsdelta_rul...         0.00%       0.000us         0.00%       0.000us       0.000us     724.482us         0.04%     724.482us      24.149us            30  
+                                               memset32         0.00%       0.000us         0.00%       0.000us       0.000us     682.031us         0.04%     682.031us       1.083us           630  
+void at::native::index_elementwise_kernel<128, 4, at...         0.00%       0.000us         0.00%       0.000us       0.000us     648.227us         0.04%     648.227us       2.881us           225  
+                                       _C::silu_and_mul         0.03%     370.210us         0.05%     596.697us       7.459us     637.218us         0.04%     637.218us       7.965us            80  
+void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bf...         0.00%       0.000us         0.00%       0.000us       0.000us     637.218us         0.04%     637.218us       7.965us            80  
+                                     _hc_combine_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     491.877us         0.03%     491.877us       7.567us            65  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us     478.431us         0.03%     478.431us       1.543us           310  
+                                    _C::persistent_topk         0.01%     181.051us         0.24%       3.119ms     103.952us     371.935us         0.02%     371.935us      12.398us            30  
+                   _get_num_sampled_and_rejected_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     367.840us         0.02%     367.840us       5.659us            65  
+                          _compute_slot_mappings_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     313.728us         0.02%     313.728us       4.827us            65  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us     308.894us         0.02%     308.894us       4.752us            65  
+                          _qsa_mqa_paged_prefill_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     303.168us         0.02%     303.168us      15.158us            20  
+                             _build_qsa_metadata_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     300.068us         0.02%     300.068us       2.308us           130  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us     283.837us         0.02%     283.837us       1.014us           280  
+                            _gather_block_tables_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     278.431us         0.02%     278.431us       4.284us            65  
+kernel_cutlass_kernel_flashinfergdn_kernelsdelta_rul...         0.00%       0.000us         0.00%       0.000us       0.000us     277.380us         0.02%     277.380us       9.246us            30  
+                                           aten::argmax         0.04%     567.567us         0.46%       5.806ms      84.148us     270.947us         0.01%     270.947us       3.927us            69  
+void at::native::reduce_kernel<512, 1, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us     270.947us         0.01%     270.947us       4.168us            65  
+                                           aten::gather         0.07%     945.911us         0.11%       1.369ms      10.528us     264.224us         0.01%     264.224us       2.032us           130  
+                         _prepare_rope_positions_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     230.143us         0.01%     230.143us       3.541us            65  
+                                    _post_update_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     210.434us         0.01%     210.434us       3.237us            65  
+               _combine_sampled_and_draft_tokens_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     203.140us         0.01%     203.140us       3.125us            65  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 1.273s
+Self CUDA time total: 1.808s
+
+(EngineCore pid=2742660) INFO 12-10 20:59:34 [wrapper.py:98] Profiler stopped successfully.
+57 distinct generations of 64; most common (7x): ' line line line line line line line line line line line line line line line line line line line line line line line line'
+wall decode step (no profiler, best of 3): 15.82 ms
+(MainProcess pid=2742487) INFO 12-10 20:59:41 [utils.py:628] [shutdown] Process manager: send sigterm to process EngineCore
+(EngineCore pid=2742660) INFO 12-10 20:59:41 [core.py:1525] [shutdown] EngineCore: trigger received signal=SIGTERM
+(EngineCore pid=2742660) INFO 12-10 20:59:41 [core.py:1712] [shutdown] EngineCore: start mode=abort timeout=0s
+(EngineCore pid=2742660) INFO 12-10 20:59:41 [core.py:1743] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=2742660) INFO 12-10 20:59:41 [core.py:1573] [shutdown] EngineCore: exiting busy loop
+(EngineCore pid=2742660) INFO 12-10 20:59:41 [wrapper.py:194] Shutting down profiler
+(MainProcess pid=2742487) WARNING 12-10 20:59:46 [utils.py:648] [shutdown] Process manager: force killing remaining processes count=1
+(MainProcess pid=2742487) WARNING 12-10 20:59:46 [utils.py:653] [shutdown] Process manager: force killing remaining process EngineCore pid 2742660
+181 x execute_context_0(0)_generation_64(64) (first 5 left out): GPU time per step 15.68 ms (annotated range), kernel sum 17.03 ms
+   5.069 ms  29.8%   79.3x       63.9 us/call  fused_moe_kernel
+   4.322 ms  25.4%   29.7x      145.7 us/call  fused_recurrent_gated_delta_rule_packed_decode_kernel
+   1.116 ms   6.6%  118.0x        9.5 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x4_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x4_t
+   1.073 ms   6.3%   29.7x       36.2 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_32x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_32x6_t
+   0.494 ms   2.9%  187.3x        2.6 us/call  void cublasLt::splitKreduce_kernel<32, 16, int, __nv_bfloat16, __nv_bfloat16, float, __nv_bfloat16, false, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16
+   0.472 ms   2.8%   79.0x        6.0 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_32x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_32x6_tn_
+   0.333 ms   2.0%   40.0x        8.3 us/call  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_32x6_tn_align8>(cutlass_80_tensorop_s16816gemm_bf16_64x64_32x6_tn_align8::Params)
+   0.315 ms   1.9%   77.3x        4.1 us/call  _hc_combine_norm_kernel
+   0.309 ms   1.8%   10.7x       29.0 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_64x6_tn_
+   0.298 ms   1.8%   69.3x        4.3 us/call  void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_32x32_128x2_tn_align8>(cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_32x32_128x2
+   0.287 ms   1.7%    9.7x       29.7 us/call  _qsa_sparse_paged_gqa_splitk_kernel
+   0.263 ms   1.5%   39.3x        6.7 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_t
+   0.234 ms   1.4%   89.3x        2.6 us/call  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()
+   0.233 ms   1.4%   79.0x        2.9 us/call  _hc_silu_kernel
+   0.227 ms   1.3%   39.7x        5.7 us/call  void per_token_group_quant_8bit_register_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, false, 128>(c10::BFloat16 const*, void*, float*, long, float
+   0.211 ms   1.2%   39.7x        5.3 us/call  void vllm::moe::topkGating<8, 256, 4, 16, 32, int, __nv_bfloat16, (vllm::moe::ScoringFunc)0>(__nv_bfloat16 const*, bool const*, float*, int, int*, int
+   0.177 ms   1.0%   39.7x        4.5 us/call  void vllm::moe::moe_align_block_size_kernel<int>(int const*, int*, int*, int*, int*, int, int, int, int, unsigned long, int*, int, int, bool)
+   0.167 ms   1.0%   29.7x        5.6 us/call  _causal_conv1d_update_kernel
+   0.153 ms   0.9%   79.0x        1.9 us/call  _hc_gate_mix_kernel
+   0.133 ms   0.8%   39.7x        3.3 us/call  std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16, float, false, true, true, false, 7
+   0.130 ms   0.8%   40.7x        3.2 us/call  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, 
+   0.124 ms   0.7%   39.7x        3.1 us/call  void vllm::silu_and_mul_per_block_quant_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, 128>(c10::Float8_e4m3fn*, float*, c10::BFloat16 const*, float
+   0.116 ms   0.7%   40.0x        2.9 us/call  void cublasLt::splitKreduce_kernel<32, 16, int, float, __nv_bfloat16, float, __nv_bfloat16, false, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16, true, 
+   0.092 ms   0.5%   39.7x        2.3 us/call  void vllm::moe::count_and_sort_expert_tokens_kernel<int>(int const*, int*, int*, int*, unsigned long, int, int, int, bool, int*)
+   0.091 ms   0.5%   39.7x        2.3 us/call  void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, 
+   0.080 ms   0.5%   39.7x        2.0 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+   0.075 ms   0.4%   39.7x        1.9 us/call  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::BFloat16>(c10::BFloat16 const&, float)), &(__nv_bf
+   0.067 ms   0.4%   29.7x        2.3 us/call  layer_norm_fwd_kernel
+   0.058 ms   0.3%    0.7x       87.8 us/call  _lookup_ple_embedding_from_pinned_kernel
+   0.057 ms   0.3%   39.0x        1.5 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul>, false>(int, at::native::CUDAFunc
+   0.043 ms   0.3%    9.7x        4.5 us/call  _qsa_prepare_kernel
+   0.036 ms   0.2%    1.3x       26.9 us/call  _grouped_gemma_rmsnorm_kernel
+   0.035 ms   0.2%   39.3x        0.9 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<
+   0.035 ms   0.2%    9.7x        3.6 us/call  _qsa_mqa_paged_uniform_kernel
+   0.025 ms   0.1%    9.7x        2.6 us/call  _qsa_merge_splitk_kernel
+   0.016 ms   0.1%    9.7x        1.6 us/call  void vllm::persistent::persistent_topk_kernel<512, 4u>(vllm::persistent::PersistentTopKParams)
+   0.014 ms   0.1%    9.7x        1.5 us/call  _expand_qsa_indices_kernel
+   0.012 ms   0.1%    1.0x       11.6 us/call  _ple_conv_kernel
+   0.010 ms   0.1%    9.7x        1.1 us/call  memset32
+   0.004 ms   0.0%    1.0x        4.1 us/call  _ple_gate_kernel
+   0.004 ms   0.0%    1.0x        3.8 us/call  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()
+   0.002 ms   0.0%    1.3x        1.2 us/call  memcpy32_post
+   0.002 ms   0.0%    0.3x        4.9 us/call  _compute_slot_mappings_kernel
+   0.002 ms   0.0%    1.0x        1.6 us/call  _hc_combine_kernel
+   0.002 ms   0.0%    0.7x        2.3 us/call  _build_qsa_metadata_kernel
+   0.001 ms   0.0%    0.3x        4.3 us/call  _gather_block_tables_kernel
+   0.001 ms   0.0%    0.7x        2.1 us/call  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIte
+   0.001 ms   0.0%    1.0x        1.2 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+   0.001 ms   0.0%    0.3x        3.3 us/call  _prepare_rope_positions_kernel
+   0.001 ms   0.0%    0.3x        3.1 us/call  _combine_sampled_and_draft_tokens_kernel
+   0.001 ms   0.0%    0.3x        2.8 us/call  _ple_ngram_ids_kernel
+   0.001 ms   0.0%    1.0x        0.9 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<int>, std:
+   0.001 ms   0.0%    0.7x        1.2 us/call  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()
+   0.001 ms   0.0%    0.3x        1.6 us/call  void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)
+   0.000 ms   0.0%    0.3x        1.5 us/call  _prepare_pos_seq_lens_kernel
+   0.000 ms   0.0%    0.3x        1.3 us/call  void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native::CUDAFunctor_add<long> >(at::TensorIteratorBase&, at::native
+   0.000 ms   0.0%    0.3x        1.2 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, false>(int, at::native::CUDAFunctor_add<in
+   0.000 ms   0.0%    0.3x        1.1 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::O
+   0.000 ms   0.0%    0.3x        1.1 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<long>(at::TensorIteratorBase&, at::native::(anonymous namespace)::
+   0.000 ms   0.0%    0.3x        1.1 us/call  void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()
+full step (range start to next range start, 180 periods): period 5.57 ms, kernel sum 6.04 ms, GPU idle 0.05 ms
+   1.695 ms  28.1%   26.7x       63.6 us/call  fused_moe_kernel
+   1.457 ms  24.1%   10.0x      145.7 us/call  fused_recurrent_gated_delta_rule_packed_decode_kernel
+   0.379 ms   6.3%   40.0x        9.5 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x4_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x4_t
+   0.362 ms   6.0%   10.0x       36.2 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_32x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_32x6_t
+   0.230 ms   3.8%    0.3x      690.8 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_256x64_32x4_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_256x64_32x4_t
+   0.167 ms   2.8%   63.3x        2.6 us/call  void cublasLt::splitKreduce_kernel<32, 16, int, __nv_bfloat16, __nv_bfloat16, float, __nv_bfloat16, false, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16
+   0.161 ms   2.7%   27.0x        6.0 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_32x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_32x6_tn_
+   0.113 ms   1.9%   13.7x        8.3 us/call  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_32x6_tn_align8>(cutlass_80_tensorop_s16816gemm_bf16_64x64_32x6_tn_align8::Params)
+   0.107 ms   1.8%   26.3x        4.1 us/call  _hc_combine_norm_kernel
+   0.106 ms   1.8%    3.7x       29.0 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_64x6_tn_
+   0.100 ms   1.7%   23.3x        4.3 us/call  void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_32x32_128x2_tn_align8>(cutlass_80_wmma_tensorop_bf16_s161616gemm_bf16_32x32_128x2
+   0.099 ms   1.6%    3.3x       29.7 us/call  _qsa_sparse_paged_gqa_splitk_kernel
+   0.089 ms   1.5%   13.3x        6.7 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_t
+   0.079 ms   1.3%   30.3x        2.6 us/call  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()
+   0.079 ms   1.3%   27.0x        2.9 us/call  _hc_silu_kernel
+   0.076 ms   1.3%   13.3x        5.7 us/call  void per_token_group_quant_8bit_register_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, false, 128>(c10::BFloat16 const*, void*, float*, long, float
+   0.071 ms   1.2%   13.3x        5.3 us/call  void vllm::moe::topkGating<8, 256, 4, 16, 32, int, __nv_bfloat16, (vllm::moe::ScoringFunc)0>(__nv_bfloat16 const*, bool const*, float*, int, int*, int
+   0.059 ms   1.0%   13.3x        4.5 us/call  void vllm::moe::moe_align_block_size_kernel<int>(int const*, int*, int*, int*, int*, int, int, int, int, unsigned long, int*, int, int, bool)
+   0.056 ms   0.9%   10.0x        5.6 us/call  _causal_conv1d_update_kernel
+   0.052 ms   0.9%   27.0x        1.9 us/call  _hc_gate_mix_kernel
+   0.045 ms   0.7%   13.3x        3.3 us/call  std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16, float, false, true, true, false, 7
+   0.044 ms   0.7%   13.7x        3.2 us/call  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, 
+   0.042 ms   0.7%   13.3x        3.1 us/call  void vllm::silu_and_mul_per_block_quant_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, 128>(c10::Float8_e4m3fn*, float*, c10::BFloat16 const*, float
+   0.039 ms   0.7%   13.7x        2.9 us/call  void cublasLt::splitKreduce_kernel<32, 16, int, float, __nv_bfloat16, float, __nv_bfloat16, false, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16, true, 
+   0.031 ms   0.5%    0.7x       46.7 us/call  _grouped_gemma_rmsnorm_kernel
+   0.031 ms   0.5%   13.3x        2.3 us/call  void vllm::moe::count_and_sort_expert_tokens_kernel<int>(int const*, int*, int*, int*, unsigned long, int, int, int, bool, int*)
+   0.030 ms   0.5%   13.3x        2.3 us/call  void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, 
+   0.029 ms   0.5%    0.3x       87.8 us/call  _lookup_ple_embedding_from_pinned_kernel
+   0.027 ms   0.4%   13.3x        2.0 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+   0.025 ms   0.4%   13.3x        1.9 us/call  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::BFloat16>(c10::BFloat16 const&, float)), &(__nv_bf
+   0.023 ms   0.4%   10.0x        2.3 us/call  layer_norm_fwd_kernel
+   0.020 ms   0.3%   13.3x        1.5 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul>, false>(int, at::native::CUDAFunc
+   0.019 ms   0.3%    0.3x       56.4 us/call  _gumbel_sample_kernel
+   0.015 ms   0.2%    3.3x        4.5 us/call  _qsa_prepare_kernel
+   0.012 ms   0.2%   13.3x        0.9 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<
+   0.012 ms   0.2%    3.3x        3.6 us/call  _qsa_mqa_paged_uniform_kernel
+   0.009 ms   0.1%    3.3x        2.6 us/call  _qsa_merge_splitk_kernel
+   0.005 ms   0.1%    3.3x        1.6 us/call  void vllm::persistent::persistent_topk_kernel<512, 4u>(vllm::persistent::PersistentTopKParams)
+   0.005 ms   0.1%    3.3x        1.5 us/call  _expand_qsa_indices_kernel
+   0.004 ms   0.1%    0.3x       11.6 us/call  _ple_conv_kernel
+   0.004 ms   0.1%    3.3x        1.1 us/call  memset32
+   0.002 ms   0.0%    1.0x        2.3 us/call  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIte
+   0.002 ms   0.0%    0.3x        5.7 us/call  _get_num_sampled_and_rejected_kernel
+   0.002 ms   0.0%    0.3x        4.9 us/call  _compute_slot_mappings_kernel
+   0.002 ms   0.0%    0.7x        2.3 us/call  _build_qsa_metadata_kernel
+   0.001 ms   0.0%    0.3x        4.3 us/call  _gather_block_tables_kernel
+   0.001 ms   0.0%    0.3x        4.2 us/call  void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::ArgMaxOps<float>, unsigned int, long, 4, 4> >(at::native::ReduceOp<floa
+   0.001 ms   0.0%    0.3x        4.1 us/call  _ple_gate_kernel
+   0.001 ms   0.0%    1.3x        1.0 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<int>, std:
+   0.001 ms   0.0%    0.3x        3.8 us/call  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()
+   0.001 ms   0.0%    0.7x        1.7 us/call  void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)
+   0.001 ms   0.0%    0.3x        3.3 us/call  _prepare_rope_positions_kernel
+   0.001 ms   0.0%    0.3x        3.2 us/call  _post_update_kernel
+   0.001 ms   0.0%    0.3x        3.1 us/call  _combine_sampled_and_draft_tokens_kernel
+   0.001 ms   0.0%    0.3x        3.0 us/call  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<8> >(at::TensorIte
+   0.001 ms   0.0%    0.3x        2.8 us/call  _ple_ngram_ids_kernel
+   0.001 ms   0.0%    0.7x        1.2 us/call  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()
+   0.001 ms   0.0%    0.7x        1.2 us/call  memcpy32_post
+   0.001 ms   0.0%    0.3x        2.1 us/call  void at::native::_scatter_gather_elementwise_kernel<128, 8, at::native::_cuda_scatter_gather_internal_kernel<false, at::native::OpaqueType<8>, long>::
+   0.001 ms   0.0%    0.3x        1.6 us/call  _hc_combine_kernel
+~/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/lib/python3.12/multiprocessing/resource_tracker.py:279: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

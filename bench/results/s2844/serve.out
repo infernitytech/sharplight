@@ -1,0 +1,32 @@
+21:40:45 qwen4-fp8.sharplight-cuda try 1
+foreign mean max secs: 1.9 18 47; mean host load 4.0
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 29.85024095699191, "agg_tok_s": 1646.6198738836974, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 34.081985933298434, "ttft_p50_ms": 2416.045671503525, "
+done qwen4-fp8.sharplight-cuda
+rc=0
+21:42:30 qwen4-fp8.vllm try 1
+foreign mean max secs: 0.6 16 38; mean host load 2.9
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 22.109336431021802, "agg_tok_s": 2223.1332067946823, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 41.46484895884363, "ttft_p50_ms": 1051.0916460189037, 
+done qwen4-fp8.vllm
+rc=0
+21:44:55 qwen4-nvfp4.sharplight-cuda try 1
+foreign mean max secs: 1.4 11 40; mean host load 2.1
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 25.207149307010695, "agg_tok_s": 1949.9229921381743, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 40.16800231626046, "ttft_p50_ms": 2065.3133495070506, 
+done qwen4-nvfp4.sharplight-cuda
+rc=0
+21:46:42 qwen4-nvfp4.vllm try 1
+foreign mean max secs: 0.9 16 36; mean host load 4.0
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 19.746864493994508, "agg_tok_s": 2489.1040304119315, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 46.209046092769164, "ttft_p50_ms": 899.9093114980496, 
+done qwen4-nvfp4.vllm
+rc=0
+21:49:05 qwen4-w4a16.sharplight-cuda try 1
+foreign mean max secs: 1.5 14 43; mean host load 2.6
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 27.76620788697619, "agg_tok_s": 1770.209320627282, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 36.34912073726092, "ttft_p50_ms": 2224.978112470126, "tt
+done qwen4-w4a16.sharplight-cuda
+rc=0
+21:52:25 qwen4-w4a16.vllm try 1
+foreign mean max secs: 1.3 16 38; mean host load 2.3
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 21.22223465197021, "agg_tok_s": 2316.0614707196664, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 43.9139827897001, "ttft_p50_ms": 1073.6632190237287, "t
+done qwen4-w4a16.vllm
+rc=0
+ALLDONE
+serve2844 done

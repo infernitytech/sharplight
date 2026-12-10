@@ -1,0 +1,8 @@
+# score sl_NVFP4.tokens.jsonl (pre-#2844 BatchBench, legacy build; vLLM router of Qwen4-35B-A3B-NVFP4-vllmcompat)
+  greedy check: 5656 of 6144 tokens after the prompt are vLLM's arg-max (92.1 %); the others lie 0.500 (median) / 13.672 (p90) / 22.781 (max) nats below vLLM's top token
+56 distinct step texts of 64; most common (8x): '00000000000000000000'
+  slot 0: 'th time 19th time 20th time 21st time 22'
+sharplight batch 64, positions 332..351: 20 steps of 512 routed items; distinct experts per MoE layer and step: mean 155.8, min 151.6, max 159.5 (first steps 156, 155, 157, 157, 156, 154; last 156, 158, 155)
+  per layer (mean over steps): min 142.3, median 155.4, max 173.8
+  against vLLM greedy from the same 256-token prompts: common prefix mean 0.0 of 96 tokens, median 0; 0 of 64 identical
+  slot 0 vLLM: ' line minute hour line minute hour line minute hour line minute hour line minute hour line minute hour line minute hour line minute hour line minute hour line m'

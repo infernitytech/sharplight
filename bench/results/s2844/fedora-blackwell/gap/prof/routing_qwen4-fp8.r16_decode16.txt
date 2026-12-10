@@ -1,0 +1,14 @@
+# score bench/results/s2844/fedora-blackwell/gap/prof/sl_qwen4-fp8.r16_decode16.tokens.jsonl (vLLM router of ~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat)
+  greedy check: 2105 of 2144 tokens after the prompt are vLLM's arg-max (98.2 %); the others lie 0.250 (median) / 0.875 (p90) / 1.125 (max) nats below vLLM's top token
+13 distinct step texts of 16; most common (3x): ' line line line line line line line line line line line line line line line line line line line line'
+  slot 0: ' line line line line line line line line line line line line line line line line line line line line'
+sharplight batch 16, positions 370..389: 20 steps of 128 routed items; distinct experts per MoE layer and step: mean 35.2, min 30.6, max 39.8 (first steps 37, 37, 36, 40, 35, 37; last 34, 34, 33)
+  per layer (mean over steps): min 16.2, median 35.4, max 46.5
+  against vLLM greedy from the same 256-token prompts: common prefix mean 34.6 of 134 tokens, median 2; 4 of 16 identical
+  slot 0 vLLM: ' group line line line line line line line line line line line line line line line line line line line line line line line line line line line line line line lin'
+# gen  (vLLM router of Qwen4-35B-A3B-FP8-vllmcompat)
+15 distinct generations of 16; most common (2x): ' war war war war war war war war war war war war war war war war war war war war war war war war war war war war war war'
+distinct tokens per generation: mean 2.7 of 64
+routed_experts shape of request 0: (319, 40, 8) (prompt 256 + generated 64)
+vLLM greedy decode, 16 rows (first 5 steps left out): 58 steps of 128 routed items; distinct experts per MoE layer and step: mean 32.8, min 29.5, max 38.2 (first steps 30, 32, 31, 31, 31, 31; last 38, 33, 33)
+  per layer (mean over steps): min 17.1, median 33.0, max 43.0

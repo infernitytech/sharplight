@@ -1,0 +1,7 @@
+ready=1 after 130 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 12.01558223698521, "agg_tok_s": 1022.6720401593407, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 75.42746616652838, "ttft_p50_ms": 646.1081790039316, "ttft_p95_ms": 11
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 27.76620788697619, "agg_tok_s": 1770.209320627282, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 36.34912073726092, "ttft_p50_ms": 2224.978112470126, "tt
+done qwen4-w4a16.sharplight-cuda
+rc=0

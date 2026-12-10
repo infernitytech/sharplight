@@ -1,0 +1,4 @@
+# texts ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s2844/fedora-blackwell/serve/qwen4-w4a16.sharplight-cuda.closed_c64.texts.jsonl (vLLM router of ~/models/s1292/Qwen4-35B-A3B-AWQ-INT4)
+192 completions; distinct tokens per completion: mean 7.2 (completion tokens mean 256)
+~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s2844/fedora-blackwell/serve/qwen4-w4a16.sharplight-cuda.closed_c64.texts.jsonl: groups of 64 completions: 751 steps of 512 routed items; distinct experts per MoE layer and step: mean 51.0, min 38.8, max 62.3 (first steps 41, 40, 40, 39, 43, 42; last 54, 51, 52)
+  per layer (mean over steps): min 33.8, median 51.2, max 63.7

@@ -1,0 +1,14 @@
+# score ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s2844/fedora-blackwell/gap/prof/sl_qwen4-w4a16.r16_decode16.tokens.jsonl (vLLM router of ~/models/s1292/Qwen4-35B-A3B-AWQ-INT4)
+  greedy check: 2216 of 2256 tokens after the prompt are vLLM's arg-max (98.2 %); the others lie 0.125 (median) / 0.438 (p90) / 0.750 (max) nats below vLLM's top token
+12 distinct step texts of 16; most common (3x): ' game game game game game game game game game game game game game game game game game game game game'
+  slot 0: ' group group group group group group group group group group group group group group group group group group group group'
+sharplight batch 16, positions 377..396: 20 steps of 128 routed items; distinct experts per MoE layer and step: mean 38.5, min 34.9, max 40.6 (first steps 39, 38, 39, 38, 39, 39; last 39, 40, 40)
+  per layer (mean over steps): min 24.2, median 38.5, max 48.3
+  against vLLM greedy from the same 256-token prompts: common prefix mean 18.8 of 141 tokens, median 1; 2 of 16 identical
+  slot 0 vLLM: ' group line minute family line line line line line line line line line line line line line line line line line line line line line line line line line line line'
+# gen  (vLLM router of ~/models/s1292/Qwen4-35B-A3B-AWQ-INT4)
+16 distinct generations of 16; most common (1x): ' hour book city school right history day mother back name force others right country body case friend party fact reason '
+distinct tokens per generation: mean 5.6 of 64
+routed_experts shape of request 0: (319, 40, 8) (prompt 256 + generated 64)
+vLLM greedy decode, 16 rows (first 5 steps left out): 58 steps of 128 routed items; distinct experts per MoE layer and step: mean 32.8, min 30.3, max 36.5 (first steps 31, 31, 32, 31, 32, 31; last 36, 34, 33)
+  per layer (mean over steps): min 19.4, median 33.1, max 45.9
