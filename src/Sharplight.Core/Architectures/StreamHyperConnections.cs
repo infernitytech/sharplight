@@ -80,21 +80,25 @@ internal static class StreamHyperConnections
     {
         int streams = o.Streams;
         var streamsOf = b.Reshape(x, 0, streams, hidden);
-        var expanded = b.Mul(post, b.Reshape(y, 0, 1, hidden));                                                          // [T, N, H]
-        Value residual = streamsOf;
-        if (mixing is not null)
+        var sum = b.Mul(post, b.Reshape(y, 0, 1, hidden));                                                               // [T, N, H]
+        if (mixing is null)
         {
-            // Σ_j C[j, k]·X_j: [T, j, k, 1] · [T, j, 1, H] summed over j (C transposed first for Σ_j C[k, j]·X_j).
-            if (o.MixingTransposed)
+            sum = b.Add(sum, streamsOf, name);
+        }
+        else
+        {
+            // Σ_j C[j, k]·X_j (Σ_j C[k, j]·X_j transposed) as a chain of [T, N, H] products of column j of the target-major matrix [T, k, j, 1] and
+            // stream j [T, 1, H] (#2820): one elementwise chain of output shape [T, N, H] with post·y, so the GPU providers run the whole merge
+            // as one fused kernel reading the streams once, where a [T, j, k, H] product + Permute + ReduceSum wrote and read back N² rows of H.
+            var byTarget = o.MixingTransposed ? mixing : b.Permute(mixing, 0, 2, 1);                                       // [T, k, j]
+            for (int j = 0; j < streams; j++)
             {
-                mixing = b.Permute(mixing, 0, 2, 1);
+                var product = b.Mul(b.Slice(byTarget, 2, j, 1), b.Slice(streamsOf, 1, j, 1));
+                sum = b.Add(sum, product, j == streams - 1 ? name : null);
             }
-
-            var products = b.Mul(b.Reshape(mixing, 0, streams, streams, 1), b.Reshape(x, 0, streams, 1, hidden));          // [T, j, k, H]
-            residual = b.Reshape(b.Emit1("ReduceSum", [b.Permute(products, 0, 2, 3, 1)]), 0, streams, hidden);
         }
 
-        return b.Reshape(b.Add(expanded, residual, name), 0, (long)streams * hidden);
+        return b.Reshape(sum, 0, (long)streams * hidden);
     }
 
     /// <summary>The final collapse of the streams [T, N·H] into the hidden state [T, H] (module below <paramref name="prefix"/>).</summary>
@@ -107,7 +111,15 @@ internal static class StreamHyperConnections
 
     /// <summary>The unweighted mean of the streams [T, N·H] → [T, H] (a final collapse without a learned head).</summary>
     public static Value Mean(GraphBuilder b, Value x, int streams, int hidden)
-        => b.Scale(b.Reshape(b.Emit1("ReduceSum", [b.Permute(b.Reshape(x, 0, streams, hidden), 0, 2, 1)]), 0, hidden), 1f / streams, name: "output_hc_mean");
+    {
+        var sum = Stream(b, x, 0, hidden);
+        for (int s = 1; s < streams; s++)
+        {
+            sum = b.Add(sum, Stream(b, x, s, hidden));
+        }
+
+        return b.Scale(sum, 1f / streams, name: "output_hc_mean");
+    }
 
     // fn · rms_norm(x): the norm is a per-token factor, so this equals fn · x scaled by the inverse RMS (Hunyuan v4's form).
     private static Value Mixes(GraphBuilder b, Value x, string prefix, StreamHyperConnectionOptions o)
@@ -120,11 +132,20 @@ internal static class StreamHyperConnections
         return b.Scale(b.Sigmoid(logits), factor, offset);
     }
 
-    // Σ_s w_s · X_s: x [T, N·H], w [T, N] → [T, H].
+    // Σ_s w_s · X_s: x [T, N·H], w [T, N] → [T, H], as a sum of per-stream column slices (#2820, as HyperConnections.Mix since #2771): one
+    // elementwise chain of output shape [T, H], so the GPU providers run it as one fused kernel reading the streams once, where
+    // Mul([T, N, H]) + Permute + ReduceSum wrote and read back the [T, N, H] products.
     private static Value Sum(GraphBuilder b, Value x, Value w, int n, int hidden, string name)
     {
-        var weighted = b.Mul(b.Reshape(x, 0, n, hidden), b.Reshape(w, 0, n, 1), name);                                  // [T, N, H]
-        return b.Reshape(b.Emit1("ReduceSum", [b.Permute(weighted, 0, 2, 1)]), 0, hidden);
+        Value? sum = null;
+        for (int s = 0; s < n; s++)
+        {
+            string? last = s == n - 1 ? name : null;
+            var product = b.Mul(Stream(b, x, s, hidden), b.Slice(w, 1, s, 1), s == 0 ? last : null);
+            sum = sum is null ? product : b.Add(sum, product, last);
+        }
+
+        return sum!;
     }
 
     // DeepSeek-V4: C = softmax_rows(logits) + mixing_eps, then columns, (rows, columns) × (iterations − 1) normalized to sum 1 (+ eps).
