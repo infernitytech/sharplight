@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1126" height="642" viewBox="0 0 1126 642" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<title>Qwen4-35B-A3B (MoE), Q8_0 (GGUF): many requests at once</title>
+<rect width="1126" height="642" rx="8" fill="#ffffff" stroke="#d8d8d8"/>
+<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">Qwen4-35B-A3B (MoE), Q8_0 (GGUF): many requests at once</text>
+<text x="16" y="43" fill="#666666">~1K-token prompts, 256-token answers, greedy; x = requests in flight. Latency axes are logarithmic.</text>
+<line x1="16" y1="66" x2="44" y2="66" stroke="#257de0" stroke-width="2"/><circle cx="30.0" cy="66.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><text x="50" y="70" fill="#191919">Sharplight CUDA</text>
+<line x1="165" y1="66" x2="193" y2="66" stroke="#f47230" stroke-width="2"/><rect x="175.0" y="62.0" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><text x="199" y="70" fill="#191919">llama-server CUDA</text>
+<text x="16" y="96" font-size="13" font-weight="600" fill="#191919">Closed loop (every stream sends its next request at once)</text>
+<text x="62" y="112" fill="#666666">Output tokens/sec (higher is better)</text>
+<line x1="62" y1="308.0" x2="362" y2="308.0" stroke="#e6e6e6"/><text x="56" y="312.0" text-anchor="end" fill="#666666">0</text>
+<line x1="62" y1="235.0" x2="362" y2="235.0" stroke="#e6e6e6"/><text x="56" y="239.0" text-anchor="end" fill="#666666">500</text>
+<line x1="62" y1="162.0" x2="362" y2="162.0" stroke="#e6e6e6"/><text x="56" y="166.0" text-anchor="end" fill="#666666">1k</text>
+<line x1="62" y1="89.0" x2="362" y2="89.0" stroke="#e6e6e6"/><text x="56" y="93.0" text-anchor="end" fill="#666666">1.5k</text>
+<line x1="62" y1="308" x2="362" y2="308" stroke="#999999"/>
+<text x="80.0" y="324" text-anchor="middle" fill="#666666">1</text>
+<text x="168.0" y="324" text-anchor="middle" fill="#666666">4</text>
+<text x="256.0" y="324" text-anchor="middle" fill="#666666">16</text>
+<text x="344.0" y="324" text-anchor="middle" fill="#666666">64</text>
+<text x="212.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="80.0,279.4 168.0,241.0 256.0,188.8 344.0,135.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 196</title><circle cx="80.0" cy="279.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 459</title><circle cx="168.0" cy="241.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 816</title><circle cx="256.0" cy="188.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 1,183</title><circle cx="344.0" cy="135.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,285.9 168.0,260.5 256.0,277.1 344.0,245.0" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 152</title><rect x="76.0" y="281.9" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 325</title><rect x="164.0" y="256.5" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 212</title><rect x="252.0" y="273.1" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 431</title><rect x="340.0" y="241.0" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<text x="432" y="112" fill="#666666">Time to first token p50, ms (lower is better)</text>
+<line x1="432" y1="308.0" x2="732" y2="308.0" stroke="#e6e6e6"/><text x="426" y="312.0" text-anchor="end" fill="#666666">100</text>
+<line x1="432" y1="277.2" x2="732" y2="277.2" stroke="#e6e6e6"/><text x="426" y="281.2" text-anchor="end" fill="#666666">200</text>
+<line x1="432" y1="236.4" x2="732" y2="236.4" stroke="#e6e6e6"/><text x="426" y="240.4" text-anchor="end" fill="#666666">500</text>
+<line x1="432" y1="205.6" x2="732" y2="205.6" stroke="#e6e6e6"/><text x="426" y="209.6" text-anchor="end" fill="#666666">1k</text>
+<line x1="432" y1="174.8" x2="732" y2="174.8" stroke="#e6e6e6"/><text x="426" y="178.8" text-anchor="end" fill="#666666">2k</text>
+<line x1="432" y1="134.1" x2="732" y2="134.1" stroke="#e6e6e6"/><text x="426" y="138.1" text-anchor="end" fill="#666666">5k</text>
+<line x1="432" y1="308" x2="732" y2="308" stroke="#999999"/>
+<text x="450.0" y="324" text-anchor="middle" fill="#666666">1</text>
+<text x="538.0" y="324" text-anchor="middle" fill="#666666">4</text>
+<text x="626.0" y="324" text-anchor="middle" fill="#666666">16</text>
+<text x="714.0" y="324" text-anchor="middle" fill="#666666">64</text>
+<text x="582.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="450.0,303.4 538.0,251.4 626.0,210.0 714.0,224.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 111</title><circle cx="450.0" cy="303.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 357</title><circle cx="538.0" cy="251.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 907</title><circle cx="626.0" cy="210.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 661</title><circle cx="714.0" cy="224.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="450.0,272.5 538.0,218.4 626.0,124.2 714.0,179.1" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 222</title><rect x="446.0" y="268.5" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 750</title><rect x="534.0" y="214.4" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 6,243</title><rect x="622.0" y="120.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 1,816</title><rect x="710.0" y="175.1" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<text x="802" y="112" fill="#666666">Inter-token latency p99, ms (lower is better)</text>
+<line x1="802" y1="308.0" x2="1102" y2="308.0" stroke="#e6e6e6"/><text x="796" y="312.0" text-anchor="end" fill="#666666">1</text>
+<line x1="802" y1="287.3" x2="1102" y2="287.3" stroke="#e6e6e6"/><text x="796" y="291.3" text-anchor="end" fill="#666666">2</text>
+<line x1="802" y1="259.8" x2="1102" y2="259.8" stroke="#e6e6e6"/><text x="796" y="263.8" text-anchor="end" fill="#666666">5</text>
+<line x1="802" y1="239.1" x2="1102" y2="239.1" stroke="#e6e6e6"/><text x="796" y="243.1" text-anchor="end" fill="#666666">10</text>
+<line x1="802" y1="218.4" x2="1102" y2="218.4" stroke="#e6e6e6"/><text x="796" y="222.4" text-anchor="end" fill="#666666">20</text>
+<line x1="802" y1="191.0" x2="1102" y2="191.0" stroke="#e6e6e6"/><text x="796" y="195.0" text-anchor="end" fill="#666666">50</text>
+<line x1="802" y1="170.2" x2="1102" y2="170.2" stroke="#e6e6e6"/><text x="796" y="174.2" text-anchor="end" fill="#666666">100</text>
+<line x1="802" y1="149.5" x2="1102" y2="149.5" stroke="#e6e6e6"/><text x="796" y="153.5" text-anchor="end" fill="#666666">200</text>
+<line x1="802" y1="122.1" x2="1102" y2="122.1" stroke="#e6e6e6"/><text x="796" y="126.1" text-anchor="end" fill="#666666">500</text>
+<line x1="802" y1="308" x2="1102" y2="308" stroke="#999999"/>
+<text x="820.0" y="324" text-anchor="middle" fill="#666666">1</text>
+<text x="908.0" y="324" text-anchor="middle" fill="#666666">4</text>
+<text x="996.0" y="324" text-anchor="middle" fill="#666666">16</text>
+<text x="1084.0" y="324" text-anchor="middle" fill="#666666">64</text>
+<text x="952.0" y="340" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="820.0,257.4 908.0,245.4 996.0,226.7 1084.0,140.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 5.43</title><circle cx="820.0" cy="257.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 8.11</title><circle cx="908.0" cy="245.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 15.2</title><circle cx="996.0" cy="226.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 268</title><circle cx="1084.0" cy="140.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="820.0,247.6 908.0,229.2 996.0,132.0 1084.0,122.2" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 7.54</title><rect x="816.0" y="243.6" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 13.9</title><rect x="904.0" y="225.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 359</title><rect x="992.0" y="128.0" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 498</title><rect x="1080.0" y="118.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<text x="16" y="378" font-size="13" font-weight="600" fill="#191919">Poisson arrivals at 70 % of the engine's own closed-loop capacity</text>
+<text x="62" y="394" fill="#666666">Output tokens/sec (higher is better)</text>
+<line x1="62" y1="590.0" x2="362" y2="590.0" stroke="#e6e6e6"/><text x="56" y="594.0" text-anchor="end" fill="#666666">0</text>
+<line x1="62" y1="532.6" x2="362" y2="532.6" stroke="#e6e6e6"/><text x="56" y="536.6" text-anchor="end" fill="#666666">250</text>
+<line x1="62" y1="475.3" x2="362" y2="475.3" stroke="#e6e6e6"/><text x="56" y="479.3" text-anchor="end" fill="#666666">500</text>
+<line x1="62" y1="417.9" x2="362" y2="417.9" stroke="#e6e6e6"/><text x="56" y="421.9" text-anchor="end" fill="#666666">750</text>
+<line x1="62" y1="590" x2="362" y2="590" stroke="#999999"/>
+<text x="80.0" y="606" text-anchor="middle" fill="#666666">1</text>
+<text x="168.0" y="606" text-anchor="middle" fill="#666666">4</text>
+<text x="256.0" y="606" text-anchor="middle" fill="#666666">16</text>
+<text x="344.0" y="606" text-anchor="middle" fill="#666666">64</text>
+<text x="212.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="80.0,550.0 168.0,514.4 256.0,449.1 344.0,417.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 175</title><circle cx="80.0" cy="550.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 329</title><circle cx="168.0" cy="514.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 614</title><circle cx="256.0" cy="449.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 753</title><circle cx="344.0" cy="417.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="80.0,571.7 168.0,563.4 256.0,555.0 344.0,526.9" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 79.9</title><rect x="76.0" y="567.7" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 116</title><rect x="164.0" y="559.4" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 152</title><rect x="252.0" y="551.0" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 275</title><rect x="340.0" y="522.9" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<text x="432" y="394" fill="#666666">Time to first token p50, ms (lower is better)</text>
+<line x1="432" y1="590.0" x2="732" y2="590.0" stroke="#e6e6e6"/><text x="426" y="594.0" text-anchor="end" fill="#666666">100</text>
+<line x1="432" y1="564.2" x2="732" y2="564.2" stroke="#e6e6e6"/><text x="426" y="568.2" text-anchor="end" fill="#666666">200</text>
+<line x1="432" y1="530.1" x2="732" y2="530.1" stroke="#e6e6e6"/><text x="426" y="534.1" text-anchor="end" fill="#666666">500</text>
+<line x1="432" y1="504.3" x2="732" y2="504.3" stroke="#e6e6e6"/><text x="426" y="508.3" text-anchor="end" fill="#666666">1k</text>
+<line x1="432" y1="478.5" x2="732" y2="478.5" stroke="#e6e6e6"/><text x="426" y="482.5" text-anchor="end" fill="#666666">2k</text>
+<line x1="432" y1="444.4" x2="732" y2="444.4" stroke="#e6e6e6"/><text x="426" y="448.4" text-anchor="end" fill="#666666">5k</text>
+<line x1="432" y1="418.6" x2="732" y2="418.6" stroke="#e6e6e6"/><text x="426" y="422.6" text-anchor="end" fill="#666666">10k</text>
+<line x1="432" y1="590" x2="732" y2="590" stroke="#999999"/>
+<text x="450.0" y="606" text-anchor="middle" fill="#666666">1</text>
+<text x="538.0" y="606" text-anchor="middle" fill="#666666">4</text>
+<text x="626.0" y="606" text-anchor="middle" fill="#666666">16</text>
+<text x="714.0" y="606" text-anchor="middle" fill="#666666">64</text>
+<text x="582.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="450.0,481.8 538.0,582.0 626.0,571.2 714.0,577.8" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 1,830</title><circle cx="450.0" cy="481.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 124</title><circle cx="538.0" cy="582.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 166</title><circle cx="626.0" cy="571.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 139</title><circle cx="714.0" cy="577.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="450.0,426.5 538.0,406.4 626.0,405.2 714.0,486.5" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 8,087</title><rect x="446.0" y="422.5" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 13,873</title><rect x="534.0" y="402.4" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 14,326</title><rect x="622.0" y="401.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 1,614</title><rect x="710.0" y="482.5" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<text x="802" y="394" fill="#666666">Inter-token latency p99, ms (lower is better)</text>
+<line x1="802" y1="590.0" x2="1102" y2="590.0" stroke="#e6e6e6"/><text x="796" y="594.0" text-anchor="end" fill="#666666">1</text>
+<line x1="802" y1="568.8" x2="1102" y2="568.8" stroke="#e6e6e6"/><text x="796" y="572.8" text-anchor="end" fill="#666666">2</text>
+<line x1="802" y1="540.8" x2="1102" y2="540.8" stroke="#e6e6e6"/><text x="796" y="544.8" text-anchor="end" fill="#666666">5</text>
+<line x1="802" y1="519.7" x2="1102" y2="519.7" stroke="#e6e6e6"/><text x="796" y="523.7" text-anchor="end" fill="#666666">10</text>
+<line x1="802" y1="498.5" x2="1102" y2="498.5" stroke="#e6e6e6"/><text x="796" y="502.5" text-anchor="end" fill="#666666">20</text>
+<line x1="802" y1="470.5" x2="1102" y2="470.5" stroke="#e6e6e6"/><text x="796" y="474.5" text-anchor="end" fill="#666666">50</text>
+<line x1="802" y1="449.3" x2="1102" y2="449.3" stroke="#e6e6e6"/><text x="796" y="453.3" text-anchor="end" fill="#666666">100</text>
+<line x1="802" y1="428.2" x2="1102" y2="428.2" stroke="#e6e6e6"/><text x="796" y="432.2" text-anchor="end" fill="#666666">200</text>
+<line x1="802" y1="400.2" x2="1102" y2="400.2" stroke="#e6e6e6"/><text x="796" y="404.2" text-anchor="end" fill="#666666">500</text>
+<line x1="802" y1="590" x2="1102" y2="590" stroke="#999999"/>
+<text x="820.0" y="606" text-anchor="middle" fill="#666666">1</text>
+<text x="908.0" y="606" text-anchor="middle" fill="#666666">4</text>
+<text x="996.0" y="606" text-anchor="middle" fill="#666666">16</text>
+<text x="1084.0" y="606" text-anchor="middle" fill="#666666">64</text>
+<text x="952.0" y="622" text-anchor="middle" fill="#666666">concurrent streams</text>
+<polyline points="820.0,533.3 908.0,491.9 996.0,455.7 1084.0,444.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<g><title>Sharplight CUDA, 1 streams: 6.40</title><circle cx="820.0" cy="533.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 4 streams: 24.8</title><circle cx="908.0" cy="491.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 16 streams: 81.2</title><circle cx="996.0" cy="455.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>Sharplight CUDA, 64 streams: 117</title><circle cx="1084.0" cy="444.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/></g>
+<polyline points="820.0,527.7 908.0,513.3 996.0,411.1 1084.0,404.3" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<g><title>llama-server CUDA, 1 streams: 7.69</title><rect x="816.0" y="523.7" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 4 streams: 12.3</title><rect x="904.0" y="509.3" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 16 streams: 349</title><rect x="992.0" y="407.1" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+<g><title>llama-server CUDA, 64 streams: 437</title><rect x="1080.0" y="400.3" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/></g>
+</svg>

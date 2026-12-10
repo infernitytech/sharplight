@@ -1,0 +1,714 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 4,
+   "early": 3,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, leading to significant geopolitical shifts and infrastructure development."
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. It should demonstrate an understanding of the teaching process and the ability to provide"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nIn the heart of the Whispering Woods, ten-year-old Elara discovers a mysterious book with a silver tree emblem, leading her to a hidden world of magic. She meets a wise old woman named Maren, who reveals the book"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on public health, access to care, and lifestyle factors. Here is a structured comparison:\n\n### Advantages of Cities (from a doctor's perspective)\n\n1. **Special"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The Calvin cycle uses the ATP and NADPH to make sugar. B. The Calvin cycle uses the energy of sunlight to make ATP and"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 19,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make your brain work better"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of the experiences and the desire to share them with a friend. The letter is personal and engaging, making"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. Today,"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. It should demonstrate an understanding of the teaching process and the ability to provide"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on public health, access to care, and lifestyle factors. Here is a structured comparison:\n\n### Advantages of Cities (from a doctor's perspective)\n\n1. **Special"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The Calvin cycle uses the ATP and NADPH to make sugar. B. The Calvin cycle uses the energy of sunlight to make ATP and"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 19,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make your brain work better"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of the experiences and the desire to share them with a friend. The letter is personal and engaging, making"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 7,
+   "early": 16,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The control of water sources has shaped civilizations, influenced conflicts, and driven technological advancements. Today, issues of water scarcity and access raise critical questions"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution. This demonstrates"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. Their journey culminates"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 28,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\n**Advantages of cities:**\n- Better access to medical facilities and specialists.\n- More advanced healthcare technology and treatments.\n- Greater availability of"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century, with the first movable type printing press invented by Johannes Gutenberg around 1440. This innovation revolutionized book production, making it faster and more efficient than manual copying. The first printed book using this"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise owl named Orion. Together, they navigate magical challenges and learn valuable lessons about courage and friendship. The story emphasizes the"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use the energy of sunlight to make ATP and NADPH. The light-independent reactions use the energy of ATP and NADPH to make sugar. B. The light-dependent reactions use the energy of sunlight"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of snow sports and the warmth of the cabin. The letter is personal and engaging, sharing the joy of"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The transition from agrarian societies to industrial powers was driven by the mastery of water and energy, shaping global geopolitics and infrastructure. However,"
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should outline a clear, step-by-step approach that includes identifying the problem, breaking it down, providing guidance, encouraging independent work, and reviewing the solution."
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and the setting. The story should have a clear beginning, middle, and end, and should engage the reader with its descriptive language.\nOnce upon a time"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\nAdvantages of cities: better access to medical facilities and specialists, more advanced healthcare technology, and a wider range of medical services. Disadvantages of"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 44,
+     "identical": true,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Plants use carbon dioxide and water to make sugar and oxygen. B. Plants use carbon dioxide and water to make sugar and carbon monoxide. C. Plants use carbon dioxide and water to make sugar and carbon. D. Plants"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 19,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make your brain work better"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis letter describes a winter trip to the mountains, highlighting the scenic beauty, activities, and the cozy atmosphere. It captures the excitement of the experience and the bond shared with a friend. The letter is informal and personal, suitable for sharing"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  "\n\nWater and power are deeply intertwined in modern history, serving as both physical resources and political tools. The control of water sources has shaped civilizations, influenced conflicts, and driven economic development. Today, issues of water scarcity and access raise critical questions",
+  "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. It should demonstrate an understanding of the teaching process and the ability to provide",
+  "\n\nIn the heart of an ancient forest, a curious girl named Elara discovers a mysterious book that leads her on a magical adventure. With the help of a wise owl named Orion, she learns about the importance of nature and the magic that",
+  "\n\nAs a doctor, I would compare cities and villages based on the following points:\n\n**Advantages of cities:**\n- Better access to specialized medical care and advanced hospitals.\n- More medical professionals and facilities available.\n- Greater",
+  " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant work printed using this press was the Gutenberg",
+  "\nA. Photosynthesis occurs in the mitochondria and produces oxygen as a byproduct. B. Photosynthesis occurs in the chloroplasts and converts carbon dioxide and water into glucose and oxygen. C. Photosynthesis occurs in the endopl",
+  " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can make you more competitive in the job market.\n2",
+  "\n\nThis letter describes a winter trip to the mountains, highlighting the activities and experiences enjoyed by the writer and their friend. It includes details about the snowy landscape, the cozy cabin, and the fun they had. The letter captures the beauty and"
+ ]
+}

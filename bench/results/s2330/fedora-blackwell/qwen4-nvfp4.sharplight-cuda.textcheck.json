@@ -1,0 +1,722 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 0,
+   "early": 6,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power as Architects of Modern History\n\nThe trajectory of modern history is often narrated through the lens of political revolutions, ideological shifts, or the rise and fall of empires. However, beneath"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student. It should be practical and show an understanding of the teaching process.\nA teacher could"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 24,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear plot and should be engaging. The answer should demonstrate the student's ability to use descriptive language and to construct a coherent"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\n\nAs a doctor, I would prefer to live in a city. The advantages of city life include: better medical care, more doctors and hospitals, and more medicine available. The disadvantages are: more pollution, more noise, and more stress"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press around 1440. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant use of"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use light energy to make ATP and NADPH. The light-independent reactions use the ATP and NADPH to make sugar. B. The light-independent reactions use light energy to make ATP and NAD"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Some of the most common include:\n- Career opportunities: Knowing a second language can make you more competitive in the job market, especially in fields such as international business, diplomacy, and translation"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 13,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power as the Twin Pillars of Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of great leaders, ideological battles, and technological breakthroughs. Yet, beneath the surface"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 19,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should be a step-by-step guide that a teacher could follow. It should include practical steps such as identifying the problem, breaking it down, providing"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 24,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear plot and should engage the reader with its descriptions and the development of the characters.\nOnce upon a time, in"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional, I have observed that city life offers better access to healthcare facilities, specialists, and advanced medical technology, which is advantageous for treating complex conditions. However, cities also have higher pollution levels, increased stress, and faster"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press around 1440. This innovation revolutionized information dissemination, enabling mass production of books and other printed materials. The first significant use of"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. The light-dependent reactions use light energy to make ATP and NADPH. The light-independent reactions use the ATP and NADPH to make sugar. B. The light-independent reactions use light energy to make ATP and NAD"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " Learning a second language can help you get a better job, communicate with more people, and understand other cultures.\n\nQ: How can learning a second language help you get a better job?\nA: Many employers look for people who can"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use informal language and describe an experience. The letter should include details about the trip, such as the destination, activities, and personal feelings. The student should also"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 0,
+   "early": 17,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Lightning: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of great leaders, ideological battles, and technological breakthroughs. Yet beneath these human dramas lies a more fundamental script"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\n\nThis question assesses the student's ability to articulate a problem-solving process. The answer should include specific steps that a teacher might take to assist a student. It should demonstrate an understanding of the teaching and learning process.\nA teacher could"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 37,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear beginning, middle, and end, and should engage the reader with the characters' emotions and the mysterious elements of the"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating public health and clinical practice, cities and villages present distinct challenges and benefits. Here is a comparison from a doctor\u2019s perspective, followed by a recommendation.\n\n### Advantages of Cities (from a doctor's view"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined existing technologies like the wine press and coin punch, revolutionized information dissemination by enabling mass production of texts."
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use water and carbon dioxide to make sugar and oxygen. B. Plants use water and oxygen to make sugar and carbon dioxide. C. Plants use sugar and carbon dioxide to make water and oxygen. D. Plants use sugar"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career opportunities: In today's global economy, knowing a second language can give you a competitive edge in the job market. Many employers value bilingual employees"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use the correct format and language for informal correspondence. The letter should include details about the trip, such as the destination, activities, and personal experiences. The student"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power as the Dual Engines of Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of great men, ideological battles, or the march of technology. Yet, beneath these human"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\n\nThis question assesses the student's ability to think about problem-solving strategies and how a teacher can assist. The answer should outline a step-by-step approach that a teacher might take to help a student with homework. It should be specific and"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative, including character development and setting. The answer should provide a vivid description of the characters and the environment, as well as a coherent plot. The story should be engaging and demonstrate the student"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating public health and clinical practice, the environments of cities and villages present distinct challenges and benefits. Here is a comparison from a doctor's perspective:\n\n**Advantages of City Life (Medical Perspective):**\n1."
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined movable metal type, oil-based ink, and a modified wine press, revolutionized information dissemination in Europe."
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Photosynthesis occurs in the mitochondria of plant cells. B. Photosynthesis converts carbon dioxide and water into glucose and oxygen using light energy. C. Photosynthesis is the process of breaking down glucose to release energy. D."
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career Advancement: In today's globalized world, knowing a second language can give you a competitive edge in the job market. Many companies value"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined movable metal type, oil-based ink, and a modified wine press, revolutionized information dissemination in Europe."
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Photosynthesis occurs in the mitochondria of plant cells. B. Photosynthesis converts carbon dioxide and water into glucose and oxygen using light energy. C. Photosynthesis is the process of breaking down glucose to release energy. D."
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career Advancement: In today's globalized world, knowing a second language can give you a competitive edge in the job market. Many companies value"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined existing technologies like the wine press and coin punch, revolutionized information dissemination by enabling mass production of texts."
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use water and carbon dioxide to make sugar and oxygen. B. Plants use water and oxygen to make sugar and carbon dioxide. C. Plants use sugar and carbon dioxide to make water and oxygen. D. Plants use sugar"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " 1. It can help you get a better job. 2. It can help you understand other cultures. 3. It can help you travel more easily.\n\nQ: What is the main idea of the passage about the benefits"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to convey information in a personal format. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The answer should"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined movable metal type, oil-based ink, and a modified wine press, revolutionized information dissemination in Europe."
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Photosynthesis occurs in the mitochondria of plant cells. B. Photosynthesis converts carbon dioxide and water into glucose and oxygen using light energy. C. Photosynthesis is the process of breaking down glucose to release energy. D."
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career Advancement: In today's globalized world, knowing a second language can give you a competitive edge in the job market. Many companies value"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined movable metal type, oil-based ink, and a modified wine press, revolutionized information dissemination in Europe."
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Photosynthesis occurs in the mitochondria of plant cells. B. Photosynthesis converts carbon dioxide and water into glucose and oxygen using light energy. C. Photosynthesis is the process of breaking down glucose to release energy. D."
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career Advancement: In today's globalized world, knowing a second language can give you a competitive edge in the job market. Many companies value"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined movable metal type, oil-based ink, and a modified wine press, revolutionized information dissemination in Europe."
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\nA. Photosynthesis occurs in the mitochondria of plant cells. B. Photosynthesis converts carbon dioxide and water into glucose and oxygen using light energy. C. Photosynthesis is the process of breaking down glucose to release energy. D."
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many reasons to learn a second language. Here are three good ones:\n1. Career Advancement: In today's globalized world, knowing a second language can give you a competitive edge in the job market. Many companies value"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to use a more informal and personal writing style. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n# The Liquid and the Electric: Water and Power in Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of ideology, great leaders, and military conquests. Yet, beneath these human dramas lies a more fundamental substrate"
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to create a detailed narrative. The answer should include a well-developed plot, vivid descriptions of the characters and setting, and a clear sequence of events. The story should be engaging and demonstrate the student's ability"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health, cities and villages present distinct epidemiological and clinical profiles. The comparison is structured as follows:\n\nAdvantages of City Life:\n1. Healthcare Accessibility: Cities possess a higher"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " the 15th century with Johannes Gutenberg's invention of movable type printing around 1440. This innovation, which combined existing technologies like the wine press and coin punch, revolutionized information dissemination by enabling mass production of texts."
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use water and carbon dioxide to make sugar and oxygen. B. Plants use water and oxygen to make sugar and carbon dioxide. C. Plants use sugar and carbon dioxide to make water and oxygen. D. Plants use sugar"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " 1. It can help you get a better job. 2. It can help you understand other cultures. 3. It can help you travel more easily.\n\nQ: What is the main idea of the passage about the benefits"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to write a letter, which tests their ability to convey information in a personal format. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The answer should"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  "\n\n# The Liquid and the Electric: Water and Power as the Twin Engines of Modern History\n\n## Introduction\n\nHistory is often narrated through the lens of great leaders, ideological battles, and technological breakthroughs. Yet, beneath the surface of",
+  "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independence, and providing feedback. This",
+  "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear beginning, middle, and end, and should engage the reader with vivid imagery and a sense of adventure.\nOnce",
+  "\n\nAs a medical professional evaluating public health and clinical practice, the comparison between urban and rural settings reveals distinct challenges and benefits.\n\nAdvantages of city life for a doctor include: (1) The availability of highly specialized medical facilities and advanced",
+  " China, where woodblock printing was invented during the Tang Dynasty (618-907 AD). This technique involved carving images or text onto a wooden block, which was then inked and pressed onto paper or fabric. The first",
+  "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA",
+  " There are many good reasons to learn a second language. Here are three:\n1. It can improve your career prospects. Many employers value bilingual employees, and knowing a second language can open up job opportunities in fields such as international business,",
+  "\n\nThis question requires the student to write a letter, which tests their ability to convey information and emotions in a personal format. The letter should include details about the trip, such as the destination, activities, and the student's feelings. The"
+ ]
+}

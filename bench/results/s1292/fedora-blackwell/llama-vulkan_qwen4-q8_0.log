@@ -1,0 +1,68 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 98.15 W, 2340 MHz, 14001 MHz, 81, P0
+3766, /usr/bin/kwin_wayland, 657 MiB
+3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+loadavg: 8.96 7.27 5.26 2/5095 1093454
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 98.15 W, 2340 MHz, 14001 MHz, 81, P0
+[N=512] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=512] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=512] # loadavg: 8.96 7.27 5.26 2/5097 1093465
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 15 %, 3313 MiB, 159.67 W, 2340 MHz, 14001 MHz, 70, P0
+[N=4096] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=4096] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=4096] # loadavg: 6.10 6.74 5.15 2/5100 1093619
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 13 %, 3313 MiB, 147.49 W, 2340 MHz, 14001 MHz, 66, P0
+[N=16384] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=16384] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=16384] # loadavg: 4.50 6.24 5.05 3/5078 1093774
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 120.95 W, 2340 MHz, 14001 MHz, 68, P0
+[N=32768] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=32768] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=32768] # loadavg: 3.28 5.67 4.91 2/5063 1093940
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-rpc.so
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+ggml_vulkan: 1 = AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | rebar: 1 | fp16: dot2 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+load_backend: loaded Vulkan backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-vulkan/libggml-cpu-zen4.so

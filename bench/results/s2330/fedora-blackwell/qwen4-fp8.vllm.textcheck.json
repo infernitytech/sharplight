@@ -1,0 +1,734 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 1,
+   "early": 4,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the impact of hydroelectric dams today. Open questions about resource management and climate change highlight the ongoing importance of these resources.The"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 37,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be logical and practical, showing an understanding of the teaching"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure filled with magic and self-discovery. With the help of a wise owl, she learns about the importance of knowledge and courage."
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nCities offer better medical facilities and specialists but come with pollution and stress. Villages provide a peaceful environment but may lack advanced healthcare. The recommendation depends on individual health needs and lifestyle preferences.\nWhen comparing cities and villages from a doctor's"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, a German goldsmith who invented the first movable type printing press. This innovation revolutionized book production, making it faster, cheaper, and more accessible. The first book printed using this method was"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to convert carbon dioxide and water into glucose and oxygen. B. Plants use sunlight to convert carbon dioxide and water into oxygen and glucose. C. Plants use sunlight to convert glucose and oxygen into carbon dioxide and water"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. Here are three:\n1. Career opportunities: In today's global economy, knowing a second language can be a valuable asset in the job market. Many companies are looking for employees who"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 42,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include details about the weather,"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the construction of the Hoover Dam, while current issues revolve around resource management and climate change. Open questions about equitable access"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should outline a step-by-step approach that includes understanding the problem, breaking it down, guiding the student, encouraging independent work, and providing feedback."
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The answer should provide a vivid picture of the environment and the characters involved. It should also include a plot that revolves around the discovery of the book"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nAs a medical professional, I evaluate living environments based on access to healthcare, environmental health risks, and the prevalence of specific diseases. Here is a comparison of cities and villages from a doctor's perspective:\n\nAdvantages of city life:"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " China, where woodblock printing was invented during the Tang Dynasty (618-907 AD). This technique involved carving text or images onto a wooden block, which was then inked and pressed onto paper. The first known example"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. First, it can help you get a better job. Second, it can help you understand other cultures. Third, it can make your brain work better.\nQ: How can I"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include specific details about the trip"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 6,
+   "early": 25,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power have been central to modern history, shaping civilizations and driving political dynamics. From ancient irrigation systems to contemporary water rights disputes, access to water has often been a source of conflict and cooperation. Similarly, the control and distribution of"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be practical and show a clear understanding of how to guide"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on an adventure with a wise fox named Fenwick. Together, they solve riddles and learn about the importance of nature and magic. Their journey"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nAs a medical professional evaluating the living environment for patient health and disease management, cities and villages present distinct clinical profiles.\n\nAdvantages of city life include superior access to specialized healthcare facilities, such as hospitals, diagnostic centers, and emergency trauma"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, a German goldsmith who invented the first movable type printing press. This innovation, around 1440, revolutionized book production, making it faster, cheaper, and more accessible."
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use carbon dioxide and water to produce sugar and oxygen. B. Plants use sugar and oxygen to produce carbon dioxide and water. C. Plants use carbon dioxide and water to produce sugar and carbon dioxide. D. Plants use"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " Learning a second language can open up job opportunities, help you understand other cultures, and improve your brain function.\nQ: What is the best way to learn a new language?\nA: The best way to learn a new language is"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include specific details about the trip"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and influencing political dynamics. From ancient river valleys to contemporary geopolitical tensions, access to these resources has driven development and conflict. Open questions about resource management and climate change highlight the ongoing importance"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 37,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be logical and practical, showing an understanding of the teaching"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The answer should provide a vivid picture of the environment and the characters involved. It should also include a plot element, such as the discovery of the"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis is a fascinating perspective. As a doctor, my primary concerns are public health, disease transmission, access to care, environmental exposures, and the social determinants of health. Here is a comparison of cities and villages from that clinical v"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first movable type printing press in Germany around 1440. This innovation revolutionized the way information was disseminated, making books and other printed materials more accessible to the"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to convert carbon dioxide and water into glucose and oxygen. B. Plants use sunlight to convert carbon dioxide and water into oxygen and glucose. C. Plants use sunlight to convert glucose and oxygen into carbon dioxide and water"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " There are many good reasons to learn a second language. First, it can help you get a better job. Second, it can help you understand other cultures. Third, it can make you smarter and improve your memory.\nQ: How"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more personal and informal form of writing. The student should include specific details about"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 13,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, driving civilization development and shaping political dynamics. Historical examples include ancient irrigation systems and modern water conflicts. Open questions about resource management and climate change highlight the ongoing importance of these resources.Water and power"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 23,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher could take to assist a student with their homework. The steps should be practical and show a clear understanding of how to guide"
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The answer should provide a vivid picture of the environment and the characters involved. It should also include a plot element, such as the discovery of the"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nCities offer better medical facilities and specialists but come with pollution and stress. Villages provide a peaceful environment and community support but may lack advanced healthcare. The recommendation is to choose based on individual health needs and lifestyle preferences.When comparing cities and villages"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " China, where woodblock printing was invented during the Tang Dynasty (618-907 AD). This technique involved carving text or images onto a wooden block, inking it, and pressing paper against it to create an impression."
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n1. You can communicate with more people.\n2. You can understand other cultures better.\n3. You can get a better job.\nQ: What are three good reasons to learn a second language?\nA:\n"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include specific details about the trip"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the industrial use of water in the 19th century. Today, challenges such as resource conflicts and climate change highlight"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 37,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be logical and practical, showing an understanding of the teaching"
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The answer should provide a vivid picture of the environment and the characters involved. It should also include a plot element, such as the discovery of the"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nAs a medical professional, I have observed distinct differences between urban and rural practice environments.\n\nAdvantages of city life include proximity to hospitals and specialists, which facilitates rapid emergency response and access to advanced diagnostic equipment. Additionally, cities offer better"
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " China, where woodblock printing was first used during the Tang Dynasty (618-907 AD). This technique involved carving images or text onto a wooden block, which was then inked and pressed onto paper or fabric. The"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use carbon dioxide and water to produce sugar and oxygen. B. Plants use sugar and oxygen to produce carbon dioxide and water. C. Plants use carbon dioxide and water to produce sugar and carbon dioxide. D. Plants use"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can help you travel more easily.\nQ: What are some good reasons to learn a second language?"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include specific details about the trip"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are fundamental to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the industrial use of water in the United States. Open questions about resource management and climate change highlight the ongoing importance of these"
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 37,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be logical and practical, showing an understanding of the teaching"
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\n\nIn a quiet village, a curious girl named Elara discovers a mysterious book in the forest that leads her on a magical adventure. With the help of a wise fox named Fennwick, she learns about the importance of knowledge and friendship"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nAdvantages of living in a city: better access to medical facilities, specialists, and emergency care; more hospitals and clinics; better sanitation and hygiene infrastructure; easier access to pharmacies and health products. Disadvantages of living in a city"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, who invented the first mechanical movable type printing press. This innovation revolutionized the dissemination of information and knowledge, leading to the widespread production of books and other printed materials. Gutenberg's press, which"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make you smarter.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more personal and informal form of writing. The student should include specific details about"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the impact of hydroelectric dams today. Open questions about resource management and climate change highlight the ongoing importance of these resources.The"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be practical and show a clear understanding of how to guide"
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear beginning, middle, and end, and should engage the reader with its plot and descriptions.\nOnce upon a time"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nFrom a doctor's perspective, cities offer advantages such as better access to healthcare facilities, specialists, and advanced medical technology. However, they also have disadvantages including higher pollution levels, increased stress, and a faster-paced lifestyle that can contribute to"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " China, where woodblock printing was invented during the Tang Dynasty (618-907 AD). This technique involved carving text or images onto a wooden block, which was then inked and pressed onto paper. The first known example"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make you smarter.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more personal and informal form of writing. The student should include specific details about"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and driving industrialization. Historical examples include ancient irrigation systems and the impact of hydroelectric dams today. Open questions about resource management and climate change highlight the ongoing importance of these resources.The"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 47,
+     "identical": true,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be practical and show a clear understanding of how to guide"
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nThis question requires the student to create a narrative that includes detailed descriptions of characters and setting. The story should have a clear beginning, middle, and end, and should engage the reader with its plot and descriptions.\nOnce upon a time"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nFrom a doctor's perspective, cities offer advantages such as better access to healthcare facilities, specialists, and advanced medical technology. However, they also have disadvantages including higher pollution levels, increased stress, and a faster-paced lifestyle that can contribute to"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " China, where woodblock printing was invented during the Tang Dynasty (618-907 AD). This technique involved carving text or images onto a wooden block, which was then inked and pressed onto paper. The first known example"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use sunlight to make food. B. Plants use sunlight to make oxygen. C. Plants use sunlight to make carbon dioxide.\n\nA"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n1. It can help you get a better job.\n2. It can help you understand other cultures.\n3. It can make you smarter.\nQ: What are three good reasons to learn a second language?\nA"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more personal and informal form of writing. The student should include specific details about"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nWater and power are essential to modern history, shaping civilizations and influencing political dynamics. From ancient river valleys to contemporary water conflicts, access to water remains a critical issue. Open questions about resource management and climate change highlight the ongoing importance of these"
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nThis question requires the student to explain a process for helping a student with homework. The answer should include specific steps that a teacher could take to assist a student. The steps should be practical and show a clear understanding of how to guide a"
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": "\n\nIn a quiet village surrounded by a dense forest, a curious girl named Elara discovers a mysterious book with a glowing symbol. As she reads, she finds herself drawn into a magical adventure, meeting a wise old man who guides her."
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nCities offer better medical facilities and specialists but come with pollution and stress. Villages provide a peaceful environment but may lack advanced healthcare. The recommendation is to choose based on individual health needs and lifestyle preferences.\n\n###\n\nWhen comparing cities and"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 18,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with Johannes Gutenberg, a German goldsmith who invented the first movable type printing press. This innovation, around 1440, revolutionized book production, making it faster, cheaper, and more accessible."
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": "\nA. Plants use carbon dioxide and water to make sugar and oxygen. B. Plants use sugar and oxygen to make carbon dioxide and water. C. Plants use carbon dioxide and water to make sugar and carbon dioxide. D. Plants use"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " Learning a second language can open up job opportunities, help you understand other cultures, and improve your brain function.\nQ: How can I improve my English speaking skills?\nA: You can practice speaking with native speakers, watch English movies"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more personal form of writing. The answer should include specific details about the trip"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  "\n\nWater and power are essential to modern history, driving civilization development and influencing political dynamics. Historical examples include ancient irrigation systems and modern water rights disputes. Open questions about resource management and climate change highlight the ongoing importance of these resources.Water and",
+  "\n\nThis question requires the student to explain a process for helping another student. The answer should include specific steps that a teacher might take to assist a student with their homework. The steps should be practical and show a clear understanding of how to guide",
+  "\n\nIn a lush forest, a curious girl named Elara discovers a mysterious book that leads her on a magical adventure. With the help of a wise fox named Finn, she learns about the importance of nature and friendship. The story emphasizes the",
+  "\n\nAdvantages of living in a city: better medical facilities, more doctors, and more medicine shops. Disadvantages of living in a city: pollution, noise, and traffic jams. Advantages of living in a village: clean air",
+  " the 15th century with Johannes Gutenberg, a German goldsmith who invented the first movable type printing press around 1440. This innovation revolutionized book production, making it faster, cheaper, and more accessible. The first",
+  "\nA. Plants use water and carbon dioxide to produce sugar and oxygen. B. Plants use water and oxygen to produce sugar and carbon dioxide. C. Plants use sugar and carbon dioxide to produce water and oxygen. D. Plants use sugar",
+  " There are many reasons to learn a second language. Some of the most common include:\n- Career opportunities: Knowing a second language can make you more competitive in the job market, especially in fields such as international business, diplomacy, and translation",
+  " Include details about the weather, the activities you did, and how you felt about the experience.\n\nThis question requires the student to write a letter, which is a more informal form of writing. The student should include specific details about the trip"
+ ]
+}

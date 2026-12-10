@@ -1,0 +1,60 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 138.39 W, 2340 MHz, 14001 MHz, 82, P1
+3766, /usr/bin/kwin_wayland, 657 MiB
+3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+loadavg: 3.52 3.24 3.20 2/5092 1103505
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 138.39 W, 2340 MHz, 14001 MHz, 82, P1
+[N=512] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=512] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=512] # loadavg: 3.52 3.24 3.20 3/5094 1103516
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 98 %, 3313 MiB, 250.40 W, 2287 MHz, 13365 MHz, 81, P1
+[N=4096] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=4096] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=4096] # loadavg: 3.40 3.22 3.19 2/5093 1103580
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 98 %, 3313 MiB, 233.49 W, 2295 MHz, 13365 MHz, 80, P1
+[N=16384] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=16384] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=16384] # loadavg: 3.29 3.20 3.19 2/5090 1103652
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 87 %, 3313 MiB, 226.58 W, 2302 MHz, 14001 MHz, 80, P1
+[N=32768] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=32768] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=32768] # loadavg: 3.08 3.16 3.17 3/5089 1103735
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97286 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97286 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b13023/runtime.llama-b13023-cuda12/libggml-cpu-zen4.so

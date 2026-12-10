@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 99 %, 65194 MiB, 299.96 W, 2077 MHz, 13365 MHz, 89, P1
+3766, kwin_wayland, 598 MiB
+3256878, code
+1554358, chrome
+1913342, 

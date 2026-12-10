@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 71 %, 59712 MiB, 224.31 W, 2302 MHz, 13365 MHz, 80, P1
+3766, kwin_wayland, 598 MiB
+3256878, code
+1554358, chrome
+1992565, llama-server, 54784 MiB

@@ -1,0 +1,3 @@
+textcheck wave 16: 3/16 identical to single-request, 4 part within 3 words, 0 garbage -> ok
+textcheck wave 64: 8/64 identical to single-request, 17 part within 3 words, 0 garbage -> ok
+textcheck: clean

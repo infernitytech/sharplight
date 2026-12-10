@@ -1,0 +1,2 @@
+Model 'Qwen4-35B-A3B-Q8_0-00001-of-00002' loaded in 14811 ms (estimated 83824 MiB, resident 81085 MiB).
+Serving ~/models/s1292/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf with the batching engine on http://127.0.0.1:18452

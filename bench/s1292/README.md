@@ -16,6 +16,7 @@ sizes (512 / 4K / 16K / 32K tokens by default). The protocol is #1251's (`bench/
 | `quality.sh` | the quality gate: PplBench vs llama-perplexity (wikitext-2) per backend and a greedy chat answer per Sharplight row (#1293) |
 | `simple_report.py` | the user-friendly report (#1388, charts #1392, bar charts #1444): one figure per model x bit width x phase with a horizontal bar chart per context size, one bar per engine x backend (grouped by backend with its GPU; an engine's bar is its fastest file of the bit width, no file formats shown); fastest value of a backend in bold; each Sharplight bar keeps its commit and the targeted changes it predates (`TARGETED_CHANGES`); numbers in a collapsed table; `--model e4b,qwen27b`; test `test_simple_report.py`; current report: docs/benchmarks/1444.md (same-file line charts: 1392.md) |
 | `best_pass.py` | merges two or more passes of one host: per engine and checkpoint the pass with the higher geometric mean (#1293) |
+| `vllm_compat.py` | a vLLM 0.33-loadable view (`qwen4_exp` names, tokenizer-compat, symlinked weights) of a Qwen4-35B-A3B checkpoint whose config says `qwen4_moe` (#2351) |
 | `convert_e4b_nvfp4.sh` | makes the Gemma 4 E4B NVFP4 GGUF for llama.cpp b12948 from unsloth's checkpoint (+ `llama-b12948-convert-ct-channel-int.patch`) |
 
 ## Checkpoints (searched on huggingface.co, 2026-12-03)
@@ -49,6 +50,10 @@ GGUF split, so the NVFP4 family has no GGUF row. The safetensors repos hold Qwen
 tokenizer and a `tokenizer-compat/` folder with a standard `tokenizer.json` (`fetch.py` keeps it); the vLLM driver feeds token ids, so
 should vLLM refuse to load the remote-code tokenizer, run that cell directly:
 `bench/s1251_matrix.sh vllm qwen4-<row> <dir> --tokenizer <dir>/tokenizer-compat` (`run.sh` passes no extra arguments). The 16 GB Mac mini does not run it.
+vLLM 0.33 registers the model only under its pre-release name `qwen4_exp` (the AWQ checkpoint still carries it and loads as is);
+the official FP8 and RadixArk's NVFP4 configs say `qwen4_moe`, which its config parser rejects (#2351). `vllm_compat.py <dir>` makes
+`<dir>-vllmcompat` (renamed config, the tokenizer-compat files, weights symlinked); run those vLLM cells on it:
+`OUT_DIR=bench/results/s1292/<host> bench/s1251_matrix.sh vllm qwen4-fp8 ~/models/s1292/Qwen4-35B-A3B-FP8-vllmcompat`.
 
 NVFP4 GGUFs (#1293): llama.cpp b12948 reads NVFP4 only with per-tensor weight scales (`<tensor>.scale`). The earlier published files
 (cdiamond's Qwen MTP GGUF, FreedomAISVR's and WhiskyAKM's E4B GGUFs) lack them and fail with "requires a weight scale ... re-convert the

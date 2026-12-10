@@ -46,3 +46,23 @@ qwen27b-w4a16	sharplight-cuda	ok	4/4
 qwen27b-w4a16	sharplight-vulkan	ok	4/4	
 qwen27b-w4a16	vllm	ok	4/4	
 qwen27b-w4a16	vllm-vulkan	n/a	0	vLLM has no Vulkan backend
+qwen4-fp8	sharplight-cuda	ok	4/4	
+qwen4-fp8	sharplight-vulkan	ok	4/4	
+qwen4-fp8	vllm	ok	4/4	vllm_compat.py config (qwen4_exp)
+qwen4-fp8	vllm-vulkan	n/a	0	vLLM has no Vulkan backend
+qwen4-nvfp4	sharplight-cuda	ok	4/4	
+qwen4-nvfp4	sharplight-vulkan	ok	4/4	
+qwen4-nvfp4	vllm	ok	4/4	vllm_compat.py config (qwen4_exp)
+qwen4-nvfp4	vllm-vulkan	n/a	0	vLLM has no Vulkan backend
+qwen4-q4_k_m	llama-cuda	ok	4/4	
+qwen4-q4_k_m	llama-vulkan	ok	4/4	
+qwen4-q4_k_m	sharplight-cuda	ok	4/4	
+qwen4-q4_k_m	sharplight-vulkan	ok	4/4	
+qwen4-q8_0	llama-cuda	ok	4/4	
+qwen4-q8_0	llama-vulkan	ok	4/4	
+qwen4-q8_0	sharplight-cuda	ok	4/4	
+qwen4-q8_0	sharplight-vulkan	ok	4/4	
+qwen4-w4a16	sharplight-cuda	ok	4/4	
+qwen4-w4a16	sharplight-vulkan	ok	4/4	
+qwen4-w4a16	vllm	ok	4/4	
+qwen4-w4a16	vllm-vulkan	n/a	0	vLLM has no Vulkan backend

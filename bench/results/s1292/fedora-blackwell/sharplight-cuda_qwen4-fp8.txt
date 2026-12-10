@@ -1,0 +1,21 @@
+# 6a2e35b51 ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 91.49 W, 2340 MHz, 14001 MHz, 71, P0
+[N=512] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=512] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=512] # loadavg: 2.65 5.05 4.74 2/5075 1094165
+[N=512] prefill 512 tok: best 49 ms = 10423.8 tok/s | decode: best 192.13, median 191.57, mean 191.48 tok/s | GPU ms/step: best 5.09, median 5.10, wall best 5.20 | prefill median of 5: 51.9 ms = 9865.8 tok/s | per run: prefill 9735.5 ± 774.2 tok/s of 5, decode 191.48 ± 0.15 tok/s of 3 (191.51, 191.62, 191.32)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3313 MiB, 81.15 W, 2340 MHz, 14001 MHz, 68, P1
+[N=4096] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=4096] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=4096] # loadavg: 2.97 4.87 4.69 2/5079 1094380
+[N=4096] prefill 4096 tok: best 320 ms = 12796.3 tok/s | decode: best 182.39, median 181.79, mean 181.26 tok/s | GPU ms/step: best 5.36, median 5.38, wall best 5.48 | prefill median of 5: 322.5 ms = 12701.7 tok/s | per run: prefill 12698.9 ± 72.4 tok/s of 5, decode 181.26 ± 0.18 tok/s of 3 (181.15, 181.16, 181.47)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 3313 MiB, 83.16 W, 2340 MHz, 14001 MHz, 70, P0
+[N=16384] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=16384] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=16384] # loadavg: 5.20 5.21 4.81 2/5072 1094500
+[N=16384] prefill 16384 tok: best 1335 ms = 12277.2 tok/s | decode: best 179.81, median 179.32, mean 178.83 tok/s | GPU ms/step: best 5.44, median 5.45, wall best 5.56 | prefill median of 5: 1347.2 ms = 12161.9 tok/s | per run: prefill 12183.9 ± 59.5 tok/s of 5, decode 178.83 ± 0.09 tok/s of 3 (178.74, 178.84, 178.93)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 3313 MiB, 90.53 W, 2347 MHz, 14001 MHz, 75, P0
+[N=32768] # 3766, /usr/bin/kwin_wayland, 657 MiB
+[N=32768] # 3256878, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
+[N=32768] # loadavg: 5.17 5.20 4.82 2/5080 1094661
+[N=32768] prefill 32768 tok: best 2759 ms = 11877.9 tok/s | decode: best 174.30, median 173.63, mean 173.22 tok/s | GPU ms/step: best 5.61, median 5.63, wall best 5.74 | prefill median of 5: 2785.3 ms = 11764.8 tok/s | per run: prefill 11774.6 ± 73.4 tok/s of 5, decode 173.22 ± 0.13 tok/s of 3 (173.28, 173.31, 173.08)
