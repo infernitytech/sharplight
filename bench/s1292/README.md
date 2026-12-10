@@ -15,6 +15,7 @@ sizes (512 / 4K / 16K / 32K tokens by default). The protocol is #1251's (`bench/
 | `table.py` | merges host folders into Markdown, HTML (`--html`) and long-form CSV (`--csv`) tables; `--summary` adds Sharplight / best reference per model, family and backend on top, `--note` caveat lines under it (#1295) |
 | `quality.sh` | the quality gate: PplBench vs llama-perplexity (wikitext-2) per backend and a greedy chat answer per Sharplight row (#1293) |
 | `simple_report.py` | the user-friendly report (#1388, charts #1392, bar charts #1444): one figure per model x bit width x phase with a horizontal bar chart per context size, one bar per engine x backend (grouped by backend with its GPU; an engine's bar is its fastest file of the bit width, no file formats shown); fastest value of a backend in bold; each Sharplight bar keeps its commit and the targeted changes it predates (`TARGETED_CHANGES`); numbers in a collapsed table; `--model e4b,qwen27b`; test `test_simple_report.py`; current report: docs/benchmarks/1444.md (same-file line charts: 1392.md) |
+| `max_ctx.py` | a checkpoint's trained context for the `CTXS` entry `max` (#2825); test `test_max_ctx.py` |
 | `best_pass.py` | merges two or more passes of one host: per engine and checkpoint the pass with the higher geometric mean (#1293) |
 | `vllm_compat.py` | a vLLM 0.33-loadable view (`qwen4_exp` names, tokenizer-compat, symlinked weights) of a Qwen4-35B-A3B checkpoint whose config says `qwen4_moe` (#2351) |
 | `convert_e4b_nvfp4.sh` | makes the Gemma 4 E4B NVFP4 GGUF for llama.cpp b12948 from unsloth's checkpoint (+ `llama-b12948-convert-ct-channel-int.patch`) |
@@ -96,6 +97,11 @@ Useful variables:
 - `DRY_RUN=1` prints the plan.
 - `MODELS`, `ROWS` and `ENGINES` select a subset.
 - `CTXS` / `CTXS_<model>` set the context sizes.
+- `max` in `CTXS` (#2825) is each checkpoint's largest prompt: its trained context (`max_ctx.py`: config.json
+  `max_position_embeddings`, `text_config` first; GGUF `<arch>.context_length`; no YaRN extension) minus the 128 tokens every
+  engine's context gets on top of the prompt for decoding. Gemma 4 E4B: 130,944 (labelled `128K-128`), Qwen3.8-27B: 262,016.
+  Against vLLM at the maximum: `CTXS="32768 max" ENGINES="sharplight-cuda vllm" MODELS="e4b qwen27b qwen4" bench/s1292/run.sh cuda`
+  (test: `python3 bench/s1292/test_max_ctx.py`).
 - `DELETE_AFTER=1` deletes each checkpoint after its runs.
 - An engine left out of `ENGINES` keeps its earlier status line (#1293).
 
