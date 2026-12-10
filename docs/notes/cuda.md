@@ -137,6 +137,22 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   **Findings:** 2 ring stages of 8 blocks beat deeper / smaller rings (more resident warps); 4-block stages lost ~10 %. The K-split reduction
   buffer (`red`) is static shared memory on top of the rings — RF 4 with K split 4 does not fit 99 KB (`Q4zMoeDecodeFits`). Gate / up reads
   ~1.49 TB/s, down ~1.41 TB/s at 64 rows (harness), against ~1.6 TB/s of a plain copy (#2767).
+- Expert-grouped FP8 prompt GEMM for routed experts (#2772, docs/benchmarks/2772.md, `bench/s2772_moe`): above the FP8 decode GEMM's range
+  (`MoeSkinnyItems` ends at `Fp8MoeDecodeItemsPerExpert` = 4 items per expert for these experts) every batch over block-scaled E4M3 experts in
+  the split row layout runs `gemm_fp8_native.cu` with `F8N_MOE` (`GraphLowerer.Fp8Moe.cs` `EmitFp8MoePrompt`) instead of the grouped `gemm_cm2`
+  over gathered f16 rows: gemm_cm2's routing tiles (32 / 64 / 128 rows, one `F8N_BM` per height, `F8N_STAGES` set by the lowering: 4 up to 64
+  rows, 3 at 128), one block per routing tile (grid.y) and 128 weight rows (grid.x), the dense form's E4M3 MMAs and per-K-block promotion over
+  the items' quantize_fp8 rows (the same E4M3 rows the decode form reads: one conversion launch for both), the split rows' and the activation
+  rows' scales as 4-byte cp.async copies, `F8N_FSKIP` skips fragments past the tile, the MoE epilogues at the store. Off:
+  `SHARPLIGHT_FP8_MOE_PROMPT=0` (also restores the skinny range); `SHARPLIGHT_FP8_MOE_PROMPT_FSKIP=0`. **Finding:** the expert stacks are
+  too big for the step to be compute-bound: Qwen4-35B-A3B's gate / up experts are 537 MB of E4M3 codes per layer, so a 2,048-token step that
+  touches every expert cannot run below ~330 µs at ~1.6 TB/s (the harness: 397 µs with all 256 experts, 165 TFLOPS), and the f32 down
+  output (16,384 x 2,048) adds 134 MB of stores. NVFP4's grouped GEMM reads half the bytes, so FP8 cannot reach its per-row cost; compare
+  against the DRAM floor, not against NVFP4. Never change `gemm_fp8_native.cu`'s `F8N_STAGES` default: the dense lowering sizes its shared
+  memory from `NativeFp8DecodeStages` (a 4-stage default for 32-row dense tiles overflowed it: illegal address in BatchedDecodeRowsTests fp8).
+- Q4_K / Q5_K / Q6_K / Q4Z experts at prompt sizes take the expert-grouped int8 MMA GEMM on every GPU with the int8 GEMM (#2772,
+  `NativeMmqMoePreferred`): before, only GeForce parts (half-rate f32 accumulation) did. On the full-rate RTX PRO 6000 it still wins
+  (Qwen4-35B-A3B 2,048-row prompt step W4A16 123.9 → 101.2 ms, Q4_K_M 135.8 → 115.7 ms); `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps gemm_cm2.
 - FP8 single rows decode through the hardware conversion (#2434, docs/benchmarks/2434.md): `load8_fp8` in CUDA C++ turns E4M3 code pairs
   into halves with `cvt.rn.f16x2.e4m3x2` (sm_89+, `FP8_CVT` in quant_fp8.slang; older NVRTC targets fall back to the integer form;
   `SHARPLIGHT_FP8_CVT=0` off) and scales by d instead of 256 d, so every weight is the same product bit for bit. The integer decode's

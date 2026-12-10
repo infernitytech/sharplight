@@ -27,7 +27,8 @@ internal sealed partial class GraphLowerer
     /// tiles; above, gemm_cm2's 32-128-row tiles), or 0 when it does not serve the matrix: 12 per expert where the skinny GEMM loads
     /// the operands straight into the fragments (<see cref="UseDirectSkinny"/>), 1 per expert on its staged path, none on the staged path
     /// where the expert-grouped int8 MMA GEMM serves the product <paramref name="n"/> (<see cref="NativeMmqMoeReplacesStagedSkinny"/>, #1642).
-    /// Where the hand-written grouped MXFP4 GEMM serves the matrix it takes over earlier (<see cref="NativeMoeMinItems"/>).
+    /// Where the hand-written grouped MXFP4 GEMM serves the matrix it takes over earlier (<see cref="NativeMoeMinItems"/>), where the expert-grouped
+    /// FP8 prompt GEMM does (<see cref="Fp8MoePromptApplies"/>) from the FP8 decode GEMM's items per expert on (#2772).
     /// <c>SHARPLIGHT_MOE_SKINNY=n</c> sets the items per expert, 0 disables the skinny form. RTX PRO 4500, ms per decode step:
     /// gpt-oss-20b (MXFP4, direct, 32 experts) at 8 / 16 / 32 / 64 sequences 11.05 / 11.78 / 14.16 / 18.85 → 9.53 / 10.07 / 12.91 /
     /// 18.62, uniform routing at 96 sequences (12 per expert) 731 → 615 us per expert block, at 128 level; Qwen3-30B-A3B (Q4_K,
@@ -45,6 +46,14 @@ internal sealed partial class GraphLowerer
 
         long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert
                          ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? 0 : 1);
+        if (served && DiagnosticSwitches.MoeSkinnyItemsPerExpert is null && Fp8MoePromptApplies(n, w, w.Shape[1], k, dual: false))
+        {
+            // Block-scaled E4M3 experts (#2772): the skinny batches are the expert-grouped FP8 decode GEMM's (#2767); above them the
+            // expert-grouped FP8 prompt GEMM's routing tiles. Qwen4-35B-A3B-FP8 on the RTX PRO 6000 (BatchBench, GPU min ms; skinny up to 12
+            // items per expert → 4): 256 / 384-row prompt steps 30.5 / 39.4 → 23.6 / 29.1.
+            perExpert = Math.Min(perExpert, DiagnosticSwitches.Fp8MoeDecodeItemsPerExpert ?? Fp8MoeDecodeItemsPerExpert);
+        }
+
         return served ? perExpert * w.Shape[0] : 0;
     }
 
@@ -941,6 +950,10 @@ internal sealed partial class GraphLowerer
             // E4M3 / f16 rows of x, so the gather and gemm_sk skip them.
             long decodeItems = 0;
             Func<Bindings, bool> isDecode = b => decodeItems > 0 && items(b) > mv && items(b) <= decodeItems && tile(b) == MoeSkinnyTile;
+            // Batches of gemm_cm2's routing tiles on the expert-grouped FP8 prompt GEMM (#2772; fp8On: its launches are emitted below), which
+            // reads E4M3 rows of x as the decode form does: the gather skips them too.
+            bool fp8On = false;
+            Func<Bindings, bool> isFp8 = b => fp8On && items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b) && !isInt8(b);
             TensorRef? tokenCopy = null;
             long? tokenScales = null;
             Func<Bindings, bool> tokenRead = _ => false;
@@ -956,7 +969,7 @@ internal sealed partial class GraphLowerer
                 {
                     var readCondition = _launchCondition;
                     // (Not the batches of the int8 MMA GEMM: it quantizes the f32 rows, which the gate / up launches then store.)
-                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b) && !isDecode(b);
+                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b) && !isDecode(b) && !isFp8(b);
                 }
 
                 _moeSortedStore = null;
@@ -975,7 +988,7 @@ internal sealed partial class GraphLowerer
                 // (No f16 rows for the batches of the int8 MMA GEMM, which reads q8_1 rows.)
                 bool tokenRows = tokenCopy is not null;
                 gemmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, routeTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
-                    out long? rangeScales, stored, b => isInt8(b) || isDecode(b) || (tokenRows && isNative(b) && readsTokens(b)));
+                    out long? rangeScales, stored, b => isInt8(b) || isDecode(b) || isFp8(b) || (tokenRows && isNative(b) && readsTokens(b)));
                 gargs = [Pointer(gemmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
                 groupedMacros["X_F16"] = "1";
                 groupedMacros["X_SORTED"] = "1";
@@ -1070,7 +1083,7 @@ internal sealed partial class GraphLowerer
                 string? nativeEpilogue = isDual ? d.Cuda : biased ? bb.Cuda : "";
                 bool nativeForm = nativeMoe && nativeEpilogue is not null;
                 // The grouped gemm_cm2 launches' batches.
-                Func<Bindings, bool> cm2Serves = b => items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b) && !isInt8(b);
+                Func<Bindings, bool> cm2Serves = b => items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b) && !isInt8(b) && !isFp8(b);
                 // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore), on gemm_cm2 and
                 // on the hand-written grouped GEMM.
                 MoeSortedStore? store = null;
@@ -1125,14 +1138,14 @@ internal sealed partial class GraphLowerer
                     string suffix = sorted ? " sorted f16" : "";
                     _writeGroup = split ? new object() : null;
                     Emit(groupedLabel + suffix, groupedNodes,
-                        [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && form(b),
+                        [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && !isFp8(b) && form(b),
                             Grouped(Sorted(split && t > 32 ? Rows(t, "MOE_MIN_ROWS", t / 2 + 1) : Gemm2Macros(groupedMacros, t))),
                             b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t)), tiles(b))))],
                         args, groupedReads, outs);
                     if (split)
                     {
                         Emit(groupedLabel + " half tiles" + suffix, groupedNodes,
-                            [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && form(b),
+                            [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && !isFp8(b) && form(b),
                                 Grouped(Sorted(Rows(t / 2, "MOE_MAX_ROWS", t / 2))),
                                 b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t / 2)), tiles(b))))],
                             args, groupedReads, outs);
@@ -1255,6 +1268,17 @@ internal sealed partial class GraphLowerer
                     }
                 }
 
+                // Block-scaled E4M3 experts (#2772): the expert-grouped FP8 prompt GEMM with the same store serves gemm_cm2's batches (the sorted
+                // f16 store's batches stay on gemm_cm2: cm2Serves excludes these, so the down projection gathers its rows for them).
+                if (nativeEpilogue is not null && groupedOut.IsDense && Fp8MoePromptApplies(n, w, isDual ? dualN : N, K, isDual))
+                {
+                    fp8On = true;
+                    var fp8X = Fp8MoeActivations(label, groupedNodes, n, x, xs, rowsPerLead, perSlot, S, K, mv, maxItems);
+                    EmitFp8MoePrompt(isDual ? $"{label}x2 fused" : biased ? label + " +epilogue" : label, groupedNodes, fp8X, perSlot, w, isDual ? d.W2 : null, ids,
+                        groupedOut, nativeEpilogue, isDual ? dualN : N, maxTiles, coopTiles, isFp8, tile, tiles, scratch, scratchArg,
+                        isDual ? d.Tables : biased ? bb.Tables : []);
+                }
+
                 if (store is not null)
                 {
                     if (store.RangeScales is { } words)
@@ -1306,7 +1330,7 @@ internal sealed partial class GraphLowerer
                         decodeItems = fp8Max;
                         EmitFp8MoeDecode(dualForm ? $"{label}x2 fused" : biased ? label + " +epilogue" : label, dualForm ? d.Nodes : biased ? bb.Nodes : [n], n, x, xs,
                             rowsPerLead, perSlot, w, dualForm ? d.W2 : null, ids, fp8Y, fp8Epilogue!, fp8N, maxTiles, mv, fp8Max, isDecode, tiles, scratch, scratchArg,
-                            dualForm ? d.Tables : biased ? bb.Tables : []);
+                            dualForm ? d.Tables : biased ? bb.Tables : [], fp8On ? maxItems : null);
                     }
 
                     // Batched decode over Q4Z_G32 experts (#2768): the expert-grouped int4 decode GEMM, the same stores.

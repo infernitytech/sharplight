@@ -70,14 +70,39 @@
 // tiles and the tail split's split groups by the group's last tile (its fix-up), the tail split's groups of whole tiles by the split blocks
 // of the last wave. The other blocks signal and leave without waiting for the counter's return.
 //
+// F8N_MOE (#2772): the expert-grouped form of a MatMulId with block-scaled E4M3 expert stacks in the split row layout
+// (WeightRepack.Fp8B128Split, f8e4m3_b128r: per row [K codes][K / 128 f32 scales], EXPERT_BYTES per expert) for prompt-sized batches, where
+// an expert sees tens of rows or more: gemm_fp8_decode.cu's F8D_MOE (#2767) streams the weights for a few rows per expert, this form tiles
+// them. Each block takes one routing tile of moe_route (moe.slang: [0] = tile count, [1 + 3 i ..] = tile i {expert, row offset, rows},
+// [1 + 3 MAXTILES + o] = item at sorted position o; at most F8N_BM rows) by blockIdx.y and F8N_BN weight rows of the tile's expert by
+// blockIdx.x. Activation row r of the tile is the E4M3 row of x (quantize_fp8's rows, [K codes][K / 128 f32 scales], row stride K + K / 32;
+// no dense scale copy) of its item: item / S with X_TOKEN (x per token), else the item. The ring copies the codes as the dense form does and
+// the rows' scales (activation rows and the split weight rows: not next to each other) as 4-byte copies; rows past the tile copy nothing,
+// and with F8N_FSKIP the warps skip the MMAs of their 16-row fragments past the tile's rows (warp-uniform). The store writes item rows
+// of y (Y_STRIDE apart) through NM_EPI2(m0, m1, e, n) (DUAL) or NM_EPI1(m, e, n, t, s) when defined (gemm_moe_native.cu's generated
+// epilogues over NM_EPI_FIELDS), else the product. Each output sums its K blocks as the dense form does (fresh accumulator per K block,
+// scaled by sx * sw), so an item's row does not depend on the batch or its place in the routing. Parameters: x, w, (w2), scratch, y,
+// NM_EPI_FIELDS, T. Not with MULTI, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED or F8N_QSTORE.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD, F8N_QSTORE, QCAP (F8N_QSTORE). Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
-// x = token tiles, y = weight tiles.
+// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD, F8N_QSTORE, QCAP (F8N_QSTORE), F8N_MOE with EXPERT_BYTES, S,
+// MAXTILES, X_TOKEN, F8N_FSKIP and NM_EPI2 / NM_EPI1 / NM_EPI_FIELDS. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes),
+// N % 128 == 0 (F8N_MOE: N % F8N_BOUT == 0), XCAP % 128 == 0 and an even Y_STRIDE. Grid: x = token tiles, y = weight tiles (F8N_MOE: x = weight
+// tiles, y = routing tiles; blocks past the tile count return).
 #ifndef DUAL
 #define DUAL 0
 #endif
 #ifndef F8N_BM
 #define F8N_BM 128
+#endif
+#ifndef F8N_MOE
+#define F8N_MOE 0
+#endif
+#ifndef X_TOKEN
+#define X_TOKEN 0
+#endif
+#ifndef F8N_FSKIP
+#define F8N_FSKIP 0
 #endif
 #ifndef MULTI
 #define MULTI 0
@@ -148,8 +173,15 @@
 #ifndef F8N_BN
 #define F8N_BN 128
 #endif
+#if F8N_MOE && (MULTI || Y16_MIN || F8N_RES || F8N_KS > 1 || F8N_SLICES > 1 || F8N_BLOCK_SCALED || F8N_QSTORE || defined(F8N_KSW))
+#error "gemm_fp8_native: F8N_MOE without MULTI, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_QSTORE or F8N_KSW"
+#endif
+#if F8N_FSKIP && !F8N_MOE
+#error "gemm_fp8_native: F8N_FSKIP is an F8N_MOE form"
+#endif
 // 64-row tiles (batches of 65 to a few hundred rows: twice the blocks) keep four stages in the same 99 KB.
-// F8N_STAGES (#1638): the lowering's deeper rings for the fewest rows (one block per SM; the same sums in the same order).
+// F8N_STAGES (#1638): the lowering's deeper rings for the fewest rows (one block per SM; the same sums in the same order; F8N_MOE: set
+// by the lowering for each routing tile height).
 #ifndef F8N_STAGES
 #if F8N_BM == 64
 #define F8N_STAGES 4
@@ -167,6 +199,12 @@
 #define F8N_STAGE_BYTES ((F8N_BM + F8N_BN) * 128 + (F8N_BM + F8N_BN) * 4)
 #define F8N_RS ((unsigned long long)K + K / 32)
 #define F8N_GROUP_BYTES (128ull * F8N_RS)
+// Bytes from a weight row's codes to the next row's: the 128-row groups (K), or the split rows of the expert stacks (F8N_MOE).
+#if F8N_MOE
+#define F8N_WRS F8N_RS
+#else
+#define F8N_WRS ((unsigned long long)K)
+#endif
 #if DUAL
 #define F8N_BOUT (F8N_BN / 2)
 #else
@@ -186,6 +224,9 @@ struct F8nParams
     const f8n_u8* w;
 #if DUAL
     const f8n_u8* w2;
+#endif
+#if F8N_MOE
+    const f8n_u32* scratch;
 #endif
     float* y;
 #if F8N_KS > 1
@@ -209,6 +250,9 @@ struct F8nParams
     float* y_2;
 #endif
 #endif
+#if F8N_MOE && defined(NM_EPI_FIELDS)
+    NM_EPI_FIELDS
+#endif
     f8n_u32 T;
 };
 
@@ -220,6 +264,12 @@ static __device__ __forceinline__ f8n_u32 f8n_smem(const void* p)
 static __device__ __forceinline__ void f8n_cp16(f8n_u32 dst, const void* src)
 {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
+}
+
+// A 4-byte copy (F8N_MOE: the scales of the activation rows and of the split weight rows).
+static __device__ __forceinline__ void f8n_cp4(f8n_u32 dst, const void* src)
+{
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" :: "r"(dst), "l"(src));
 }
 
 static __device__ __forceinline__ void f8n_prefetch_l2(const void* p, f8n_u32 bytes)
@@ -334,10 +384,14 @@ static __device__ __forceinline__ f8n_u32 f8n_swz(f8n_u32 r, f8n_u32 c)
     return r * 128u + ((c ^ (r & 7u)) << 4);
 }
 
-// Codes of weight row n in the 128-row groups.
+// Codes of weight row n in the 128-row groups (F8N_MOE: of split row n).
 static __device__ __forceinline__ const f8n_u8* f8n_wcodes(const f8n_u8* w, f8n_u32 n)
 {
+#if F8N_MOE
+    return w + (f8n_u64)n * F8N_RS;
+#else
     return w + (n >> 7) * F8N_GROUP_BYTES + (f8n_u64)(n & 127) * K;
+#endif
 }
 
 // Scale of weight row n for K block kb (the 128 rows of a group are adjacent per block).
@@ -355,13 +409,15 @@ static __device__ __forceinline__ float f8n_wres(const f8n_u8* w, f8n_u32 n)
 }
 #endif
 
-// Weight matrix and row of B tile row r of the block's matrix w (rows past its n rows are clamped: their outputs are never stored).
-static __device__ __forceinline__ const f8n_u8* f8n_wrow(const F8nParams& p, const f8n_u8* w, f8n_u32 n, f8n_u32 n0, f8n_u32 r)
+// Weight matrix and row of B tile row r of the block's matrix w (DUAL: and w2; rows past its n rows are clamped: their outputs are never
+// stored).
+static __device__ __forceinline__ const f8n_u8* f8n_wrow(const f8n_u8* w, const f8n_u8* w2, f8n_u32 n, f8n_u32 n0, f8n_u32 r)
 {
 #if DUAL
-    w = ((r >> 3) & 1) ? p.w2 : w;
+    w = ((r >> 3) & 1) ? w2 : w;
     f8n_u32 row = min(n0 + (r >> 4) * 8 + (r & 7), n - 1);
 #else
+    (void)w2;
     f8n_u32 row = min(n0 + r, n - 1);
 #endif
     return f8n_wcodes(w, row);
@@ -397,7 +453,30 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // Blocks in groups of 16 token tiles that walk all weight tiles: the group's activations stay in L2 while the weights stream.
     const f8n_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = 16 * gridDim.y;
     const f8n_u32 first = id / groupBlocks * 16, groupRows = min(gridDim.x - first, 16u);
-#ifdef F8N_KSW
+#if F8N_MOE
+    // The routing tile (written by moe_route, an earlier launch): its expert, its first sorted position and its rows, read through L2 only
+    // after the wait for the launch before (the weight copies cannot start earlier: the expert comes from the routing).
+#if __CUDA_ARCH__ >= 900
+    asm volatile("griddepcontrol.wait;\n" ::: "memory");
+#endif
+    if (blockIdx.y >= __ldcg(p.scratch))
+    {
+        return;
+    }
+
+    const f8n_u32 expert = __ldcg(p.scratch + 1 + 3 * blockIdx.y), tileRows = __ldcg(p.scratch + 3 + 3 * blockIdx.y);
+    const f8n_u32* const tileItems = p.scratch + 1 + 3 * MAXTILES + __ldcg(p.scratch + 2 + 3 * blockIdx.y);
+    // The row of x that tile row r reads (rows past the tile: the last one's).
+    auto xRow = [&](f8n_u32 r) {
+        const f8n_u32 item = __ldcg(tileItems + min(r, tileRows - 1));
+        return X_TOKEN ? item / S : item;
+    };
+    const f8n_u32 t0 = 0;
+    f8n_u32 n0 = blockIdx.x * F8N_BOUT;
+    (void)id;
+    (void)first;
+    (void)groupRows;
+#elif defined(F8N_KSW)
     // Tail split (one token tile): blocks [0, F8N_KSW) take weight tile blockIdx.x whole; the others the K slices of the tiles after them,
     // F8N_KS blocks per tile (slice z = (blockIdx.x - F8N_KSW) % F8N_KS).
     const bool skWhole = blockIdx.x < F8N_KSW;
@@ -414,6 +493,17 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #endif
     // The block's matrix, output, outputs and output row stride (MULTI: the member its weight tile lies in).
     const f8n_u8* wb = p.w;
+#if DUAL
+    const f8n_u8* w2b = p.w2;
+#else
+    const f8n_u8* w2b = nullptr;
+#endif
+#if F8N_MOE
+    wb += (f8n_u64)expert * EXPERT_BYTES;
+#if DUAL
+    w2b += (f8n_u64)expert * EXPERT_BYTES;
+#endif
+#endif
     float* yb = p.y;
     f8n_u32 nb = N, ys = Y_STRIDE;
 #if MULTI
@@ -465,7 +555,18 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     const f8n_u32 nk = K / 128;
     const f8n_u32 kbase = 0;
 #endif
+#if F8N_MOE
+    // The activation rows this thread copies (the codes: rows (tid + i F8N_THREADS) / 8; the scales: row tid).
+    const f8n_u8* xr[F8N_BM * 8 / F8N_THREADS];
+#pragma unroll
+    for (int i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
+    {
+        xr[i] = p.x + (f8n_u64)xRow((tid + i * F8N_THREADS) >> 3) * F8N_RS;
+    }
+    const f8n_u8* const xsr = p.x + (f8n_u64)xRow(min(tid, (f8n_u32)F8N_BM - 1)) * F8N_RS + K;
+#else
     const f8n_u8* sx = p.x + (f8n_u64)XCAP * F8N_RS;
+#endif
 
     // Copies of K block kb into stage s: codes of both tiles (16 bytes per thread and item), then the scales: 128 of x and the
     // tile's 128 weight scales (DUAL: 64 of w, then 64 of w2), 16 bytes per copy.
@@ -478,7 +579,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         for (f8n_u32 i = 0; i < F8N_BN * 8 / F8N_THREADS; i++)
         {
             f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
-            f8n_cp16(base + F8N_BM * 128 + f8n_swz(r, c), f8n_wrow(p, wb, nb, n0, r) + k0 + c * 16);
+            f8n_cp16(base + F8N_BM * 128 + f8n_swz(r, c), f8n_wrow(wb, w2b, nb, n0, r) + k0 + c * 16);
         }
     };
     // The rest of K block kb: the activation codes, then the scales.
@@ -486,6 +587,39 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         f8n_u32 base = f8n_smem(smem + s * F8N_STAGE_BYTES);
         kb += kbase;
         const f8n_u32 k0 = kb * 128;
+#if F8N_MOE
+        // The tile's rows (rows past it are not copied, as the dense form's rows past the batch), then the scales of its rows and of the
+        // weight rows (DUAL: F8N_BN / 2 of w, then of w2), one 4-byte copy each.
+#pragma unroll
+        for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
+        {
+            f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
+            if (r < tileRows)
+            {
+                f8n_cp16(base + f8n_swz(r, c), xr[i] + k0 + c * 16);
+            }
+        }
+        f8n_u32 scales = base + (F8N_BM + F8N_BN) * 128;
+        if (tid < F8N_BM)
+        {
+            if (tid < tileRows)
+            {
+                f8n_cp4(scales + tid * 4, xsr + kb * 4);
+            }
+        }
+        else if (tid < F8N_BM + F8N_BN)
+        {
+            f8n_u32 q = tid - F8N_BM;
+#if DUAL
+            const f8n_u8* w = q < F8N_BN / 2 ? wb : w2b;
+            f8n_u32 n = n0 + q % (F8N_BN / 2);
+#else
+            const f8n_u8* w = wb;
+            f8n_u32 n = n0 + q;
+#endif
+            f8n_cp4(scales + F8N_BM * 4 + q * 4, f8n_wcodes(w, n) + K + kb * 4);
+        }
+#else
 #pragma unroll
         for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
         {
@@ -515,6 +649,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #endif
             f8n_cp16(scales + F8N_BM * 4 + q * 16, f8n_wscales(w, n, kb));
         }
+#endif
     };
     auto load = [&](f8n_u32 s, f8n_u32 kb) {
         loadW(s, kb);
@@ -551,10 +686,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #if F8N_L2 > 0
     if (tid < F8N_BN && nk > F8N_STAGES - 1)
     {
-        f8n_prefetch_l2(f8n_wrow(p, wb, nb, n0, tid) + (kbase + F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
+        f8n_prefetch_l2(f8n_wrow(wb, w2b, nb, n0, tid) + (kbase + F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
     }
 #endif
-#if __CUDA_ARCH__ >= 900
+#if __CUDA_ARCH__ >= 900 && !F8N_MOE
     asm volatile("griddepcontrol.wait;\n" ::: "memory");
 #endif
 #pragma unroll
@@ -672,6 +807,13 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
         for (int i = 0; i < F8N_FM; i++)
         {
+#if F8N_FSKIP
+            // A fragment wholly past the routing tile's rows (warp-uniform): no MMAs, its outputs are never stored.
+            if (wm * F8N_TM + i * 16 >= tileRows)
+            {
+                continue;
+            }
+#endif
             float part[F8N_FN][4];
 #pragma unroll
             for (int j = 0; j < F8N_FN; j++)
@@ -767,6 +909,48 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     }
 #endif
 
+#if F8N_MOE
+    // The tile's rows store into their items' rows of y (rows past the tile store nothing: predicated stores, f8n_st2).
+    (void)yb;
+    (void)ys;
+    (void)nb;
+    (void)t0;
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int h = 0; h < 2; h++)
+        {
+            const f8n_u32 t = wm * F8N_TM + i * 16 + g + h * 8;
+            const bool live = t < tileRows;
+            const f8n_u32 item = __ldcg(tileItems + min(t, tileRows - 1));
+            float* yr = p.y + (f8n_u64)item * Y_STRIDE;
+#if DUAL
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j += 2)
+            {
+                const f8n_u32 n = n0 + (wn * F8N_TN) / 2 + (j / 2) * 8 + c4 * 2;
+                const float v0 = NM_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2], expert, n);
+                const float v1 = NM_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1], expert, n + 1);
+                f8n_st2(yr + n, v0, v1, live);
+            }
+#else
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j++)
+            {
+                const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#ifdef NM_EPI1
+                const float v0 = NM_EPI1(acc[i][j][h * 2], expert, n, item / S, item % S);
+                const float v1 = NM_EPI1(acc[i][j][h * 2 + 1], expert, n + 1, item / S, item % S);
+#else
+                const float v0 = acc[i][j][h * 2], v1 = acc[i][j][h * 2 + 1];
+#endif
+                f8n_st2(yr + n, v0, v1, live);
+            }
+#endif
+        }
+    }
+#else
 #if Y16_MIN
     if (Y16_ALL || p.T >= Y16_MIN)
     {
@@ -1022,6 +1206,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             *(float4*)(p.yout + o) = v;
         }
     }
+#endif
 #endif
 #endif
 }

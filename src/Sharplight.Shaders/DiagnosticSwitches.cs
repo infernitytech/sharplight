@@ -2290,9 +2290,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q6_K / Q4Z_G32 expert products (#1580, #1641) at prompt sizes on the expert-grouped
-    /// int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the default leaves it (RTX PRO 6000 and other
-    /// full-rate f16 GPUs); null for the default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>, GeForce Ada, or the int8 GEMM with
-    /// <c>DeviceFeatures.HalfRateF32Accumulation</c>, GeForce Blackwell: #1581, #1684).
+    /// int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the default leaves it; null for the default
+    /// (on wherever the int8 GEMM runs, <c>DeviceFeatures.NativeGemmInt8</c>: GeForce Ada, Blackwell 12.x; #1581, #1684, and since #2772 the
+    /// full-rate RTX PRO parts too).
     /// </summary>
     public static bool? NativeMoeInt8 { get; } = ReadBool("SHARPLIGHT_NATIVE_MOE_INT8");
 
@@ -2494,6 +2494,19 @@ internal static class DiagnosticSwitches
     /// malformed) for the per-shape default (GraphLowerer.Fp8MoeDecodeConfig).
     /// </summary>
     public static int[]? Fp8MoeDecodeConfig { get; } = ParseInts(Read("SHARPLIGHT_FP8_MOE_DECODE_CONFIG"), 5);
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_MOE_PROMPT=0</c> (#2772): the expert-grouped batches above the skinny range of block-scaled E4M3 expert stacks keep the
+    /// grouped <c>gemm_cm2</c> over the expert-sorted f16 rows instead of the expert-grouped form of <c>gemm_fp8_native.cu</c> (<c>F8N_MOE</c>,
+    /// E4M3 rows of x). Null: on where it applies (GraphLowerer.Fp8MoePromptApplies).
+    /// </summary>
+    public static bool? Fp8MoePrompt { get; } = ReadBool("SHARPLIGHT_FP8_MOE_PROMPT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_MOE_PROMPT_FSKIP=0</c> (#2772): the expert-grouped FP8 prompt GEMM runs the MMAs of its 16-row fragments past a routing
+    /// tile's rows too (<c>F8N_FSKIP</c> 0; the same outputs).
+    /// </summary>
+    public static bool Fp8MoePromptFragmentSkip { get; } = IsNotZero("SHARPLIGHT_FP8_MOE_PROMPT_FSKIP");
 
     /// <summary>
     /// <c>SHARPLIGHT_Q4Z_MOE_DECODE=0</c> (#2768): batched decode steps of Q4Z_G32 expert stacks (AWQ / compressed-tensors int4, group 32) keep

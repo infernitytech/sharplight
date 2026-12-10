@@ -64,18 +64,16 @@ internal sealed partial class GraphLowerer
     /// <paramref name="maxItems"/> items, then one block per routing tile and group of block tiles over the routing in
     /// <paramref name="scratch"/>, storing <paramref name="epilogue"/> (the CUDA form of the group: <c>NM_EPI2</c> with
     /// <paramref name="w2"/>, <c>NM_EPI1</c>, or empty for the product) into item rows of <paramref name="y"/>. <paramref name="tables"/>: the
-    /// epilogue's tables (the arguments after y).
+    /// epilogue's tables (the arguments after y). <paramref name="quantizeMaxItems"/>: the largest batch whose E4M3 rows are made (default
+    /// <paramref name="maxItems"/>; the expert-grouped FP8 prompt GEMM's batches too when it reads the same rows, <see cref="Fp8MoeActivations"/>).
     /// </summary>
     private void EmitFp8MoeDecode(string label, Node[] nodes, Node node, TensorRef x, long xStride, long rowsPerLead, bool perSlot, TensorRef w, TensorRef? w2,
         TensorRef ids, TensorRef y, string epilogue, long n, long maxTiles, long matvecMaxItems, long maxItems, Func<Bindings, bool> serves,
-        Func<Bindings, uint> tiles, TensorRef scratch, KernelArg scratchArg, TensorRef[] tables)
+        Func<Bindings, uint> tiles, TensorRef scratch, KernelArg scratchArg, TensorRef[] tables, long? quantizeMaxItems = null)
     {
         long k = w.Shape[2];
         long slots = ids.Shape[1];
-        long rowsMax = x.Shape[0] * rowsPerLead;
-        long minRows = Math.Min(rowsMax, perSlot ? matvecMaxItems + 1 : matvecMaxItems / slots + 1);
-        long maxRows = Math.Min(rowsMax, perSlot ? maxItems : (maxItems + slots - 1) / slots);
-        var quantized = QuantizedActivations(label, nodes, node.Inputs[0], x, xStride, rowsPerLead, k, minRows, maxRows, ActivationCode.Fp8);
+        var quantized = Fp8MoeActivations(label, nodes, node, x, xStride, rowsPerLead, perSlot, slots, k, matvecMaxItems, quantizeMaxItems ?? maxItems);
         bool dual = w2 is not null;
         var shape = Fp8MoeDecodeConfig(k, dual);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8D_MOE", 1), ("F8D_NT", MoeSkinnyTile / 8), ("F8D_RF", shape.Fragments),
@@ -90,5 +88,77 @@ internal sealed partial class GraphLowerer
             : [Pointer(quantized), Pointer(w), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)];
         TensorRef[] reads = w2 is { } r ? [quantized, w, r, scratch, .. tables] : [quantized, w, scratch, .. tables];
         Emit($"{label} fp8 decode", nodes, [new KernelVariant(serves, kernel, b => new Grid(columns, tiles(b)))], args, reads, [y]);
+    }
+    /// <summary>
+    /// The E4M3 rows of x (<c>quantize_fp8</c>'s rows, per token or per (token, slot) item with <paramref name="perSlot"/>) that the expert-grouped
+    /// FP8 GEMMs read for the batches of <paramref name="matvecMaxItems"/> + 1 to <paramref name="maxItems"/> items. The decode form and the prompt
+    /// form of one product ask for the same range, so they share one conversion launch.
+    /// </summary>
+    private TensorRef Fp8MoeActivations(string label, Node[] nodes, Node node, TensorRef x, long xStride, long rowsPerLead, bool perSlot, long slots, long k,
+        long matvecMaxItems, long maxItems)
+    {
+        long rowsMax = x.Shape[0] * rowsPerLead;
+        long minRows = Math.Min(rowsMax, perSlot ? matvecMaxItems + 1 : matvecMaxItems / slots + 1);
+        long maxRows = Math.Min(rowsMax, perSlot ? maxItems : (maxItems + slots - 1) / slots);
+        return QuantizedActivations(label, nodes, node.Inputs[0], x, xStride, rowsPerLead, k, minRows, maxRows, ActivationCode.Fp8);
+    }
+
+    /// <summary>
+    /// True when the expert-grouped form of <c>gemm_fp8_native.cu</c> (<c>F8N_MOE</c>, #2772) can serve the gemm_cm2 batches (32-, 64- and 128-row
+    /// routing tiles) of the expert product <paramref name="node"/> over block-scaled E4M3 expert stacks <paramref name="w"/> in the split row layout
+    /// (<paramref name="n"/> outputs, of both matrices with <paramref name="dual"/>; K <paramref name="k"/>): the hand-written FP8 GEMM's device and
+    /// target, activations that may be E4M3 (<see cref="LowPrecisionActivationsAllowed(Sharplight.Models.WeightInfo)"/>), no batch-invariant
+    /// GEMM forms, K a multiple of 512 (16-byte aligned rows of K + K / 32 bytes), whole column tiles and the 128-row tile's three stages in
+    /// the shared memory. Its tiles run the E4M3 MMAs of the dense FP8 GEMM on the experts' codes as they are stored, where gemm_cm2 decoded
+    /// them to f16 over the gathered f16 rows: Qwen4-35B-A3B-FP8 on the RTX PRO 6000 (docs/benchmarks/2772.md).
+    /// <c>SHARPLIGHT_FP8_MOE_PROMPT=0</c> keeps gemm_cm2.
+    /// </summary>
+    private bool Fp8MoePromptApplies(Node node, TensorRef w, long n, long k, bool dual)
+        => (DiagnosticSwitches.Fp8MoePrompt ?? true) && NativeGemmFp8 && !BatchInvariantGemmForms && w.Type == ShaderTypes.F8E4M3_B128R
+           && LowPrecisionActivationsAllowed(node.Inputs[1].Weight) && k % 512 == 0 && n % (dual ? Fp8MoePromptColumns / 2 : Fp8MoePromptColumns) == 0
+           && _opt.MaxSharedMemory >= Fp8MoePromptSharedBytes(128);
+
+    /// <summary>Weight rows per block of the expert-grouped FP8 prompt GEMM (<c>F8N_BN</c>; a dual block's outputs are half of them).</summary>
+    private const int Fp8MoePromptColumns = 128;
+
+    /// <summary>Stages of the expert-grouped FP8 prompt GEMM for routing tiles of <paramref name="tileRows"/> rows (as <c>gemm_fp8_native.cu</c>'s default).</summary>
+    private static int Fp8MoePromptStages(int tileRows) => tileRows <= 64 ? 4 : 3;
+
+    /// <summary>Dynamic shared memory of the expert-grouped FP8 prompt GEMM for routing tiles of <paramref name="tileRows"/> rows.</summary>
+    private static int Fp8MoePromptSharedBytes(int tileRows)
+        => Fp8MoePromptStages(tileRows) * ((tileRows + Fp8MoePromptColumns) * 128 + (tileRows + Fp8MoePromptColumns) * 4);
+
+    /// <summary>
+    /// Emits the expert-grouped FP8 prompt GEMM (<see cref="Fp8MoePromptApplies"/>) for the batches <paramref name="serves"/> accepts, one launch per
+    /// routing tile height in <paramref name="tileHeights"/> (the routing's <paramref name="tile"/>): one block per routing tile and column tile
+    /// over the E4M3 rows <paramref name="quantized"/> (<see cref="Fp8MoeActivations"/>; per token unless <paramref name="perSlot"/>), storing
+    /// <paramref name="epilogue"/> (the CUDA form of the group: <c>NM_EPI2</c> with <paramref name="w2"/>, <c>NM_EPI1</c>, or empty for the product)
+    /// into item rows of <paramref name="y"/>. <paramref name="tables"/>: the epilogue's tables (the arguments after y).
+    /// </summary>
+    private void EmitFp8MoePrompt(string label, Node[] nodes, TensorRef quantized, bool perSlot, TensorRef w, TensorRef? w2, TensorRef ids, TensorRef y,
+        string epilogue, long n, long maxTiles, IEnumerable<int> tileHeights, Func<Bindings, bool> serves, Func<Bindings, int> tile, Func<Bindings, uint> tiles,
+        TensorRef scratch, KernelArg scratchArg, TensorRef[] tables)
+    {
+        long k = w.Shape[2];
+        bool dual = w2 is not null;
+        long outputs = dual ? Fp8MoePromptColumns / 2 : Fp8MoePromptColumns;
+        KernelArg[] args = w2 is { } second
+            ? [Pointer(quantized), Pointer(w), Pointer(second), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)]
+            : [Pointer(quantized), Pointer(w), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)];
+        TensorRef[] reads = w2 is { } r ? [quantized, w, r, scratch, .. tables] : [quantized, w, scratch, .. tables];
+        var variants = new List<KernelVariant>();
+        foreach (int height in tileHeights)
+        {
+            var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8N_MOE", 1), ("F8N_BM", height), ("F8N_BN", Fp8MoePromptColumns),
+                ("F8N_STAGES", Fp8MoePromptStages(height)), ("F8N_FSKIP", DiagnosticSwitches.Fp8MoePromptFragmentSkip ? 1 : 0),
+                ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", ids.Shape[1]), ("MAXTILES", maxTiles),
+                ("X_TOKEN", perSlot ? 0 : 1));
+            var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", epilogue, "gemm_fp8_native", 256, Fp8MoePromptSharedBytes(height), _opt.Target, macros, _opt.Cache,
+                null, _opt.Compile.CancellationToken);
+            int t = height;
+            variants.Add(new KernelVariant(b => serves(b) && tile(b) == t, kernel, b => new Grid((uint)(n / outputs), tiles(b))));
+        }
+
+        Emit($"{label} fp8", nodes, [.. variants], args, reads, [y]);
     }
 }

@@ -450,26 +450,27 @@ internal sealed partial class GraphLowerer
     /// (#1580) and Q6_K experts (#1641; inside gemm_cm2's), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
     /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate) and also on the
-    /// other GPUs with the int8 GEMM and half-rate f32 accumulation (<see cref="NativeMmqMoeHalfRatePreferred"/>, GeForce Blackwell),
+    /// other GPUs with the int8 GEMM (<see cref="NativeMmqMoePreferred"/>, Blackwell 12.x),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
         => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32)
-           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || NativeMmqMoeHalfRatePreferred)) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || NativeMmqMoePreferred)) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 
     /// <summary>
-    /// Expert products take the expert-grouped int8 MMA GEMM on GPUs with the int8 GEMM whose f16 MMAs accumulate in f32 at half rate
-    /// (GeForce Blackwell 12.x), not only where the int8 GEMM is preferred for every format: Q4Z_G128 experts instead of gemm_moe_native's
+    /// Expert products take the expert-grouped int8 MMA GEMM on every GPU with the int8 GEMM (Blackwell 12.x), not only where the int8 GEMM is preferred for
+    /// every format: Q4Z_G128 experts instead of gemm_moe_native's
     /// f16 MMAs (from <see cref="NativeMmqMoeMinItemsPerExpert"/> items per expert, #1581), Q4_K / Q5_K / Q6_K / Q4Z_G32 experts instead of
     /// gemm_cm2 (#1684; RTX 5090, Qwen3.8-35B-A3B Q4_K_M prefill at 40 / 128 / 512 / 2,048 / 8,192 tokens 9.4 / 15.4 / 25.3 / 65.5 / 283 ms
     /// vs 13.3 / 20.7 / 33.8 / 88.9 / 378, +33-41 %; batched decode from 33 sequences 22-24 % less GPU time per step; benchmarks/1684.md).
     /// #1581: RTX 5090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, gate / up + down µs, int8 on 128-row tiles vs
     /// gemm_moe_native on 64-row tiles): 256 tokens (16 per expert) 213 + 121 vs 201 + 107, 512 tokens 219 + 129 vs
-    /// 232 + 125, 2,048 tokens 369 + 231 vs 588 + 313; prefill of Qwen3-30B-A3B-GPTQ-Int4 in benchmarks/1581.md. Unmeasured on full-rate parts
-    /// (RTX PRO 6000).
+    /// 232 + 125, 2,048 tokens 369 + 231 vs 588 + 313; prefill of Qwen3-30B-A3B-GPTQ-Int4 in benchmarks/1581.md. #2772: on the full-rate RTX PRO 6000 too (its f16 MMAs with f32 accumulation
+    /// at full rate, int8 at twice that): Qwen4-35B-A3B 2,048-row prompt step (BatchBench, GPU min ms) W4A16 (Q4Z_G32 experts) 123.9 → 101.2,
+    /// Q4_K_M 135.8 → 115.7 (docs/benchmarks/2772.md); before, only GPUs with half-rate f32 accumulation (GeForce) took it.
     /// </summary>
-    private bool NativeMmqMoeHalfRatePreferred => _opt.Has(DeviceFeatures.NativeGemmInt8) && _opt.Has(DeviceFeatures.HalfRateF32Accumulation);
+    private bool NativeMmqMoePreferred => _opt.Has(DeviceFeatures.NativeGemmInt8);
 
     /// <summary>
     /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves expert products without a hand-written grouped
@@ -524,8 +525,8 @@ internal sealed partial class GraphLowerer
     /// 12 / 16 sequences (0.375-1 per expert) 8.07 → 7.45 / 8.50 → 7.80 / 10.33 → 9.22 / 11.50 → 10.08, and the per-item matvec, which then
     /// reaches past a quarter of the expert count (<see cref="IntDotPerItemMaxItems"/>; up to 80 items since #1658, <see cref="IntDotBeforeInt8Items"/>),
     /// below both: OLMoE at 3 / 4 sequences 2.46 → 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
-    /// Only where the int8 GEMM is preferred (GeForce Ada) or forced (<c>SHARPLIGHT_NATIVE_MOE_INT8=1</c>): on GeForce Blackwell, where
-    /// <see cref="NativeMmqMoeHalfRatePreferred"/> puts these experts on the int8 GEMM only above the staged skinny GEMM's one item per
+    /// Only where the int8 GEMM is preferred (GeForce Ada) or forced (<c>SHARPLIGHT_NATIVE_MOE_INT8=1</c>): on Blackwell 12.x, where
+    /// <see cref="NativeMmqMoePreferred"/> puts these experts on the int8 GEMM only above the staged skinny GEMM's one item per
     /// expert (#1684), the skinny GEMM wins at 0.5-0.75 items per expert. RTX 5090, Qwen3.8-35B-A3B Q4_K_M (256 experts, 8 slots), BatchBench GPU
     /// min ms, skinny (and a quarter-count matvec) → int8 from the matvec's 128 items: 16 / 17 / 20 / 24 sequences 6.82 / 6.99 / 7.70 / 8.49 →
     /// 6.88 / 7.39 / 7.99 / 8.54, 32 sequences (1 per expert) 10.08 → 9.72 (benchmarks/1684.md).
