@@ -2498,7 +2498,9 @@ internal sealed partial class GraphLowerer
             Gemm2Columns(Gemm2TileRowsFor(p, p.RowCount(b))));
         long? rangeScales = _rangeScales.TryGetValue(activations, out long xrs) ? xrs : null;
         var variants = new List<KernelVariant>();
-        if (decodeForm)
+        int decodeColumns = NativeF16DecodeColumns(p.N);
+        bool decodeStreamK = decodeForm && NativeF16DecodeStreamK(p.N, decodeColumns);
+        if (decodeForm && !decodeStreamK)
         {
             variants.Add(NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales));
         }
@@ -2512,10 +2514,20 @@ internal sealed partial class GraphLowerer
         KernelArg[] biasArgs = bias is null ? [] : [Pointer(bias)];
         TensorRef[] biasReads = bias is null ? [] : [bias];
         string form = decodeForm && narrowForm ? "decode/narrow" : decodeForm ? "decode" : "narrow";
-        Emit($"{MatMulLabel(p)} native {form}{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
-            [.. variants],
-            [Pointer(activations), Pointer(p.W), Pointer(y), .. biasArgs, TokenArg(p.X, p.RowsPerLead)],
-            [activations, p.W, .. biasReads], [y]);
+        string label = $"{MatMulLabel(p)} native {form}{epilogue?.Label}";
+        KernelArg[] args = [Pointer(activations), Pointer(p.W), Pointer(y), .. biasArgs, TokenArg(p.X, p.RowsPerLead)];
+        Node[] nodes = [p.Node, .. epilogue?.Group ?? []];
+        if (variants.Count > 0)
+        {
+            Emit(label, nodes, [.. variants], args, [activations, p.W, .. biasReads], [y]);
+        }
+
+        if (decodeStreamK)
+        {
+            EmitStreamK(label, nodes, [NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales, streamK: true)], args,
+                [activations, p.W, .. biasReads], [y], NativeF16DecodeStreamKSlotBytes(decodeColumns));
+        }
+
         return b => decode(b) || narrow(b);
     }
 

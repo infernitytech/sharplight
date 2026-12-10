@@ -4,6 +4,8 @@
 // copies back to back, PASSES times ("sustained", ms per launch: the weights stream from memory as in a decode step).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=2880 -DW0=4096 -DW1=512 -DW2=512 -DMULTI=3 -DH_BIAS=1 -DH_CFG=2 \
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/gemm_f16_native.cu"' bench_f16dec.cu -o b && ./b 64
+// -DH_SK=1 (#2847): the decode form's stream-K walk on SKB blocks (default 188, the RTX PRO 6000's SMs; set it to the GPU's SM count).
+// nvcc 13.2 rejects gcc 16 as host compiler: add -ccbin g++-15 (fedora-blackwell: ~/.local/cuda-13.2/bin/nvcc).
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cstdio>
@@ -37,6 +39,9 @@
 #endif
 #ifndef H_DBN
 #define H_DBN 64
+#endif
+#ifndef SKB
+#define SKB 188
 #endif
 #include KFILE
 
@@ -101,6 +106,15 @@ int main(int argc, char** argv)
         CK(cudaMalloc(&bias[m], widths[m] * 4));
         CK(cudaMemcpy(bias[m], b.data(), widths[m] * 4, cudaMemcpyHostToDevice));
     }
+#if H_SK
+    // Stream-K (H_SK): SKB blocks (default: the SMs) walk the tiles' K steps; one partial-sum slot and flag per block.
+    int skBlocks = SKB;
+    float* skPart;
+    h_u32* skFlags;
+    CK(cudaMalloc(&skPart, (size_t)skBlocks * H_FM * H_FN * H_THREADS * 16));
+    CK(cudaMalloc(&skFlags, skBlocks * 4));
+    CK(cudaMemset(skFlags, 0, skBlocks * 4));
+#endif
     auto params = [&](int l) {
         HParams p = {};
         p.x = (const unsigned char*)x;
@@ -123,12 +137,20 @@ int main(int argc, char** argv)
 #endif
 #endif
 #endif
+#if H_SK
+        p.part = skPart;
+        p.flags = skFlags;
+#endif
         p.T = T;
         return p;
     };
     const int smem = H_STAGES * H_STAGE_BYTES;
     CK(cudaFuncSetAttribute(gemm_f16_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
+#if H_SK
+    dim3 grid(skBlocks);
+#else
     dim3 grid((T + H_BM - 1) / H_BM, (N + H_BOUT - 1) / H_BOUT);
+#endif
     gemm_f16_native<<<grid, H_THREADS, smem>>>(params(0));
     CK(cudaDeviceSynchronize());
     double worst = 0;

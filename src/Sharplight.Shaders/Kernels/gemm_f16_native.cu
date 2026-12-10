@@ -82,6 +82,10 @@
 // is cut at most once and its first K steps come first: a block multiplies the head of the tile its range ends in before its whole
 // tiles and leaves the accumulators, and finishes the tile its range starts in last from the previous block's accumulators, so
 // every output sums its K steps in the grid's order: the same results bit for bit.
+// The decode form (H_CFG 2, batches of at most 64 rows: one token tile) takes the same walk (#2847; not with H_KCHUNK or H_DKS) for
+// weight tiles a few past a whole number of waves of one block per SM (Qwen4-35B-A3B's GDN in_proj: 193 tiles on 188 SMs, where five
+// SMs streamed two tiles each): its blocks keep one cp.async ring across their segments (the next segment's first K steps load under
+// the current one's last products and store), and every tile is cut at most once (chain), so the results are the grid's bit for bit.
 //
 // H_TMA (prompt tiles; DeviceFeatures.TensorCopies, compute capability 9.0 and later; benchmarks.md section 270): the stages are filled by
 // the copy engine (one thread issues a 128-byte swizzled tensor copy per operand and stage, full barriers count its bytes) instead of
@@ -171,9 +175,11 @@
 #if H_TMA && H_CFG == 2
 #error "gemm_f16_native: H_TMA with the decode form"
 #endif
-#if H_SK && H_CFG == 2
-#error "gemm_f16_native: H_SK with the decode form"
+#if H_SK && H_CFG == 2 && (H_KCHUNK || H_DKS > 1)
+#error "gemm_f16_native: H_SK in the decode form with H_KCHUNK or H_DKS"
 #endif
+// Stream-K in the decode form (#2847): one token tile, one ring across the walk's segments.
+#define H_DSK (H_SK && H_CFG == 2)
 #ifndef H_DKS
 #define H_DKS 1
 #endif
@@ -367,6 +373,15 @@ struct HMember
 static __device__ __forceinline__ void h_cp16(h_u32 dst, const void* src)
 {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
+}
+
+// h_cp16 of x row t of a T-row batch: rows past the batch (t >= T, inside the last 16-row fragment that holds rows of the batch)
+// are zero-filled instead of copying row T - 1 again (#2847: up to 15 threads of a warp copying the same 16 bytes cost a decode
+// GEMM of 33 or 17 rows 20-40 % over 32 or 16 rows). Their products are never stored.
+static __device__ __forceinline__ void h_cp16_row(h_u32 dst, const unsigned char* x, h_u32 t, h_u32 T, h_u32 offset)
+{
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(x + (h_u64)min(t, T - 1) * H_RS + offset),
+        "r"(t < T ? 16 : 0));
 }
 
 #if H_TMA
@@ -800,6 +815,56 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
     }
 
 #endif
+#if H_DSK
+    // The decode form's walk (batches of at most H_BM rows: every tile is token tile 0, so the x rows of a K step are the same in
+    // every tile) keeps one cp.async ring running across its segments: ring step r (the walk's r-th K step) is staged in stage
+    // r % H_STAGES, and the step H_STAGES - 1 ahead is copied while a step is multiplied, also when it lies in the next segment's
+    // tile. A segment's first steps thus load under the previous segment's last products and its store, instead of the ring
+    // draining and refilling at every tile boundary of the walk (a block's range cuts at most two tiles).
+    const h_u32 dskRows = (min(p.T, (h_u32)H_BM) + 15u) & ~15u;
+    auto ringLoad = [&](h_u32 r) {
+        h_u32 id, kb;
+        if (r < walk.dpIters)
+        {
+            id = blockIdx.x + r / nk * gridDim.x;
+            kb = r % nk;
+        }
+        else
+        {
+            const h_u32 g = h_walk_global(walk, r - walk.dpIters);
+            id = g / nk;
+            kb = g % nk;
+        }
+
+        h_u32 n0 = h_walk_tile(walk, id, tilesX) * H_BOUT;
+        const HMember m = h_member(p, n0);
+        const h_u32 base = (h_u32)__cvta_generic_to_shared(smem + (r % H_STAGES) * H_STAGE_BYTES), k0 = kb * 128;
+#pragma unroll
+        for (h_u32 i = 0; i < H_BM * 8 / H_THREADS; i++)
+        {
+            const h_u32 idx = tid + i * H_THREADS, row = idx >> 3, c = idx & 7;
+            if (row < dskRows)
+            {
+                h_cp16_row(base + h_swz(row, c), p.x, row, p.T, k0 + c * 16);
+            }
+        }
+#pragma unroll
+        for (h_u32 i = 0; i < H_BN * 8 / H_THREADS; i++)
+        {
+            const h_u32 idx = tid + i * H_THREADS, row = idx >> 3, c = idx & 7;
+            h_cp16(base + H_BM * 128 + h_swz(row, c), h_wrow(p, m, n0, row) + k0 + c * 16);
+        }
+    };
+#pragma unroll
+    for (h_u32 r = 0; r < H_STAGES - 1; r++)
+    {
+        if (r < total)
+        {
+            ringLoad(r);
+        }
+        asm volatile("cp.async.commit_group;\n" ::);
+    }
+#endif
 #if H_SK
     for (h_u32 step = 0; step < total;)
     {
@@ -818,12 +883,12 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 
         const bool head = h_chain(walk) && step >= walk.dpIters && step - walk.dpIters < walk.end - h_head(walk);
         const h_u32 kbEnd = head ? walk.end - h_head(walk) : min(nk, kbBegin + (total - step));
-#if H_TMA
+#if H_TMA || H_DSK
         // Ring step of the segment's K step kb: ringBase + kb.
         const h_u32 ringBase = step - kbBegin;
 #endif
         step += kbEnd - kbBegin;
-#if !H_TMA
+#if !H_TMA && !H_DSK
         // The previous segment's last stage reads are done before this one's copies.
         __syncthreads();
 #endif
@@ -875,7 +940,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 {
                     if (r < usedRows)
                     {
-                        h_cp16(base + h_swz(r, c), p.x + (h_u64)min(t0 + r, p.T - 1) * H_RS + k0 + c * 16);
+                        h_cp16_row(base + h_swz(r, c), p.x, t0 + r, p.T, k0 + c * 16);
                     }
                 }
                 else
@@ -1037,7 +1102,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     issue(ringStep + H_STAGES);
                 }
             };
-#else
+#elif !H_DSK
 #pragma unroll
             for (int s = 0; s < H_STAGES - 1; s++)
             {
@@ -1080,11 +1145,19 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #else
                 asm volatile("cp.async.wait_group %0;\n" :: "n"(H_STAGES - 2));
                 __syncthreads();
+#if H_DSK
+                const h_u32 ringStep = ringBase + kb;
+                if (ringStep + H_STAGES - 1 < total)
+                {
+                    ringLoad(ringStep + H_STAGES - 1);
+                }
+#else
                 h_u32 next = kb + H_STAGES - 1;
                 if (next < H_KB1)
                 {
                     load((next - H_KB0) % H_STAGES, next, partial);
                 }
+#endif
                 asm volatile("cp.async.commit_group;\n" ::);
 #if H_CB
                 // K step next's codebook rows load under this step's products; its codes were loaded a step ago.
@@ -1113,7 +1186,11 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     }
                 }
 
+#if H_DSK
+                const h_u32 sa = (h_u32)__cvta_generic_to_shared(smem + (ringStep % H_STAGES) * H_STAGE_BYTES), sb = sa + H_BM * 128;
+#else
                 const h_u32 sa = (h_u32)__cvta_generic_to_shared(smem + ((kb - H_KB0) % H_STAGES) * H_STAGE_BYTES), sb = sa + H_BM * 128;
+#endif
 #endif
 #pragma unroll
                 for (h_u32 kk = 0; kk < 4; kk++)
@@ -1190,7 +1267,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         {
             mainLoop(h_flag<true>{});
         }
-#if !H_TMA
+#if !H_TMA && !H_DSK
         asm volatile("cp.async.wait_group 0;\n" ::);
 #endif
 #if H_KCHUNK

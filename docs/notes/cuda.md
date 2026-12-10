@@ -192,6 +192,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (each column tile re-reads x as f32, which doubles the L2 traffic). #2423: that unsplit form chains the whole K in the MMA accumulator
   (no `H_KCHUNK`, `NativeF16SliceKChunk`) like the decode / prompt forms and gemm_cm2's deep K blocks, so plain compiles' 17-64-row batches
   stay bit-identical to their prompt batches (`BatchInvariantHeadTests`); only K-split launches (2+ slices) keep 4-step chunks.
+- f16 decode form stream-K (#2847, docs/benchmarks/2847.md, harness `bench/s68_f16dec` with `-DH_SK=1 -DSKB=<SMs>`): a decode tile
+  streams its weights at about the same pace on one block per SM whether the other SMs are busy or not, so tiles a few past a wave
+  (Qwen4-35B-A3B's in_proj, 193 tiles on 188 SMs) cost a whole extra tile time. `NativeF16DecodeStreamK` (rest ≤ SMs / 5) runs `H_SK` on the
+  decode form: chain walk, bit-identical results, one cp.async ring across a block's segments (`H_DSK`, `ringLoad`; the prompt form's
+  per-segment drain cost the gain). Below one wave stream-K loses, and from ~1.3 waves two blocks per SM balance anyway. x rows past the batch are
+  zero-filled (`h_cp16_row`): duplicate copies of row T - 1 had cost 17 / 33-row batches 20-40 %. Copying the decode form's first weight stages
+  before the dependent-launch wait gained nothing (#2847.5). Never write the wait instruction's name in a `.cu` file the translator
+  should give an entry wait, not even in a comment (`KernelEntriesTakeTheWaitForThePreviousLaunch`): it then treats every variant as waiting
+  itself, and the result is NaN logits.
 - Producer-written ranged f16 copies (#2056, docs/benchmarks/2056.md): the dual K-quant decode GEMM (`gemm_kq_native.cu` `KQ_Y16`) stores
   the down projection's f16 copy unscaled with range flags (`red.max` of |v| ≥ 2^15) and `f16_range_fixup` completes it. Completing a
   ranged copy in the producer's last-arriving block costs ~2.5 µs per launch even with no flagged row (fence + counter + flag reads after

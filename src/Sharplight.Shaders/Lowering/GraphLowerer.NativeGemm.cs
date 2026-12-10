@@ -1582,13 +1582,19 @@ internal sealed partial class GraphLowerer
     /// [<paramref name="n"/>, <paramref name="k"/>] weights, with the bias store (<paramref name="bias"/>), the row scales of a row-ranged
     /// copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the multi-output form's). <paramref name="source"/>:
     /// generated source before the kernel (<c>H_EPI1</c>); <paramref name="slices"/> above 1: the K-split form (<c>H_DKS</c>, #1960), a grid
-    /// z of that many slices.
+    /// z of that many slices. <paramref name="streamK"/> (<see cref="NativeF16DecodeStreamK"/>): the stream-K walk (<c>H_SK</c>) on one block
+    /// per SM, a launch of <see cref="EmitStreamK"/> (partial sums and flags before the row count).
     /// </summary>
     private KernelVariant NativeF16DecodeVariant(long n, long k, Func<Bindings, bool> serves, Func<Bindings, long> rows, bool bias, long? rangeScales,
-        IReadOnlyDictionary<string, string>? extra = null, int? columns = null, long kChunk = 0, string source = "", int slices = 1)
+        IReadOnlyDictionary<string, string>? extra = null, int? columns = null, long kChunk = 0, string source = "", int slices = 1, bool streamK = false)
     {
         int tileColumns = columns ?? NativeF16DecodeColumns(n);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("H_CFG", 2), ("H_DBN", tileColumns));
+        if (streamK)
+        {
+            macros["H_SK"] = "1";
+        }
+
         if (kChunk > 0 && kChunk < k / 64)
         {
             macros["H_KCHUNK"] = kChunk.ToString(CultureInfo.InvariantCulture);
@@ -1618,8 +1624,38 @@ internal sealed partial class GraphLowerer
         int threads = 2 * (tileColumns / 16) * 32;
         var kernel = _compiler.CompileCuda("gemm_f16_native.cu", source, "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + tileColumns) * 128,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+        if (streamK)
+        {
+            return new KernelVariant(serves, kernel, _ => new Grid((uint)Math.Max(1, _opt.ComputeUnits), 1, 1));
+        }
+
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, tileColumns), (uint)Math.Max(1, slices)));
     }
+
+    /// <summary>
+    /// True when the decode form of <c>gemm_f16_native.cu</c> over <paramref name="n"/> outputs on tiles of <paramref name="columns"/> weight
+    /// rows walks them stream-K (<c>H_SK</c>, #2847): one block per SM shares the tiles' K steps evenly (the walk's chain: every output sums
+    /// its K steps in the tile-by-tile order, the same results bit for bit), and one cp.async ring runs across a block's segments. A
+    /// decode tile streams its weights at about the memory's pace on one block per SM, so the tile-by-tile grid costs whole extra tiles
+    /// where the tiles exceed a whole number of waves by a few: RTX PRO 6000 Blackwell (188 SMs), 64 rows, [2048 → 64 tiles], sustained µs
+    /// (bench/s68_f16dec, docs/benchmarks/2847.md): 188 tiles 38.0 / 37.5 stream-K, 193 51.4 / 40.0, 200 51.1 / 41.8, 220 53.1 / 47.0,
+    /// 250 54.8 / 53.9, 282 59.4 / 59.1, 300 62.3 / 68.4, 380 87.7 / 81.7, 400 90.0 / 83.7. So stream-K where the tiles past the last
+    /// whole wave are at most a fifth of the SMs (<c>SHARPLIGHT_NATIVE_F16_DECODE_SK</c>: 0 never, 1 wherever they do not fill whole
+    /// waves). Fewer tiles than SMs stay tile by tile (144 tiles: 30.2 µs, stream-K 33.3).
+    /// </summary>
+    private bool NativeF16DecodeStreamK(long n, int columns)
+    {
+        long sms = Math.Max(1, _opt.ComputeUnits), tiles = Grid.Div(n, columns), rest = tiles % sms;
+        if (!StreamKEnabled || DiagnosticSwitches.NativeF16DecodeStreamK is false || tiles <= sms || rest == 0)
+        {
+            return false;
+        }
+
+        return DiagnosticSwitches.NativeF16DecodeStreamK is true || rest * 5 <= sms;
+    }
+
+    /// <summary>Bytes of a block's partial sums in a stream-K launch of the decode form (<see cref="NativeF16DecodeStreamK"/>): one 64-row tile.</summary>
+    private static long NativeF16DecodeStreamKSlotBytes(int columns) => NativeF16DecodeTileRows * columns * 4L;
 
     /// <summary>Token rows of the routing tiles of <c>gemm_moe_native.cu</c> (one warp row of 8 row fragments).</summary>
     private const int NativeMoeTileRows = 128;

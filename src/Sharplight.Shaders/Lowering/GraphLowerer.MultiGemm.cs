@@ -1008,14 +1008,25 @@ internal sealed partial class GraphLowerer
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
         };
         long? rangeScales = _rangeScales.TryGetValue(first.Activations, out long xrs) ? xrs : null;
-        var variant = NativeF16DecodeVariant(n, k, decode, rowsOf, bias, rangeScales, multi);
+        bool streamK = NativeF16DecodeStreamK(n, columns);
+        var variant = NativeF16DecodeVariant(n, k, decode, rowsOf, bias, rangeScales, multi, streamK: streamK);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];
         KernelArg[] biases = bias ? [.. parts.Skip(1).Select(pt => Pointer(pt.Bias!))] : [];
-        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native decode", group.Members, [variant],
-            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. firstBias, .. weights, .. outputs, .. biases, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []], [.. parts.Select(pt => pt.Output)]);
+        string label = $"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native decode";
+        KernelArg[] args = [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. firstBias, .. weights, .. outputs, .. biases, first.Tokens];
+        TensorRef[] reads = [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []];
+        TensorRef[] writes = [.. parts.Select(pt => pt.Output)];
+        if (streamK)
+        {
+            EmitStreamK(label, group.Members, [variant], args, reads, writes, NativeF16DecodeStreamKSlotBytes(columns));
+        }
+        else
+        {
+            Emit(label, group.Members, [variant], args, reads, writes);
+        }
+
         return decode;
     }
 

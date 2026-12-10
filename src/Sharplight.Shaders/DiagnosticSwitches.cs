@@ -2360,6 +2360,13 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_F16_SPEED3=x</c>: the relative speed the estimate assumes for the 64 x 256 tiles of the hand-written f16 GEMM, or null for the default.</summary>
     public static double? NativeF16Speed3 { get; } = ReadDouble("SHARPLIGHT_NATIVE_F16_SPEED3");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_DECODE_SK=0|1</c>: the hand-written f16 GEMM's decode form walks its weight tiles stream-K (<c>H_SK</c>, #2847)
+    /// never (0) or whenever the tiles do not fill whole waves of the SMs (1), or null for the default (when they exceed a whole number of
+    /// waves by at most a fifth of the SMs).
+    /// </summary>
+    public static bool? NativeF16DecodeStreamK { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_DECODE_SK");
+
     /// <summary><c>SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS=n</c>: fewest rows the hand-written f16 GEMM's decode form serves, or null for the default.</summary>
     public static long? NativeF16DecodeMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS");
 
