@@ -42,7 +42,8 @@ internal static class TaskFootprint
     /// </summary>
     /// <param name="task">The task kind, or null (detected after the load: not sized here).</param>
     /// <param name="options">The load options (path, auxiliary files, compile settings); devices, progress and logs are not used.</param>
-    /// <param name="sources">The model's sources when only their start is on disk (a download in progress), else null.</param>
+    /// <param name="sources">The model's sources when only their start is on disk (a download in progress), else null (a file of which only the start
+    /// is there is then sized from its start too).</param>
     /// <param name="services">The services with the <see cref="ModelLoader"/> and the <see cref="TaskClientProvider"/>.</param>
     /// <param name="clients">The clients over the model.</param>
     /// <param name="cancellationToken">Cancels the definition load.</param>
@@ -71,9 +72,28 @@ internal static class TaskFootprint
             WeightWarmup = false,
             FragmentationCheck = false,
         };
+        if (sources is not null)
+        {
+            return Estimate(() => TaskModel.Load(loader, sources, sizing, cancellationToken), provider, clientType, clients, out _);
+        }
+
+        // A file of which only the start is there (a partial download sized by PlanFit) does not load: it is sized from the start of its files,
+        // as chat models are (IModelImporter.OpenHeader), so that it gets the footprint of the complete file (#2800). Complete files load as
+        // before, so an estimate that reads weight data keeps working.
+        var footprint = Estimate(() => TaskModel.Load(loader, sizing, cancellationToken), provider, clientType, clients, out bool loaded);
+        return loaded ? footprint
+            : Estimate(() => TaskModel.Load(loader, loader.OpenHeader(options.ModelPath ?? "", sizing.Auxiliary), sizing, cancellationToken), provider, clientType,
+                clients, out _);
+    }
+
+    /// <summary>The footprint of the model <paramref name="load"/> loads, or null when the factory has no estimate or the model does not load (<paramref name="loaded"/> false).</summary>
+    private static ModelFootprint? Estimate(Func<TaskModel> load, TaskClientProvider provider, Type clientType, int clients, out bool loaded)
+    {
+        loaded = false;
         try
         {
-            using var model = sources is null ? TaskModel.Load(loader, sizing, cancellationToken) : TaskModel.Load(loader, sources, sizing, cancellationToken);
+            using var model = load();
+            loaded = true;
             // The pool granule each client's estimate carries counts once: the pool is the device's (#2552).
             return provider.EstimateFootprint(clientType, model, clients);
         }
