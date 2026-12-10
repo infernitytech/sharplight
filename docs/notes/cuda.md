@@ -114,9 +114,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   E4M3 MMAs. Off: `SHARPLIGHT_FP8_MOE_DECODE=0`; `SHARPLIGHT_FP8_MOE_DECODE_ITEMS`, `SHARPLIGHT_FP8_MOE_DECODE_CONFIG=rf,ks,rt,depth,ct`.
   **Finding:** short rows (K = 512, Qwen4's down projection) were bound by per-block fixed cost (routing words, x rows, ring fill before the
   first weight byte), not bandwidth: a block walking 4 column tiles took 146 → 117 µs (64 rows) and 120 → 80 µs (16 rows); the long gate / up
-  rows lose with it. A plain copy over the same expert chunks reads 1.53-1.65 TB/s; gate / up reaches ~1.6 TB/s. vLLM's triton fused_experts on
-  the same routing is slower (464 µs per layer at 64 rows, uniform routing) — #2351's vLLM profile rows were cheap because its random-word
-  prompts degenerated and routed into ~50-60 experts per step, not because of a better kernel.
+  rows lose with it. A plain copy over the same expert chunks reads 1.53-1.65 TB/s; gate / up reaches ~1.6 TB/s, down ~1.36 TB/s. vLLM's
+  triton `fused_experts` on the same synthetic routing is level (464 vs 485 µs per layer at 64 rows, uniform). #2351's vLLM profile looked 2.8x
+  faster because its `--words` prompts degenerate into repeated words that route into few experts: random-id prompts take vLLM's MoE 87 → 153 µs
+  per call — compare MoE kernels only on equal routing (`bench/s2767_moe`, docs/benchmarks/2767.md).
 - FP8 single rows decode through the hardware conversion (#2434, docs/benchmarks/2434.md): `load8_fp8` in CUDA C++ turns E4M3 code pairs
   into halves with `cvt.rn.f16x2.e4m3x2` (sm_89+, `FP8_CVT` in quant_fp8.slang; older NVRTC targets fall back to the integer form;
   `SHARPLIGHT_FP8_CVT=0` off) and scales by d instead of 256 d, so every weight is the same product bit for bit. The integer decode's

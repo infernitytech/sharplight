@@ -107,11 +107,13 @@ public sealed partial class BatchedDecodeRowsTests
             // 20-50 % away. Dense NVFP4 is batch-invariant by default only where the FP4 GEMM takes every row count, i.e. on devices with
             // the block-scaled FP4 MMA (Blackwell, #1110). Without it (Ada) a plain compile runs one row on the integer-dot matvec
             // (8-bit activations) and 9 rows on a GEMM: 0.7 % apart after eight layers (#1635). Batch-invariant compiles match everywhere.
+            // Routed FP8 experts at 9-16 rows run the expert-grouped FP8 decode GEMM over E4M3 activations (#2767), a single row the
+            // matvec over f32 x: 2.5 % apart after eight layers, as the dense FP8 stack.
             bool fp4Mma = device.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4);
             double relative = Math.Sqrt(error / Math.Max(norm, 1e-30));
             double bound = format switch
             {
-                "fp8" => 5e-2,
+                "fp8" or "fp8-moe" => 5e-2,
                 "nvfp4" => fp4Mma ? 1e-6 : 2e-2,
                 "nvfp4-moe" or "nvfp4-invariant" => 1e-6,
                 _ => 2e-2,
