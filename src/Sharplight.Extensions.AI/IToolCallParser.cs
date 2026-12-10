@@ -19,4 +19,14 @@ public interface IToolCallParser
     /// <param name="tools">The tools offered in the request, for coercing argument types.</param>
     /// <returns>The call, or null if <paramref name="body"/> is not in this parser's format (the next parser is then tried).</returns>
     public FunctionCallContent? TryParse(string body, ToolSchemas tools);
+
+    /// <summary>
+    /// Parses the text between the tool-call start and end markers into every call it holds — formats such as Phi-4-mini's put a list of
+    /// calls in one block (#2812). The default returns the one call of <see cref="TryParse"/>.
+    /// </summary>
+    /// <param name="body">Raw text between <see cref="StartMarker"/> and <see cref="EndMarker"/>.</param>
+    /// <param name="tools">The tools offered in the request, for coercing argument types.</param>
+    /// <returns>The calls (at least one), or null if <paramref name="body"/> is not in this parser's format (the next parser is then tried).</returns>
+    public IReadOnlyList<FunctionCallContent>? TryParseAll(string body, ToolSchemas tools)
+        => TryParse(body, tools) is { } call ? [call] : null;
 }

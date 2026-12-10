@@ -12,7 +12,10 @@ internal static class ToolCallGrammar
 {
     /// <summary>Marker texts that may be single special tokens in a vocabulary and must stay producible under a grammar.</summary>
     public static IReadOnlyList<string> Markers { get; } =
-        ["<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<|python_tag|>", "<think>", "</think>", "<|tool_call>", "<tool_call|>", Gemma4Values.Quote];
+    [
+        "<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<|python_tag|>", "<think>", "</think>", "<|tool_call>", "<tool_call|>", Gemma4Values.Quote,
+        "<|tool_call|>", "<|/tool_call|>",
+    ];
 
     /// <summary>One or more calls in <paramref name="format"/>, or null when the format is not a built-in one.</summary>
     /// <param name="builder">Receives the rules.</param>
@@ -48,6 +51,16 @@ internal static class ToolCallGrammar
                 var list = oneCall ? GrammarExpr.Seq(lit("["), ws, call, ws, lit("]"))
                     : GrammarExpr.Seq(lit("["), ws, call, GrammarExpr.Star(GrammarExpr.Seq(ws, lit(","), ws, call)), ws, lit("]"));
                 return afterStartMarker ? GrammarExpr.Seq(ws, list) : GrammarExpr.Seq(lit("[TOOL_CALLS]"), ws, list);
+            }
+
+            case "phi4":
+            {
+                // One block holding a JSON list of calls: <|tool_call|>[{..}, ..]<|/tool_call|>.
+                var call = Call(builder, tools, "arguments");
+                var list = oneCall ? GrammarExpr.Seq(lit("["), ws, call, ws, lit("]"))
+                    : GrammarExpr.Seq(lit("["), ws, call, GrammarExpr.Star(GrammarExpr.Seq(ws, lit(","), ws, call)), ws, lit("]"));
+                var rest = GrammarExpr.Seq(ws, list, ws, lit("<|/tool_call|>"));
+                return afterStartMarker ? rest : GrammarExpr.Seq(lit("<|tool_call|>"), rest);
             }
 
             case "llama3":

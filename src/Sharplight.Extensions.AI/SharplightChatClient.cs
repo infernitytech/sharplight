@@ -177,7 +177,7 @@ public sealed class SharplightChatClient : IChatClient
 
     /// <summary>
     /// The configured parsers (<see cref="SharplightChatClientOptions.ToolCallParsers"/>), or the built-in choice: <see cref="Gemma4ToolCallParser"/>
-    /// for a Gemma 4 template (<see cref="ToolCallFormats.ForTemplate"/>, #733), otherwise the Hermes / Qwen JSON and XML parsers.
+    /// for a Gemma 4 template (<see cref="ToolCallFormats.ForTemplate"/>, #733), <see cref="Phi4ToolCallParser"/> for Phi-4-mini's (#2812), otherwise the Hermes / Qwen JSON and XML parsers.
     /// </summary>
     private ToolCallParserFormat CreateToolCallFormat(ToolSchemas tools)
     {
@@ -186,9 +186,12 @@ public sealed class SharplightChatClient : IChatClient
             return new ToolCallParserFormat(parsers, tools);
         }
 
-        IToolCallParser[] builtIn = ToolCallFormats.ForTemplate(_backend.ChatTemplate) is [var only] && only == ToolCallFormats.Gemma4
-            ? [new Gemma4ToolCallParser()]
-            : [new JsonToolCallParser(), new XmlToolCallParser()];
+        IToolCallParser[] builtIn = ToolCallFormats.ForTemplate(_backend.ChatTemplate) switch
+        {
+            [var only] when only == ToolCallFormats.Gemma4 => [new Gemma4ToolCallParser()],
+            [var only] when only == ToolCallFormats.Phi4 => [new Phi4ToolCallParser()],
+            _ => [new JsonToolCallParser(), new XmlToolCallParser()],
+        };
         return new ToolCallParserFormat(builtIn, tools);
     }
 

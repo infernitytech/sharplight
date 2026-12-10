@@ -1047,7 +1047,9 @@ CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). 
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
 reasoning blocks and tool calls out of the output (`ToolCallFormats`, picked from the chat template: Hermes / Qwen `<tool_call>`,
 Mistral `[TOOL_CALLS]`, Llama 3 `<|python_tag|>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>` with arguments in Gemma 4's
-own notation, converted to JSON) and returns typed events. Gemma 4 may start a call inside its open thought
+own notation, converted to JSON, Phi-4-mini `<|tool_call|>[{...}, ...]<|/tool_call|>`) and returns typed events. Templates that
+declare tools from the system message's `tools` field instead of the `tools` variable (Phi-4-mini: `<|tool|>{{ message['tools'] }}<|/tool|>`)
+get the function declarations as a JSON list there (`ChatTemplate.Render`; a system message with empty content in front when there is none). Gemma 4 may start a call inside its open thought
 channel: the call's start marker then ends the reasoning (`ReasoningMarkers.EndsAtToolCall`).
 
 ```csharp

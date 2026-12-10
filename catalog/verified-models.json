@@ -6009,7 +6009,9 @@
         "countryOfOrigin": "US",
         "url": "https://www.microsoft.com/research"
       },
-      "tags": [],
+      "tags": [
+        "tools"
+      ],
       "variants": [
         {
           "id": "q4-k-m-gguf",
