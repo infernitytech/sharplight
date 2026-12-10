@@ -23,7 +23,7 @@ internal sealed partial class GraphLowerer
             MergeElementwiseGroups(units);
         }
 
-        FoldNormTails(units);
+        FoldNormTails(units, consumers);
         FoldNormHeads(units, consumers);
         if (!DiagnosticSwitches.NoDualMatMul)
         {
@@ -339,9 +339,10 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// An elementwise group directly followed by a row norm of one of its outputs becomes one kernel
-    /// (e.g. residual Add + RmsNorm): saves a dispatch and a barrier.
+    /// (e.g. residual Add + RmsNorm): saves a dispatch and a barrier. Not an unweighted norm read only by a later elementwise group
+    /// (<see cref="NormBelongsToNextGroup"/>): that group computes it as its head instead.
     /// </summary>
-    private static void FoldNormTails(List<LoweringUnit> units)
+    private void FoldNormTails(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
         for (int i = 0; i + 1 < units.Count; i++)
         {
@@ -356,7 +357,7 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            if (!HasFusableNormWeight(norm))
+            if (!HasFusableNormWeight(norm) || NormBelongsToNextGroup(units, i + 1, consumers))
             {
                 continue;
             }
@@ -364,6 +365,30 @@ internal sealed partial class GraphLowerer
             units[i].NormTail = norm;
             units.RemoveAt(i + 1);
         }
+    }
+
+    /// <summary>
+    /// True when the unweighted row norm of unit <paramref name="at"/> is read only by the next elementwise group of its shape (views may sit
+    /// in between), which <see cref="FoldNormHeads"/> then computes it in (#2771). As the tail of the group before it, the norm's output would
+    /// be stored and read back by that group, a full pass over the rows more than as the group's head: Qwen4-35B-A3B's hyper-connection
+    /// streams (residual Add, then a per-stream RMS norm multiplied by an [N, H] weight) took 109 + 72 µs per mixer at 2,048 rows that way.
+    /// </summary>
+    private bool NormBelongsToNextGroup(List<LoweringUnit> units, int at, Dictionary<Value, List<Node>> consumers)
+    {
+        var norm = units[at].Node!;
+        var y = norm.Output;
+        if (norm.Inputs.Length > 1 || _segmentOutputs.Contains(y) || !consumers.TryGetValue(y, out var readers))
+        {
+            return false;
+        }
+
+        int next = at + 1;
+        while (next < units.Count && units[next].IsView && !units[next].Node!.Inputs.Contains(y))
+        {
+            next++;
+        }
+
+        return next < units.Count && units[next].Fused is { } group && y.Shape.Equals(group[0].Output.Shape) && readers.All(group.Contains);
     }
 
     /// <summary>

@@ -40,9 +40,17 @@ internal static class HyperConnections
         var flat = b.Reshape(xn, 0, (long)streams * hidden);
         var low = b.Silu(b.Scale(b.Linear(flat, prefix + "down.weight"), 1f / streams));
         var gate = b.Sigmoid(b.Linear(low, prefix + "up.weight"));
-        // Mean over the streams: [T, streams, H] → [T, H, streams] → sum of the last axis.
-        var gated = b.Mul(b.Reshape(gate, 0, streams, hidden), xn);
-        var mixed = b.Scale(b.Reshape(b.Emit1("ReduceSum", [b.Permute(gated, 0, 2, 1)]), 0, hidden), 1f / streams, name: $"{prefix}mixed");
+        // Mean over the streams as a sum of per-stream column slices [T, H] (#2771): one elementwise chain of output shape [T, H], so the
+        // GPU providers run it as one fused kernel reading gate and xn once, where Mul([T, streams, H]) + Permute + ReduceSum wrote and
+        // read back the [T, streams, H] products (2 x 64 MB per mixer at 2,048 rows of Qwen4-35B-A3B).
+        Value? sum = null;
+        for (int s = 0; s < streams; s++)
+        {
+            var product = b.Mul(b.Slice(gate, 1, (long)s * hidden, hidden), b.Slice(flat, 1, (long)s * hidden, hidden));
+            sum = sum is null ? product : b.Add(sum, product);
+        }
+
+        var mixed = b.Scale(sum!, 1f / streams, name: $"{prefix}mixed");
         if (b.TryWeight(prefix + "inject.weight") is null)
         {
             return (mixed, null);
@@ -55,7 +63,10 @@ internal static class HyperConnections
     /// <summary>Adds the block output y [T, H], weighted per stream by <paramref name="inject"/> [T, streams, 1], to every stream of x.</summary>
     public static Value Inject(GraphBuilder b, Value x, Value y, Value inject, int streams, int hidden, string? name = null)
     {
+        // Product and sum in the [T, streams, H] shape (#2771): one elementwise chain, so the GPU providers fuse it into one kernel instead
+        // of writing the [T, streams, H] products and reading them back for the Add over the flat streams.
         var spread = b.Mul(b.Reshape(y, 0, 1, hidden), inject);
-        return b.Add(x, b.Reshape(spread, 0, (long)streams * hidden), name);
+        var sum = b.Add(b.Reshape(x, 0, streams, hidden), spread);
+        return b.Emit1("Reshape", [sum], Attributes.From(("shape", new long[] { 0, (long)streams * hidden })), name);
     }
 }

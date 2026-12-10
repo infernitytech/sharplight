@@ -11,6 +11,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
 
+- Elementwise groups join ops of one output shape only (#2771, `GroupElementwiseChains`): a chain that changes shape through a view (a
+  [T, N, H] product reshaped to [T, N·H] for the Add) runs as two kernels, and a Mul + Permute + ReduceSum is three passes over the product.
+  Graph builders that want one kernel keep the chain in one shape, e.g. a sum over a small axis as Σ_s Mul(Slice(a, s), Slice(b, s))
+  (`HyperConnections.Mix`: 74 + 19 µs → 50 µs per mixer at 2,048 rows). An unweighted row norm read only by the next elementwise group is
+  that group's head, not the tail of the group before it (`NormBelongsToNextGroup`): as a tail its output is stored and read back.
+
 - Transposing copies (#1950): `EmitCopy` sends a same-type dense copy of a view whose unit-stride axis is not the destination's innermost axis
   (after dropping size-1 axes and merging axes both sides walk together) to `TryEmitTiledTranspose` — 32 x 32 tiles through shared memory,
   launch `<name>-tiled`, from 64K elements, 2- / 4-byte elements, static shapes. The generic copy reads such views one sector per element
