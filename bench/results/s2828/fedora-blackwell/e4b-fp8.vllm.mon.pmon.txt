@@ -1,0 +1,3914 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 24 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 3 19 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      0      0      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      0      0      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 21 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G 7 0 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      7      0      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 20 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 14 0 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      7      0      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 1 - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 0 0 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     23     16      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     17     13      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     35     28      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      8      4      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     19     10      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     22     11      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 2 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      4      2      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 0 0 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C      -      -      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 0 0 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     51     33      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     97     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     97     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 4 3 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     51      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     89     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     90     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 11 7 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     88     50      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     68      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     48      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     68      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     99     68      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 16 11 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     40      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 16 11 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 24 16 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     59     38      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 12 8 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     86     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     67      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     66      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     42     29      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     47     30      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 9 6 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     86     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 9 6 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     89     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 2 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     87     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 2 1 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 7 4 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     72     45      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 7 4 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     84     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     87     55      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 16 9 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     55      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 16 9 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     50      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     84     54      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     82     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     98     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     65      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     89     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     89     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 9 6 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     89     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 9 6 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     89     54      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     62      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     58      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     98     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 12 7 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     86     49      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     60      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2679508     C     99     63      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     57      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     59      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     64      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 11 6 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     88     56      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G 11 6 - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     88     53      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+    0    2679508     C     99     61      -      -      -      -    VLLM::EngineCor
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3908 G - - - - - - other
+0 3917 G - - - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 18 9 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 9 5 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 0 0 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G 0 0 - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 1 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other
+0 3766 C+G - - - - - - other
+0 3908 G - - - - - - other
+0 3917 G 1 3 - - - - other
+0 3985 G - - - - - - other
+0 4086 G - - - - - - other
+0 59098 G - - - - - - other
+0 59131 G - - - - - - other
+0 117351 G - - - - - - other
+0 1554358 C+G - - - - - - other --cr
+0 1559216 G - - - - - - other
+0 2635731 G - - - - - - other
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+0 3256878 C+G - - - - - - other
+0 3323429 G - - - - - - other

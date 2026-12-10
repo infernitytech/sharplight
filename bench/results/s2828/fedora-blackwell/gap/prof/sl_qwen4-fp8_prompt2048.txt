@@ -1,0 +1,77 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 133.7 ms; recorded True replayed False record 74.4 submit 0.0 wait 55.7 gpu 130.5
+[run 2] 0+256x8: 121.3 ms; recorded False replayed True record 0.0 submit 17.9 wait 103.1 gpu 103.3
+[run 3] 0+256x8: 111.8 ms; recorded False replayed True record 0.0 submit 0.1 wait 111.5 gpu 111.4
+[run 4] 0+256x8: 112.3 ms; recorded False replayed True record 0.0 submit 0.1 wait 112.0 gpu 112.0
+| 0 | 2048 (8) | 133.7 | 1981 / 0 | 106.47 / 113.13, 105.92; mean 111.35 ± 2.60 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 1083.00 ms
+   150.755 ms  13.9%    400x  min    302.8 us  matmul-id [256x512→2048] f8e4m3_b128r +epilogue fp8 gemm_fp8_native T=2048,U=8,R=8|2,3
+   146.081 ms  13.5%    400x  min    288.0 us  matmul-id [256x2048→512] f8e4m3_b128rx2 fused fp8 gemm_fp8_native T=2048,U=8,R=8|2,3
+    86.041 ms   7.9%   1200x  min     24.5 us  fused[Mul,Add] main T=2048,U=8,R=8|2,3
+    81.711 ms   7.5%    300x  min    250.8 us  matmul [2048→8192] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+    58.759 ms   5.4%    810x  min     61.1 us  matmul [8192→256] f16 native fused[Scale,Silu] f16 copy stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    58.310 ms   5.4%    810x  min     59.9 us  matmul [256→8192] f16 native fused[Sigmoid] gemm_f16_native T=2048,U=8,R=8|2,3
+    55.479 ms   5.1%    400x  min    117.4 us  matmul [4096→2048] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    48.754 ms   4.5%    300x  min    146.8 us  matmul [2048→4096] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+    44.077 ms   4.1%    810x  min     50.4 us  fused[Mul,Mul,Add,Mul,Add,Mul,Add,Scale] main T=2048,U=8,R=8|2,3
+    30.512 ms   2.8%    100x  min    285.0 us  matmul [2048→8192+512+512] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    30.221 ms   2.8%    100x  min    288.4 us  attention fsel T=2048,U=8,R=8|2,3
+    28.844 ms   2.7%    900x  min     25.7 us  matmul [2048→512] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    28.051 ms   2.6%    820x  min     24.0 us  RmsNorm+fused[Mul] main T=2048,U=8,R=8|2,3
+    25.632 ms   2.4%    400x  min     50.9 us  ReduceSum rowreduce_narrow T=2048,U=8,R=8|2,3
+    21.657 ms   2.0%    800x  min     22.4 us  matmul [8192→4] bf16 split-k gemm_cm2 T=2048,U=8,R=8|2,3
+    20.068 ms   1.9%    300x  min     53.1 us  delta_chunk delta_chunk_rows T=2048,U=8,R=8|2,3
+    18.281 ms   1.7%    810x  min     15.7 us  matmul [8192→256] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+    16.479 ms   1.5%    300x  min     47.5 us  conv1d conv_tokens_native T=2048,U=8,R=8|2,3
+    10.792 ms   1.0%    400x  min     22.2 us  matmul [2048→256] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    10.304 ms   1.0%    400x  min     23.6 us  matmul [512→2048] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+     9.280 ms   0.9%    300x  min     27.9 us  RmsNorm+fused[Sigmoid,Mul] main T=2048,U=8,R=8|2,3
+     8.367 ms   0.8%    400x  min     18.4 us  moe-route [256 experts] moe_route T=2048,U=8,R=8|2,3
+     8.365 ms   0.8%    300x  min     19.7 us  delta_chunk delta_chunk_prep_native T=2048,U=8,R=8|2,3
+     6.546 ms   0.6%    400x  min     13.4 us  matmul-id [256x512→2048] f8e4m3_b128r x→fp8 quantize_fp8 T=2048,U=8,R=8|2,3
+     4.286 ms   0.4%    300x  min     13.5 us  matmul [2048→64] f16 native narrow gemm_f16_native T=2048,U=8,R=8|2,3
+     3.996 ms   0.4%    400x  min      8.5 us  matmul [2048→1] bf16 split-k gemm_cm2 T=2048,U=8,R=8|2,3
+     3.634 ms   0.3%     10x  min    359.3 us  matmul [2048→8192+2048] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+     3.535 ms   0.3%     10x  min    349.5 us  matmul [2048→248320] q8_0r skinny gemm_sk T=2048,U=8,R=8|2,3
+     3.246 ms   0.3%    100x  min     31.4 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8|2,3
+     2.916 ms   0.3%     20x  min      5.5 us  conv1d conv1d_tokens T=2048,U=8,R=8|2,3
+     2.711 ms   0.3%    400x  min      5.1 us  matmul-id [256x2048→512] f8e4m3_b128r x→fp8 quantize_fp8 T=2048,U=8,R=8|2,3
+     2.635 ms   0.2%    400x  min      5.7 us  matmul [2048→256] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.630 ms   0.2%    810x  min      2.5 us  matmul [8192→256] f16 native fused[Scale,Silu] f16 range f16_range_fixup T=2048,U=8,R=8|2,3
+     2.551 ms   0.2%    400x  min      4.4 us  matmul2 [2048→512]x2 f16 fused[Silu,Mul] x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.488 ms   0.2%    100x  min     24.2 us  fused[Sigmoid,Mul] main T=2048,U=8,R=8|2,3
+     2.483 ms   0.2%    400x  min      5.3 us  fused[Silu,Mul] main T=2048,U=8,R=8|2,3
+     2.306 ms   0.2%    400x  min      4.2 us  matmul [2048→512] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.185 ms   0.2%    400x  min      3.9 us  matmul [2048→1] bf16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     1.564 ms   0.1%     10x  min    150.0 us  indexer keys layers.7.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.561 ms   0.1%     10x  min    154.7 us  indexer keys layers.3.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.559 ms   0.1%     10x  min    150.9 us  indexer keys layers.39.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.557 ms   0.1%     10x  min    148.0 us  indexer keys layers.31.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.556 ms   0.1%     10x  min    148.5 us  indexer keys layers.19.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.554 ms   0.1%     10x  min    149.4 us  indexer keys layers.15.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.553 ms   0.1%     10x  min    148.7 us  indexer keys layers.11.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.552 ms   0.1%     10x  min    150.5 us  indexer keys layers.35.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.552 ms   0.1%     10x  min    148.4 us  indexer keys layers.23.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.550 ms   0.1%     10x  min    147.9 us  indexer keys layers.27.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.476 ms   0.1%    100x  min     13.8 us  matmul [2048→128] f16 native narrow gemm_f16_native T=2048,U=8,R=8|2,3
+     1.455 ms   0.1%    400x  min      2.9 us  matmul [512→2048] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     1.377 ms   0.1%    800x  min      1.1 us  matmul split-k reduce fused[Scale,Sigmoid,Scale] splitk_reduce T=2048,U=8,R=8|2,3
+     1.283 ms   0.1%     10x  min    124.9 us  fused[Add,Add] main T=2048,U=8,R=8|2,3
+     1.208 ms   0.1%    300x  min      2.7 us  RmsNorm+fused[Sigmoid,Mul] range f16_range_fixup T=2048,U=8,R=8|2,3
+     1.101 ms   0.1%    100x  min     10.5 us  rope+norm rope_row T=2048,U=8,R=8|2,3
+     1.083 ms   0.1%    300x  min      3.0 us  delta_rule delta_rule T=2048,U=8,R=8|2,3
+     1.058 ms   0.1%     10x  min    103.2 us  fused[Mul,Mul,Mul] main T=2048,U=8,R=8|2,3
+     1.027 ms   0.1%    300x  min      1.8 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=8,R=8|2,3
+     0.981 ms   0.1%    310x  min      2.0 us  conv1d conv1d_state T=2048,U=8,R=8|2,3
+     0.972 ms   0.1%     20x  min     29.9 us  RmsNorm main T=2048,U=8,R=8|2,3
+     0.848 ms   0.1%     10x  min     83.7 us  copy main T=2048,U=8,R=8|2,3
+
+profile scale: profiled 108.30 ms GPU per step (mean of 10; min 104.04); unprofiled before 105.92 min / 112.95 median (10 steps), after 104.78 min / 106.04 median (5 steps): profile / unprofiled 0.991 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 0.1 s

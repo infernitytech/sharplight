@@ -1,0 +1,6 @@
+ready=1 after 40 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 24.848436289001256, "agg_tok_s": 1978.072158277272, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 41.005591985436936, "ttft_p50_ms": 2051.5377554984298, 
+done qwen4-nvfp4.trace
+gap done qwen4-nvfp4
+TRACEDONE

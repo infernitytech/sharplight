@@ -1,0 +1,5 @@
+ready=1 after 54 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 25.2208755419706, "agg_tok_s": 487.21544101636266, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 50.40339078703169, "ttft_p50_ms": 3304.089940531412, "ttft_p95_ms": 372
+done qwen27b-w4a16.vllm
+rc=0

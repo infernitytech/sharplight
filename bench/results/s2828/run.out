@@ -1,0 +1,97 @@
+17:48:47 e4b-fp8.sharplight-cuda try 1
+foreign mean max secs: 1.0 16 165; mean host load 4.3
+{"concurrency": 16, "requests": 208, "errors": 0, "wall_s": 31.348440435016528, "agg_tok_s": 1698.5852967831038, "out_tokens": 53248, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 160.87585556446183, "ttft_p50_ms": 34.08826526720077, "ttft_p95_ms":
+done e4b-fp8.sharplight-cuda
+rc=0
+ALLDONE
+17:52:16 e4b-fp8.vllm try 1
+foreign mean max secs: 1.0 24 203; mean host load 1.9
+{"concurrency": 16, "requests": 208, "errors": 0, "wall_s": 36.9467007869971, "agg_tok_s": 1441.211227681253, "out_tokens": 53248, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 94.86708105578656, "ttft_p50_ms": 46.38181583140977, "ttft_p95_ms": 72.
+done e4b-fp8.vllm
+rc=0
+ALLDONE
+17:57:10 e4b-nvfp4.sharplight-cuda try 1
+foreign mean max secs: 2.6 16 46; mean host load 1.8
+{"concurrency": 4, "requests": 64, "errors": 0, "wall_s": 19.451409645960666, "agg_tok_s": 842.3039922663058, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 218.20991723304886, "ttft_p50_ms": 46.36784549802542, "ttft_p95_ms": 73
+done e4b-nvfp4.sharplight-cuda
+rc=0
+ALLDONE
+17:58:44 e4b-nvfp4.vllm try 1
+foreign mean max secs: 1.5 16 57; mean host load 2.0
+{"concurrency": 4, "requests": 64, "errors": 0, "wall_s": 22.57720615202561, "agg_tok_s": 725.6876643494722, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 109.47977138732031, "ttft_p50_ms": 77.66381249530241, "ttft_p95_ms": 83.
+done e4b-nvfp4.vllm
+rc=0
+ALLDONE
+18:01:06 qwen27b-fp8.sharplight-cuda try 1
+foreign mean max secs: 1.9 33 485; mean host load 2.0
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 53.00527594896266, "agg_tok_s": 154.5506528045973, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 12.647255196631395, "ttft_p50_ms": 1636.9065770122688, "ttft_p95_m
+done qwen27b-fp8.sharplight-cuda
+rc=0
+ALLDONE
+18:10:20 qwen27b-fp8.vllm try 1
+foreign mean max secs: 1.5 32 523; mean host load 1.8
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 54.553997415001504, "agg_tok_s": 150.1631482232561, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 12.82092416062984, "ttft_p50_ms": 3737.3894795018714, "ttft_p95_m
+done qwen27b-fp8.vllm
+rc=0
+ALLDONE
+18:21:17 qwen27b-nvfp4.sharplight-cuda try 1
+foreign mean max secs: 1.5 19 380; mean host load 1.8
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 40.837737413996365, "agg_tok_s": 200.5987725752981, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 16.395542395675893, "ttft_p50_ms": 1281.0588974680286, "ttft_p95_
+done qwen27b-nvfp4.sharplight-cuda
+rc=0
+ALLDONE
+18:28:35 qwen27b-nvfp4.vllm try 1
+foreign mean max secs: 1.7 32 398; mean host load 2.0
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 40.10398873698432, "agg_tok_s": 204.2689582257251, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 17.424497272620723, "ttft_p50_ms": 2829.1015310096554, "ttft_p95_m
+done qwen27b-nvfp4.vllm
+rc=0
+ALLDONE
+18:36:41 qwen27b-w4a16.sharplight-cuda try 1
+foreign mean max secs: 1.2 28 511; mean host load 2.6
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 72.54351263702847, "agg_tok_s": 112.92532856781666, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 9.505230463857469, "ttft_p50_ms": 2485.576603503432, "ttft_p95_ms
+done qwen27b-w4a16.sharplight-cuda
+rc=0
+ALLDONE
+18:47:35 qwen27b-w4a16.vllm try 1
+foreign mean max secs: 1.1 19 537; mean host load 1.9
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 75.51957623200724, "agg_tok_s": 108.47518496175047, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 9.964974056742731, "ttft_p50_ms": 6037.188130023424, "ttft_p95_ms
+done qwen27b-w4a16.vllm
+rc=0
+ALLDONE
+18:58:00 qwen4-fp8.sharplight-cuda try 1
+foreign mean max secs: 1.4 19 222; mean host load 2.7
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 26.806054314016365, "agg_tok_s": 305.6026039504278, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 25.62802342335987, "ttft_p50_ms": 877.9597915126942, "ttft_p95_ms
+done qwen4-fp8.sharplight-cuda
+rc=0
+ALLDONE
+19:02:47 qwen4-fp8.vllm try 1
+foreign mean max secs: 1.2 19 178; mean host load 2.4
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 18.395566791004967, "agg_tok_s": 445.3246857283957, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.26966138629468, "ttft_p50_ms": 1701.4671375218313, "ttft_p95_m
+done qwen4-fp8.vllm
+rc=0
+ALLDONE
+19:07:48 qwen4-nvfp4.sharplight-cuda try 1
+foreign mean max secs: 2.1 24 193; mean host load 2.1
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 24.30175333796069, "agg_tok_s": 337.09501886860323, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 28.416241841745624, "ttft_p50_ms": 817.5722374871839, "ttft_p95_m
+done qwen4-nvfp4.sharplight-cuda
+rc=0
+ALLDONE
+19:12:11 qwen4-nvfp4.vllm try 1
+foreign mean max secs: 1.0 16 171; mean host load 2.0
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 16.685386866040062, "agg_tok_s": 490.96853826465724, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 43.00391387310299, "ttft_p50_ms": 1541.1279294930864, "ttft_p95_
+done qwen4-nvfp4.vllm
+rc=0
+ALLDONE
+19:16:51 qwen4-w4a16.sharplight-cuda try 1
+foreign mean max secs: 1.6 16 205; mean host load 1.9
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 26.555602061969694, "agg_tok_s": 308.4848154029154, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 25.789594914367825, "ttft_p50_ms": 865.5010799993761, "ttft_p95_m
+done qwen4-w4a16.sharplight-cuda
+rc=0
+ALLDONE
+19:22:58 qwen4-w4a16.vllm try 1
+foreign mean max secs: 1.3 19 170; mean host load 2.6
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 18.41290105995722, "agg_tok_s": 444.9054482682933, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 39.902962480626826, "ttft_p50_ms": 1795.4233814962208, "ttft_p95_m
+done qwen4-w4a16.vllm
+rc=0
+ALLDONE
+ALLDONE2828
