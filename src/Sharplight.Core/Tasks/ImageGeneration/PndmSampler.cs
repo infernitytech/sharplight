@@ -35,6 +35,10 @@ internal sealed class PndmSampler : DiffusionSampler
     public override IReadOnlyList<float> Timesteps => _timestepValues;
 
     /// <inheritdoc/>
+    /// <remarks>The first step evaluates its timestep twice: the distinct timesteps of the range.</remarks>
+    public override int StepsIn(int from, int to) => to <= from ? 0 : _timesteps[from..to].Distinct().Count();
+
+    /// <inheritdoc/>
     public override float InitialNoiseScale => 1f;
 
     /// <inheritdoc/>
