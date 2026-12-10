@@ -371,6 +371,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         float cutoff = 0f;
         ImageGenerationOptions? refinerOptions = null;
         int refinerSteps = 0;
+        int refinerDenoisingSteps = 0;
         if (refiner is not null)
         {
             // diffusers' denoising_end / denoising_start: both stages cut the schedule at the same training timestep; this one runs the
@@ -393,10 +394,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 InitialNoise = default,
                 Seed = run.Seed,
             };
-            refinerSteps = refiner.RefinementSteps(request, refinerOptions, cutoff);
+            (refinerSteps, refinerDenoisingSteps) = refiner.RefinementSteps(request, refinerOptions, cutoff);
         }
 
         int perImage = evaluations - start + refinerSteps;
+        // The result reports denoising steps, which differ from the evaluations the updates count for PNDM (#2801).
+        int denoisingSteps = CreateSampler(run).StepsIn(start, evaluations) + refinerDenoisingSteps;
         int total = perImage * run.Count;
         for (int image = 0; image < run.Count; image++)
         {
@@ -465,7 +468,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             images.Add(refined ?? throw new InvalidOperationException("The refiner produced no image."));
         }
 
-        yield return new ImageGenerationUpdate(total, total, new ImageGenerationResult(images, run.Seed) { Steps = perImage, GuidanceScale = run.Guidance });
+        yield return new ImageGenerationUpdate(total, total, new ImageGenerationResult(images, run.Seed) { Steps = denoisingSteps, GuidanceScale = run.Guidance });
     }
 
     /// <summary>Checks that a refiner (<see cref="RefinedImageGenerator"/>) can continue this generator's latents.</summary>
@@ -488,11 +491,17 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         }
     }
 
-    /// <summary>The steps a refiner runs (<see cref="RefineAsync"/>) for a request: its schedule's timesteps below <paramref name="cutoff"/>.</summary>
-    private int RefinementSteps(ImageGenerationRequest request, ImageGenerationOptions options, float cutoff)
+    /// <summary>
+    /// The evaluations a refiner runs (<see cref="RefineAsync"/>) for a request — its schedule's timesteps below <paramref name="cutoff"/> —
+    /// and the denoising steps they make up.
+    /// </summary>
+    private (int Evaluations, int Steps) RefinementSteps(ImageGenerationRequest request, ImageGenerationOptions options, float cutoff)
     {
         var run = Plan(RefinerRequest(request), options);
-        return CreateSampler(run).Timesteps.Count(t => t < cutoff);
+        var sampler = CreateSampler(run);
+        int evaluations = sampler.Timesteps.Count;
+        int first = evaluations - sampler.Timesteps.Count(t => t < cutoff);
+        return (evaluations - first, sampler.StepsIn(first, evaluations));
     }
 
     /// <summary>The prompts of a request without its images (a refiner continues latents; it neither encodes nor edits an image).</summary>
@@ -537,7 +546,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             var image = await Task.Run(() => Decode(run, state, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
-            yield return new ImageGenerationUpdate(before + evaluations - first, total, new ImageGenerationResult([image], run.Seed) { Steps = evaluations - first, GuidanceScale = run.Guidance });
+            yield return new ImageGenerationUpdate(before + evaluations - first, total, new ImageGenerationResult([image], run.Seed) { Steps = sampler.StepsIn(first, evaluations), GuidanceScale = run.Guidance });
         }
         finally
         {

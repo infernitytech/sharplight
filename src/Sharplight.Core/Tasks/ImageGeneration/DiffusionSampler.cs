@@ -54,6 +54,14 @@ internal abstract class DiffusionSampler
     public abstract void AddNoise(ReadOnlySpan<float> original, ReadOnlySpan<float> noise, int index, Span<float> sample);
 
     /// <summary>
+    /// The denoising steps evaluations <paramref name="from"/> (inclusive) to <paramref name="to"/> (exclusive) of <see cref="Timesteps"/> make
+    /// up (#2801): one per evaluation, except for samplers that evaluate a timestep more than once (PNDM's first step).
+    /// </summary>
+    /// <param name="from">First evaluation index.</param>
+    /// <param name="to">End evaluation index (exclusive).</param>
+    public virtual int StepsIn(int from, int to) => Math.Max(to - from, 0);
+
+    /// <summary>
     /// Index of the first evaluation of image-to-image generation at <paramref name="strength"/> (the fraction of the schedule that
     /// runs), as the reference pipelines compute it.
     /// </summary>
