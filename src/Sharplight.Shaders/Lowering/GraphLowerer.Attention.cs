@@ -2790,13 +2790,23 @@ internal sealed partial class GraphLowerer
         // it applies, else `main` without splits, as before #2659.
         int splits = _opt.Compile.BatchInvariant ? 1 : SelectedSplits(plan);
         long splitRows = splits > 1 ? SelectedSplitRows(plan, splits, maxRows) : 0;
+        bool compact = sparseFlash && SparseFlashCompact(plan);
+        var fselSplits = compact && !_opt.Compile.BatchInvariant ? SparseFlashSplits(plan, maxRows) : [];
+        if (fselSplits.Count > 0 && splits > 1)
+        {
+            // Decode rows past the row-invariant ones take fsel's split form: its workgroups share a KV head's keys among the group's heads.
+            splitRows = Math.Min(splitRows, SplitRowsOf(plan));
+        }
+
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
-        var part = splits > 1 ? AttentionScratch(splits * splitRows * plan.HQ * (plan.DV + 2) * 4) : plan.Output;
+        long partRows = Math.Max(splits > 1 ? splits * splitRows : 0, fselSplits.Count == 0 ? 0 : fselSplits.Max(f => f.Splits * f.Rows));
+        bool split = partRows > 0;
+        var part = split ? AttentionScratch(partRows * plan.HQ * (plan.DV + 2) * 4) : plan.Output;
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
             var variants = new List<KernelVariant>();
-            if (first == 0 && splits > 1)
+            if (first == 0 && splits > 1 && splitRows > 0)
             {
                 // Few rows (decode): the selection's entries split over SPLITS workgroups per (head, row), merged by `combine` (#2659).
                 Debug.Assert(splitRows <= Grid.RowFold, "SPLITS rows past the grid's y limit");
@@ -2812,7 +2822,19 @@ internal sealed partial class GraphLowerer
                     ["FSL_BC"] = (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys).ToString(CultureInfo.InvariantCulture),
                     // One pass with the online maximum where the accumulators' element order is known (rows rescaled in registers).
                     ["FSL_ONEPASS"] = DiagnosticSwitches.AttentionSparseFlashOnePass && (_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout)) ? "1" : "0",
+                    ["FSL_COMPACT"] = compact ? "1" : "0",
                 };
+                if (first == 0)
+                {
+                    // Decode rows (#2773): the listed entries' tiles split over FSL_SPLITS workgroups per (row, KV head), merged by `combine`.
+                    foreach (var (rows, fs) in fselSplits)
+                    {
+                        var m = new Dictionary<string, string>(fselMacros) { ["FSL_SPLITS"] = fs.ToString(CultureInfo.InvariantCulture) };
+                        variants.Add(new KernelVariant(b => Rows(b, q) <= rows, Lib("attention.slang", "fsel", m),
+                            b => new Grid((uint)plan.HKV, (uint)Rows(b, q), (uint)fs)));
+                    }
+                }
+
                 variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
             }
             else
@@ -2820,10 +2842,10 @@ internal sealed partial class GraphLowerer
                 variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => Grid.Rows(plan.HQ, Math.Min(sliceRows, Rows(b, q) - first))));
             }
 
-            EmitAttentionLaunch(plan, variants, first == 0 && splits > 1 ? part : plan.Output, first, split: first == 0 && splits > 1);
-            if (first == 0 && splits > 1)
+            EmitAttentionLaunch(plan, variants, first == 0 && split ? part : plan.Output, first, split: first == 0 && split);
+            if (first == 0 && split)
             {
-                EmitSelectedCombine(plan, part, splitMacros, splitRows);
+                EmitSelectedCombine(plan, part, splits > 1 ? splitMacros : null, splitRows, fselSplits);
             }
         }
     }
@@ -2864,11 +2886,7 @@ internal sealed partial class GraphLowerer
                      && !plan.Full && !plan.Cross && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 63) / 64 * 64;
-        long keys = DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys;
-        long scoreStride = Math.Max(keys, paddedDV / 4);
-        // fsel's tiles: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags and the two row factors.
-        long sharedBytes = 16 * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + 16 * scoreStride * 4 + 16 * (keys + 8) * 2
-                           + keys * 4 + 16 + 2 * 16 * 4;
+        long sharedBytes = SparseFlashSharedBytes(plan);
         bool typeAllowed = (plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type) || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts)))
                            && plan.V.Type == plan.K.Type;
         bool target = _opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx or ShaderTarget.SpirV;
@@ -2876,6 +2894,17 @@ internal sealed partial class GraphLowerer
                && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
                && plan.HQ % plan.HKV == 0 && plan.HQ / plan.HKV <= 16 && plan.HKV % selectionHeads == 0
                && plan.D % 8 == 0 && plan.DV % 8 == 0 && paddedD <= 256 && paddedDV <= 256 && sharedBytes <= _opt.MaxSharedMemory;
+    }
+
+    /// <summary>fsel's shared memory without <c>FSL_COMPACT</c>'s list: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags and the two row factors.</summary>
+    private static long SparseFlashSharedBytes(AttentionPlan plan)
+    {
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedDV = (plan.DV + 63) / 64 * 64;
+        long keys = DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys;
+        long scoreStride = Math.Max(keys, paddedDV / 4);
+        return 16 * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + 16 * scoreStride * 4 + 16 * (keys + 8) * 2
+               + keys * 4 + 16 + 2 * 16 * 4;
     }
 
     /// <summary>
@@ -2897,16 +2926,72 @@ internal sealed partial class GraphLowerer
     /// <summary>Most rows of the split form of sparse attention (see <see cref="SelectedSplitRows"/>).</summary>
     private const long SelectedSplitMaxRows = 64;
 
-    /// <summary>Merges the selection splits' partials of <see cref="EmitSelectedAttention"/> (passes of up to <paramref name="splitRows"/> rows).</summary>
-    private void EmitSelectedCombine(AttentionPlan plan, TensorRef part, Dictionary<string, string> splitMacros, long splitRows)
+    /// <summary>
+    /// Merges the selection splits' partials of <see cref="EmitSelectedAttention"/>: `main`'s (<paramref name="splitMacros"/>, passes of up to
+    /// <paramref name="splitRows"/> rows) and fsel's (<paramref name="fselSplits"/>: up to Rows rows in Splits ranges).
+    /// </summary>
+    private void EmitSelectedCombine(AttentionPlan plan, TensorRef part, Dictionary<string, string>? splitMacros, long splitRows,
+        IReadOnlyList<(long Rows, int Splits)> fselSplits)
     {
         var q = plan.Q;
         var o = plan.Output;
         var sinks = plan.Sinks;
-        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "combine", splitMacros), b => Grid.Rows(plan.HQ, Rows(b, q)))],
+        var variants = new List<KernelVariant>();
+        if (splitMacros is not null && splitRows > 0)
+        {
+            variants.Add(new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "combine", splitMacros), b => Grid.Rows(plan.HQ, Rows(b, q))));
+        }
+
+        foreach (var (rows, fs) in fselSplits)
+        {
+            var m = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = fs.ToString(CultureInfo.InvariantCulture) };
+            variants.Add(new KernelVariant(b => Rows(b, q) <= rows, Lib("attention.slang", "combine", m), b => Grid.Rows(plan.HQ, Rows(b, q))));
+        }
+
+        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node], variants,
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
             sinks is null ? [part] : [part, sinks], [o]);
+    }
+
+    /// <summary>
+    /// Whether <c>fsel</c> lists a row's valid selection entries in shared memory first (<c>FSL_COMPACT</c>, #2773): its key loop then visits
+    /// only full tiles instead of every tile of the selection (Qwen4-35B-A3B 256 tokens deep: 16 of 128). Needs the list (4 bytes per
+    /// entry, at most 32 per thread) beside <see cref="SparseFlash"/>'s tiles; <c>SHARPLIGHT_ATTN_FSEL_COMPACT=0</c> turns it off.
+    /// </summary>
+    private bool SparseFlashCompact(AttentionPlan plan)
+    {
+        long selected = plan.Selection!.Shape[^1];
+        long listBytes = (selected + 127) / 128 * 128 * 4 + 16;
+        return DiagnosticSwitches.AttentionSparseFlashCompact && selected <= 32 * 128 && SparseFlashSharedBytes(plan) + listBytes <= Math.Min(_opt.MaxSharedMemory, 48 * 1024);
+    }
+
+    /// <summary>
+    /// fsel's split forms for decode rows (#2773; with <see cref="SparseFlashCompact"/>): (rows up to, splits) in ascending rows. A form with
+    /// S splits takes rows while HKV · rows · S stays within <see cref="FlashTargetWorkgroups"/>, with at least two 16-key tiles of a full
+    /// selection per split; rows up to <see cref="SplitRowsOf"/> (the row-invariant ones) stay on `main`'s split form.
+    /// <c>SHARPLIGHT_ATTN_FSEL_SPLIT=0</c> keeps one workgroup per (row, KV head).
+    /// </summary>
+    private List<(long Rows, int Splits)> SparseFlashSplits(AttentionPlan plan, long maxRows)
+    {
+        var forms = new List<(long Rows, int Splits)>();
+        if (!DiagnosticSwitches.AttentionSplit || !DiagnosticSwitches.AttentionSparseFlashSplit)
+        {
+            return forms;
+        }
+
+        long tiles = plan.Selection!.Shape[^1] / (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys);
+        long below = SplitRowsOf(plan);
+        foreach (int s in (int[])[16, 8, 4, 2])
+        {
+            long rows = Math.Min(maxRows, FlashTargetWorkgroups / (plan.HKV * s));
+            if (s * 2 <= tiles && rows > below)
+            {
+                forms.Add((rows, s));
+                below = rows;
+            }
+        }
+
+        return forms;
     }
 
     /// <summary>Merges the per-split partial results of the fixed-split attention kernel into the output.</summary>

@@ -615,7 +615,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   under reduced precision, CUDA and Vulkan with 16x16 f16 fragments, at most 16 query heads per KV head, no compressed cache / score biases /
   masks / per-row sinks): one workgroup per (row, KV head), the group's heads as fragment rows (padded to 16), 16 gathered keys per tile,
   one pass that rescales the accumulator rows in registers (`FSL_ONEPASS`, CUDA and `MatrixMmaLayout` Vulkan; else a max / sum pass first).
-  Each form computes a row independently of the pass's other rows, but the two forms round differently: batch-invariant compiles take `fsel`
+  `fsel` first lists the row's valid entries (0 ≤ s < row position) in shared memory in selection order (`FSL_COMPACT`, #2773; selections
+  up to 4,096 entries) and visits only their full tiles: a 256-deep decode row of Qwen4 has 16 full tiles of its 2,048 + 3 entries instead of 129.
+  Decode-sized passes past the row-invariant rows (`SplitRowsOf`) take fsel's split form (`FSL_SPLITS`, `SparseFlashSplits`): the listed tiles
+  in S contiguous ranges (grid z; the row is gid.y, so no folded grid), each workgroup writing `main`'s SPLITS partial layout for `combine`;
+  S = 16 / 8 / 4 / 2 while HKV · rows · S ≤ 768 and a full selection gives each split ≥ 2 tiles (Qwen4: up to 24 / 48 / 96 / 192 rows). 2x
+  the workgroups (1,536) or half (384) were slower at 64 rows, and 32- / 64-key tiles too. `SHARPLIGHT_ATTN_FSEL_SPLIT=0` /
+  `SHARPLIGHT_ATTN_FSEL_COMPACT=0` restore the #2659 forms.
+  Each form computes a row independently of the pass's other rows, but the forms round differently: batch-invariant compiles take unsplit `fsel`
   (else unsplit `main`) for every row count. Compressed attention and the score-bias / per-row-sink plans stay on unsplit `main`.
 - IndexerTopK mean groups (Qwen4 QSA; #2660, docs/benchmarks/2660.md): with `BLOCK_KEYS` (`GraphLowerer.IndexerBlockKeys`: raw keys, no
   compressed cache / candidates row, 1 / 2 / 4 / 8 heads, D a multiple of 16 dividing 256, group-aligned slots / pages) `index_block_keys`

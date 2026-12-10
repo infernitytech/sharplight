@@ -432,6 +432,9 @@ public sealed class SparseAttentionTests
     [InlineData("f32", 32, 32, 4, 4, true, true, 257)]
     [InlineData("f16", 128, 128, 16, 2, true, true, 200)]
     [InlineData("q8_0", 64, 64, 4, 1, false, false, 150)]
+    // Decode-sized passes past the row-invariant rows run fsel's split form over the listed valid entries (#2773): 6 and 30 rows of a
+    // 600-entry selection take 16 and 8 splits per (row, KV head), 120 rows 2.
+    [InlineData("f16", 128, 128, 16, 2, false, false, 600)]
     public void CachedAttentionWithSelection(string cacheType, int D, int Dv, int Hq, int Hkv, bool sinks, bool perHead, int width)
     {
         Gpu.Require();

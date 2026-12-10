@@ -1671,6 +1671,19 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionSparseFlashOnePass { get; } = IsNotZero("SHARPLIGHT_ATTN_FSEL_ONEPASS");
 
+    /// <summary>
+    /// True when <c>fsel</c> first lists a row's valid selection entries so that its key loop visits only full tiles (#2773);
+    /// <c>SHARPLIGHT_ATTN_FSEL_COMPACT=0</c> visits every tile of the selection (and turns off <see cref="AttentionSparseFlashSplit"/>).
+    /// </summary>
+    public static bool AttentionSparseFlashCompact { get; } = IsNotZero("SHARPLIGHT_ATTN_FSEL_COMPACT");
+
+    /// <summary>
+    /// True when sparse attention of decode rows past the row-invariant ones runs <c>fsel</c> with the listed entries' tiles split over
+    /// several workgroups per (row, KV head), merged by <c>combine</c> (#2773); <c>SHARPLIGHT_ATTN_FSEL_SPLIT=0</c> keeps `main`'s split form
+    /// up to its rows and one fsel workgroup per (row, KV head) beyond.
+    /// </summary>
+    public static bool AttentionSparseFlashSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FSEL_SPLIT");
+
     /// <summary><c>SHARPLIGHT_ATTN_FSEL_KEYS=16|32|64</c>: key tile of the sparse flash kernel <c>fsel</c>, or null for the default.</summary>
     public static int? AttentionSparseFlashKeys { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") is 16 or 32 or 64 ? ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") : null;
 

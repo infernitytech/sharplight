@@ -2359,6 +2359,23 @@ typealias FslC = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #ifndef FSL_ONEPASS
 #define FSL_ONEPASS 0
 #endif
+// FSL_COMPACT (#2773): the workgroup first lists the row's valid entries (in selection order) in fslList, so the key loop visits
+// ceil(valid / FSL_BC) full tiles instead of SELECTED / FSL_BC tiles of which most may be empty (a decode row 256 tokens deep has 256 valid
+// entries of Qwen4's 2,048). FSL_SPLITS > 1 (needs FSL_COMPACT; decode rows): gid.z splits the listed tiles into FSL_SPLITS contiguous
+// ranges, and each workgroup writes its partial row (accumulators relative to its maximum m, then m and the sum l) into p.part as `main`'s
+// SPLITS form does, merged by `combine`.
+#ifndef FSL_COMPACT
+#define FSL_COMPACT 0
+#endif
+#ifndef FSL_SPLITS
+#define FSL_SPLITS 1
+#endif
+#if FSL_SPLITS > 1 && !FSL_COMPACT
+#error "fsel's FSL_SPLITS needs FSL_COMPACT"
+#endif
+#if FSL_COMPACT
+#define FSL_EPT ((SELECTED + FSL_T - 1) / FSL_T)   // selection entries per thread of the listing
+#endif
 #if FSL_G > 16
 #error "fsel takes at most 16 query heads per KV head"
 #endif
@@ -2373,6 +2390,46 @@ groupshared uint fslJ[FSL_BC];         // key position of every entry of the til
 groupshared uint4 fslAny;
 groupshared float fslInv[16];         // 1 / (row sum · FSL_PH) per head
 groupshared float fslCorr[16];        // FSL_ONEPASS: each head's rescale factor of the tile
+#if FSL_COMPACT
+groupshared uint fslList[FSL_EPT * FSL_T];   // the row's valid key positions in selection order
+groupshared uint4 fslWarp;                   // valid entries per warp (a uint4, see fslAny)
+
+// Lists the valid entries of the row's selection (0 <= s < L) in fslList, in selection order, and returns their count (the same in
+// every thread). Thread tid takes entries tid * FSL_EPT .. + FSL_EPT; its offset is the prefix sum of the counts before it.
+uint fsl_compact(int* sel, uint L, uint tid)
+{
+    uint sg = tid / 32, e0 = tid * FSL_EPT, c = 0;
+    int s[FSL_EPT];
+    [ForceUnroll]
+    for (uint i = 0; i < FSL_EPT; i++)
+    {
+        s[i] = e0 + i < SELECTED ? sel[e0 + i] : -1;
+        c += s[i] >= 0 && uint(s[i]) < L ? 1u : 0u;
+    }
+    uint before = WavePrefixSum(c), total = WaveActiveSum(c);
+    if (WaveIsFirstLane())
+    {
+        if (sg == 0) fslWarp.x = total;
+        else if (sg == 1) fslWarp.y = total;
+        else if (sg == 2) fslWarp.z = total;
+        else fslWarp.w = total;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint4 w = fslWarp;
+    uint o = before + (sg > 0 ? w.x : 0u) + (sg > 1 ? w.y : 0u) + (sg > 2 ? w.z : 0u);
+    [ForceUnroll]
+    for (uint i = 0; i < FSL_EPT; i++)
+    {
+        if (s[i] >= 0 && uint(s[i]) < L)
+        {
+            fslList[o] = uint(s[i]);
+            o++;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();   // the list and the counts visible
+    return w.x + w.y + w.z + w.w;
+}
+#endif
 
 // Rows of the tile (positions fslJ) of K or V into fslKV as f16 (dim columns, zero-padded to dimP); skipped entries are zero.
 void fsl_load_kv(uint8_t* cache, uint64_t kvRow, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
@@ -2402,6 +2459,19 @@ void fsl_load_kv(uint8_t* cache, uint64_t kvRow, uint hk, uint dim, uint rowStri
 bool fsl_scores(int* sel, uint e0, uint L, uint64_t kvRow, uint hk, uint tid, uint8_t* kc)
 {
     uint sg = tid / 32;
+#if FSL_COMPACT
+    // Entries e0 .. of fslList (L: the end of this workgroup's range of it); the caller visits only tiles that start before L.
+    if (tid < FSL_BC)
+    {
+        uint e = e0 + tid;
+        fslJ[tid] = e < L ? fslList[e] : FSL_NONE;
+    }
+    if (tid == 0)
+    {
+        fslAny.x = 1u;
+        fslAny.y = 0u;
+    }
+#else
     if (tid < FSL_BC)
     {
         uint e = e0 + tid;
@@ -2417,6 +2487,7 @@ bool fsl_scores(int* sel, uint e0, uint L, uint64_t kvRow, uint hk, uint tid, ui
     }
 #if FSL_BC < 64
     if (tid == 0) fslAny.y = 0;
+#endif
 #endif
     GroupMemoryBarrierWithGroupSync();
     bool any = (fslAny.x | fslAny.y) != 0;
@@ -2460,7 +2531,11 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     g_pages = p.pages;
 #endif
     uint hk = gid.x;
+#if FSL_SPLITS > 1
+    uint t = gid.y + p.row0;   // z is the split (decode rows: no folded grid)
+#else
     uint t = FOLDED_ROW(gid) + p.row0;
+#endif
     if (t >= p.T)
     {
         return;   // past the rows of a folded grid
@@ -2487,12 +2562,28 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     uint row = tid / 4, sub = tid % 4;
     bool rowValid = tid < 64 && row < FSL_G;
 
+    // The key loops visit entries eBeg .. eEnd: of the selection, or (FSL_COMPACT) of the listed valid entries, which with FSL_SPLITS
+    // split gid.z takes a range of whole tiles of; eLim is fsl_scores' bound (the row's position, or the range's end).
+#if FSL_COMPACT
+    uint valid = fsl_compact(sel, L, tid);
+#if FSL_SPLITS > 1
+    uint split = gid.z;
+    uint tilesPer = ((valid + FSL_BC - 1) / FSL_BC + FSL_SPLITS - 1) / FSL_SPLITS;
+    uint eBeg = min(valid, split * tilesPer * FSL_BC), eEnd = min(valid, eBeg + tilesPer * FSL_BC);
+#else
+    uint eBeg = 0, eEnd = valid;
+#endif
+    uint eLim = eEnd;
+#else
+    uint eBeg = 0, eEnd = SELECTED, eLim = L;
+#endif
+
     float m = -1e30, l = 0;
 #if !FSL_ONEPASS
     // First pass: each head's maximum and sum.
-    for (uint e0 = 0; e0 < SELECTED; e0 += FSL_BC)
+    for (uint e0 = eBeg; e0 < eEnd; e0 += FSL_BC)
     {
-        if (fsl_scores(sel, e0, L, kvRow, hk, tid, p.kc))
+        if (fsl_scores(sel, e0, eLim, kvRow, hk, tid, p.kc))
         {
             float mx = -1e30;
             [ForceUnroll] for (uint e = 0; e < FSL_CPT; e++) mx = max(mx, fsl_score(row, sub * FSL_CPT + e, rowValid));
@@ -2518,9 +2609,9 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     // Second pass (FSL_ONEPASS: the only one, with the online maximum): exp(s - m) · V on the tensor cores.
     FslC acc[FSL_NC];
     [ForceUnroll] for (uint c = 0; c < FSL_NC; c++) acc[c] = FslC(0.0);
-    for (uint e0 = 0; e0 < SELECTED; e0 += FSL_BC)
+    for (uint e0 = eBeg; e0 < eEnd; e0 += FSL_BC)
     {
-        if (fsl_scores(sel, e0, L, kvRow, hk, tid, p.kc))
+        if (fsl_scores(sel, e0, eLim, kvRow, hk, tid, p.kc))
         {
             fsl_load_kv(p.vc, kvRow, hk, DV, VRS, FSL_DVP, tid, true);
 #if FSL_ONEPASS
@@ -2575,6 +2666,16 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         }
     }
 
+#if FSL_SPLITS > 1
+    // The partial row: accumulators relative to m (P's FSL_PH taken out), then m and l, at part[split][t][head] as `main`'s SPLITS form.
+    float* prow = p.part + ((uint64_t(split) * p.T + t) * HQ + h0) * (DV + 2);
+    if (rowValid && sub == 0)
+    {
+        fslInv[row] = 1.0 / FSL_PH;
+        prow[uint64_t(row) * (DV + 2) + DV] = m;
+        prow[uint64_t(row) * (DV + 2) + DV + 1] = l;
+    }
+#else
     if (rowValid && sub == 0)
     {
         float scale = 1.0;
@@ -2586,10 +2687,16 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #endif
         fslInv[row] = l > 0 ? scale / (l * FSL_PH) : 0.0;
     }
+#endif
     GroupMemoryBarrierWithGroupSync();   // fslInv visible
 
     // Output: each warp's dims in turn through fslS.
+#if FSL_SPLITS > 1
+#define FSL_OUT(r, dim) prow[uint64_t(r) * (DV + 2) + (dim)]
+#else
     float* orow = p.o + (uint64_t(t) * HQ + h0) * DV;
+#define FSL_OUT(r, dim) orow[uint64_t(r) * DV + (dim)]
+#endif
     [ForceUnroll]
     for (uint w = 0; w < 4; w++)
     {
@@ -2601,10 +2708,11 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         for (uint i = tid; i < 16 * FSL_W; i += FSL_T)
         {
             uint r = i / FSL_W, d = i % FSL_W, dim = w * FSL_W + d;
-            if (r < FSL_G && dim < DV) orow[uint64_t(r) * DV + dim] = fslS[r * FSL_SW + d] * fslInv[r];
+            if (r < FSL_G && dim < DV) FSL_OUT(r, dim) = fslS[r * FSL_SW + d] * fslInv[r];
         }
         GroupMemoryBarrierWithGroupSync();
     }
+#undef FSL_OUT
 }
 #endif
 
