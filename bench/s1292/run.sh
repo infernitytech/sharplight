@@ -14,7 +14,9 @@
 # vllm-metal (metal, mlx rows). vLLM has no Vulkan backend: those cells are recorded as n/a.
 #
 # env: MODELS ("qwen27b e4b"; "qwen4" is not in the default set), ROWS (all rows; e.g. "q4_k_m fp8"), ENGINES (all; e.g. "sharplight-cuda vllm"),
-#      CTXS (default "512 4096 16384 32768"; CTXS_<model> overrides it per model, e.g. CTXS_qwen27b="512 4096 16384"),
+#      CTXS (default "512 4096 16384 32768"; CTXS_<model> overrides it per model, e.g. CTXS_qwen27b="512 4096 16384"; the entry
+#      "max" is the checkpoint's largest prompt, its trained context minus the 128 tokens s1251_matrix.sh adds for decoding,
+#      resolved by bench/s1292/max_ctx.py after the download, #2825: CTXS="4096 max" ENGINES="sharplight-cuda vllm"),
 #      MODELS_DIR (~/models/s1292: <repo name>/ per checkpoint), DELETE_AFTER (0; 1 deletes each checkpoint after its runs,
 #      for small disks), OUT_DIR (bench/results/s1292/<host>), DRY_RUN (1: print the plan only),
 #      plus everything bench/s1251_matrix.sh reads (LLAMA_DIR, LLAMA_BUILD, LLAMA_CUDA, VLLM_VENV, VLLM_METAL_VENV, REPS,
@@ -83,7 +85,7 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
   has "$MODELS" "$model" || continue
   [ -z "$ROWS" ] || has "$ROWS" "$row" || continue
   name=$model-$row
-  ctx_var=CTXS_$model; ctxs=${!ctx_var:-$DEFAULT_CTXS}
+  ctx_var=CTXS_$model; ctxs_spec=${!ctx_var:-$DEFAULT_CTXS}; ctxs=$ctxs_spec
   plan=()
   for b in "${BACKENDS[@]}"; do
     if has "${engines//,/ }" sl && [ "$format" != mlx ]; then plan+=("sharplight-$b"); fi
@@ -109,6 +111,10 @@ grep -v '^#' "$HERE/models.tsv" | while IFS=$'\t' read -r model family row forma
     mp=$(python3 -I "$HERE/fetch.py" "$repo" "$file" "$dest" < /dev/null) || {
       record "$STATUS" "$name" "$eng" fail 0 "download of $repo failed"; continue; }
     record "$CKPTS" "$name" "$eng" "$repo" "$file"
+    if has "$ctxs_spec" max; then
+      mx=$(python3 -I "$HERE/max_ctx.py" "$mp" 128 < /dev/null) || { record "$STATUS" "$name" "$eng" fail 0 "no context limit in $mp"; continue; }
+      ctxs=${ctxs_spec//max/$mx}
+    fi
     echo "== $eng $name ($mp) CTXS=\"$ctxs\""
     CTXS=$ctxs "$BENCH/s1251_matrix.sh" "$eng" "$name" "$mp" < /dev/null
     n=$(points "$eng" "$name"); want=$(echo $ctxs | wc -w | tr -d ' ')

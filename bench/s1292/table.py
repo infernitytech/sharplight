@@ -114,7 +114,12 @@ def metric_key(k):
 
 
 def ctx_label(n):
-    return f"{n // 1024}K" if n >= 1024 and n % 1024 == 0 else str(n)
+    """512, 4K, 32K; a model-maximum point (#2825: trained context minus the 128 decode tokens) as "128K-128"."""
+    if n >= 1024 and n % 1024 == 0:
+        return f"{n // 1024}K"
+    if n >= 1024 and (n + 128) % 1024 == 0:
+        return f"{(n + 128) // 1024}K-128"
+    return str(n)
 
 
 def fmt(v):
