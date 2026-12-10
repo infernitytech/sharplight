@@ -228,12 +228,22 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE=0</c>: max / min reductions of few outputs over many values stay on one workgroup per output (#1716).</item>
 /// <item><c>SHARPLIGHT_INDEXER_BLOCK_KEYS=0</c>: IndexerTopK mean groups recompute each group's normed, rotated mean key per query row instead
 /// of scoring the keys index_block_keys computes once per launch (#2660).</item>
+/// <item><c>SHARPLIGHT_INDEXER_ROW_SCORES=0</c>: IndexerTopK mean groups score a query row that is alone in its run (decode) through
+/// index_block_keys and the tiled product too, instead of index_scores_row's fused mean keys (#2689).</item>
+/// <item><c>SHARPLIGHT_INDEXER_SELECT_SG=0</c>: IndexerTopK selects with the 8-bit radix passes over the score row in memory instead of
+/// index_select's subgroup form (three radix passes over the row in registers, ordered listing through bitmaps, #2689).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
     /// <summary>False (<c>SHARPLIGHT_INDEXER_BLOCK_KEYS=0</c>) when IndexerTopK mean groups keep the per-row mean keys (#2660).</summary>
     public static bool IndexerBlockKeys { get; } = ReadBool("SHARPLIGHT_INDEXER_BLOCK_KEYS") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_INDEXER_ROW_SCORES=0</c>) when lone query rows of IndexerTopK mean groups keep the block keys (#2689).</summary>
+    public static bool IndexerRowScores { get; } = ReadBool("SHARPLIGHT_INDEXER_ROW_SCORES") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_INDEXER_SELECT_SG=0</c>) when IndexerTopK keeps the portable radix selection (#2689).</summary>
+    public static bool IndexerSelectSubgroup { get; } = ReadBool("SHARPLIGHT_INDEXER_SELECT_SG") is not false;
 
     /// <summary>Directory receiving every compiled kernel's source, or null.</summary>
     /// <summary>False (<c>SHARPLIGHT_GEMM_SG=0</c>) when devices with 8x8 subgroup matrices keep the SIMT GEMM for prefill.</summary>

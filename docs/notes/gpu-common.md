@@ -626,3 +626,18 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   The sums keep the per-row form's order (squares in channel order, dot products in 8-channel partials), yet the selections still
   differ in rare near-ties (FMA contraction): Qwen4-35B-A3B's logits are that sensitive (a 1.2e-7 relative score change in the old form
   gives mean KL 1.1e-2, the new form 5.7e-3; PPL unchanged). `SHARPLIGHT_INDEXER_BLOCK_KEYS=0` keeps the per-row form.
+  Decode (#2689, docs/benchmarks/2689.md): when every row of a step is alone in its run (a single row; multi-sequence: runs table rows ==
+  query rows, `lone` in `LowerIndexerTopK`) `index_scores_row` replaces both launches (`IndexerRowScoreLanes`: subgroup operations, 16
+  lanes per group, 8 when D is not a multiple of 128; each lane holds D / lanes channels of the mean key, norm squares and head dots
+  summed by xor shuffles, neox partners and the group's rotation angles (POOL_ROPE / 2 / lanes per lane, so no lane computes a sin / cos
+  twice) read by shuffles). Mixed steps keep block keys + tiles (no per-row skipping: the row kernel would launch T × groups / 16
+  workgroups). The fused read of the f16 keys is DRAM-bound at depth (8 MB per layer at 32K); a persistent f16 block-key cache state
+  would cut it 4x (follow-up). `SHARPLIGHT_INDEXER_ROW_SCORES=0` = the #2660 launches.
+  `index_select` with subgroup operations and no candidates row (`SELECT_SG`, `IndexerSelectMacros`): workgroup of 256 doubled to 1024
+  (Metal 256, `MaxWorkgroupThreads`) while a thread would keep more than 8 keys, keys in registers (`SS_KEYS` ≤ 32, else re-read), the
+  exact KG-th key in 11 + 11 + 10-bit radix passes over 2048 double-buffered bins (suffix sums through subgroup prefix sums), groups
+  above it / ties at it marked in two shared bitmaps, listed in index order by popcount prefix sums: the same output as `radix_select`'s
+  four 8-bit passes over the row in memory (21 → ~10 µs per decode row at 8K groups). What is left is a latency chain (in-kernel
+  clock64: ~2-4K cycles per pass and for the listing, not bin contention; 512 threads equal, 256 slower). Keep the score loads
+  unconditional (clamped index): loads behind `s < count` ternaries were issued one after another. `SHARPLIGHT_INDEXER_SELECT_SG=0` =
+  the portable form.

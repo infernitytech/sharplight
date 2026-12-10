@@ -17,6 +17,9 @@
 // batch sees into `blocks` (at the group's first cache row / GROUP), and index_scores is a tiled product of the rows' query heads with
 // them, instead of rebuilding each group's mean key per query row (Qwen4-35B-A3B pp32K: 351 ms per layer -> a few ms).
 // Rows with at most BUDGET / GROUP candidate groups are not scored (index_select keeps all their groups without reading scores).
+// index_scores_row (BLOCK_KEYS with subgroup operations, RS_LANES lanes per group, #2689) scores steps whose rows are each alone in their
+// run (decode) in one launch instead of index_block_keys + index_scores. SELECT_SG (subgroup operations, SS_KEYS keys per thread in
+// registers): index_select's exact selection in three radix passes over the row in registers, same output as the portable form.
 // q: [T, H, D] dense f32; keys: the cache [ctx, 1, D] (pooled: [ctx, 1, 2D], key | gate) in KEY_F16 ? f16 : f32; w: [T, H] dense f32 (not PER_HEAD);
 // gate: [GROUP, D] dense f32 (GROUP_POOLED) or the pool norm weight [D] (GROUP_MEAN with POOL_NORM); out: [T, SH, WIDTH] i32.
 // CAND_GROUP > 0 (plain selection): only the visible positions of the groups of CAND_GROUP positions that the candidates row cand[t] (CAND_M
@@ -53,6 +56,9 @@
 #endif
 #ifndef BLOCK_KEYS
 #define BLOCK_KEYS 0
+#endif
+#ifndef SELECT_SG
+#define SELECT_SG 0
 #endif
 
 #if PER_HEAD
@@ -352,7 +358,139 @@ void index_block_keys(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
 }
 #endif
 
-#ifdef KERNEL_INDEX_SCORES
+#ifdef KERNEL_INDEX_SCORES_ROW
+// index_scores_row (BLOCK_KEYS, subgroup operations, #2689): the scores of query rows that are alone in their runs (decode) without
+// index_block_keys' scratch: RS_LANES lanes of a subgroup per group, each with RS_CPL channels of the group's mean key in registers (the
+// members' keys summed in order), the RMS norm's squares and the head dot products summed over the lanes by xor shuffles, the neox
+// partner channels (POOL_ROPE / 2 apart, RS_ROPE_LANES lanes) read by shuffles. Every group's key is read once per row, nothing is
+// written but the scores (index_block_keys + the tiled product wrote and read the f32 mean keys and ran a 32-row tile for one row).
+// Grid (ceil(NG / RS_GPW), rows): the host launches it instead of the other two when every row is alone in its run (a single row, or
+// MULTI_SEQ with as many runs as rows).
+#ifndef RS_LANES
+#define RS_LANES 8
+#endif
+#define RS_CPL (D / RS_LANES)
+#define RS_GPW (WG / RS_LANES)
+#if POOL_ROPE > 0
+#define RS_ROPE_LANES (POOL_ROPE / 2 / RS_CPL)   // lanes between neox partners
+#define RS_PAIRS (POOL_ROPE / 2 / RS_LANES)      // rotation angles per lane
+#endif
+
+[shader("compute")]
+[numthreads(WG, 1, 1)]
+void index_scores_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform IndexerParams p)
+{
+    uint t = p.row0 + gid.y;
+    uint slot;
+    uint L = SL_UNIFORM(visible_keys(p, t, slot));
+    uint candidates = candidate_groups(L);
+    if (candidates <= KG || gid.x * RS_GPW >= candidates)
+    {
+        return;
+    }
+    uint tid = ltid.x;
+    uint part = tid % RS_LANES;
+    uint lane = tid % SG;
+    uint g = gid.x * RS_GPW + tid / RS_LANES;
+    // Lanes past the last group take its key too: every lane of a subgroup takes part in the shuffles.
+    uint gk = min(g, candidates - 1u);
+    // The row's query channels and the norm weight first (their loads overlap the keys').
+    float* qr = p.q + uint64_t(t) * (H * D) + part * RS_CPL;
+    float qv[H][RS_CPL];
+    [ForceUnroll] for (uint h = 0; h < H; h++) [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) qv[h][e] = qr[h * D + e];
+#if POOL_NORM
+    float nw[RS_CPL];
+    [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) nw[e] = p.gate[part * RS_CPL + e];
+#endif
+    float m[RS_CPL];
+    [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) m[e] = 0;
+    for (uint i = 0; i < GROUP; i++)
+    {
+        uint64_t row = key_row(p, slot, gk * GROUP + i);
+        [ForceUnroll]
+        for (uint c8 = 0; c8 < RS_CPL / 8; c8++)
+        {
+            float k[8];
+            load_key8(p, row, part * (RS_CPL / 8) + c8, k);
+            [ForceUnroll] for (uint e = 0; e < 8; e++) m[c8 * 8 + e] += k[e];
+        }
+    }
+    [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) m[e] *= 1.0 / GROUP;
+#if POOL_NORM
+    float squares = 0;
+    [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) squares += m[e] * m[e];
+    [ForceUnroll] for (uint o = 1; o < RS_LANES; o <<= 1) squares += WaveReadLaneAt(squares, lane ^ o);
+    float rinv = rsqrt(squares / D + POOL_EPS);
+    [ForceUnroll] for (uint e = 0; e < RS_CPL; e++) m[e] *= rinv * nw[e];
+#endif
+#if POOL_ROPE > 0
+    {
+        // The group's POOL_ROPE / 2 rotation angles, RS_PAIRS per lane (pair i on lane i / RS_PAIRS, entry i % RS_PAIRS), then each
+        // rotated channel reads its pair's cosine and sine and its partner channel by shuffles.
+        float cs[RS_PAIRS];
+        float sn[RS_PAIRS];
+        [ForceUnroll]
+        for (uint k = 0; k < RS_PAIRS; k++)
+        {
+            uint i = part * RS_PAIRS + k;
+            float theta = pool_position(p, slot, gk, i) * pow(float(POOL_BASE), -2.0 * float(i) / float(POOL_ROPE));
+            cs[k] = cos(theta);
+            sn[k] = sin(theta);
+        }
+        bool low = part < RS_ROPE_LANES;
+        bool rotated = part < 2 * RS_ROPE_LANES;
+        uint partner = rotated ? (low ? lane + RS_ROPE_LANES : lane - RS_ROPE_LANES) : lane;
+        uint first = lane - part + (part % RS_ROPE_LANES) * RS_CPL / RS_PAIRS;   // the lane with the pair of channel e = 0
+        [ForceUnroll]
+        for (uint e = 0; e < RS_CPL; e++)
+        {
+            float other = WaveReadLaneAt(m[e], partner);
+            float c = WaveReadLaneAt(cs[e % RS_PAIRS], first + e / RS_PAIRS);
+            float sv = WaveReadLaneAt(sn[e % RS_PAIRS], first + e / RS_PAIRS);
+            if (rotated)
+            {
+                m[e] = low ? m[e] * c - other * sv : m[e] * c + other * sv;
+            }
+        }
+    }
+#endif
+    float acc[H];
+    [ForceUnroll]
+    for (uint h = 0; h < H; h++)
+    {
+        float s = 0;
+        [ForceUnroll]
+        for (uint c8 = 0; c8 < RS_CPL / 8; c8++)
+        {
+            float part8 = 0;
+            [ForceUnroll] for (uint e = 0; e < 8; e++) part8 += qv[h][c8 * 8 + e] * m[c8 * 8 + e];
+            s += part8;
+        }
+        [ForceUnroll] for (uint o = 1; o < RS_LANES; o <<= 1) s += WaveReadLaneAt(s, lane ^ o);
+        acc[h] = s;
+    }
+    if (g < candidates && part == 0)
+    {
+        float best[SH];
+        head_scores(p, t, acc, best);
+#if LOCAL > 0
+        if (g + LOCAL > (L - 1) / GROUP)
+        {
+            [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
+        }
+#endif
+#if SINK > 0
+        if (g < SINK)
+        {
+            [ForceUnroll] for (uint s = 0; s < SH; s++) best[s] = (1.0 / 0.0);
+        }
+#endif
+        [ForceUnroll] for (uint s = 0; s < SH; s++) p.scores[(uint64_t(t - p.row0) * SH + s) * NG + g] = best[s];
+    }
+}
+#endif
+
+#if defined(KERNEL_INDEX_SCORES) || defined(KERNEL_INDEX_SCORES_ROW)
 // Per-head dot products of the row's queries with the key of cache row `row`, added to acc.
 void dot_heads(IndexerParams p, float* qr, uint64_t row, inout float acc[H])
 {
@@ -407,6 +545,7 @@ void head_scores(IndexerParams p, uint t, float acc[H], out float score[SH])
 #endif
 }
 
+#ifdef KERNEL_INDEX_SCORES
 #if BLOCK_KEYS
 // index_scores over the mean keys of index_block_keys: a tiled product of the rows' query heads [TILE_R rows x H, D] with the block keys
 // [TILE_G, D] (Σ_h w[t][h] · relu(q[t][h] · key), or per selection head), staged through shared memory in BK_KC channels. A workgroup
@@ -804,10 +943,49 @@ void index_scores(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
 }
 #endif
 #endif
+#endif
 
 #ifdef KERNEL_INDEX_SELECT
 groupshared int sSel[KG];   // the picked groups, in output order
 groupshared uint sCount;
+#if SELECT_SG
+// SELECT_SG (subgroup operations, #2689): a row with more than KG candidate groups (no CAND_GROUP) keeps its keys in registers (SS_KEYS
+// per thread, strided: group tid + s * WG; 0 = read from the scores again) and finds the KG-th best key exactly in three radix passes of
+// 11, 11 and 10 bits (2048 bins, suffix sums through subgroup prefix sums), instead of radix_select's four 8-bit passes over the row
+// in memory. The groups above it and the ties at it are marked in two bitmaps, then listed in index order (popcount prefix sums):
+// the same output as the portable form.
+#define SS_BINS 2048u
+#define SS_BPT (SS_BINS / WG)
+#define SS_WAVES (WG / SG)
+#define SS_WORDS ((NG + 31) / 32)
+groupshared uint sBins[2 * SS_BINS];   // two buffers: pass q counts into (q & 1), clearing the other one for the next pass
+groupshared uint sWaveGt[SS_WAVES];
+groupshared uint sWaveEq[SS_WAVES];
+groupshared uint sGtBits[SS_WORDS];
+groupshared uint sEqBits[SS_WORDS];
+groupshared uint sSsPrefix;
+groupshared uint sSsRemaining;
+
+// The sum of the subgroup totals before thread tid's subgroup (a prefix sum over lanes; SS_WAVES <= SG, see the host).
+#define SS_WAVES_BEFORE(tid, totals) WaveReadLaneAt(WavePrefixSum((tid) % SG < SS_WAVES ? totals[(tid) % SG] : 0u), (tid) / SG)
+
+// Exclusive prefix sums of gt and eq over the workgroup's threads (every thread calls it; ends with a barrier).
+void ss_scan_pair(uint tid, uint gt, uint eq, out uint gtBefore, out uint eqBefore)
+{
+    uint lane = tid % SG;
+    gtBefore = WavePrefixSum(gt);
+    eqBefore = WavePrefixSum(eq);
+    if (lane == SG - 1u)
+    {
+        sWaveGt[tid / SG] = gtBefore + gt;
+        sWaveEq[tid / SG] = eqBefore + eq;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    gtBefore += SS_WAVES_BEFORE(tid, sWaveGt);
+    eqBefore += SS_WAVES_BEFORE(tid, sWaveEq);
+    GroupMemoryBarrierWithGroupSync();
+}
+#endif
 #if CAND_FORCED
 groupshared uint sOffsets[WG];          // per thread: the candidates before its chunk of positions
 groupshared uint sVisible;              // the row's candidate positions
@@ -942,6 +1120,145 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
     else
     {
         float* row = p.scores + (uint64_t(t - p.row0) * SH + head) * NG;
+#if SELECT_SG
+        // Groups tid + s * WG, s < count.
+        uint count = tid < candidates ? (candidates - tid + WG - 1u) / WG : 0u;
+#if SS_KEYS
+        uint keys[SS_KEYS];
+        [ForceUnroll]
+        for (uint s = 0; s < SS_KEYS; s++)
+        {
+            // Unconditional loads (a clamped index) so that they are all in flight at once.
+            uint key = radix_key(row[min(tid + s * WG, candidates - 1u)]);
+            keys[s] = s < count ? key : 0u;
+        }
+#define SS_FOR(s) [ForceUnroll] for (uint s = 0; s < SS_KEYS; s++) if (s < count)
+#define SS_KEY(s) keys[s]
+#else
+#define SS_FOR(s) for (uint s = 0; s < count; s++)
+#define SS_KEY(s) radix_key(row[tid + s * WG])
+#endif
+        // The KG-th best key: bits 21-31, 10-20, then 0-9 of the keys that match the bits found so far.
+        uint prefix = 0u;
+        uint mask = 0u;
+        uint remaining = KG;
+        for (uint b = tid; b < SS_BINS; b += WG)
+        {
+            sBins[b] = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        for (uint pass = 0u; pass < 3u; pass++)
+        {
+            uint shift = pass == 0u ? 21u : (pass == 1u ? 10u : 0u);
+            uint bins = pass == 2u ? 1024u : 2048u;
+            uint base = (pass & 1u) * SS_BINS;
+            SS_FOR(s)
+            {
+                uint key = SS_KEY(s);
+                if ((key & mask) == prefix)
+                {
+                    InterlockedAdd(sBins[base + ((key >> shift) & (bins - 1u))], 1u);
+                }
+            }
+            for (uint b = tid; b < SS_BINS; b += WG)
+            {
+                sBins[(base ^ SS_BINS) + b] = 0u;
+            }
+            GroupMemoryBarrierWithGroupSync();
+            // Thread t sums bins [SS_BINS - (t + 1) SS_BPT, SS_BINS - t SS_BPT), high to low (bins of the last pass above 1024 are empty).
+            uint top = SS_BINS - 1u - tid * SS_BPT;
+            uint counts[SS_BPT];
+            uint sum = 0u;
+            [ForceUnroll]
+            for (uint i = 0; i < SS_BPT; i++)
+            {
+                counts[i] = sBins[base + top - i];
+                sum += counts[i];
+            }
+            uint above = WavePrefixSum(sum);
+            if (tid % SG == SG - 1u)
+            {
+                sWaveGt[tid / SG] = above + sum;
+            }
+            GroupMemoryBarrierWithGroupSync();
+            above += SS_WAVES_BEFORE(tid, sWaveGt);
+            [ForceUnroll]
+            for (uint i = 0; i < SS_BPT; i++)
+            {
+                if (above < remaining && above + counts[i] >= remaining)
+                {
+                    sSsPrefix = prefix | ((top - i) << shift);
+                    sSsRemaining = remaining - above;
+                }
+                above += counts[i];
+            }
+            GroupMemoryBarrierWithGroupSync();
+            prefix = sSsPrefix;
+            remaining = sSsRemaining;
+            mask |= (bins - 1u) << shift;
+        }
+        uint threshold = prefix;
+        uint needEq = remaining;
+        uint greater = KG - needEq;
+        // Mark the groups above the threshold and those at it.
+        uint words = (candidates + 31u) / 32u;
+        for (uint w = tid; w < words; w += WG)
+        {
+            sGtBits[w] = 0u;
+            sEqBits[w] = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        SS_FOR(s)
+        {
+            uint key = SS_KEY(s);
+            uint g = tid + s * WG;
+            if (key > threshold)
+            {
+                InterlockedOr(sGtBits[g / 32u], 1u << (g % 32u));
+            }
+            else if (key == threshold)
+            {
+                InterlockedOr(sEqBits[g / 32u], 1u << (g % 32u));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        // List them in index order: thread t takes words [t * span, (t + 1) * span).
+        uint span = (words + WG - 1u) / WG;
+        uint first = min(tid * span, words);
+        uint last = min(first + span, words);
+        uint gt = 0u;
+        uint eq = 0u;
+        for (uint w = first; w < last; w++)
+        {
+            gt += countbits(sGtBits[w]);
+            eq += countbits(sEqBits[w]);
+        }
+        uint gtSlot;
+        uint eqRank;
+        ss_scan_pair(tid, gt, eq, gtSlot, eqRank);
+        for (uint w = first; w < last; w++)
+        {
+            uint bits = sGtBits[w];
+            while (bits != 0u)
+            {
+                uint bit = firstbitlow(bits);
+                bits &= bits - 1u;
+                sSel[gtSlot] = int(w * 32u + bit);
+                gtSlot++;
+            }
+            bits = eqRank < needEq ? sEqBits[w] : 0u;
+            while (bits != 0u)
+            {
+                uint bit = firstbitlow(bits);
+                bits &= bits - 1u;
+                if (eqRank < needEq)
+                {
+                    sSel[greater + eqRank] = int(w * 32u + bit);
+                }
+                eqRank++;
+            }
+        }
+#else
         uint threshold;
         uint needEq;
         radix_threshold(tid, row, 1, candidates, KG, threshold, needEq);
@@ -969,6 +1286,7 @@ void index_select(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
                 eqRank++;
             }
         }
+#endif
         if (tid == 0)
         {
             sCount = KG;
