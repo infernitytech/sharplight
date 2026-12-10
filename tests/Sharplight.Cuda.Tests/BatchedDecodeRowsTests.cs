@@ -114,8 +114,9 @@ public sealed partial class BatchedDecodeRowsTests
             // the block-scaled FP4 MMA (Blackwell, #1110). Without it (Ada) a plain compile runs one row on the integer-dot matvec
             // (8-bit activations) and 9 rows on a GEMM: 0.7 % apart after eight layers (#1635). Batch-invariant compiles match everywhere.
             // Routed FP8 experts at 9-16 rows run the expert-grouped FP8 decode GEMM over E4M3 activations (#2767), a single row the
-            // matvec over f32 x: 2.5 % apart after eight layers, as the dense FP8 stack; above the skinny range (80 / 128 rows: 20 / 32 items per expert)
-            // they run the expert-grouped FP8 prompt GEMM (#2772; 32- and 64-row routing tiles) over the same E4M3 rows. Routed Q4Z_G32 experts
+            // matvec over f32 x: 2.5 % apart after eight layers, as the dense FP8 stack; above the skinny range (80 / 128 rows:
+            // 20 / 32 items per expert) they run the expert-grouped FP8 prompt GEMM (#2772; 32- and 64-row routing tiles) over the
+            // same E4M3 rows. Routed Q4Z_G32 experts
             // at 9-16 rows run the expert-grouped int4 decode GEMM over f16 activations (#2768), from 40 rows the expert-grouped int8 MMA GEMM
             // over q8_1 rows (#2772: every GPU with the int8 GEMM), a single row the integer-dot matvec over q8_1 activations.
             bool fp4Mma = device.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4);
