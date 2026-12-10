@@ -2479,6 +2479,26 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int[]? Fp8MoeDecodeConfig { get; } = ParseInts(Read("SHARPLIGHT_FP8_MOE_DECODE_CONFIG"), 5);
 
+    /// <summary>
+    /// <c>SHARPLIGHT_Q4Z_MOE_DECODE=0</c> (#2768): batched decode steps of Q4Z_G32 expert stacks (AWQ / compressed-tensors int4, group 32) keep
+    /// the grouped <c>gemm_cm2</c> over the expert-sorted f16 rows instead of the expert-grouped int4 decode GEMM (<c>gemm_q4z_moe_decode.cu</c>,
+    /// 16-row routing tiles over f16 rows of x). Null: on where it applies (GraphLowerer.Q4zMoeDecodeItems).
+    /// </summary>
+    public static bool? Q4zMoeDecode { get; } = ReadBool("SHARPLIGHT_Q4Z_MOE_DECODE");
+
+    /// <summary>
+    /// Average (token, slot) items per expert up to which the expert-grouped int4 decode GEMM serves the batches
+    /// (<c>SHARPLIGHT_Q4Z_MOE_DECODE_ITEMS=n</c>, #2768), or null for the default (GraphLowerer.Q4zMoeDecodeItemsPerExpert).
+    /// </summary>
+    public static int? Q4zMoeDecodeItemsPerExpert { get; } = ReadInt("SHARPLIGHT_Q4Z_MOE_DECODE_ITEMS");
+
+    /// <summary>
+    /// The launch shape of the expert-grouped int4 decode GEMM (<c>SHARPLIGHT_Q4Z_MOE_DECODE_CONFIG=rf,ks,rt,sg,stages,ct</c>, #2768: weight
+    /// fragments per warp, warps splitting K, row tiles per block, 32-value blocks per ring stage (4, 8 or 16), ring stages, block tiles per
+    /// block), for sweeps; null (unset or malformed) for the per-shape default (GraphLowerer.Q4zMoeDecodeConfig).
+    /// </summary>
+    public static int[]? Q4zMoeDecodeConfig { get; } = ParseInts(Read("SHARPLIGHT_Q4Z_MOE_DECODE_CONFIG"), 6);
+
     /// <summary>The <paramref name="count"/> comma-separated positive integers of <paramref name="text"/>, or null when it holds anything else.</summary>
     private static int[]? ParseInts(string? text, int count)
     {

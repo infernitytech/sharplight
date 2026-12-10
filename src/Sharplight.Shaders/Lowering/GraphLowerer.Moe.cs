@@ -37,6 +37,12 @@ internal sealed partial class GraphLowerer
     {
         bool served = MoeTensorCoreGemm(w, k) && DiagnosticSwitches.MoeGemm2 && !SmallFragments && DiagnosticSwitches.MoeSortedHalfActivations
                       && DiagnosticSwitches.SkinnyGemm && k % 32 == 0;
+        if (served && DiagnosticSwitches.MoeSkinnyItemsPerExpert is null && Q4zMoeDecodeItems(w, k) is > 0 and var q4zItems)
+        {
+            // Q4Z_G32 experts: the skinny batches are the expert-grouped int4 decode GEMM's (#2768).
+            return q4zItems;
+        }
+
         long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert
                          ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? 0 : 1);
         return served ? perExpert * w.Shape[0] : 0;
@@ -256,6 +262,7 @@ internal sealed partial class GraphLowerer
         long experts = w.Shape[0];
         long quarter = Math.Clamp(experts / 4, 8, 128);
         return InvariantMatvecItems(DiagnosticSwitches.MoeIntDotMaxItems > 0 ? DiagnosticSwitches.MoeIntDotMaxItems
+            : Q4zMoeDecodeItems(w, k) > 0 ? IntDotBeforeInt8Items(experts)
             : MoeSkinnyItems(n, w, k, slots) > quarter ? quarter
             : !MoeTensorCoreGemm(w, k) ? 128
             : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? IntDotBeforeInt8Items(experts)
@@ -930,10 +937,10 @@ internal sealed partial class GraphLowerer
             bool skTileMajor = (DiagnosticSwitches.MoeTileMajor & 1) != 0;
             Grid TileGrid(bool major, uint columnTiles, uint expertTiles) => major ? new Grid(expertTiles, columnTiles) : new Grid(columnTiles, expertTiles);
             var gemmX = x;
-            // Skinny batches on the expert-grouped FP8 decode GEMM (#2767, set below where it is emitted): they read E4M3 rows of x, so the
-            // gather and gemm_sk skip them.
-            long fp8Items = 0;
-            Func<Bindings, bool> isFp8 = b => fp8Items > 0 && items(b) > mv && items(b) <= fp8Items && tile(b) == MoeSkinnyTile;
+            // Skinny batches on the expert-grouped FP8 (#2767) or int4 (#2768) decode GEMM, set below where it is emitted: they read their own
+            // E4M3 / f16 rows of x, so the gather and gemm_sk skip them.
+            long decodeItems = 0;
+            Func<Bindings, bool> isDecode = b => decodeItems > 0 && items(b) > mv && items(b) <= decodeItems && tile(b) == MoeSkinnyTile;
             TensorRef? tokenCopy = null;
             long? tokenScales = null;
             Func<Bindings, bool> tokenRead = _ => false;
@@ -949,7 +956,7 @@ internal sealed partial class GraphLowerer
                 {
                     var readCondition = _launchCondition;
                     // (Not the batches of the int8 MMA GEMM: it quantizes the f32 rows, which the gate / up launches then store.)
-                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b) && !isFp8(b);
+                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b) && !isDecode(b);
                 }
 
                 _moeSortedStore = null;
@@ -968,7 +975,7 @@ internal sealed partial class GraphLowerer
                 // (No f16 rows for the batches of the int8 MMA GEMM, which reads q8_1 rows.)
                 bool tokenRows = tokenCopy is not null;
                 gemmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, routeTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
-                    out long? rangeScales, stored, b => isInt8(b) || isFp8(b) || (tokenRows && isNative(b) && readsTokens(b)));
+                    out long? rangeScales, stored, b => isInt8(b) || isDecode(b) || (tokenRows && isNative(b) && readsTokens(b)));
                 gargs = [Pointer(gemmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
                 groupedMacros["X_F16"] = "1";
                 groupedMacros["X_SORTED"] = "1";
@@ -1296,9 +1303,19 @@ internal sealed partial class GraphLowerer
                     long fp8Max = fp8Epilogue is not null && fp8Y.IsDense ? Math.Min(skinnyItems, Fp8MoeDecodeItems(n, w, fp8N, K, dualForm)) : 0;
                     if (fp8Max > mv)
                     {
-                        fp8Items = fp8Max;
+                        decodeItems = fp8Max;
                         EmitFp8MoeDecode(dualForm ? $"{label}x2 fused" : biased ? label + " +epilogue" : label, dualForm ? d.Nodes : biased ? bb.Nodes : [n], n, x, xs,
-                            rowsPerLead, perSlot, w, dualForm ? d.W2 : null, ids, fp8Y, fp8Epilogue!, fp8N, maxTiles, mv, fp8Max, isFp8, tiles, scratch, scratchArg,
+                            rowsPerLead, perSlot, w, dualForm ? d.W2 : null, ids, fp8Y, fp8Epilogue!, fp8N, maxTiles, mv, fp8Max, isDecode, tiles, scratch, scratchArg,
+                            dualForm ? d.Tables : biased ? bb.Tables : []);
+                    }
+
+                    // Batched decode over Q4Z_G32 experts (#2768): the expert-grouped int4 decode GEMM, the same stores.
+                    long q4zMax = fp8Epilogue is not null && fp8Y.IsDense && Q4zMoeDecodeFits(fp8N, K, dualForm) ? Math.Min(skinnyItems, Q4zMoeDecodeItems(w, K)) : 0;
+                    if (q4zMax > mv && decodeItems == 0)
+                    {
+                        decodeItems = q4zMax;
+                        EmitQ4zMoeDecode(dualForm ? $"{label}x2 fused" : biased ? label + " +epilogue" : label, dualForm ? d.Nodes : biased ? bb.Nodes : [n], n, x, xs,
+                            rowsPerLead, perSlot, w, dualForm ? d.W2 : null, ids, fp8Y, fp8Epilogue!, fp8N, maxTiles, mv, q4zMax, isDecode, tiles, scratch, scratchArg,
                             dualForm ? d.Tables : biased ? bb.Tables : []);
                     }
                 }
@@ -1316,7 +1333,7 @@ internal sealed partial class GraphLowerer
 
                     Emit(fusedSkinny ? $"{label}x2 fused skinny" : biased ? label + (bb.Source is null ? " skinny +bias" : " skinny +epilogue") : label + " skinny",
                         fusedSkinny ? d.Nodes : biased ? bb.Nodes : [n],
-                        [new KernelVariant(b => items(b) > mv && tile(b) == MoeSkinnyTile && !isFp8(b), skinnyKernel,
+                        [new KernelVariant(b => items(b) > mv && tile(b) == MoeSkinnyTile && !isDecode(b), skinnyKernel,
                             b => TileGrid(skTileMajor, Grid.Div(fusedSkinny ? dualN : N, fn * 16), tiles(b)))],
                         fusedSkinny ? dualArgs : biased ? biasArgs : gargs,
                         fusedSkinny ? dualReads : biased ? biasReads : [gemmX, w, scratch], [fusedSkinny ? d.Y : biased ? bb.Y! : y]);

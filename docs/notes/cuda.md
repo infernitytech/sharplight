@@ -118,6 +118,18 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   triton `fused_experts` on the same synthetic routing is level (464 vs 485 µs per layer at 64 rows, uniform). #2351's vLLM profile looked 2.8x
   faster because its `--words` prompts degenerate into repeated words that route into few experts: random-id prompts take vLLM's MoE 87 → 153 µs
   per call — compare MoE kernels only on equal routing (`bench/s2767_moe`, docs/benchmarks/2767.md).
+- Expert-grouped int4 decode for routed experts (#2768, docs/benchmarks/2768.md, `bench/s2768_moe`): batches of Q4Z_G32 experts (AWQ /
+  compressed-tensors int4 g32 with zero points) between the int-dot matvec and `Q4zMoeDecodeItemsPerExpert` = 4 items per expert are the
+  skinny batches (16-row routing tiles, `MoeSkinnyItems`) and run `gemm_q4z_moe_decode.cu` (`GraphLowerer.Q4zMoe.cs`) instead of the grouped
+  `gemm_cm2` over gathered f16 rows: one block per routing tile and group of column tiles, each warp's 32 weight rows copied through its own
+  cp.async ring (8 whole 20-byte blocks per row and stage, rows padded so the fragment reads are conflict-free), decoded in registers as
+  gemm_kq_native's KQ_FMT 61 (`(1024 + q) - (1024 + z)`, one rounding at `* d`) into m16n8k16 f16 MMAs; the B operand is the f16 copy of x
+  (`ActivationCode.F16`, per token for gate / up, per item for down; a row-ranged copy's scales via `X_RS`). Each block of 32 values feeds two
+  MMAs with K permuted inside the block (nibble masks of one code word, `__byte_perm` pairs of x), since the result does not depend on the
+  order. Off: `SHARPLIGHT_Q4Z_MOE_DECODE=0`; `SHARPLIGHT_Q4Z_MOE_DECODE_ITEMS`, `SHARPLIGHT_Q4Z_MOE_DECODE_CONFIG=rf,ks,rt,sg,stages,ct`.
+  **Findings:** 2 ring stages of 8 blocks beat deeper / smaller rings (more resident warps); 4-block stages lost ~10 %. The K-split reduction
+  buffer (`red`) is static shared memory on top of the rings — RF 4 with K split 4 does not fit 99 KB (`Q4zMoeDecodeFits`). Gate / up reads
+  ~1.49 TB/s, down ~1.41 TB/s at 64 rows (harness), against ~1.6 TB/s of a plain copy (#2767).
 - FP8 single rows decode through the hardware conversion (#2434, docs/benchmarks/2434.md): `load8_fp8` in CUDA C++ turns E4M3 code pairs
   into halves with `cvt.rn.f16x2.e4m3x2` (sm_89+, `FP8_CVT` in quant_fp8.slang; older NVRTC targets fall back to the integer form;
   `SHARPLIGHT_FP8_CVT=0` off) and scales by d instead of 256 d, so every weight is the same product bit for bit. The integer decode's
