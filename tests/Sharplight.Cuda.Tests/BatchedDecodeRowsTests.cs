@@ -43,6 +43,8 @@ public sealed partial class BatchedDecodeRowsTests
     [InlineData("mxfp4-moe", 12)]
     [InlineData("mxfp4-moe", 16)]
     [InlineData("mxfp4-moe", 40)]
+    [InlineData("fp8-moe", 4)]
+    [InlineData("fp8-moe", 9)]
     [InlineData("fp8-moe", 16)]
     [InlineData("fp8-moe", 40)]
     [InlineData("nvfp4", 4)]

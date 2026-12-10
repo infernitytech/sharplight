@@ -2460,6 +2460,47 @@ internal static class DiagnosticSwitches
     public static bool? Fp8DecodeStream { get; } = ReadBool("SHARPLIGHT_FP8_DECODE_STREAM");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP8_MOE_DECODE=0</c> (#2767): the expert-grouped skinny batches of block-scaled E4M3 expert stacks keep <c>gemm_sk</c> over
+    /// the expert-sorted f16 rows instead of the expert-grouped form of <c>gemm_fp8_decode.cu</c> (<c>F8D_MOE</c>, E4M3 rows of x). Null: on
+    /// where it applies (GraphLowerer.Fp8MoeDecodeItems).
+    /// </summary>
+    public static bool? Fp8MoeDecode { get; } = ReadBool("SHARPLIGHT_FP8_MOE_DECODE");
+
+    /// <summary>
+    /// Average (token, slot) items per expert up to which the expert-grouped FP8 decode GEMM serves the skinny batches
+    /// (<c>SHARPLIGHT_FP8_MOE_DECODE_ITEMS=n</c>, #2767), or null for the default (GraphLowerer.Fp8MoeDecodeItemsPerExpert).
+    /// </summary>
+    public static int? Fp8MoeDecodeItemsPerExpert { get; } = ReadInt("SHARPLIGHT_FP8_MOE_DECODE_ITEMS");
+
+    /// <summary>
+    /// The launch shape of the expert-grouped FP8 decode GEMM (<c>SHARPLIGHT_FP8_MOE_DECODE_CONFIG=rf,ks,rt,depth,ct</c>, #2767: weight fragments
+    /// per warp, warps splitting K, row tiles per block, K blocks in flight per warp, block tiles per block), for sweeps; null (unset or
+    /// malformed) for the per-shape default (GraphLowerer.Fp8MoeDecodeConfig).
+    /// </summary>
+    public static int[]? Fp8MoeDecodeConfig { get; } = ParseInts(Read("SHARPLIGHT_FP8_MOE_DECODE_CONFIG"), 5);
+
+    /// <summary>The <paramref name="count"/> comma-separated positive integers of <paramref name="text"/>, or null when it holds anything else.</summary>
+    private static int[]? ParseInts(string? text, int count)
+    {
+        var parts = text?.Split(',');
+        if (parts is null || parts.Length != count)
+        {
+            return null;
+        }
+
+        var values = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (!int.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out values[i]) || values[i] <= 0)
+            {
+                return null;
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_SPLIT=0</c> (#1943): decode batches of a single FP8 product above the streaming GEMM's rows keep the decode form's
     /// tiles even where its column tiles leave SMs idle, instead of the K-split launch (GraphLowerer.NativeFp8DecodeSplit). Null: on.
     /// </summary>

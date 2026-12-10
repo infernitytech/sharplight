@@ -105,6 +105,18 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
   gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
   at 1 row, so nothing here helps single-stream decode by more than ~2 %.
+- Expert-grouped FP8 decode for routed experts (#2767, docs/benchmarks/2767.md, `bench/s2767_moe`): skinny MoE batches (16-row routing
+  tiles, up to `Fp8MoeDecodeItemsPerExpert` = 4 items per expert on average) over block-scaled E4M3 experts in the split row layout
+  (f8e4m3_b128r: per row K codes then K/128 f32 scales) run `gemm_fp8_decode.cu` with `F8D_MOE` (`GraphLowerer.Fp8Moe.cs`) instead of
+  `gemm_sk`: one block per routing tile (grid.y) and group of column tiles (grid.x), the tile's expert / items from moe_route's scratch, the
+  items' E4M3 rows (quantize_fp8, per token or per (token, slot)) as the B fragments, the MoE epilogues (`NM_EPI2` gate / up, `NM_EPI1` router
+  weights) at the store. gemm_sk decoded the codes to f16 and ran f16 MMAs over gathered f16 rows; this streams each expert's rows once into
+  E4M3 MMAs. Off: `SHARPLIGHT_FP8_MOE_DECODE=0`; `SHARPLIGHT_FP8_MOE_DECODE_ITEMS`, `SHARPLIGHT_FP8_MOE_DECODE_CONFIG=rf,ks,rt,depth,ct`.
+  **Finding:** short rows (K = 512, Qwen4's down projection) were bound by per-block fixed cost (routing words, x rows, ring fill before the
+  first weight byte), not bandwidth: a block walking 4 column tiles took 146 → 117 µs (64 rows) and 120 → 80 µs (16 rows); the long gate / up
+  rows lose with it. A plain copy over the same expert chunks reads 1.53-1.65 TB/s; gate / up reaches ~1.6 TB/s. vLLM's triton fused_experts on
+  the same routing is slower (464 µs per layer at 64 rows, uniform routing) — #2351's vLLM profile rows were cheap because its random-word
+  prompts degenerated and routed into ~50-60 experts per step, not because of a better kernel.
 - FP8 single rows decode through the hardware conversion (#2434, docs/benchmarks/2434.md): `load8_fp8` in CUDA C++ turns E4M3 code pairs
   into halves with `cvt.rn.f16x2.e4m3x2` (sm_89+, `FP8_CVT` in quant_fp8.slang; older NVRTC targets fall back to the integer form;
   `SHARPLIGHT_FP8_CVT=0` off) and scales by d instead of 256 d, so every weight is the same product bit for bit. The integer decode's
