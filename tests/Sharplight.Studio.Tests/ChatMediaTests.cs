@@ -189,7 +189,9 @@ public sealed class ChatMediaTests
         var page = new ChatPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         var chat = page.Current!;
-        var window = new Avalonia.Controls.Window { Width = 1280, Height = 900, Content = new Views.ChatPage { DataContext = page } };
+        // A manual clock (#2799): on a loaded machine the tap's release came more than DictationShortcut.Hold after its press and counted as a hold.
+        var clock = new ManualTime();
+        var window = new Avalonia.Controls.Window { Width = 1280, Height = 900, Content = new Views.ChatPage(clock) { DataContext = page } };
         window.Show();
         try
         {
@@ -213,7 +215,7 @@ public sealed class ChatMediaTests
             // Held: the release of a modifier ends the press and transcribes.
             window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.Meta | RawInputModifiers.Shift);
             Assert.True(page.Media.IsRecording);
-            await Task.Delay(DictationShortcut.Hold + TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+            clock.Advance(DictationShortcut.Hold + TimeSpan.FromMilliseconds(100));
             window.KeyReleaseQwerty(PhysicalKey.MetaLeft, RawInputModifiers.Shift);
             await WaitFor(() => chat.InputText.Length > 0);
             Assert.False(page.Media.IsRecording);

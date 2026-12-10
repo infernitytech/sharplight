@@ -21,13 +21,21 @@ internal sealed partial class ChatPage : UserControl
     /// <summary>Below this page width the settings panel would leave the conversation about a hundred pixels (list 264 + panel 300).</summary>
     private const double SettingsPanelMinPageWidth = 1000;
 
-    private readonly DictationShortcut _dictation = new(TimeProvider.System);
+    private readonly DictationShortcut _dictation;
     private bool _stickToBottom = true;
     private bool _wasNarrow;
     private TopLevel? _keyboard;
 
     public ChatPage()
+        : this(TimeProvider.System)
     {
+    }
+
+    /// <summary>Creates the page with the clock that tells a held dictation shortcut from a tap (tests pass a manual one, #2799).</summary>
+    /// <param name="time">Measures how long the shortcut is held.</param>
+    internal ChatPage(TimeProvider time)
+    {
+        _dictation = new DictationShortcut(time);
         InitializeComponent();
         Input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
         Composer.AddHandler(DragDrop.DragOverEvent, OnDragOver);
