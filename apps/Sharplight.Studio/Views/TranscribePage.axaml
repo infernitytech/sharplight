@@ -3,6 +3,7 @@
              xmlns:sp="using:Sharplight.Studio.ViewModels.Speech"
              xmlns:iv="using:Sharplight.Studio.Views.Inference"
              xmlns:views="using:Sharplight.Studio.Views"
+             xmlns:vm="using:Sharplight.Studio.ViewModels"
              x:Class="Sharplight.Studio.Views.TranscribePage"
              x:DataType="sp:TranscribePageViewModel">
   <iv:InferenceFrame>
@@ -52,6 +53,18 @@
             </Panel>
             <TextBlock Classes="caption" Text="{Binding RecordHint}" IsVisible="{Binding !CanRecord}" TextWrapping="Wrap" />
             </StackPanel>
+            <!-- Automatic language (#2880): the spoken-language identifier that picks the language of a model that needs one -->
+            <DockPanel x:Name="LanguageIdentifierRow" IsVisible="{Binding ShowsLanguageIdentifier}">
+              <TextBlock DockPanel.Dock="Left" Classes="caption" Text="Language identified by" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <ComboBox ItemsSource="{Binding LanguageIdentifiers.Models}" SelectedItem="{Binding LanguageIdentifiers.SelectedModel}" HorizontalAlignment="Stretch"
+                        IsEnabled="{Binding !IsTranscribing}" ToolTip.Tip="The spoken-language identifier that chooses the language when Automatic is set">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ModelOptionViewModel">
+                    <TextBlock Text="{Binding Id}" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </DockPanel>
             <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
             <DockPanel>
               <Button DockPanel.Dock="Left" Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />

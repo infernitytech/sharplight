@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sharplight.Audio;
 using Sharplight.Models;
+using Sharplight.Speech;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
@@ -19,7 +20,8 @@ namespace Sharplight.Studio.ViewModels.Audio;
 /// The Audio page, for the audio kinds that are not speech: an audio codec (<c>audio-codec</c>: the input is encoded to codes and decoded again, the
 /// reconstruction can be played and exported), a voice activity detector (<c>voice-activity</c>: the speech segments of the input on a timeline), an audio-text
 /// embedding model (<c>audio-embedding</c>: zero-shot tagging of the input with candidate texts), a music generator (<c>music-generation</c>: music from a prompt,
-/// played and exported) and a source separator (<c>audio-separation</c>: the stems of the input, each played and exported on its own).
+/// played and exported), a source separator (<c>audio-separation</c>: the stems of the input, each played and exported on its own) and a spoken-language
+/// identifier (<c>spoken-language-identification</c>: the most probable languages of the input with their probabilities, #2880).
 /// The mode follows the kind of the chosen model. Built from the shared inference blocks; playback is the Speak page's (the system's player program).
 /// </summary>
 internal sealed partial class AudioPageViewModel : InferencePageViewModel
@@ -28,6 +30,10 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     private const string SegmentsName = "segments.txt";
     private const string MusicName = "music.wav";
     private const string TagsName = "tags.txt";
+    private const string LanguagesName = "languages.txt";
+
+    /// <summary>How many languages the Identify language mode lists.</summary>
+    internal const int IdentifiedLanguages = 5;
 
     private AudioBuffer? _audio;
     private string? _resultPath;
@@ -37,7 +43,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
     public AudioPageViewModel(StudioServices services, INavigator navigator)
-        : base(services, navigator, [ModelKinds.AudioCodec, ModelKinds.VoiceActivity, ModelKinds.AudioEmbedding, ModelKinds.MusicGeneration, ModelKinds.AudioGeneration, ModelKinds.AudioSeparation], "audio", CreateParameters(services))
+        : base(services, navigator, [ModelKinds.AudioCodec, ModelKinds.VoiceActivity, ModelKinds.AudioEmbedding, ModelKinds.MusicGeneration, ModelKinds.AudioGeneration, ModelKinds.AudioSeparation, ModelKinds.SpokenLanguageIdentification], "audio", CreateParameters(services))
     {
         InputPlayer = new AudioPlayerViewModel(services);
         ResultPlayer = new AudioPlayerViewModel(services);
@@ -143,6 +149,12 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     /// <summary>The page shows the voice activity result (the segments).</summary>
     public bool IsVoiceActivity => Mode == AudioMode.VoiceActivity;
 
+    /// <summary>The page identifies the spoken language of the input (a spoken-language identifier).</summary>
+    public bool IsLanguageIdentification => Mode == AudioMode.LanguageIdentification;
+
+    /// <summary>The result is a list of scored labels (tagging candidates or identified languages).</summary>
+    public bool ShowsScores => Mode is AudioMode.Tagging or AudioMode.LanguageIdentification;
+
     /// <summary>The text of the run button.</summary>
     public string RunText => Mode switch
     {
@@ -151,6 +163,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         AudioMode.Tagging => "Tag",
         AudioMode.Music => "Generate",
         AudioMode.Separation => "Separate",
+        AudioMode.LanguageIdentification => "Identify language",
         _ => "Run",
     };
 
@@ -164,6 +177,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             ? "Describe the music and optionally choose a melody (an audio file) for it to follow; the model generates it. Play it and save it as a WAV file."
             : "Describe the music or sound; the model generates it. Play it and save it as a WAV file.",
         AudioMode.Separation => "Split the mixture into its stems; play and save each one.",
+        AudioMode.LanguageIdentification => $"Identify the language spoken in the recording (its first 30 s): the {IdentifiedLanguages} most probable languages with their probabilities. "
+            + "On the Transcribe page this model also gives models that need a language an Automatic choice.",
         _ => "Load an audio codec or a voice activity model to start.",
     };
 
@@ -346,6 +361,10 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         {
             ShowTags(ParseTags(File.ReadAllLines(Archive.PathOf(record, TagsName))), string.Join(" · ", record.Metadata.Select(pair => $"{pair.Key}: {pair.Value}")));
         }
+        else if (File.Exists(Archive.PathOf(record, LanguagesName)))
+        {
+            ShowTags(ParseTags(File.ReadAllLines(Archive.PathOf(record, LanguagesName))), string.Join(" · ", record.Metadata.Select(pair => $"{pair.Key}: {pair.Value}")));
+        }
         else if (record.Files.Any(file => file.StartsWith("stem-", StringComparison.Ordinal)))
         {
             ShowStems(record.Files.Where(file => file.StartsWith("stem-", StringComparison.Ordinal)).Select(file => (file[5..^4], Archive.PathOf(record, file))).ToList(),
@@ -372,6 +391,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             ModelKinds.AudioEmbedding => AudioMode.Tagging,
             ModelKinds.MusicGeneration or ModelKinds.AudioGeneration => AudioMode.Music,
             ModelKinds.AudioSeparation => AudioMode.Separation,
+            ModelKinds.SpokenLanguageIdentification => AudioMode.LanguageIdentification,
             _ => AudioMode.None,
         };
         Panel.SetVisible("codebooks", Mode == AudioMode.Codec);
@@ -413,6 +433,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(IsLyricMusic));
         OnPropertyChanged(nameof(IsNegativePromptMusic));
         OnPropertyChanged(nameof(IsSeparation));
+        OnPropertyChanged(nameof(IsLanguageIdentification));
+        OnPropertyChanged(nameof(ShowsScores));
         OnPropertyChanged(nameof(NeedsAudio));
         OnPropertyChanged(nameof(RunText));
         OnPropertyChanged(nameof(ModeDescription));
@@ -558,6 +580,19 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                     [TagsName] = System.Text.Encoding.UTF8.GetBytes(string.Concat(tags.Select(t => FormattableString.Invariant($"{t.Label}\t{t.Score:0.0000}\n")))),
                 };
                 metadata["best"] = tags.Count > 0 ? tags[0].Label : "";
+            }
+            else if (mode == AudioMode.LanguageIdentification)
+            {
+                using var lease = await model.AcquireClientAsync<ISpokenLanguageIdentifier>(context.CancellationToken).ConfigureAwait(false);
+                context.Report(null, "Listening");
+                var identified = await lease.Client.IdentifyAsync(audio!, new SpokenLanguageIdentificationOptions { TopK = IdentifiedLanguages },
+                    context.CancellationToken).ConfigureAwait(false);
+                tags = [.. identified.Languages.Select(l => (LanguageLabel(l.Label), (double)l.Score))];
+                files = new Dictionary<string, byte[]>
+                {
+                    [LanguagesName] = System.Text.Encoding.UTF8.GetBytes(string.Concat(tags.Select(t => FormattableString.Invariant($"{t.Label}\t{t.Score:0.0000}\n")))),
+                };
+                metadata["language"] = identified.Language is { } best ? LanguageLabel(best) : "";
             }
             else if (mode == AudioMode.Separation)
             {
@@ -732,6 +767,14 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         }
 
         return result;
+    }
+
+    /// <summary>A language code as shown in the result: its English name and the code (<c>German (de)</c>), or the code alone when it has no known name.</summary>
+    /// <param name="code">The ISO 639 code.</param>
+    internal static string LanguageLabel(string code)
+    {
+        string name = SpeechLanguages.EnglishName(code);
+        return string.Equals(name, code, StringComparison.OrdinalIgnoreCase) ? code : $"{name} ({code})";
     }
 
     private void ShowTags(IReadOnlyList<(string Label, double Score)> tags, string summary)

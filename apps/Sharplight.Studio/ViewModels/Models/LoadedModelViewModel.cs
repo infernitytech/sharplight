@@ -33,7 +33,7 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         Sharplight.Models.ModelKinds.RobotAction => "Robotics",
         ModelKindCatalog.Embeddings or ModelKindCatalog.Reranker or Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding => "Search",
         Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => "Classify",
-        Sharplight.Models.ModelKinds.AudioCodec or Sharplight.Models.ModelKinds.VoiceActivity => "Audio",
+        Sharplight.Models.ModelKinds.AudioCodec or Sharplight.Models.ModelKinds.VoiceActivity or Sharplight.Models.ModelKinds.SpokenLanguageIdentification => "Audio",
         Sharplight.Models.ModelKinds.ImageClassification or Sharplight.Models.ModelKinds.ImageEmbedding or Sharplight.Models.ModelKinds.ObjectDetection
             or Sharplight.Models.ModelKinds.DepthEstimation or Sharplight.Models.ModelKinds.ImageSegmentation or Sharplight.Models.ModelKinds.SemanticSegmentation or Sharplight.Models.ModelKinds.Ocr
             or Sharplight.Models.ModelKinds.ImageUpscaling => "Vision",

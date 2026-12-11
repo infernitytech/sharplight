@@ -35,7 +35,7 @@ entries; where a page is ambiguous it goes with its output:
 | **Text** | Chat; Search; Classify | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers; text, zero-shot and token classification |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
-| **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity |
+| **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity, spoken-language identification |
 | **Data** | Time series; Protein / DNA (Bio) | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai); protein / DNA sequence models (ESM-2); protein structure (ESMFold) |
 | **Models** | Library, Discover, Downloads, Loaded, Storage (the tabs of the Models page); Tasks | |
 
@@ -733,6 +733,15 @@ when it was made less the end of its text). *Stop* ends the input: the recognize
 models (Kyutai STT) step their frames; every other recognizer (Whisper, Parakeet, ...) re-decodes the unconfirmed audio once per
 *Live update interval* (parameter, 1 s by default) and confirms what two passes agree on.
 
+*Automatic* language (#2880). A model that cannot detect the language itself (`ISpeechRecognizer.RequiresLanguage`: Canary, Nemotron, Cohere
+Transcribe) lists only its languages, one preselected. While a spoken-language identifier (kind `spoken-language-identification`, catalog entry
+`voxlingua107-ecapa`, SpeechBrain's ECAPA VoxLingua107; load it like any task model) is resident, the list starts with *Automatic* (the default
+then), and a *Language identified by* list under the input picks the identifier when several are loaded. A run with *Automatic* attaches the
+identifier to the recognizer (`recognizer.WithLanguageIdentifier(identifier)`): a file is identified from its first 30 s among the recognizer's
+languages, a live transcription holds its audio back until about 1 s of speech arrived (`LiveTranscriptionOptions.LanguageIdentificationWindow`),
+identifies it and transcribes the whole stream in that language. The result's language badge and summary say e.g. `de (identified)`
+(`transcript.json`: `Language`, `LanguageIdentified`). Translating, or a named language, runs the recognizer without the identifier.
+
 ![Transcribe](images/studio/studio-transcribe.png)
 
 **Speak** (text to speech, `ISpeechSynthesizer`). Type the text, optionally choose a voice (the choice appears when the model offers
@@ -814,6 +823,9 @@ voice)`). When it also clones (`IVoiceCloner`), *Create voice* takes a voice fro
 voice can be deleted. Saved voices join the decoder with `IVoicedAudioCodec.AddVoice(library, name)`, which streams token2wav's estimator cache from the
 library's file; Studio never `VoiceLibrary.Load`s them (~33 MB per second of recording). The Speak page lists no saved voices until its model is resident
 and offers only that model's family, so token2wav voices never reach it.
+
+In the *Identify language* mode (kind `spoken-language-identification`, `ISpokenLanguageIdentifier`, #2880) the page lists the five most probable
+languages of the recording (its first 30 s) with their probabilities as bars, e.g. *English (en) 97.1 %*; the run keeps them in `languages.txt`.
 
 **Licence notices.** A verified-catalog entry whose licence is `other` or a non-commercial one (`cc-by-nc-*`, `*-non-commercial-*`: OmniVoice, XTTS,
 Depth Anything 3 large, FLUX dev) shows its notes prominently: in Discover's *Verified* detail as a warning callout "Read the licence before you use this

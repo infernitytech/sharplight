@@ -57,7 +57,7 @@ internal sealed partial class NavigationViewModel : ObservableObject
                 Item("Transcribe", "Speech to text", main.Transcribe),
                 Item("Speak", "Text to speech", main.Speak),
                 Item("Converse", "Speech to speech: talk with a model that listens and answers aloud (Moshi)", main.Converse),
-                Item("Music & tools", "Generate music, separate sources, tag sounds, audio codecs and voice activity", main.Audio),
+                Item("Music & tools", "Generate music, separate sources, tag sounds, audio codecs, voice activity and spoken-language identification", main.Audio),
             ]),
             new("data", "Data", "IconStats",
             [

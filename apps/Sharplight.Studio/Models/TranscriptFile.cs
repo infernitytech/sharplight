@@ -15,6 +15,9 @@ internal sealed class TranscriptFile
     /// <summary>The language (code) the text is in, when known.</summary>
     public string? Language { get; set; }
 
+    /// <summary>A spoken-language identifier chose <see cref="Language"/> (the <b>Automatic</b> language of a model that needs one, #2880).</summary>
+    public bool LanguageIdentified { get; set; }
+
     /// <summary>The length of the audio, in seconds.</summary>
     public double DurationSeconds { get; set; }
 

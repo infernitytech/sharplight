@@ -206,7 +206,7 @@ internal static class ModelInspector
     {
         // Formats whose importer knows the kind from the folder layout alone: SeedVR (its checkpoint folder or transformer file), Hunyuan3D (config.yaml),
         // GLiNER (gliner_config.json), Pocket TTS (model.safetensors and tokenizer.json, no config.json), Kyutai's Moshi / STT / TTS releases and
-        // Demucs in the demucs package's Hub layout (a bag .yaml and one .safetensors per model).
+        // Demucs in the demucs package's Hub layout (a bag .yaml and one .safetensors per model), SpeechBrain's ECAPA language identifiers (hyperparams.yaml + checkpoints).
         if (KindByImporter(path, s_layoutFormats) is { } layoutKind)
         {
             return layoutKind;
@@ -262,7 +262,7 @@ internal static class ModelInspector
     }
 
     /// <summary>The importers asked for a kind from the folder layout, in order (see <see cref="InferKind"/>).</summary>
-    private static readonly string[] s_layoutFormats = ["seedvr", "hunyuan3d", "gliner", "pocket-tts", "moshi", "demucs"];
+    private static readonly string[] s_layoutFormats = ["seedvr", "hunyuan3d", "gliner", "pocket-tts", "moshi", "demucs", "speechbrain-language-id"];
 
     /// <summary>The kind the first of <paramref name="formats"/> whose importer recognizes <paramref name="path"/> reports, or null.</summary>
     private static string? KindByImporter(string path, IReadOnlyList<string> formats)
