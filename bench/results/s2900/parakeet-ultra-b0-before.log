@@ -1,0 +1,64 @@
+device vulkan: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition
+load 0.4 s
+[load] lower segment 0: 436 ms (1746 launches, 554 buffers)
+[load] upload segment 0: 152 ms, 1.22 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 139 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 139 pipelines, 105 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'encode': 90388 MiB available, 1486 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] lower segment 0: 6 ms (11 launches, 19 buffers)
+[load] upload segment 0: 3 ms, 0.02 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 8 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 147 pipelines, 111 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'predict': 90388 MiB available, 1486 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] lower segment 0: 0 ms (3 launches, 7 buffers)
+[load] upload segment 0: 2 ms, 0.01 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 4 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 151 pipelines, 120 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'joint': 90132 MiB available, 1742 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] lower segment 0: 21 ms (7 launches, 7 buffers)
+[load] upload segment 0: 4 ms, 0.00 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 7 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 158 pipelines, 124 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'log_mel': 90132 MiB available, 1742 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] record : 12 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record F=100,floor((F+1)/2)=50,floor((floor((F+1)/2)+1)/2)=25,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=13,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=25 skip:1618: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record : 0 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record : 0 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record F=200,floor((F+1)/2)=100,floor((floor((F+1)/2)+1)/2)=50,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=25,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=49 skip:1618: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record F=300,floor((F+1)/2)=150,floor((floor((F+1)/2)+1)/2)=75,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=38,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=75 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+3.0001 s: new     10.1 ms, seen      8.1 ms :: sollte. Einmal schenkte sie ihm
+[load] record F=326,floor((F+1)/2)=163,floor((floor((F+1)/2)+1)/2)=82,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=41,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=81 skip:1618: 1 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+3.2655 s: new     10.0 ms, seen      8.1 ms :: geben sollte. Einmal schenkte sie ihm an
+[load] record F=353,floor((F+1)/2)=177,floor((floor((F+1)/2)+1)/2)=89,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=45,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=89 skip:1618: 1 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+3.5310 s: new      9.5 ms, seen      8.9 ms :: sollte. Einmal schenkte sie ihm ein
+[load] record F=379,floor((F+1)/2)=190,floor((floor((F+1)/2)+1)/2)=95,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=48,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=95 skip:1618: 1 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+3.7964 s: new     10.1 ms, seen      8.4 ms :: sollte. Einmal schenkte sie ihm ein Käppchen
+[load] record F=406,floor((F+1)/2)=203,floor((floor((F+1)/2)+1)/2)=102,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=51,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=101 skip:1618: 1 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+4.0619 s: new     11.1 ms, seen      9.1 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von
+[load] record F=432,floor((F+1)/2)=216,floor((floor((F+1)/2)+1)/2)=108,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=54,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=107 skip:1618: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+4.3274 s: new     12.8 ms, seen      9.4 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von roten.
+[load] record F=459,floor((F+1)/2)=230,floor((floor((F+1)/2)+1)/2)=115,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=58,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=115 skip:1618: 1 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+4.5929 s: new     11.6 ms, seen      9.4 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von roten.
+[load] record F=485,floor((F+1)/2)=243,floor((floor((F+1)/2)+1)/2)=122,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=61,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=121 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+4.8583 s: new     12.7 ms, seen     10.3 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sammeln.
+[load] record F=512,floor((F+1)/2)=256,floor((floor((F+1)/2)+1)/2)=128,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=64,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=127 skip:1618: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+5.1238 s: new     14.5 ms, seen      9.9 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand,
+[load] record F=538,floor((F+1)/2)=269,floor((floor((F+1)/2)+1)/2)=135,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=68,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=135 skip:1618: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+5.3892 s: new     15.3 ms, seen     13.8 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand,
+[load] record F=565,floor((F+1)/2)=283,floor((floor((F+1)/2)+1)/2)=142,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=71,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=141 skip:1618: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+5.6547 s: new     16.5 ms, seen     14.5 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand.
+[load] record F=592,floor((F+1)/2)=296,floor((floor((F+1)/2)+1)/2)=148,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=74,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=147 skip:1618: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+5.9202 s: new     17.5 ms, seen     12.3 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand.
+[load] record F=618,floor((F+1)/2)=309,floor((floor((F+1)/2)+1)/2)=155,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=78,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=155 skip:1618: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+6.1857 s: new     18.2 ms, seen     12.8 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand.
+[load] record F=645,floor((F+1)/2)=323,floor((floor((F+1)/2)+1)/2)=162,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=81,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=161 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+6.4511 s: new     15.8 ms, seen     12.8 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil
+[load] record F=671,floor((F+1)/2)=336,floor((floor((F+1)/2)+1)/2)=168,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=84,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=167 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+6.7166 s: new     15.2 ms, seen     12.7 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm
+[load] record F=698,floor((F+1)/2)=349,floor((floor((F+1)/2)+1)/2)=175,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=88,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=175 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+6.9821 s: new     15.8 ms, seen     13.5 ms :: Sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm das so
+[load] record F=724,floor((F+1)/2)=362,floor((floor((F+1)/2)+1)/2)=181,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=91,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=181 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+7.2476 s: new     16.8 ms, seen     13.9 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm das so wurde
+[load] record F=751,floor((F+1)/2)=376,floor((floor((F+1)/2)+1)/2)=188,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=94,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=187 skip:1618: 15 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+7.5130 s: new     29.6 ms, seen     15.0 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm das so wohl stand,
+[load] record F=777,floor((F+1)/2)=389,floor((floor((F+1)/2)+1)/2)=195,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=98,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=195 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+7.7785 s: new     18.2 ms, seen     17.2 ms :: Sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm das so wohl stand,
+[load] record F=804,floor((F+1)/2)=402,floor((floor((F+1)/2)+1)/2)=201,floor((floor((floor((F+1)/2)+1)/2)+1)/2)=101,2*floor((floor((floor((F+1)/2)+1)/2)+1)/2)-1=201 skip:1618: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+8.0440 s: new     17.1 ms, seen     13.5 ms :: sollte. Einmal schenkte sie ihm ein Käppchen von rotem Sand, und weil ihm das so wohl stand,
+summary: new median 15.3 ms (max 29.6), seen median 12.7 ms (max 17.2), ratio of medians 1.21, texts differing new vs seen: 0

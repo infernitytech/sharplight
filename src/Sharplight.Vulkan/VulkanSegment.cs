@@ -1576,6 +1576,12 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
     private int NextChunk(int chunk, double ms) => NextChunk(chunk, ms, _dev.SubmissionBudgetMs);
 
+    // A new run shape is planned from a measured shape of the same segment when no symbol grows by more than this factor (#2900); larger steps are
+    // calibrated. The estimate is the measured shape's launch times times EstimateMargin * scale^2 (attention-like launches grow with the square of a
+    // sequence length), refined from the real run.
+    private const double MaxEstimateScale = 4;
+    private const double EstimateMargin = 1.5;
+
     private sealed class Chunk
     {
         public int Start;
@@ -1588,14 +1594,25 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     {
         public double[] Est = [];
         public List<Chunk> Chunks = [];
+
+        /// <summary>The values of the program's symbols this plan was built for.</summary>
+        public long[] Shape = [];
+
+        /// <summary>True while <see cref="Est"/> is extrapolated from another shape and not yet refined by a run of this one.</summary>
+        public bool Estimated;
+
+        public long LastUse;
     }
 
     private readonly Dictionary<string, Plan> _plans = [];
+    private long _planClock;
 
     /// <summary>
-    /// First execution of a binding set: run it in small measured submissions and derive the plan. Later executions replay the
-    /// plan, one submission (waited on) per chunk of roughly <see cref="VulkanDevice.SubmissionBudgetMs"/>. A chunk that turns
-    /// out to run much longer than estimated (e.g. attention over a longer past) is re-estimated and split further.
+    /// Budgeted execution: one submission (waited on) per chunk of roughly <see cref="VulkanDevice.SubmissionBudgetMs"/> of estimated GPU time.
+    /// The first shape of the segment is run in small measured submissions (<see cref="MeasureLaunches"/>) and planned from its launch times; a later
+    /// new shape is planned at once from the nearest measured shape (<see cref="Extrapolate"/>, scaled conservatively) and refined from the times
+    /// of its own run (#2900: a calibration per new shape cost a few dozen ms per new input length here, seconds on a DGX Spark before #2870). A
+    /// chunk that runs much longer than estimated (e.g. attention over a longer past) is re-estimated and split further.
     /// </summary>
     private void ExecuteBudgeted(string key, Bindings bindings, IReadOnlySet<Value> skipDownloads)
     {
@@ -1603,23 +1620,40 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
         if (!_plans.TryGetValue(key, out var plan))
         {
-            long calibrationStart = Stopwatch.GetTimestamp();
-            var est = MeasureLaunches(bindings, skipDownloads, CalibrationChunk, ramp: true);
-            var built = BuildPlan(est, bindings, skipDownloads);
-            _plans[key] = built;
-            LastGpuMs = est.Sum();
-            if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
+            long planStart = Stopwatch.GetTimestamp();
+            var shape = _program.Symbols.Select(s => bindings[s]).ToArray();
+            var timingLog = DiagnosticSwitches.TimingLog(_options);
+            EvictOldestPlan();
+            if (DiagnosticSwitches.BudgetEstimate && Extrapolate(shape) is { } guess)
             {
-                timingLog($"[load] budget plan {key}: {est.Length} launches measured in {_lastMeasureSubmissions} submission(s), "
-                    + $"{Stopwatch.GetElapsedTime(calibrationStart).TotalMilliseconds:F1} ms wall, {LastGpuMs:F2} ms GPU, {built.Chunks.Count} chunk(s)");
+                plan = BuildPlan(guess.Est, bindings, skipDownloads);
+                plan.Shape = shape;
+                plan.Estimated = true;
+                _plans[key] = plan;
+                timingLog?.Invoke($"[load] budget plan {key}: {guess.Est.Length} launches estimated from {guess.From} (x{guess.Factor:F2}), "
+                    + $"{plan.Chunks.Count} chunk(s), {Stopwatch.GetElapsedTime(planStart).TotalMilliseconds:F1} ms to plan");
             }
-
-            return;
+            else
+            {
+                var est = MeasureLaunches(bindings, skipDownloads, CalibrationChunk, ramp: true);
+                var built = BuildPlan(est, bindings, skipDownloads);
+                built.Shape = shape;
+                built.LastUse = ++_planClock;
+                _plans[key] = built;
+                LastGpuMs = est.Sum();
+                timingLog?.Invoke($"[load] budget plan {key}: {est.Length} launches measured in {_lastMeasureSubmissions} submission(s), "
+                    + $"{Stopwatch.GetElapsedTime(planStart).TotalMilliseconds:F1} ms wall, {LastGpuMs:F2} ms GPU, {built.Chunks.Count} chunk(s)");
+                return;
+            }
         }
+
+        plan.LastUse = ++_planClock;
         double total = 0;
         bool replan = false;
-        foreach (var c in plan.Chunks)
+        var chunkMs = new double[plan.Chunks.Count];
+        for (int ci = 0; ci < plan.Chunks.Count; ci++)
         {
+            var c = plan.Chunks[ci];
             var fence = _fence;
             _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
             var cb = c.Cb;
@@ -1627,8 +1661,9 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             _dev.Submit(cb, fence);
             _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
             double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            chunkMs[ci] = ms;
             total += ms;
-            if (ms > 2 * _dev.SubmissionBudgetMs && c.End - c.Start > 1)
+            if (!plan.Estimated && ms > 2 * _dev.SubmissionBudgetMs && c.End - c.Start > 1)
             {
                 double f = ms / Math.Max(c.EstMs, 1e-3);
                 for (int i = c.Start; i < c.End; i++)
@@ -1640,6 +1675,19 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             }
         }
         LastGpuMs = total;
+        if (plan.Estimated)
+        {
+            // The run's chunk times replace the extrapolation: each chunk's launches keep their relative estimates, scaled to the chunk's time. The
+            // plan is rebuilt only when the refined estimates chunk differently (the conservative extrapolation usually over-splits long runs).
+            Refine(plan.Est, plan.Chunks.Select(c => (c.Start, c.End, c.EstMs)).ToList(), chunkMs);
+            plan.Estimated = false;
+            int before = plan.Chunks.Count;
+            int after = Chunking(plan.Est, _dev.SubmissionBudgetMs, MaxLaunchesPerCommandBuffer).Count;
+            replan |= after != before;
+            DiagnosticSwitches.TimingLog(_options)?.Invoke($"[load] budget plan {key} refined from its run ({total:F2} ms in {before} submission(s)): "
+                + $"{plan.Est.Sum():F2} ms estimated, {after} chunk(s)");
+        }
+
         if (replan)
         {
             foreach (var c in plan.Chunks)
@@ -1647,35 +1695,186 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                 FreeCb(c.Cb);
             }
 
-            _plans[key] = BuildPlan(plan.Est, bindings, skipDownloads);
+            var rebuilt = BuildPlan(plan.Est, bindings, skipDownloads);
+            rebuilt.Shape = plan.Shape;
+            rebuilt.LastUse = plan.LastUse;
+            _plans[key] = rebuilt;
         }
+    }
+
+    /// <summary>
+    /// Launch times of a new shape estimated from the measured plan whose shape is nearest (<see cref="ChooseReference"/>), or null when no measured
+    /// shape is close enough. The times are scaled by <see cref="EstimateMargin"/> times the square of the largest growth of a symbol; launches the
+    /// reference did not run (conditional launches, time 0) take the largest time among their measured neighbours or the mean launch time.
+    /// </summary>
+    private (double[] Est, string From, double Factor)? Extrapolate(long[] shape)
+    {
+        var measured = _plans.Where(p => !p.Value.Estimated && p.Value.Shape.Length == shape.Length).ToList();
+        int best = ChooseReference(shape, measured.Select(p => p.Value.Shape).ToList(), out double scale);
+        if (best < 0)
+        {
+            return null;
+        }
+
+        var reference = measured[best];
+        double factor = EstimateMargin * scale * scale;
+        return (EstimateFrom(reference.Value.Est, factor), reference.Key, factor);
+    }
+
+    /// <summary>
+    /// The index of the shape in <paramref name="measured"/> to estimate <paramref name="shape"/> from, or -1: the one whose largest growth factor to
+    /// <paramref name="shape"/> (<paramref name="scale"/>, at least 1; a symbol that shrinks counts 1) is smallest, then the nearest in log distance.
+    /// A shape where a symbol grows from 0, or by more than <see cref="MaxEstimateScale"/>, is no reference.
+    /// </summary>
+    internal static int ChooseReference(long[] shape, IReadOnlyList<long[]> measured, out double scale)
+    {
+        int best = -1;
+        scale = 1;
+        double bestDistance = double.MaxValue;
+        for (int m = 0; m < measured.Count; m++)
+        {
+            double r = 1;
+            double distance = 0;
+            bool usable = true;
+            for (int i = 0; i < shape.Length; i++)
+            {
+                long n = shape[i];
+                long o = measured[m][i];
+                if (n == o)
+                {
+                    continue;
+                }
+
+                distance += Math.Abs(Math.Log((n + 1.0) / (o + 1.0)));
+                if (n > o)
+                {
+                    if (o <= 0)
+                    {
+                        usable = false;
+                        break;
+                    }
+
+                    r = Math.Max(r, (double)n / o);
+                }
+            }
+
+            if (!usable || r > MaxEstimateScale)
+            {
+                continue;
+            }
+
+            if (best < 0 || r < scale || (r == scale && distance < bestDistance))
+            {
+                best = m;
+                scale = r;
+                bestDistance = distance;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>The launch times <paramref name="measured"/> times <paramref name="factor"/>, with a stand-in for launches measured at 0.</summary>
+    internal static double[] EstimateFrom(double[] measured, double factor)
+    {
+        var positive = measured.Where(v => v > 0).ToList();
+        double mean = positive.Count > 0 ? positive.Average() : 0;
+        var est = new double[measured.Length];
+        for (int i = 0; i < measured.Length; i++)
+        {
+            double v = measured[i];
+            if (v <= 0)
+            {
+                for (int j = Math.Max(0, i - 2); j <= Math.Min(measured.Length - 1, i + 2); j++)
+                {
+                    v = Math.Max(v, measured[j]);
+                }
+
+                v = Math.Max(v, mean);
+            }
+
+            est[i] = v * factor;
+        }
+
+        return est;
+    }
+
+    /// <summary>Scales the launch times of each chunk <c>[Start, End)</c> of estimated time <c>EstMs</c> so they sum to the chunk's measured time.</summary>
+    internal static void Refine(double[] est, IReadOnlyList<(int Start, int End, double EstMs)> chunks, IReadOnlyList<double> measuredMs)
+    {
+        for (int ci = 0; ci < chunks.Count; ci++)
+        {
+            var (start, end, estMs) = chunks[ci];
+            if (end <= start)
+            {
+                continue;
+            }
+
+            for (int i = start; i < end; i++)
+            {
+                est[i] = estMs > 0 ? est[i] * measuredMs[ci] / estMs : measuredMs[ci] / (end - start);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The chunks <c>[Start, End)</c> of consecutive launches whose estimated times stay within <paramref name="budgetMs"/> (a launch above it
+    /// alone), at most <paramref name="maxLaunches"/> launches each, and their estimated times.
+    /// </summary>
+    internal static List<(int Start, int End, double EstMs)> Chunking(double[] est, double budgetMs, int maxLaunches)
+    {
+        var chunks = new List<(int Start, int End, double EstMs)>();
+        int start = 0;
+        double sum = 0;
+        for (int i = 0; i <= est.Length; i++)
+        {
+            bool end = i == est.Length;
+            if (end || (i > start && (sum + est[i] > budgetMs || i - start >= maxLaunches)))
+            {
+                if (i > start)
+                {
+                    chunks.Add((start, i, sum));
+                }
+
+                start = i;
+                sum = 0;
+            }
+
+            if (!end)
+            {
+                sum += est[i];
+            }
+        }
+
+        return chunks;
+    }
+
+    /// <summary>Keeps the plan cache bounded like the recordings (<see cref="MaxRecordings"/>, least recently used first out).</summary>
+    private void EvictOldestPlan()
+    {
+        if (_plans.Count < MaxRecordings)
+        {
+            return;
+        }
+
+        var oldest = _plans.MinBy(p => p.Value.LastUse);
+        foreach (var c in oldest.Value.Chunks)
+        {
+            FreeCb(c.Cb);
+        }
+
+        _plans.Remove(oldest.Key);
     }
 
     private Plan BuildPlan(double[] est, Bindings bindings, IReadOnlySet<Value> skipDownloads)
     {
         var launches = _program.Launches;
         var plan = new Plan { Est = est };
-        double budget = _dev.SubmissionBudgetMs;
-        int start = 0;
-        double sum = 0;
-        for (int i = 0; i <= launches.Count; i++)
+        foreach (var (start, end, sum) in Chunking(est, _dev.SubmissionBudgetMs, MaxLaunchesPerCommandBuffer))
         {
-            bool end = i == launches.Count;
-            if (end || (i > start && (sum + est[i] > budget || i - start >= MaxLaunchesPerCommandBuffer)))
-            {
-                if (i > start)
-                {
-                    plan.Chunks.Add(new Chunk { Start = start, End = i, EstMs = sum });
-                }
-
-                start = i;
-                sum = 0;
-            }
-            if (!end)
-            {
-                sum += est[i];
-            }
+            plan.Chunks.Add(new Chunk { Start = start, End = end, EstMs = sum });
         }
+
         if (plan.Chunks.Count == 0)
         {
             plan.Chunks.Add(new Chunk { Start = 0, End = 0 });

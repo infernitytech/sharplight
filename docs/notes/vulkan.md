@@ -16,12 +16,27 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   that times several cases in one process, only the first is at P0, so compare cases one per process or log
   `nvidia-smi --query-gpu=pstate,pcie.link.gen.current -lms 100`.
 
-- Submission budget (`DeviceInfo.SubmissionBudgetMs`, 250 ms on integrated GPUs such as the DGX Spark GB10, `SHARPLIGHT_SUBMISSION_BUDGET_MS` / `DeviceOptions.SubmissionBudget`):
-  `VulkanSegment.ExecuteBudgeted` measures each new run shape (recording key) before it plans its submissions, and runs synchronously. The
-  measurement starts with one launch per submission and doubles the chunk while the last one ran below 1/8 of the budget (#2870,
-  docs/benchmarks/2870.md): one submission + fence per launch cost Nemotron ASR's 2,679-launch streaming encoder 1.6 s per shape on the
-  RTX PRO 6000 and put live transcription on a GB10 15-24 s behind real time. Reproduce integrated-GPU behaviour on a discrete GPU with
-  `SHARPLIGHT_SUBMISSION_BUDGET_MS=250`; `SHARPLIGHT_LOAD_TIMING=1` prints a `[load] budget plan` line per measured shape (submissions, wall, GPU ms).
+- Submission budget (`DeviceInfo.SubmissionBudgetMs`, `SHARPLIGHT_SUBMISSION_BUDGET_MS` / `DeviceOptions.SubmissionBudget`): 250 ms on every
+  Vulkan `IntegratedGpu` (NVIDIA DGX Spark GB10, AMD / Intel integrated GPUs on Windows and Linux alike), 0 (no budget, one asynchronous submission
+  per run) on discrete GPUs. `VulkanSegment.ExecuteBudgeted` splits a run into submissions of about the budget, each waited on, planned from
+  per-launch GPU times:
+  - The segment's first run shape (recording key) is measured: one launch, then doubling submissions while the last ran below 1/8 of the budget
+    (#2870, docs/benchmarks/2870.md; one submission + fence per launch had cost Nemotron ASR's 2,679-launch encoder 1.6 s per shape here and
+    put live transcription on a GB10 15-24 s behind real time).
+  - Every later new shape is planned at once from the measured shape it grows least from (`ChooseReference`: a shrinking symbol counts 1; no
+    symbol may grow more than 4x or from 0, else it is measured), its launch times x 1.5 x growth² (attention grows with the square of a sequence
+    length), then runs as planned and the chunks' wall times rescale the estimates (`Refine`); the plan is re-recorded only if that changes its
+    chunking (#2900, docs/benchmarks/2900.md). A new shape so costs one recording (3-8 ms for 1,700-3,300 launches) like on a discrete GPU, not
+    a calibration (+18-28 ms here, seconds on the GB10's cores and driver before #2870). `SHARPLIGHT_VK_BUDGET_ESTIMATE=0` measures every shape.
+  - A chunk that runs above twice the budget is re-estimated and split again. Plans are LRU-bounded like recordings (256).
+  - Why keep 250 ms (checked in #2900): a GPU that drives a display (or shares the desktop's GPU scheduler) freezes the desktop for as long as one
+    submission runs, and long ones trip watchdogs (Windows TDR 2 s by default; Linux amdgpu / i915 job timeouts reset the GPU). The engine cannot
+    tell a headless GB10 from one with a desktop session, and with plans from estimates the budget now costs only one fence wait per ~250 ms of
+    GPU work (runs below 250 ms are one submission, as unbudgeted), so it stays the default; a headless server may set
+    `DeviceOptions.SubmissionBudget = TimeSpan.Zero` (or `SHARPLIGHT_SUBMISSION_BUDGET_MS=0`) to submit asynchronously like a discrete GPU.
+  - Reproduce integrated-GPU behaviour on a discrete GPU with `SHARPLIGHT_SUBMISSION_BUDGET_MS=250`; `SHARPLIGHT_LOAD_TIMING=1` prints a
+    `[load] budget plan` line per new shape (measured: submissions, wall, GPU ms; estimated: reference, factor, chunks) and one per refinement.
+    `bench/NewShapeBench` times a new vs a seen input length (speech recognizers, text generators).
 
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every

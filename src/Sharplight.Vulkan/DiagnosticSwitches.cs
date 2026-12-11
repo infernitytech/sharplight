@@ -29,6 +29,8 @@ namespace Sharplight.Vulkan;
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>: print load-phase timings (pipeline creation, upload) to stderr.</item>
 /// <item><c>SHARPLIGHT_SUBMISSION_BUDGET_MS=ms</c>: overrides the per-device submission budget (0 disables slicing); the
 /// <c>submission_budget_ms</c> device setting wins over it.</item>
+/// <item><c>SHARPLIGHT_VK_BUDGET_ESTIMATE=0</c>: with a submission budget, measure every new run shape in its own calibration (#2870) instead
+/// of planning it from the nearest measured shape of the same segment and refining that plan from the real run (#2900).</item>
 /// <item><c>SHARPLIGHT_CONCURRENT_WORKGROUPS=n</c>: overrides the per-device workgroup sizing hint
 /// (<see cref="Runtime.DeviceInfo.ConcurrentWorkgroups"/>; 0 sizes for a large GPU); the <c>concurrent_workgroups</c> device setting wins over it.</item>
 /// <item><c>SHARPLIGHT_VK_DEVICES=i[,j...]</c>: list only the Vulkan devices with these enumeration indices (pins a process
@@ -93,6 +95,12 @@ internal static class DiagnosticSwitches
     internal static Action<string>? TimingLog(CompileOptions? options) => options?.TimingLog ?? (LoadTiming ? StandardError : null);
 
     private static readonly Action<string> StandardError = line => Console.Error.WriteLine(line);
+
+    /// <summary>
+    /// True when a budgeted segment plans a new run shape from the nearest measured one (the default, #2900); <c>SHARPLIGHT_VK_BUDGET_ESTIMATE=0</c>
+    /// calibrates every new shape.
+    /// </summary>
+    public static bool BudgetEstimate { get; } = ReadBool("SHARPLIGHT_VK_BUDGET_ESTIMATE") is not false;
 
     /// <summary>True when <see cref="VulkanDriverWorkarounds"/> apply (the default; <c>SHARPLIGHT_VK_WORKAROUNDS=0</c> turns the table off).</summary>
     public static bool DriverWorkarounds { get; } = ReadBool("SHARPLIGHT_VK_WORKAROUNDS") is not false;

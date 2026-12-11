@@ -1,0 +1,33 @@
+device vulkan: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition
+load 0.6 s
+[load] lower segment 0: 551 ms (3280 launches, 783 buffers)
+[load] upload segment 0: 659 ms, 6.96 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 187 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 187 pipelines, 192 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 84220 MiB available, 7610 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+[load] record T=10,U=1,R=1,empty_runs=1 skip:2009: 12 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1,U=1,R=1,empty_runs=1 skip:2009: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=27,U=1,R=1,empty_runs=1 skip:2009: 9 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  20 words: new     71.9 ms, seen     61.8 ms :: .  1. the quick brown fox
+[load] record T=34,U=1,R=1,empty_runs=1 skip:2009: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  27 words: new     71.4 ms, seen     64.2 ms ::  lazy dog while seven bright stars shine above
+[load] record T=41,U=1,R=1,empty_runs=1 skip:2009: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  34 words: new     70.5 ms, seen     64.7 ms ::  above an old quiet harbor town the quick
+[load] record T=48,U=1,R=1,empty_runs=1 skip:2009: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  41 words: new     71.1 ms, seen     64.7 ms ::  quick brown fox jumps over a lazy dog
+[load] record T=55,U=1,R=1,empty_runs=1 skip:2009: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  48 words: new     75.5 ms, seen     68.9 ms ::  dog while seven bright stars shine above an
+[load] record T=62,U=1,R=1,empty_runs=1 skip:2009: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  55 words: new     71.8 ms, seen     69.5 ms ::  an old quiet harbor town the quick brown
+[load] record T=69,U=1,R=1,empty_runs=1 skip:2009: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  62 words: new     82.3 ms, seen     75.2 ms ::  brown fox jumps over a lazy dog while
+[load] record T=76,U=1,R=1,empty_runs=1 skip:2009: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  69 words: new     80.0 ms, seen     75.4 ms ::  while seven bright stars shine above an old
+[load] record T=83,U=1,R=1,empty_runs=1 skip:2009: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  76 words: new     80.8 ms, seen     75.8 ms ::  old quiet harbor town the quick brown fox
+[load] record T=90,U=1,R=1,empty_runs=1 skip:2009: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  83 words: new     81.1 ms, seen     76.1 ms ::  fox jumps over a lazy dog while seven
+[load] record T=97,U=1,R=1,empty_runs=1 skip:2009: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  90 words: new     81.2 ms, seen     76.9 ms ::  seven bright stars shine above an old quiet
+[load] record T=104,U=1,R=1,empty_runs=1 skip:2009: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+  97 words: new     83.9 ms, seen     79.2 ms ::  quiet harbor town the quick brown fox jumps
+summary: new median 80.0 ms (max 83.9), seen median 75.2 ms (max 79.2), ratio of medians 1.06, texts differing new vs seen: 0
