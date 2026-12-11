@@ -697,6 +697,66 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// Generated elementwise kernels with four elements per thread (#2818, #2889; A/B with <c>SHARPLIGHT_ELEMENTWISE_VEC4=0</c>): the
+    /// Qwen4-35B-A3B hyper-connection injection x + y · inject ([T, 4, 2048] f32, x dense, y broadcast over the streams, inject along the
+    /// last axis) and a [T, 8192] f32 chain sigmoid(a · b) + c of three dense activations. The inputs are concatenations and the outputs
+    /// are read by one, so every operand lives in the activation arena (the <c>float4</c> form). Prints the GPU µs (min over runs) of
+    /// the two elementwise launches and their bandwidth; every provider (<c>SHARPLIGHT_TEST_PROVIDER</c>).
+    /// </summary>
+    [Theory]
+    [InlineData(512)]
+    [InlineData(2048)]
+    public void ElementwiseVector(int rows)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        GpuNeighbours.WarnIfShared();
+        const int H = 2048;
+        const int Wide = 8192;
+        var tg = new TG();
+        var b = tg.B;
+        var xa = tg.InF("xa", TG.T, 2, H);
+        var xb = tg.InF("xb", TG.T, 2, H);
+        var y = tg.InF("y", TG.T, 1, H);
+        var inject = tg.InF("inject", TG.T, 4, 1);
+        var x = b.Concat(1, xa, xb);
+        var streams = b.Add(x, b.Mul(y, inject));
+        b.Output("streams", b.Concat(1, streams, xa));
+        var aa = tg.InF("aa", TG.T, Wide / 2);
+        var ab = tg.InF("ab", TG.T, Wide / 2);
+        var ba = tg.InF("ba", TG.T, Wide / 2);
+        var bb = tg.InF("bb", TG.T, Wide / 2);
+        var ca = tg.InF("ca", TG.T, Wide / 2);
+        var cb = tg.InF("cb", TG.T, Wide / 2);
+        var chain = b.Add(b.Sigmoid(b.Mul(b.Concat(1, aa, ab), b.Concat(1, ba, bb))), b.Concat(1, ca, cb));
+        b.Output("chain", b.Concat(1, chain, aa));
+        using var m = Compile(b.Build(), rows);
+        foreach (var (v, n) in new[] { (xa, 2L * H), (xb, 2L * H), (y, (long)H), (inject, 4L), (aa, Wide / 2L), (ab, Wide / 2L), (ba, Wide / 2L), (bb, Wide / 2L), (ca, Wide / 2L), (cb, Wide / 2L) })
+        {
+            Feed(m, v, n * rows);
+        }
+
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Scalars["n_past"] = 0;
+        m.Run(p);
+        var seg = (IProfiledSegment)m.Segments[0];
+        var warm = System.Diagnostics.Stopwatch.StartNew();
+        while (warm.ElapsedMilliseconds < 500)
+        {
+            m.Run(p);
+        }
+
+        var best = MinPerRun(seg, () => m.Run(p), 100);
+        foreach (var (key, ms) in best.Where(e => !e.Key.Contains("Concat", StringComparison.Ordinal)).OrderByDescending(e => e.Value))
+        {
+            Console.WriteLine($"BENCH elementwise T={rows} vec4={Sharplight.Shaders.DiagnosticSwitches.ElementwiseVector?.ToString() ?? "default"} {key,-50} {ms * 1000,8:F1} us");
+        }
+
+        Console.WriteLine($"  injection {3.0 * rows * 4 * H * 4 / 1e6:F1} MB, chain {4.0 * rows * Wide * 4 / 1e6:F1} MB moved\n{seg.ProfileReport(12)}");
+    }
+
+    /// <summary>
     /// f32 SIMT bmm over a K sweep (#1687): <c>MatMul(Mul(a, a), constant [columns, K])</c>, the log-mel graph's filter-bank product
     /// (#1651; NeMo: rows 2048, columns 128, K 514). K not a multiple of 16 keeps it off the f32 GEMM. Prints the GPU µs per K (min
     /// over runs, the fused Mul included) and the bmm launches; no step between 31 and 32 K blocks (K 482 → 498).
