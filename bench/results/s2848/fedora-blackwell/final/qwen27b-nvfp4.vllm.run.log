@@ -1,0 +1,5 @@
+ready=1 after 56 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 42.16679360897979, "agg_tok_s": 1165.656569854357, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 22.33825647451002, "ttft_p50_ms": 2386.059946526075, "tt
+done qwen27b-nvfp4.vllm
+rc=0

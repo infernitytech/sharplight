@@ -64,6 +64,13 @@ public sealed record SharplightRequestContext
     public string? VoiceActivityModel { get; init; }
 
     /// <summary>
+    /// The spoken-language identification model (a name of <see cref="Models"/> when that is set) that names the language of transcription requests without one to
+    /// recognizers that need one (#2876): a per-request <see cref="SharplightServerOptions.LanguageIdentificationModel"/>, which it overrides; used only where this
+    /// host serves it. Null = the server's option.
+    /// </summary>
+    public string? LanguageIdentificationModel { get; init; }
+
+    /// <summary>
     /// Creates a speech synthesizer for a name this host does not serve itself (neither a registered synthesizer nor a model of its host), or returns
     /// <see langword="null"/> for names it does not know: a cluster node whose speech-synthesis model runs on another node (#1181) returns a client that
     /// synthesizes there. Used by <c>/v1/audio/speech</c> and the spoken answers of <c>/v1/chat/completions</c> (also for <see cref="ChatSpeechModel"/>, which may

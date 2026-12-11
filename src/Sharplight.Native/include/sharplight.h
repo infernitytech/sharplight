@@ -505,7 +505,8 @@ typedef struct sharplight_task_info {
     size_t voice_count;
     const char *const *voices;         /* speech synthesis (sharplight_speech_options.voice), voiced audio codecs */
     size_t language_count;
-    const char *const *languages;      /* speech synthesis / recognition: the languages a request can name; none = any or not applicable */
+    const char *const *languages;      /* speech synthesis / recognition: the languages a request can name; language identification: the
+                                          languages the model tells apart; none = any or not applicable */
     size_t label_count;
     const char *const *labels;         /* text / token / image classification and object detection labels, semantic segmentation
                                           class names, audio separation stems */
@@ -2179,6 +2180,62 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_detect_voice(s
                                                                                const sharplight_vad_options *options,
                                                                                sharplight_vad_result **result, char **error);
 
+/* A streaming voice activity analysis of one audio stream (#2873): audio pushed in pieces of any size as it arrives, the speech probabilities of the
+   frames each piece completed coming back. Opaque. Owned by the host: released by sharplight_vad_stream_destroy(). */
+typedef struct sharplight_vad_stream sharplight_vad_stream;
+
+/* The result of sharplight_vad_stream_get_info(), filled in by the library: set struct_size to sizeof(sharplight_vad_stream_info) first. */
+typedef struct sharplight_vad_stream_info {
+    uint32_t struct_size;           /* sizeof(sharplight_vad_stream_info) */
+    uint32_t sample_rate;           /* the rate of the mono audio the stream takes */
+    uint32_t detector_sample_rate;  /* the detector's own rate; frame_samples count samples at this rate */
+    uint32_t frame_samples;         /* the detector's samples one probability covers */
+    double frame_ms;                /* the duration one probability covers: probability i covers [i * frame_ms, (i + 1) * frame_ms) from the start */
+} sharplight_vad_stream_info;
+
+/*
+ * Creates a stream on a loaded voice activity model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another
+ * kind of model). It takes mono audio at `sample_rate` Hz (1000..768000; 0 = the detector's own rate; other rates are resampled on the fly, with a delay
+ * of about 1 ms). The state carries over from frame to frame, so the probabilities equal those of sharplight_model_detect_voice() on the same audio,
+ * whatever the piece sizes. Several streams of one model may run on different threads (the detector serializes their frames); one stream must not be
+ * called from two threads at once (the calls wait for each other). A stream holds no lease: unloading the model invalidates it, and its later calls
+ * (except sharplight_vad_stream_destroy()) fail with SHARPLIGHT_ERROR_INVALID_STATE.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_create(sharplight_model *model, uint32_t sample_rate,
+                                                                              sharplight_vad_stream **stream, char **error);
+
+/* The stream's rates and frame length. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_get_info(sharplight_vad_stream *stream, sharplight_vad_stream_info *info,
+                                                                                char **error);
+
+/* How many probabilities pushing `samples` more samples returns now (so that the host can size the buffer); the push does not change. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_frame_count(sharplight_vad_stream *stream, size_t samples, size_t *count,
+                                                                                   char **error);
+
+/*
+ * Analyzes the next piece of audio on the calling thread: `count` mono float samples at the stream's sample rate (any number, also 0; copied before the
+ * call returns). The probabilities of the frames it completed are written to `probabilities` (`*written` of them, in time order; the samples of an
+ * incomplete frame wait for the next call). `capacity` floats must hold what sharplight_vad_stream_frame_count() says, else
+ * SHARPLIGHT_ERROR_INVALID_ARGUMENT and the stream is unchanged. Nothing is allocated. After a failure other than that, call
+ * sharplight_vad_stream_reset().
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_push(sharplight_vad_stream *stream, const float *samples, size_t count,
+                                                                            float *probabilities, size_t capacity, size_t *written, char **error);
+
+/*
+ * Ends the audio: completes the last, partial frame with zeros (as sharplight_model_detect_voice() does at the end of a recording), writes its
+ * probability (`*written`: 0 without a partial frame, 1, or 2 when resampling; a `capacity` of 2 always suffices) and starts the stream over as
+ * sharplight_vad_stream_reset() does.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_flush(sharplight_vad_stream *stream, float *probabilities, size_t capacity,
+                                                                             size_t *written, char **error);
+
+/* Starts over: clears the detector's state, the context and the buffered samples (the next probability is frame 0 again). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_reset(sharplight_vad_stream *stream, char **error);
+
+/* Releases the stream; no-op for NULL. Also works after the model was unloaded. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_vad_stream_destroy(sharplight_vad_stream *stream, char **error);
+
 /* -- Audio embeddings and zero-shot audio classification ("audio-embedding": CLAP) -- */
 
 /* What a model of fixed-length clips (CLAP: 10 s) does with longer audio. */
@@ -2255,6 +2312,35 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_audio
                                                                                  const char *const *labels, size_t label_count,
                                                                                  const sharplight_audio_classification_options *options,
                                                                                  sharplight_audio_classification_result **result, char **error);
+
+/* -- Spoken-language identification ("spoken-language-identification": SpeechBrain's ECAPA VoxLingua107) -- */
+
+/* Options of sharplight_model_identify_language(). Initialize with SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_language_id_options {
+    uint32_t struct_size;   /* sizeof(sharplight_language_id_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const char *const *candidates; /* UTF-8 languages the answer may be (codes, BCP-47 locales such as "en-US" or English names, e.g. a
+                                      recognizer's languages from sharplight_task_info), reported in this spelling with the probabilities
+                                      renormalized over them; unknown ones are left out. NULL = every language of the model */
+    size_t candidate_count;
+    int32_t top_k;          /* the best k languages; 0 = every language */
+    uint32_t reserved;      /* 0 */
+} sharplight_language_id_options;
+
+#define SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT { (uint32_t)sizeof(sharplight_language_id_options), 0, NULL, NULL, 0, 0, 0 }
+
+/*
+ * Identifies the spoken language of a recording (any rate and channel count; up to the model's first 30 s are analyzed) on a loaded
+ * spoken-language identification model. The result is a sharplight_audio_classification_result: best first, `label` the language (an
+ * ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its position in the model's languages
+ * (sharplight_task_info.languages), `logit` the model's raw output. Fails with SHARPLIGHT_ERROR_INVALID_ARGUMENT when no candidate is one of
+ * the model's languages. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_identify_language(sharplight_model *model, const float *samples, size_t frames,
+                                                                                    uint32_t sample_rate, uint32_t channels,
+                                                                                    const sharplight_language_id_options *options,
+                                                                                    sharplight_audio_classification_result **result, char **error);
 
 /* -- Source separation ("audio-separation": Demucs) -- */
 

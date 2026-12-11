@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -121,6 +122,27 @@ struct AudioClassification {
 
     /// The best label, or nullptr when there is none.
     const std::string *label() const noexcept { return labels.empty() ? nullptr : &labels.front().label; }
+};
+
+/// Options of Model::identify_language (sharplight_language_id_options).
+struct LanguageIdOptions {
+    /// The languages the answer may be (ISO 639 codes, BCP-47 locales such as "en-US" or English names), reported in this spelling with
+    /// the probabilities renormalized over them; unknown ones are left out. Empty = every language of the model.
+    std::vector<std::string> candidates;
+    /// The best k languages; 0 = every language.
+    int32_t top_k = 0;
+    std::optional<Cancellation> cancellation;
+};
+
+/// The result of Model::identify_language (a sharplight_audio_classification_result).
+struct LanguageIdentification {
+    /// Best first: `label` the language (an ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its
+    /// position in the model's languages (TaskInfo::languages), `logit` the model's raw output.
+    std::vector<LabelScore> languages;
+    double total_ms = 0;
+
+    /// The most likely language, or nullptr when there is none.
+    const std::string *language() const noexcept { return languages.empty() ? nullptr : &languages.front().label; }
 };
 
 // ---- Separation ----------------------------------------------------------------------------------------------------------------------
@@ -369,6 +391,19 @@ inline Embeddings embed_audio_text(sharplight_model *model, const std::vector<st
     return audio_embeddings(r, buffers, nullptr);
 }
 
+inline std::vector<LabelScore> audio_labels(const sharplight_audio_classification_result *r) {
+    std::vector<LabelScore> out;
+    const sharplight_label_score *scores = field(r, &sharplight_audio_classification_result::labels);
+    uint32_t stride = field(r, &sharplight_audio_classification_result::label_size);
+    size_t count = scores != nullptr ? field(r, &sharplight_audio_classification_result::label_count) : 0;
+    for (size_t i = 0; i < count; ++i) {
+        const sharplight_label_score *l = at(scores, stride, i);
+        out.push_back({field(l, &sharplight_label_score::index), field(l, &sharplight_label_score::score),
+                       field(l, &sharplight_label_score::logit), str(field(l, &sharplight_label_score::label))});
+    }
+    return out;
+}
+
 inline AudioClassification classify_audio(sharplight_model *model, const Audio &audio, const std::vector<std::string> &labels,
                                           const AudioClassificationOptions &options) {
     std::vector<const char *> items = args(labels, "label");
@@ -383,14 +418,26 @@ inline AudioClassification classify_audio(sharplight_model *model, const Audio &
     });
     Owned<sharplight_audio_classification_result> owned(r);
     AudioClassification out;
-    const sharplight_label_score *scores = field(r, &sharplight_audio_classification_result::labels);
-    uint32_t stride = field(r, &sharplight_audio_classification_result::label_size);
-    size_t count = scores != nullptr ? field(r, &sharplight_audio_classification_result::label_count) : 0;
-    for (size_t i = 0; i < count; ++i) {
-        const sharplight_label_score *l = at(scores, stride, i);
-        out.labels.push_back({field(l, &sharplight_label_score::index), field(l, &sharplight_label_score::score),
-                              field(l, &sharplight_label_score::logit), str(field(l, &sharplight_label_score::label))});
-    }
+    out.labels = audio_labels(r);
+    out.total_ms = field(r, &sharplight_audio_classification_result::total_ms);
+    return out;
+}
+
+inline LanguageIdentification identify_language(sharplight_model *model, const Audio &audio, const LanguageIdOptions &options) {
+    std::vector<const char *> items = args(options.candidates, "candidate");
+    sharplight_language_id_options raw = SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT;
+    raw.cancellation = handle(options.cancellation);
+    raw.candidates = data_or_null(items);
+    raw.candidate_count = items.size();
+    raw.top_k = options.top_k;
+    sharplight_audio_classification_result *r = nullptr;
+    check([&](char **e) {
+        return sharplight_model_identify_language(model, data_or_null(audio.samples), audio.frames(), audio.sample_rate, audio.channels,
+                                                  &raw, &r, e);
+    });
+    Owned<sharplight_audio_classification_result> owned(r);
+    LanguageIdentification out;
+    out.languages = audio_labels(r);
     out.total_ms = field(r, &sharplight_audio_classification_result::total_ms);
     return out;
 }
@@ -555,6 +602,139 @@ inline GeneratedAudio generate_audio(sharplight_model *model, const std::string 
     Owned<sharplight_audio_result> owned(r);
     return audio_result(r, buffers);
 }
+
+} // namespace detail
+
+namespace detail {
+struct VoiceActivityStreamAccess;
+} // namespace detail
+
+// ---- Voice activity stream -----------------------------------------------------------------------------------------------------------
+
+/// The rates and frame length of a VoiceActivityStream (sharplight_vad_stream_info).
+struct VoiceActivityStreamInfo {
+    /// The rate of the mono audio the stream takes.
+    uint32_t sample_rate = 0;
+    /// The detector's own rate; frame_samples counts samples at this rate.
+    uint32_t detector_sample_rate = 0;
+    /// The detector's samples one probability covers.
+    uint32_t frame_samples = 0;
+    /// The duration one probability covers: probability i covers [i * frame_ms, (i + 1) * frame_ms) from the start.
+    double frame_ms = 0;
+};
+
+/// A streaming voice activity analysis of one audio stream (sharplight_vad_stream, Model::create_voice_activity_stream): mono audio pushed
+/// in pieces of any size as it arrives, the speech probabilities of the frames each piece completed coming back. The state carries over
+/// from frame to frame, so the probabilities equal those of Model::detect_voice on the same audio, whatever the piece sizes. Move-only;
+/// the destructor releases the stream. One stream must not be used from two threads at once; several streams of one model may. Unloading
+/// the model invalidates it (Status::invalid_state from its calls; releasing it is still fine). Keeps the model alive.
+class VoiceActivityStream {
+public:
+    VoiceActivityStream(VoiceActivityStream &&other) noexcept
+        : handle_(std::exchange(other.handle_, nullptr)), keep_alive_(std::move(other.keep_alive_)) {}
+
+    VoiceActivityStream &operator=(VoiceActivityStream &&other) noexcept {
+        if (this != &other) {
+            release();
+            handle_ = std::exchange(other.handle_, nullptr);
+            keep_alive_ = std::move(other.keep_alive_);
+        }
+        return *this;
+    }
+
+    VoiceActivityStream(const VoiceActivityStream &) = delete;
+    VoiceActivityStream &operator=(const VoiceActivityStream &) = delete;
+
+    ~VoiceActivityStream() { release(); }
+
+    /// The stream's rates and frame length.
+    VoiceActivityStreamInfo info() const {
+        sharplight_vad_stream_info raw{};
+        raw.struct_size = sizeof(raw);
+        detail::check([&](char **e) { return sharplight_vad_stream_get_info(live(), &raw, e); });
+        VoiceActivityStreamInfo out;
+        out.sample_rate = raw.sample_rate;
+        out.detector_sample_rate = raw.detector_sample_rate;
+        out.frame_samples = raw.frame_samples;
+        out.frame_ms = raw.frame_ms;
+        return out;
+    }
+
+    /// How many probabilities pushing `samples` more samples returns now.
+    size_t frame_count(size_t samples) const {
+        size_t count = 0;
+        detail::check([&](char **e) { return sharplight_vad_stream_frame_count(live(), samples, &count, e); });
+        return count;
+    }
+
+    /// Analyzes the next piece of audio (`count` mono samples at the stream's rate; any number, also 0): the probabilities of the frames
+    /// it completed, in time order (the samples of an incomplete frame wait for the next call). After a failure call reset().
+    std::vector<float> push(const float *samples, size_t count) {
+        std::vector<float> out(frame_count(count));
+        size_t written = 0;
+        detail::check([&](char **e) {
+            return sharplight_vad_stream_push(live(), count == 0 ? nullptr : samples, count, out.empty() ? nullptr : out.data(), out.size(),
+                                              &written, e);
+        });
+        out.resize(written);
+        return out;
+    }
+
+    std::vector<float> push(const std::vector<float> &samples) { return push(samples.data(), samples.size()); }
+
+    /// Ends the audio: completes the last, partial frame with zeros (as detect_voice does at the end of a recording), returns its
+    /// probability (none without a partial frame, up to 2 when resampling) and starts the stream over as reset() does.
+    std::vector<float> flush() {
+        std::vector<float> out(2);
+        size_t written = 0;
+        detail::check([&](char **e) { return sharplight_vad_stream_flush(live(), out.data(), out.size(), &written, e); });
+        out.resize(written);
+        return out;
+    }
+
+    /// Starts over: clears the detector's state, the context and the buffered samples (the next probability is frame 0 again).
+    void reset() {
+        detail::check([&](char **e) { return sharplight_vad_stream_reset(live(), e); });
+    }
+
+    /// The C handle, for calls of the C API; nullptr after a move. Valid while this object lives.
+    sharplight_vad_stream *handle() const noexcept { return handle_; }
+
+private:
+    friend struct detail::VoiceActivityStreamAccess;
+
+    VoiceActivityStream(sharplight_vad_stream *handle, std::shared_ptr<void> keep_alive) noexcept
+        : handle_(handle), keep_alive_(std::move(keep_alive)) {}
+
+    sharplight_vad_stream *live() const {
+        if (handle_ == nullptr) {
+            throw Error(Status::invalid_state, "the voice activity stream was moved from");
+        }
+        return handle_;
+    }
+
+    void release() noexcept {
+        if (handle_ != nullptr && detail::may_release()) {
+            sharplight_vad_stream_destroy(handle_, nullptr);
+        }
+        handle_ = nullptr;
+        keep_alive_.reset();
+    }
+
+    sharplight_vad_stream *handle_ = nullptr;
+    std::shared_ptr<void> keep_alive_; // the model, which must outlive the handle
+};
+
+namespace detail {
+
+/// Internal: creates VoiceActivityStream objects.
+struct VoiceActivityStreamAccess {
+    static VoiceActivityStream create(sharplight_model *model, uint32_t sample_rate, std::shared_ptr<void> keep_alive) {
+        sharplight_vad_stream *handle = nullptr;
+        check([&](char **e) { return sharplight_vad_stream_create(model, sample_rate, &handle, e); });
+        return VoiceActivityStream(handle, std::move(keep_alive));
+    }
+};
 
 } // namespace detail
 

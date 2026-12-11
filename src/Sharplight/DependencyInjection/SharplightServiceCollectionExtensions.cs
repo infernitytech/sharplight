@@ -77,6 +77,7 @@ public static class SharplightServiceCollectionExtensions
                 .AddHuggingFaceImporter()
                 .AddSuperResolutionImporter()
                 .AddTripoSrImporter()
+                .AddSpeechBrainLanguageIdImporter()
                 .AddEvo2Importer()
                 .AddEsm3Importer()
                 .AddOnnxImporter()

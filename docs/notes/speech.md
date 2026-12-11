@@ -12,10 +12,28 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SpeechLanguages.ResolveFor` (BCP-47 / names → the model's own code via `TryMatch`; models with `CanDetectLanguage` false and several
   `SupportedLanguages` throw without one — `SpeechKeys.DefaultLanguage` now only marks "cannot detect" and is never prompted silently). A new
   recognizer implements `SupportedLanguages` / `CanDetectLanguage` and calls `ResolveFor`; encoder language prompts go through `SpeechLanguagePrompt`.
+- Spoken-language identification (#2872, `ISpokenLanguageIdentifier`, `Tasks/Speech/SpokenLanguage*`, `EcapaLanguageIdentifierAdapter`): the model is
+  `~/models/audio-models/lang-id-voxlingua107-ecapa` (the four files of `speechbrain/lang-id-voxlingua107-ecapa`; artifact
+  `models/lang-id-voxlingua107-ecapa.tar.gz`), the reference `refs/voxlingua107_reference.json` from `tools/audio-reference/reference_voxlingua107.py`
+  (venv with speechbrain 1.1.2, torch / torchaudio CPU, soundfile; note `EncoderClassifier.from_hparams(savedir=<model dir>)` drops a
+  `label_encoder.ckpt` copy into the folder). `EcapaTdnnGraph` is shared with the Qwen3-TTS / Qwen2.5-Omni speaker encoders: SpeechBrain's batch
+  norms (TDNN `<layer>.norm.*`, `asp_bn.*`) are applied only when the weights have running statistics, so those encoders build unchanged.
+  A recognizer gets an automatic language with `WithLanguageIdentifier` (`LanguageIdentifyingRecognizer`); live transcription without a language goes
+  through `LiveLanguageIdentification` (#2876: hold back until `LanguageIdentificationWindow` of speech after an energy onset, identify, replay; leading
+  audio beyond 10 s dropped and update times shifted). The ASP.NET endpoints attach the server's identifier in `SpokenLanguageModels.AttachAsync`
+  (`SharplightServerOptions.LanguageIdentificationModel`); never dispose the wrapper it returns (it disposes the recognizer). 1 s of speech was enough
+  for en / fr / pl on the test clips (`A_live_transcription_gets_its_language_from_the_first_second_of_speech`).
+  Whisper path (#2877): `EncoderDecoderSpeechRecognizer.GetService` hands out an `EncoderDecoderLanguageIdentifier` when `CanDetectLanguage`
+  (shares the network and gate; `LanguageLogitsAsync` = the first window's `LanguageLogits`, the same step as `DetectLanguage`). Both identifiers
+  rank through `SpokenLanguageRanking` (candidates, softmax). Test: Speech.Tests `WhisperLanguageIdentifierTests` against
+  `Fixtures/language.whisper-{tiny,base}.json` (`tools/make_whisper_language_fixtures.py`; fedora-ws venv `~/venvs/hfcanary`, transformers 5.25).
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
-  the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
+  the silero-vad 6.3 wheel (the file the docs long called "v5" is 6.3's); #2873 added `silero-vad/v5.1.2/silero_vad.onnx` and `v6.3/silero_vad.onnx` (wheels),
+  whisper.cpp's `ggml-silero-v5.1.2.bin` / `v6.2.0.bin` (huggingface.co/ggml-org/whisper-vad), transcribe.cpp's `silero-vad-v6.2-F32.gguf`
+  (handy-computer/silero-vad-v6.2-gguf) and `silero-vad-v6.3.gguf` (`tools/audio-reference/silero_vad_gguf.py` from the op15 export), with streaming
+  references from `reference_silero_stream.py` (artifact `refs/silero-vad-issue-2873.tar.gz`, extract into `~/models/audio-models`); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
   silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
   `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
   Demucs Hub layout (#863, `DemucsImporter`): `htdemucs_ft` / `htdemucs_6s` = adefossez/HTDemucs-ft / -6s as downloaded (bag yaml + `<sig>.safetensors`); a bag's
@@ -185,6 +203,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A/B with unprofiled device times). The M1-M4 kernels on the M6: `SHARPLIGHT_MTL_TENSOR_OPS=0 SHARPLIGHT_MTL_MV_FAMILY=7`
   (transcribe.cpp: `GGML_METAL_TENSOR_DISABLE=1`). `bench/results/s1260/whisper-ab.sh` runs the encoder / decoder switch variants
   against transcribe.cpp (written for the customer's M1 Pro). transcribe.cpp's `timings:` line covers the first window only.
+  M1 Pro results (#1440, docs/benchmarks/1440.md): `gemm_sg`'s default block stays (no SG_SGM / SG_SGN win), the decoder is level, and the
+  gap was the encoder attention (3.8x the M6's time on `fa` FA_FRAG8), which now runs `fm`'s FULL_ATTN form on M1-M4.
 
 - Conformer RelativeAttention on GPU (#1123, docs/benchmarks/1123.md): `GraphLowerer.RelativeAttention.cs` is a tiled flash kernel (64 query rows,
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,

@@ -156,6 +156,111 @@ pub struct VoiceActivity {
     pub total_ms: f64,
 }
 
+// ---- Voice activity stream -----------------------------------------------------------------------------------------------------------
+
+/// The rates and frame length of a [`VoiceActivityStream`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceActivityStreamInfo {
+    /// The rate of the mono audio the stream takes.
+    pub sample_rate: u32,
+    /// The detector's own rate; `frame_samples` counts samples at this rate.
+    pub detector_sample_rate: u32,
+    /// The detector's samples one probability covers.
+    pub frame_samples: u32,
+    /// The duration one probability covers: probability i covers `[i * frame_ms, (i + 1) * frame_ms)` from the start.
+    pub frame_ms: f64,
+}
+
+/// A streaming voice activity analysis of one audio stream ([`Model::create_voice_activity_stream`]): mono audio pushed in pieces of any
+/// size as it arrives, the speech probabilities of the frames each piece completed coming back. The state carries over from frame to
+/// frame, so the probabilities equal those of [`Model::detect_voice`] on the same audio, whatever the piece sizes. Holds its model;
+/// unloading the model invalidates it (calls fail with [`Status::InvalidState`]). Released on drop.
+pub struct VoiceActivityStream {
+    model: Model,
+    ptr: *mut sys::sharplight_vad_stream,
+}
+
+// SAFETY: the C API serializes the calls on one stream (they wait for each other); destroy works from any thread.
+unsafe impl Send for VoiceActivityStream {}
+unsafe impl Sync for VoiceActivityStream {}
+
+impl std::fmt::Debug for VoiceActivityStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceActivityStream").field("ptr", &self.ptr).finish()
+    }
+}
+
+impl VoiceActivityStream {
+    /// The stream's rates and frame length.
+    pub fn info(&self) -> Result<VoiceActivityStreamInfo> {
+        let lib = self.model.lib();
+        let mut raw = sys::sharplight_vad_stream_info {
+            struct_size: std::mem::size_of::<sys::sharplight_vad_stream_info>() as u32,
+            sample_rate: 0,
+            detector_sample_rate: 0,
+            frame_samples: 0,
+            frame_ms: 0.0,
+        };
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_get_info(self.ptr, &mut raw, e) })?;
+        Ok(VoiceActivityStreamInfo {
+            sample_rate: raw.sample_rate,
+            detector_sample_rate: raw.detector_sample_rate,
+            frame_samples: raw.frame_samples,
+            frame_ms: raw.frame_ms,
+        })
+    }
+
+    /// How many probabilities pushing `samples` more samples returns now.
+    pub fn frame_count(&self, samples: usize) -> Result<usize> {
+        let lib = self.model.lib();
+        let mut count = 0usize;
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_frame_count(self.ptr, samples, &mut count, e) })?;
+        Ok(count)
+    }
+
+    /// Analyzes the next piece of audio (mono samples at the stream's rate; any number, also none): the probabilities of the frames it
+    /// completed, in time order (the samples of an incomplete frame wait for the next call). After a failure call [`reset`](Self::reset).
+    pub fn push(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        let lib = self.model.lib();
+        let mut out = vec![0.0f32; self.frame_count(samples.len())?];
+        let mut written = 0usize;
+        let input = if samples.is_empty() { ptr::null() } else { samples.as_ptr() };
+        let output = if out.is_empty() { ptr::null_mut() } else { out.as_mut_ptr() };
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_push(self.ptr, input, samples.len(), output, out.len(), &mut written, e) })?;
+        out.truncate(written);
+        Ok(out)
+    }
+
+    /// Ends the audio: completes the last, partial frame with zeros (as [`Model::detect_voice`] does at the end of a recording), returns
+    /// its probability (none without a partial frame, up to 2 when resampling) and starts the stream over as [`reset`](Self::reset) does.
+    pub fn flush(&mut self) -> Result<Vec<f32>> {
+        let lib = self.model.lib();
+        let mut out = vec![0.0f32; 2];
+        let mut written = 0usize;
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_flush(self.ptr, out.as_mut_ptr(), out.len(), &mut written, e) })?;
+        out.truncate(written);
+        Ok(out)
+    }
+
+    /// Starts over: clears the detector's state, the context and the buffered samples (the next probability is frame 0 again).
+    pub fn reset(&mut self) -> Result<()> {
+        let lib = self.model.lib();
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_reset(self.ptr, e) })
+    }
+
+    /// The model the stream runs on.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+}
+
+impl Drop for VoiceActivityStream {
+    fn drop(&mut self) {
+        let lib = self.model.lib();
+        let _ = check(lib, |e| unsafe { lib.sharplight_vad_stream_destroy(self.ptr, e) });
+    }
+}
+
 // ---- Audio embeddings and classification ---------------------------------------------------------------------------------------------
 
 /// What a model of fixed-length clips (CLAP: 10 s) does with longer audio.
@@ -212,6 +317,35 @@ impl AudioClassification {
     /// The best label.
     pub fn label(&self) -> Option<&str> {
         self.labels.first().map(|l| l.label.as_str())
+    }
+}
+
+// ---- Spoken-language identification ---------------------------------------------------------------------------------------------------
+
+/// Options of [`Model::identify_language`].
+#[derive(Debug, Clone, Default)]
+pub struct LanguageIdOptions {
+    /// The languages the answer may be (ISO 639 codes, BCP-47 locales such as "en-US" or English names), reported in this spelling with
+    /// the probabilities renormalized over them; unknown ones are left out. Empty = every language of the model.
+    pub candidates: Vec<String>,
+    /// The best k languages; 0 = every language.
+    pub top_k: i32,
+    pub cancellation: Option<Cancellation>,
+}
+
+/// The result of [`Model::identify_language`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LanguageIdentification {
+    /// Best first: `label` the language (an ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its
+    /// position in the model's languages, `logit` the model's raw output.
+    pub languages: Vec<LabelScore>,
+    pub total_ms: f64,
+}
+
+impl LanguageIdentification {
+    /// The most likely language.
+    pub fn language(&self) -> Option<&str> {
+        self.languages.first().map(|l| l.label.as_str())
     }
 }
 
@@ -337,6 +471,16 @@ pub struct AudioGenerationOptions {
 // ---- The calls -----------------------------------------------------------------------------------------------------------------------
 
 impl Model {
+    /// Starts a streaming voice activity analysis on a voice activity model (task "voice-activity"): mono audio at `sample_rate` Hz
+    /// (1000..768000; 0 = the detector's own rate; other rates are resampled on the fly) pushed in pieces of any size
+    /// ([`VoiceActivityStream::push`]). The stream holds this model.
+    pub fn create_voice_activity_stream(&self, sample_rate: u32) -> Result<VoiceActivityStream> {
+        let lib = self.lib();
+        let mut stream = ptr::null_mut();
+        check(lib, |e| unsafe { lib.sharplight_vad_stream_create(self.ptr(), sample_rate, &mut stream, e) })?;
+        Ok(VoiceActivityStream { model: self.clone(), ptr: stream })
+    }
+
     /// Finds the speech in a recording on a voice activity model (task "voice-activity": Silero VAD, ...).
     pub fn detect_voice(&self, samples: &[f32], sample_rate: u32, channels: u32, options: &VoiceActivityOptions) -> Result<VoiceActivity> {
         let lib = self.lib();
@@ -475,6 +619,42 @@ impl Model {
         type T = sys::sharplight_audio_classification_result;
         Ok(AudioClassification {
             labels: read_labels(field!(p, T, labels, ptr::null()), field!(p, T, label_size), field!(p, T, label_count)),
+            total_ms: field!(p, T, total_ms),
+        })
+    }
+
+    /// Identifies the spoken language of a recording (any rate and channel count; up to the model's first 30 s are analyzed) on a
+    /// spoken-language identification model (task "spoken-language-identification"): the languages best first with their probabilities.
+    /// Fails with [`Status::InvalidArgument`](crate::Status::InvalidArgument) when no candidate is one of the model's languages.
+    pub fn identify_language(
+        &self,
+        samples: &[f32],
+        sample_rate: u32,
+        channels: u32,
+        options: &LanguageIdOptions,
+    ) -> Result<LanguageIdentification> {
+        let lib = self.lib();
+        let frames = frames_of(samples, channels)?;
+        let mut arena = Arena::default();
+        let candidates = arena.strs(&options.candidates)?;
+        let raw = sys::sharplight_language_id_options {
+            struct_size: std::mem::size_of::<sys::sharplight_language_id_options>() as u32,
+            flags: 0,
+            cancellation: cancel_ptr(&options.cancellation),
+            candidates,
+            candidate_count: options.candidates.len(),
+            top_k: options.top_k,
+            reserved: 0,
+        };
+        let mut result = ptr::null_mut();
+        check(lib, |e| unsafe {
+            lib.sharplight_model_identify_language(self.ptr(), samples.as_ptr(), frames, sample_rate, channels, &raw, &mut result, e)
+        })?;
+        let r = Owned::new(lib, result)?;
+        let p = r.ptr as *const sys::sharplight_audio_classification_result;
+        type T = sys::sharplight_audio_classification_result;
+        Ok(LanguageIdentification {
+            languages: read_labels(field!(p, T, labels, ptr::null()), field!(p, T, label_size), field!(p, T, label_count)),
             total_ms: field!(p, T, total_ms),
         })
     }

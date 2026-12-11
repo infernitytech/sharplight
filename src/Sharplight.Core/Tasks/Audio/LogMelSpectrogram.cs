@@ -23,8 +23,9 @@ namespace Sharplight.Audio;
 /// <c>trailingPadding</c> (zeros appended to the recording, default 0), <c>dropLastFrame</c> (default false), <c>edgePadding</c> (samples padded on both sides
 /// in <c>padMode</c> when frames are not centered, default 0), <c>logBase</c> (<c>10</c> (default), <c>e</c> or <c>none</c>: the mel energies themselves), <c>logFloor</c> (default 1e-10), <c>logGuard</c> (when positive, log(mel + guard) instead of the floor; default 0),
 /// <c>dynamicRange</c> (clamp to the recording's peak minus this many log units; 0 = none, the default), <c>logPeak</c> (a fixed peak in log units instead of the recording's, Voxtral Realtime's global 1.5), <c>logOffset</c> and <c>logScale</c>
-/// (result = (log + offset) · scale; defaults 0 and 1), <c>normalize</c> (<c>none</c> (default) or <c>per-channel</c>: each channel minus its
-/// mean over the frames, divided by its standard deviation (n − 1 denominator) plus <c>normalizeEpsilon</c>, default 1e-5), <c>magnitude</c>
+/// (result = (log + offset) · scale; defaults 0 and 1), <c>normalize</c> (<c>none</c> (default), <c>per-channel</c>: each channel minus its
+/// mean over the frames, divided by its standard deviation (n − 1 denominator) plus <c>normalizeEpsilon</c>, default 1e-5, or <c>per-channel-mean</c>: each
+/// channel minus its mean only, SpeechBrain's sentence-level <c>InputNormalization</c> without <c>std_norm</c>), <c>magnitude</c>
 /// (default false: the power spectrum; true: its square root, torchaudio's <c>power=1</c>, as Vocos and F5-TTS use), <c>magnitudeGuard</c> (added to
 /// the power before the square root, default 0; Matcha's mel adds 1e-9). The filter bank is the
 /// attachment <see cref="ModelComponentAttachments.MelFilters"/>: little-endian f32 [melBins, fftSize / 2 + 1]; an optional
@@ -53,6 +54,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     private readonly double _logGuard;
     private readonly double _preemphasis;
     private readonly bool _normalizeChannels;
+    private readonly bool _normalizeDeviation;
     private readonly double _normalizeEpsilon;
     private readonly double _dynamicRange;
     private readonly double? _logPeak;
@@ -124,10 +126,11 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         _magnitude = component.ConfigValue("magnitude", false);
         _logGuard = component.ConfigValue("logGuard", 0.0);
         _preemphasis = component.ConfigValue("preemphasis", 0.0);
-        _normalizeChannels = component.ConfigValue("normalize", "none") switch
+        (_normalizeChannels, _normalizeDeviation) = component.ConfigValue("normalize", "none") switch
         {
-            "none" => false,
-            "per-channel" => true,
+            "none" => (false, false),
+            "per-channel" => (true, true),
+            "per-channel-mean" => (true, false),
             var other => throw new InvalidDataException($"log-mel feature extractor: unknown normalize '{other}'."),
         };
         _normalizeEpsilon = component.ConfigValue("normalizeEpsilon", 1e-5);
@@ -574,8 +577,8 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation); the
-    // channels of a long recording in parallel (#1651: 48 -> ~5 ms for 10 min of NeMo features on a 16-core host).
+    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation), or to zero
+    // mean only (per-channel-mean); the channels of a long recording in parallel (#1651: 48 -> ~5 ms for 10 min of NeMo features on a 16-core host).
     private unsafe void NormalizeChannels(Span<float> features, int frames)
     {
         int channels = Channels;
@@ -583,23 +586,24 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         {
             for (int channel = 0; channel < channels; channel++)
             {
-                NormalizeChannel(features.Slice(channel * frames, frames), _normalizeEpsilon);
+                NormalizeChannel(features.Slice(channel * frames, frames), _normalizeEpsilon, _normalizeDeviation);
             }
 
             return;
         }
 
         double epsilon = _normalizeEpsilon;
+        bool deviation = _normalizeDeviation;
         fixed (float* values = features)
         {
             nint start = (nint)values;
-            Parallel.For(0, channels, channel => NormalizeChannel(new Span<float>((float*)start + ((long)channel * frames), frames), epsilon));
+            Parallel.For(0, channels, channel => NormalizeChannel(new Span<float>((float*)start + ((long)channel * frames), frames), epsilon, deviation));
         }
     }
 
-    // One channel: the mean and the sum of squared deviations in double, then (v − mean) / (deviation + epsilon).
+    // One channel: the mean and the sum of squared deviations in double, then (v − mean) / (deviation + epsilon); without the deviation v − mean.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static void NormalizeChannel(Span<float> row, double epsilon)
+    private static void NormalizeChannel(Span<float> row, double epsilon, bool deviation)
     {
         int frames = row.Length;
         int i = 0;
@@ -622,8 +626,33 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
 
         mean /= Math.Max(frames, 1);
-        double squares = 0;
+        double scale = deviation ? 1 / (Deviation(row, mean) + epsilon) : 1;
         i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vm = Vector256.Create(mean);
+            var vs = Vector256.Create(scale);
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
+            {
+                var target = row.Slice(i, Vector256<float>.Count);
+                var v = Vector256.Create(target);
+                Vector256.Narrow((Vector256.WidenLower(v) - vm) * vs, (Vector256.WidenUpper(v) - vm) * vs).CopyTo(target);
+            }
+        }
+
+        for (; i < frames; i++)
+        {
+            row[i] = (float)((row[i] - mean) * scale);
+        }
+    }
+
+    // The channel's sample standard deviation around mean (n − 1 denominator), summed in double.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static double Deviation(ReadOnlySpan<float> row, double mean)
+    {
+        int frames = row.Length;
+        double squares = 0;
+        int i = 0;
         if (Vector256.IsHardwareAccelerated)
         {
             var vm = Vector256.Create(mean);
@@ -644,25 +673,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             squares += (row[i] - mean) * (row[i] - mean);
         }
 
-        double deviation = Math.Sqrt(squares / Math.Max(frames - 1, 1));
-        double scale = 1 / (deviation + epsilon);
-        i = 0;
-        if (Vector256.IsHardwareAccelerated)
-        {
-            var vm = Vector256.Create(mean);
-            var vs = Vector256.Create(scale);
-            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
-            {
-                var target = row.Slice(i, Vector256<float>.Count);
-                var v = Vector256.Create(target);
-                Vector256.Narrow((Vector256.WidenLower(v) - vm) * vs, (Vector256.WidenUpper(v) - vm) * vs).CopyTo(target);
-            }
-        }
-
-        for (; i < frames; i++)
-        {
-            row[i] = (float)((row[i] - mean) * scale);
-        }
+        return Math.Sqrt(squares / Math.Max(frames - 1, 1));
     }
 
     // The mel energies of every frame: on this thread for a short stretch (a live step's frames; Parallel.For's per-call delegates, state and

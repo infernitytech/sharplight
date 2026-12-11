@@ -815,8 +815,9 @@ public sealed class ModelHost : IDisposable
                     _opt.Log?.Invoke($"Model '{name}' needs {req.Bytes / 1048576.0:F0} MiB on {req.Domain.Name} but only {Math.Max(0, avail) / 1048576.0:F0} MiB are free; offloading layers.");
                     break;
                 }
+                var memory = req.Domain.GetMemoryInfo();
                 throw new ModelDoesNotFitException(name, req.Bytes, free - reserve, reserve,
-                    $"Pool {req.Domain.Name}: {req.Domain.GetMemoryInfo()}. Loaded: {Loaded()}. Free memory (stop other models or applications), lower the context/slots, or configure a CPU fallback to offload layers.");
+                    $"Pool {req.Domain.Name}: {memory}.{UnifiedMemory.RefusalNote(req.Domain.Name, memory, req.Bytes + reserve)} Loaded: {Loaded()}. Free memory (stop other models or applications), lower the context/slots, or configure a CPU fallback to offload layers.");
             }
         }
         return limit;

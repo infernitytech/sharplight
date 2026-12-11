@@ -50,6 +50,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     private readonly IServiceProvider? _services;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SpeechEncoderDecoder? _network;
+    private EncoderDecoderLanguageIdentifier? _languageIdentifier;
     private bool _disposed;
 
     /// <summary>Creates the recognizer; nothing is compiled until the first request.</summary>
@@ -91,8 +92,66 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public bool CanTranslate => _protocol.CanTranslate;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Recognizers that detect the language (<see cref="CanDetectLanguage"/>) also hand out an <see cref="ISpokenLanguageIdentifier"/> over the same
+    /// network (#2877): the language probabilities of the first window's detection step. The recognizer owns it; disposing it does nothing.
+    /// </remarks>
     public object? GetService(Type serviceType, object? serviceKey = null)
-        => TaskServices.Resolve(serviceType, serviceKey, _model, this);
+        => TaskServices.Resolve(serviceType, serviceKey, _model, this, CanDetectLanguage ? _languageIdentifier ??= new EncoderDecoderLanguageIdentifier(this) : null);
+
+    /// <summary>The language codes of the model's language tokens (<see cref="SpeechTokenProtocol.Languages"/>).</summary>
+    internal IReadOnlyList<string> LanguageTokenCodes => _protocol.Languages;
+
+    /// <summary>The audio the language detection hears: the encoder's first window (compiles the network on first use).</summary>
+    internal TimeSpan LanguageWindow
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _gate.Wait();
+            try
+            {
+                return TimeSpan.FromSeconds((double)Network().FeatureFrames * _features.HopLength / SampleRate);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The logits of the language tokens (in <see cref="LanguageTokenCodes"/> order) after the start token over the encoder's first window of the
+    /// recording: the step language detection takes its argmax of.
+    /// </summary>
+    internal Task<float[]> LanguageLogitsAsync(AudioBuffer audio, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var network = Network();
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples.Span;
+            // Only the first window is encoded; its features are those of the recording cut to the window (as transformers pads or cuts to 30 s).
+            int windowSamples = network.FeatureFrames * _features.HopLength;
+            using var features = ExtractFeatures(network, samples.Length > windowSamples ? samples[..windowSamples] : samples);
+            EncodeWindow(network, features, 0, Math.Min(network.FeatureFrames, samples.Length / _features.HopLength));
+            return LanguageLogits(network);
+        }, cancellationToken);
+    }
+
+    private SpeechEncoderDecoder Network()
+    {
+        var network = _network ??= new SpeechEncoderDecoder(_model);
+        if (network.FeatureChannels != _features.Channels)
+        {
+            throw new InvalidDataException($"The encoder takes {network.FeatureChannels} feature channels, the feature extractor makes {_features.Channels}.");
+        }
+
+        return network;
+    }
 
     /// <inheritdoc/>
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
@@ -139,11 +198,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var network = _network ??= await Task.Run(() => new SpeechEncoderDecoder(_model), cancellationToken).ConfigureAwait(false);
-            if (network.FeatureChannels != _features.Channels)
-            {
-                throw new InvalidDataException($"The encoder takes {network.FeatureChannels} feature channels, the feature extractor makes {_features.Channels}.");
-            }
+            var network = await Task.Run(Network, cancellationToken).ConfigureAwait(false);
 
             long requestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
@@ -504,11 +559,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         int windowFrames = network.FeatureFrames;
         int segmentFrames = Math.Min(windowFrames, state.ContentFrames - state.Seek);
-        // Variable-length encoders take just the remaining content; fixed windows are filled up with the front end's padding.
-        int encodedFrames = network.VariableLength ? Math.Max(segmentFrames, network.MinFeatureFrames) : windowFrames;
-        var window = new float[network.FeatureChannels * encodedFrames];
-        features.CopyWindow(state.Seek, encodedFrames, window);
-        network.Encode(window, encodedFrames);
+        EncodeWindow(network, features, state.Seek, segmentFrames);
         state.Language ??= DetectLanguage(network, state.Options);
 
         // Timestamps decide what is returned, not how windows advance (#942): a recording longer than one window is always decoded with
@@ -732,18 +783,41 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             throw new InvalidOperationException("The request reached the decoder without a language on a model that cannot detect it.");
         }
 
-        var logits = network.Decode([_protocol.StartId]);
-        network.Rewind(0);
-        int best = _protocol.LanguageIds[0];
-        foreach (int id in _protocol.LanguageIds)
+        // The best language, the first of equals (as the identifier ranks them).
+        var logits = LanguageLogits(network);
+        int best = 0;
+        for (int i = 1; i < logits.Length; i++)
         {
-            if (logits[id] > logits[best])
+            if (logits[i] > logits[best])
             {
-                best = id;
+                best = i;
             }
         }
 
-        return best;
+        return _protocol.LanguageIds[best];
+    }
+
+    /// <summary>
+    /// The logits of the language tokens (<see cref="SpeechTokenProtocol.LanguageIds"/> order) after the start token over the encoded window; the
+    /// decoder is rewound afterwards.
+    /// </summary>
+    private float[] LanguageLogits(SpeechEncoderDecoder network)
+    {
+        var logits = network.Decode([_protocol.StartId]);
+        network.Rewind(0);
+        return [.. _protocol.LanguageIds.Select(id => logits[id])];
+    }
+
+    /// <summary>
+    /// Encodes the window of <paramref name="segmentFrames"/> content frames at <paramref name="seek"/>: variable-length encoders take just that
+    /// content, fixed windows are filled up with the front end's padding.
+    /// </summary>
+    private static void EncodeWindow(SpeechEncoderDecoder network, AudioFeatures features, int seek, int segmentFrames)
+    {
+        int encodedFrames = network.VariableLength ? Math.Max(segmentFrames, network.MinFeatureFrames) : network.FeatureFrames;
+        var window = new float[network.FeatureChannels * encodedFrames];
+        features.CopyWindow(seek, encodedFrames, window);
+        network.Encode(window, encodedFrames);
     }
 
     /// <summary>

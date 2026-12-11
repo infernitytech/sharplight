@@ -57,7 +57,8 @@ internal sealed class FakeRecognizer : ISpeechRecognizer
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             SlowWork.Block(StepWork);
-            yield return Script[i];
+            // A request that names the language gets it on its segments (as Canary / Nemotron report the language they were asked for).
+            yield return options?.Language is { } language ? Script[i] with { Language = language } : Script[i];
             if (i == 0)
             {
                 if (Gate is { } gate)

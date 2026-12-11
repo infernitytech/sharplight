@@ -52,7 +52,8 @@ page); this page is the maintainer's view.
 | `imageGenerationInfo`, `generateImage` (img2img, mask, references, controls, previews) | `sharplight_model_get_image_generation_info`, `_generate_image`, `sharplight_image_control`, `sharplight_generation_progress` |
 | `videoGenerationInfo`, `generateVideo`, `videoEnhancementInfo`, `enhanceVideo` | `sharplight_model_get_video_generation_info`, `_generate_video`, `_get_video_enhancement_info`, `_enhance_video` |
 | `meshGenerationInfo`, `generateMesh` (views, GLB) | `sharplight_model_get_mesh_generation_info`, `_generate_mesh`, `sharplight_mesh_view` |
-| `detectVoice`, `embedAudio`, `embedAudioText`, `classifyAudio` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio` |
+| `detectVoice`, `embedAudio`, `embedAudioText`, `classifyAudio`, `identifyLanguage` (`candidates`, `topK`) | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_identify_language` |
+| `createVoiceActivityStream` → `VoiceActivityStream` (`push`, `flush`, `reset`, `frameCount`, `info`, `close` / `await using`; calls run in order) | `sharplight_vad_stream_*` |
 | `separateAudio`, `encodeAudio`, `decodeAudio`, `generateMusic`, `generateAudio` (`onProgress`) | `sharplight_model_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio`, `sharplight_audio_progress` |
 | `output` on embeddings, multi-vector embeddings, speech, vision, generation and audio tasks | `sharplight_output_allocator` |
 

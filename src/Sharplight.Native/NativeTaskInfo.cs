@@ -75,6 +75,7 @@ internal unsafe struct NativeTaskInfo
         ModelKinds.ImageUpscaling => model.FindClient<IImageUpscaler>(),
         ModelKinds.AudioCodec => model.FindClient<IAudioCodec>(),
         ModelKinds.VoiceActivity => model.FindClient<IVoiceActivityDetector>(),
+        ModelKinds.SpokenLanguageIdentification => model.FindClient<ISpokenLanguageIdentifier>(),
         ModelKinds.AudioEmbedding => model.FindClient<IAudioEmbedder>(),
         ModelKinds.MusicGeneration => model.FindClient<IMusicGenerator>(),
         ModelKinds.AudioGeneration => model.FindClient<IAudioGenerator>(),
@@ -191,6 +192,11 @@ internal unsafe struct NativeTaskInfo
                 break;
             case IVoiceActivityDetector detector:
                 sampleRate = detector.SampleRate;
+                channels = 1;
+                break;
+            case ISpokenLanguageIdentifier identifier:
+                languages = identifier.Languages;
+                sampleRate = identifier.SampleRate;
                 channels = 1;
                 break;
             case IMusicGenerator generator:

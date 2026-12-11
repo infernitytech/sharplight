@@ -15,6 +15,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     private readonly int _context;
     private readonly int _stateLength;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly RunParameters _parameters = new();
     private bool _disposed;
 
     public VoiceActivityDetectorClient(TaskModel model)
@@ -40,6 +41,12 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => TaskServices.Resolve(serviceType, serviceKey, _model);
 
+    public IVoiceActivityStream CreateStream(int? sampleRate = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new VoiceActivityStream(this, sampleRate ?? SampleRate);
+    }
+
     public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
@@ -47,7 +54,21 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
-            return Probabilities(mono.Samples.Span, cancellationToken);
+            var samples = mono.Samples.Span;
+            var result = _model.BufferPool.Rent<float>((samples.Length + FrameSamples - 1) / FrameSamples);
+            try
+            {
+                // The whole-buffer analysis is one stream over the audio, flushed at its end (#2873).
+                var stream = new VoiceActivityStream(this, SampleRate);
+                int written = stream.PushUnlocked(samples, result.Span, cancellationToken);
+                stream.FlushUnlocked(result.Span[written..], cancellationToken);
+                return result;
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
         }, cancellationToken);
     }
 
@@ -69,51 +90,34 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     public void Dispose()
         => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
 
-    private PooledBuffer<float> Probabilities(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
-    {
-        int frames = (samples.Length + FrameSamples - 1) / FrameSamples;
-        var result = _model.BufferPool.Rent<float>(frames);
-        try
-        {
-            Probabilities(samples, result.Span, cancellationToken);
-            return result;
-        }
-        catch
-        {
-            result.Dispose();
-            throw;
-        }
-    }
+    /// <summary>The model's buffer pool (the results of the streams).</summary>
+    internal BufferPool BufferPool => _model.BufferPool;
 
-    private void Probabilities(ReadOnlySpan<float> samples, Span<float> probabilities, CancellationToken cancellationToken)
-    {
-        int frames = probabilities.Length;
-        var state = new float[_stateLength];
-        var window = new float[_context + FrameSamples];
-        var output = new float[1];
-        var parameters = new RunParameters();
-        for (int i = 0; i < frames; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int start = i * FrameSamples;
-            if (i == 0)
-            {
-                Array.Clear(window, 0, _context);
-            }
-            else
-            {
-                Array.Copy(window, FrameSamples, window, 0, _context);
-            }
+    /// <summary>Serializes the frames of all streams of this detector (they share its compiled graph).</summary>
+    internal SemaphoreSlim Gate => _gate;
 
-            int count = Math.Min(FrameSamples, samples.Length - start);
-            samples.Slice(start, count).CopyTo(window.AsSpan(_context));
-            Array.Clear(window, _context + count, FrameSamples - count);
-            _compiled.SetInput<float>(_audio, window);
-            _compiled.SetInput<float>(_state, state);
-            _compiled.Run(parameters);
-            _compiled.GetOutput<float>(VoiceActivityGraphs.ProbabilityOutput, output);
-            _compiled.GetOutput<float>(VoiceActivityGraphs.StateOutput, state);
-            probabilities[i] = output[0];
-        }
+    /// <summary>The context samples before each frame.</summary>
+    internal int ContextSamples => _context;
+
+    /// <summary>The length of the recurrent state.</summary>
+    internal int StateLength => _stateLength;
+
+    /// <summary>Whether the detector is disposed.</summary>
+    internal bool IsDisposed => _disposed;
+
+    /// <summary>Runs one frame; the caller holds <see cref="Gate"/>.</summary>
+    /// <param name="window">The context samples, then the frame's samples.</param>
+    /// <param name="state">The recurrent state; replaced by the new one.</param>
+    /// <returns>The frame's speech probability.</returns>
+    internal float RunFrame(float[] window, float[] state)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Span<float> output = stackalloc float[1];
+        _compiled.SetInput<float>(_audio, window);
+        _compiled.SetInput<float>(_state, state);
+        _compiled.Run(_parameters);
+        _compiled.GetOutput<float>(VoiceActivityGraphs.ProbabilityOutput, output);
+        _compiled.GetOutput<float>(VoiceActivityGraphs.StateOutput, state);
+        return output[0];
     }
 }

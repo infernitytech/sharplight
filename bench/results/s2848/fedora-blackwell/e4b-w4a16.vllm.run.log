@@ -1,0 +1,7 @@
+ready=1 after 58 s
+== closed c16
+{"concurrency": 16, "requests": 192, "errors": 0, "wall_s": 26.523477866023313, "agg_tok_s": 1853.1506406617934, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 28.27169184739054, "ttft_p50_ms": 568.0757955124136, "ttft_p95_ms": 
+== closed c64
+{"concurrency": 64, "requests": 768, "errors": 0, "wall_s": 67.07558846997563, "agg_tok_s": 2931.140888730416, "out_tokens": 196608, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 9.138372472409976, "ttft_p50_ms": 1041.480326995952, "ttft_p95_ms": 1
+done e4b-w4a16.vllm
+rc=0

@@ -12,6 +12,9 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
 
     public int SampleRate => 16000;
 
+    /// <summary>The languages a request can name; two or more make the fake require one (it still never fails a request without one).</summary>
+    public IReadOnlyList<string> SupportedLanguages { get; init; } = [];
+
     public SpeechRecognitionOptions? LastOptions { get; private set; }
 
     public AudioBuffer? LastAudio { get; private set; }

@@ -1479,7 +1479,7 @@ void fa_split(float x, out half hi, out half lo)
 }
 #endif
 
-#if defined(KERNEL_FA) || defined(KERNEL_FSEL)
+#if defined(KERNEL_FA) || defined(KERNEL_FSEL) || defined(KERNEL_FM)
 // First element of head hk of K / V cache key j (kv_row / kv_key of base) for fa's and fsel's tile loads: rows rowStride wide, or with KV_STRIDED the
 // strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe; through
 // kv_key, as a 64-bit division per key is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
@@ -2729,6 +2729,9 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 // O += P·V with P converted to f16 in registers. K and V tiles take turns in one buffer (any KV_FMT, converted to f16).
 // Causal (n_past + t sees keys [0, n_past + t]), WINDOW, MULTI_SEQ runs (MIX_RUN), PAGED, HAS_SINKS (per head), LOOKAHEAD (with WINDOW also
 // LOOK_BLOCK; per-lane row limits, the block's key range from its last / first row as in `fa`, #718).
+// FULL_ATTN (#1440, the simdgroup form only): plain bidirectional self-attention of one sequence (every query sees all p.T keys; no mask,
+// window, spans, sinks or batched / cross forms), K / V rows dense or KV_STRIDED; the encoder attention of devices without tensor
+// operations (M1-M4), where `fa` FA_FRAG8 stages scores, probabilities and outputs through ~24 KiB of threadgroup memory.
 #ifndef FM_TM
 #define FM_TM 0
 #endif
@@ -3881,6 +3884,14 @@ typealias Fm8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Matr
 typealias Fm8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
 typealias Fm8C = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
 
+// FULL_ATTN (#1440): P times FM_PH before its f16 conversion, as fa's FA_PH (#1813): a bidirectional row's probabilities relative to the
+// running maximum fall below f16's normal range for keys far below it. The causal form keeps 1 (its sums unchanged).
+#if FULL_ATTN
+#define FM_PH 16384.0
+#else
+#define FM_PH 1.0
+#endif
+
 groupshared half fmBuf[FM_BUF];
 #if FM_DS > 1
 groupshared float2 fmX[FM_NSG * FM_NF * 32];   // partial scores of each subgroup, per lane
@@ -3918,7 +3929,8 @@ void fm_to_a(Fm8C c, inout Fm8A a)
     }
 }
 
-// Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmBuf at FM_KV0 as f16; rows >= L are zero.
+// Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide or KV_STRIDED's, zero-padded to dimP) into fmBuf at FM_KV0 as f16; rows >= L
+// are zero.
 void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
 {
     uint per = dimP / 8;
@@ -3930,7 +3942,7 @@ void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         float v[8];
         if (j < L && c < dim)
         {
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
         }
         else
         {
@@ -3964,6 +3976,8 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     t0 = blk * FM_BQ; qT = uint(run.z); qRow0 = uint(run.y);
     uint nPast = uint(run.w);
     kvRow = kv_base(uint(run.x));
+#elif FULL_ATTN
+    uint nPast = 0;
 #else
     uint nPast = p.rt[RT_N_PAST];
 #endif
@@ -3984,8 +3998,12 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     uint tq = t0 + rg * 8 + fm_row(lane);
     bool rowValid = tq < qT;
+#if FULL_ATTN
+    uint L = p.T, rowEnd = p.T;              // every key of the launch (bidirectional)
+#else
     uint L = nPast + min(qT, t0 + FM_BQ);   // keys needed by the block's last query
     uint rowEnd = nPast + tq + 1;
+#endif
 #if WINDOW
     uint rowBeg = rowEnd > WINDOW ? rowEnd - WINDOW : 0;
     uint jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FM_BK * FM_BK : 0;
@@ -4064,7 +4082,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         {
             float2 pe = float2(sv[f].x > -1e29 ? exp(sv[f].x - mNew) : 0.0, sv[f].y > -1e29 ? exp(sv[f].y - mNew) : 0.0);
             ps += pe.x + pe.y;
-            fm_set(s[f], pe);
+            fm_set(s[f], pe * FM_PH);
             pa[f] = Fm8A(0.0h);
             fm_to_a(s[f], pa[f]);
         }
@@ -4098,7 +4116,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
     if (rowValid)
     {
-        float inv = l > 0 ? 1.0 / l : 0.0;
+        float inv = l > 0 ? 1.0 / (l * FM_PH) : 0.0;
         float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
         [ForceUnroll]
         for (uint i = 0; i < FM_NO; i++)

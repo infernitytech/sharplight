@@ -1,0 +1,7 @@
+ready=1 after 56 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 24.871431751991622, "agg_tok_s": 494.0608213685172, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 51.442090085478476, "ttft_p50_ms": 3286.7015365045518, "ttft_p95_ms": 
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 74.16013279900653, "agg_tok_s": 662.7819846711285, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 14.147730875091977, "ttft_p50_ms": 5680.077896016883, "t
+done qwen27b-w4a16.vllm
+rc=0

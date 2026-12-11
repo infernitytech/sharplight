@@ -118,7 +118,6 @@ internal static class AudioApi
         var form = await http.Request.ReadFormAsync(http.RequestAborted);
         var file = form.Files.GetFile("file") ?? throw ApiException.BadRequest("Missing the 'file' field (a WAV file).", "file");
         using var leased = await Pick(http, models, form["model"].FirstOrDefault());
-        var recognizer = leased.Client;
         string format = form["response_format"].FirstOrDefault() ?? "json";
         if (format is not ("json" or "text" or "srt" or "vtt" or "verbose_json"))
         {
@@ -150,6 +149,11 @@ internal static class AudioApi
             TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Whisper,
             Timestamps = words ? TimestampGranularity.Word : TimestampGranularity.Segment,
         };
+        // Without a language, a recognizer that needs one gets the server's spoken-language identifier (#2876).
+        var (recognizer, languageLease) = SpeechLanguages.Normalize(options.Language) is null && !translate
+            ? await SpokenLanguageModels.AttachAsync(http, leased.Client)
+            : (leased.Client, null);
+        using var _ = languageLease;
         if (stream)
         {
             await StreamAsync(http, recognizer, audio, options);

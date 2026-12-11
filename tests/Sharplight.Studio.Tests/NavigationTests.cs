@@ -59,6 +59,7 @@ public sealed class NavigationTests
         { ModelKinds.MusicGeneration, "audio", "Music & tools" },
         { ModelKinds.AudioGeneration, "audio", "Music & tools" },
         { ModelKinds.AudioSeparation, "audio", "Music & tools" },
+        { ModelKinds.SpokenLanguageIdentification, "audio", "Music & tools" },
         { ModelKinds.TimeSeriesForecasting, "data", "Time series" },
         { ModelKinds.ThreeDGeneration, "images", "3D" },
         { ModelKinds.BioSequence, "data", "Protein / DNA" },

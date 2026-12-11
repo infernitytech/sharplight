@@ -24,6 +24,9 @@ namespace Sharplight.Studio.ViewModels.Speech;
 /// <see cref="ISpeechRecognizer"/>; the timestamped segments appear while the model decodes, and the transcript can be copied or
 /// exported as text, SubRip or WebVTT. <b>Live</b> mode streams the microphone through <see cref="ISpeechRecognizer.TranscribeLiveAsync"/>: the confirmed text
 /// grows as final updates arrive, the unconfirmed tail (partial updates) is shown after it, and stopping ends the input so the recognizer confirms the rest.
+/// A model that cannot detect the language itself (<see cref="ISpeechRecognizer.RequiresLanguage"/>: Canary, Nemotron, Cohere Transcribe) gets an
+/// <b>Automatic</b> language choice while a spoken-language identifier (kind <c>spoken-language-identification</c>) is resident: the run wraps the recognizer
+/// with <see cref="SpeechRecognizerExtensions.WithLanguageIdentifier"/> and shows the identified language (#2880).
 /// Built from the shared inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
 internal sealed partial class TranscribePageViewModel : InferencePageViewModel
@@ -40,7 +43,13 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         new("th", "Thai"), new("id", "Indonesian"),
     ];
 
+    /// <summary>The value of the language choice that lets a spoken-language identifier choose the language for a model that needs one.</summary>
+    internal const string AutomaticLanguage = "auto";
+
+    private static readonly ParameterChoice s_automatic = new(AutomaticLanguage, "Automatic");
+
     private const string LanguageHint = "Detected from the audio when not set.";
+    private const string AutomaticLanguageHint = "Automatic: the language identifier picks the language from the start of the recording (live: after about 1 s of speech).";
     private const string RequiredLanguageHint = "This model cannot detect the language: choose the one spoken (Translate to English works without).";
 
     // The language codes of the chosen model (normalized, distinct; empty: the fixed list) and whether a request must name one; read once the model is resident.
@@ -62,6 +71,22 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         : base(services, navigator, ModelKinds.SpeechRecognition, "transcribe", CreateParameters(services))
     {
         Player = new AudioPlayerViewModel(services);
+        LanguageIdentifiers = new ModelPickerViewModel(services, ModelKinds.SpokenLanguageIdentification);
+        LanguageIdentifiers.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ModelPickerViewModel.HasModels))
+            {
+                ApplyLanguages();
+            }
+        };
+        Language.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChoiceParameterViewModel.Selected))
+            {
+                OnPropertyChanged(nameof(IsAutomaticLanguage));
+                OnPropertyChanged(nameof(ShowsLanguageIdentifier));
+            }
+        };
         Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "task").PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChoiceParameterViewModel.Selected))
@@ -73,6 +98,18 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
 
     /// <summary>Whether the chosen model cannot detect the spoken language, so the page offers no "Detect the language" choice unless it translates.</summary>
     public bool RequiresLanguage => _requiresLanguage;
+
+    /// <summary>The resident spoken-language identifiers and the chosen one (the <b>Automatic</b> language of models that need a language).</summary>
+    public ModelPickerViewModel LanguageIdentifiers { get; }
+
+    /// <summary>The <b>Automatic</b> language is chosen: the run identifies the language with the chosen identifier.</summary>
+    /// <remarks>The list's selection is briefly null while its choices are replaced (the view's two-way binding).</remarks>
+    public bool IsAutomaticLanguage => Language.Selected is { Value: AutomaticLanguage };
+
+    /// <summary>The identifier choice is shown: <b>Automatic</b> is chosen for a model that needs a language.</summary>
+    public bool ShowsLanguageIdentifier => IsAutomaticLanguage && _requiresLanguage;
+
+    private ChoiceParameterViewModel Language => Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "language");
 
     /// <summary>The player of the chosen or recorded audio.</summary>
     public AudioPlayerViewModel Player { get; }
@@ -289,17 +326,26 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         _requiresLanguage = requires;
         OnPropertyChanged(nameof(RequiresLanguage));
         ApplyLanguages();
+        OnPropertyChanged(nameof(ShowsLanguageIdentifier));
     }
 
-    /// <summary>Lists the languages of the chosen model (or the fixed list) and, when it needs one and the task transcribes, drops "Detect the language" and preselects one.</summary>
+    /// <summary>
+    /// Lists the languages of the chosen model (or the fixed list) and, when it needs one and the task transcribes, drops "Detect the language": with a
+    /// resident spoken-language identifier it offers <b>Automatic</b> first (the default), otherwise it preselects a language.
+    /// </summary>
     private void ApplyLanguages()
     {
-        var language = Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "language");
+        var language = Language;
         bool required = _requiresLanguage && Panel.GetChoice("task") != "translate";
         IReadOnlyList<ParameterChoice> named = _modelLanguages.Count == 0
             ? s_languages[1..]
             : [.. _modelLanguages.Select(code => new ParameterChoice(code, SpeechLanguages.EnglishName(code))).OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase)];
-        if (required)
+        if (required && LanguageIdentifiers.HasModels)
+        {
+            language.SetChoices([s_automatic, .. named], AutomaticLanguage);
+            language.Hint = AutomaticLanguageHint;
+        }
+        else if (required)
         {
             language.SetChoices(named, PreferredLanguage(named.Select(choice => choice.Value).ToArray()));
             language.Hint = RequiredLanguageHint;
@@ -419,6 +465,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         var model = SelectedModel!;
         var options = Panel.Options;
         var values = Panel.Snapshot();
+        var identifier = IdentifierFor(options);
         Panel.Persist();
         Player.Stop();
         if (IsLiveMode)
@@ -427,7 +474,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             IsLive = true;
             _inputEnded = false;
             LiveStatus = "Loading the model…";
-            Queue.Enqueue("Live transcription", model.Id, context => TranscribeLiveAsync(model, options, values, context));
+            Queue.Enqueue("Live transcription", model.Id, context => TranscribeLiveAsync(model, identifier, options, values, context));
             OnPropertyChanged(nameof(IsTranscribing));
             RunCommand.NotifyCanExecuteChanged();
             return;
@@ -436,10 +483,40 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         var audio = _audio!;
         string name = Path.GetFileName(AudioPath);
         ClearResult();
-        Queue.Enqueue(name, model.Id, context => TranscribeAsync(model, audio, options, values, name, context));
+        Queue.Enqueue(name, model.Id, context => TranscribeAsync(model, identifier, audio, options, values, name, context));
         OnPropertyChanged(nameof(IsTranscribing));
         RunCommand.NotifyCanExecuteChanged();
     }
+
+    /// <summary>The identifier that chooses the language of a run: the chosen one when <b>Automatic</b> is chosen for a model that needs a language and the task transcribes.</summary>
+    /// <param name="options">The run's options.</param>
+    private ILoadedModel? IdentifierFor(SpeechRecognitionOptions options)
+        => IsAutomaticLanguage && _requiresLanguage && !options.Translate ? LanguageIdentifiers.SelectedModel?.Model : null;
+
+    /// <summary>
+    /// Leases the identifier (when there is one) and attaches it to the leased recognizer. The wrapper is not disposed on its own: disposing it would dispose
+    /// the recognizer, which belongs to its lease; both leases are released by the caller.
+    /// </summary>
+    /// <param name="recognizer">The leased recognizer.</param>
+    /// <param name="identifier">The identifier model, or null to run the recognizer as it is.</param>
+    /// <param name="cancellationToken">Cancels the lease.</param>
+    /// <returns>The recognizer to run and the identifier's lease (null without an identifier).</returns>
+    private static async Task<(ISpeechRecognizer Recognizer, IDisposable? Lease)> AttachIdentifierAsync(ISpeechRecognizer recognizer, ILoadedModel? identifier,
+        CancellationToken cancellationToken)
+    {
+        if (identifier is null)
+        {
+            return (recognizer, null);
+        }
+
+        var lease = await identifier.AcquireClientAsync<ISpokenLanguageIdentifier>(cancellationToken).ConfigureAwait(false);
+        return (recognizer.WithLanguageIdentifier(lease.Client), lease);
+    }
+
+    /// <summary>The language shown with a result: the code, marked as identified when the language identifier chose it.</summary>
+    /// <param name="language">The language of the result.</param>
+    /// <param name="identified">The language identifier chose it.</param>
+    internal static string LanguageText(string language, bool identified) => identified ? $"{language} (identified)" : language;
 
     private void ClearResult()
     {
@@ -469,7 +546,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         }
     }
 
-    private async Task TranscribeLiveAsync(ILoadedModel model, SpeechRecognitionOptions options, Dictionary<string, string> values, RunContext context)
+    private async Task TranscribeLiveAsync(ILoadedModel model, ILoadedModel? identifier, SpeechRecognitionOptions options, Dictionary<string, string> values, RunContext context)
     {
         var watch = new Stopwatch();
         var segments = new List<TranscriptSegmentRecord>();
@@ -483,7 +560,9 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         {
             context.Report(null, "Loading the model");
             using var lease = await model.AcquireClientAsync<ISpeechRecognizer>(context.CancellationToken).ConfigureAwait(false);
-            using var stream = Services.Recorder.StartStream(lease.Client.SampleRate);
+            var (recognizer, identifierLease) = await AttachIdentifierAsync(lease.Client, identifier, context.CancellationToken).ConfigureAwait(false);
+            using var identifierScope = identifierLease;
+            using var stream = Services.Recorder.StartStream(recognizer.SampleRate);
             _liveStream = stream;
             if (_inputEnded)
             {
@@ -495,12 +574,12 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             Services.Dispatcher.Post(() =>
             {
                 IsMicrophoneOpen = !_inputEnded;
-                LiveStatus = "Listening — start talking.";
+                LiveStatus = identifier is null ? "Listening — start talking." : "Listening — start talking; the language is identified from the first second of speech.";
             });
             context.Report(null, "Listening");
             try
             {
-                await foreach (var update in lease.Client.TranscribeLiveAsync(stream.Buffers, options, context.CancellationToken).ConfigureAwait(false))
+                await foreach (var update in recognizer.TranscribeLiveAsync(stream.Buffers, options, context.CancellationToken).ConfigureAwait(false))
                 {
                     heard = Math.Max(heard, update.Received.TotalSeconds);
                     double latency = Math.Max(0, (update.Received - update.End).TotalSeconds);
@@ -528,8 +607,14 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
                     string text = confirmed.ToString();
                     bool final = update.Kind == SpeechRecognitionUpdateKind.Final;
                     string status = LiveStatusText(heard, latency, !_inputEnded);
+                    string? shown = language is null ? null : LanguageText(language, identifier is not null);
                     Services.Dispatcher.Post(() =>
                     {
+                        if (shown is not null)
+                        {
+                            ResultLanguage = shown;
+                        }
+
                         LiveConfirmedText = text;
                         LivePartialText = final ? "" : partial;
 
@@ -554,7 +639,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         }
 
         double seconds = watch.Elapsed.TotalSeconds;
-        var file = new TranscriptFile { Segments = segments, Language = language, DurationSeconds = heard };
+        var file = new TranscriptFile { Segments = segments, Language = language, LanguageIdentified = language is not null && identifier is not null, DurationSeconds = heard };
         file.Text = file.ToText();
         var metadata = new Dictionary<string, string>
         {
@@ -566,9 +651,9 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             metadata["latency"] = $"{latencies.Average():0.00} s average, {latencies.Max():0.00} s worst";
         }
 
-        if (language is not null)
+        if (file.Language is not null)
         {
-            metadata["language"] = language;
+            metadata["language"] = LanguageText(file.Language, file.LanguageIdentified);
         }
 
         Services.Dispatcher.Post(() =>
@@ -593,7 +678,8 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     internal static string LiveStatusText(double heard, double latency, bool listening)
         => $"{(listening ? "Listening" : "Finishing")} · {heard:0.0} s heard · latency {latency:0.0} s";
 
-    private async Task TranscribeAsync(ILoadedModel model, AudioBuffer audio, SpeechRecognitionOptions options, Dictionary<string, string> values, string name, RunContext context)
+    private async Task TranscribeAsync(ILoadedModel model, ILoadedModel? identifier, AudioBuffer audio, SpeechRecognitionOptions options, Dictionary<string, string> values,
+        string name, RunContext context)
     {
         var watch = Stopwatch.StartNew();
         var segments = new List<TranscriptSegmentRecord>();
@@ -604,14 +690,22 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         {
             context.Report(null, "Loading the model");
             using var lease = await model.AcquireClientAsync<ISpeechRecognizer>(context.CancellationToken).ConfigureAwait(false);
-            context.Report(0, "Transcribing");
+            var (recognizer, identifierLease) = await AttachIdentifierAsync(lease.Client, identifier, context.CancellationToken).ConfigureAwait(false);
+            using var identifierScope = identifierLease;
+            context.Report(0, identifier is null ? "Transcribing" : "Identifying the language");
             double total = Math.Max(0.001, audio.Duration.TotalSeconds);
-            await foreach (var segment in lease.Client.TranscribeStreamingAsync(audio, options, context.CancellationToken).ConfigureAwait(false))
+            await foreach (var segment in recognizer.TranscribeStreamingAsync(audio, options, context.CancellationToken).ConfigureAwait(false))
             {
                 var record = new TranscriptSegmentRecord(segment.Start.TotalSeconds, segment.End.TotalSeconds, segment.Text, segment.Speaker,
                     segment.Words.Count == 0 ? null : [.. segment.Words.Select(w => new TranscriptWordRecord(w.Text, w.Start.TotalSeconds, w.End.TotalSeconds))]);
                 segments.Add(record);
-                language ??= segment.Language;
+                if (language is null && segment.Language is { } detected)
+                {
+                    language = detected;
+                    string shown = LanguageText(detected, identifier is not null);
+                    Services.Dispatcher.Post(() => ResultLanguage = shown);
+                }
+
                 Services.Dispatcher.Post(() => AddSegment(record));
                 context.Report(Math.Min(1, record.End / total), $"{TranscriptFile.Clock(record.End, '.')[3..8]} of {AudioFormat.Length(audio.Duration)}");
             }
@@ -627,7 +721,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         }
 
         double seconds = watch.Elapsed.TotalSeconds;
-        var file = new TranscriptFile { Segments = segments, Language = language, DurationSeconds = audio.Duration.TotalSeconds };
+        var file = new TranscriptFile { Segments = segments, Language = language, LanguageIdentified = language is not null && identifier is not null, DurationSeconds = audio.Duration.TotalSeconds };
         file.Text = file.ToText();
         var metadata = new Dictionary<string, string>
         {
@@ -635,9 +729,9 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             ["time"] = $"{seconds:0.0} s",
             ["speed"] = $"{audio.Duration.TotalSeconds / Math.Max(0.001, seconds):0.#}x real time",
         };
-        if (language is not null)
+        if (file.Language is not null)
         {
-            metadata["language"] = language;
+            metadata["language"] = LanguageText(file.Language, file.LanguageIdentified);
         }
 
         if (outcome == RunOutcome.Completed)
@@ -724,7 +818,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         }
 
         TranscriptText = file.ToText();
-        ResultLanguage = file.Language ?? "";
+        ResultLanguage = file.Language is null ? "" : LanguageText(file.Language, file.LanguageIdentified);
         OnPropertyChanged(nameof(HasResult));
     }
 
@@ -785,7 +879,8 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         ];
         return new ParameterPanelViewModel<SpeechRecognitionOptions>(services.Pages, "transcribe", parameters, panel => new SpeechRecognitionOptions
         {
-            Language = panel.GetChoice("language") is { Length: > 0 } language ? language : null,
+            // Automatic: no language in the request; the run attaches the language identifier (IdentifierFor).
+            Language = panel.GetChoice("language") is { Length: > 0 } language and not AutomaticLanguage ? language : null,
             Translate = panel.GetChoice("task") == "translate",
             Timestamps = panel.GetChoice("timestamps") switch
             {

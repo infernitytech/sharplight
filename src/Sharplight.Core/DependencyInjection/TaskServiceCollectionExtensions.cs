@@ -74,6 +74,7 @@ public static class TaskServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, UniversalSegmenterFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, AudioCodecFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, VoiceActivityDetectorFactory>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, SpokenLanguageIdentifierFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, AudioEmbedderFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, MusicGeneratorFactory>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskClientFactory, AudioGeneratorFactory>());
@@ -312,6 +313,13 @@ public static class TaskServiceCollectionExtensions
         /// <returns>The service collection.</returns>
         public IServiceCollection AddVoiceActivityDetector(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IVoiceActivityDetector>(configure, serviceKey);
+
+        /// <summary>Adds an <see cref="ISpokenLanguageIdentifier"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSpokenLanguageIdentifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+            => services.AddTaskClient<ISpokenLanguageIdentifier>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IAudioEmbedder"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>

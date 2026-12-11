@@ -1,12 +1,16 @@
 // Audio tasks (#2118, mirroring bindings/python/tests/test_audio_tasks.py): voice activity, codecs, audio generation, and (with their
 // SHARPLIGHT_TEST_* model variables) audio embeddings, separation and music generation. Each test skips without what it needs.
 //   SHARPLIGHT_TEST_VAD_MODEL, _CODEC_MODEL, _AUDIO_GENERATION_MODEL   default ~/models/python-tests/{silero,encodec,stable-audio}.slm
+//   SHARPLIGHT_TEST_VAD_STREAM_MODEL   default ~/models/audio-models/silero-vad/silero-vad-v6.3.gguf (artifact refs/silero-vad-issue-2873.tar.gz)
 //   SHARPLIGHT_TEST_AUDIO_EMBED_MODEL, _SEPARATION_MODEL, _MUSIC_MODEL no default
+//   SHARPLIGHT_TEST_LANGUAGE_ID_MODEL   default ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact
+//                                      models/lang-id-voxlingua107-ecapa.tar.gz, converted with sharplight-convert convert)
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { readWav } from '../index.js';
+import { identifyLanguage } from '../lib/audio-tasks.js';
 import { createEngine, loadModel, models, modelPath, rejectsWith, skipWithout, tone } from './helpers.js';
 
 const pythonTests = path.join(models, 'python-tests');
@@ -17,6 +21,9 @@ const generationPath = modelPath('AUDIO_GENERATION_MODEL', path.join(pythonTests
 const embedPath = modelPath('AUDIO_EMBED_MODEL', null);
 const separationPath = modelPath('SEPARATION_MODEL', null);
 const musicPath = modelPath('MUSIC_MODEL', null);
+const vadStreamPath = modelPath('VAD_STREAM_MODEL', path.join(models, 'audio-models', 'silero-vad', 'silero-vad-v6.3.gguf'));
+const languageIdPath = modelPath('LANGUAGE_ID_MODEL', path.join(models, 'audio-models', 'lang-id-voxlingua107-ecapa.slm'));
+const frenchPath = modelPath('FRENCH_WAV', path.join(models, 'audio', 'fleurs-fr-1913-cut.wav'));
 
 describe('audio tasks', { skip: skipWithout() }, () => {
   let engine;
@@ -47,6 +54,48 @@ describe('audio tasks', { skip: skipWithout() }, () => {
     assert.ok(unpadded.segments[0].startMs >= first.startMs);
     const silence = await model.detectVoice({ samples: new Float32Array(16000), sampleRate: 16000 });
     assert.equal(silence.segments.length, 0);
+  });
+
+  const streamCase = { skip: skipWithout(vadStreamPath, recordingPath) };
+  test('a voice activity stream fed in uneven pieces gives the detectVoice probabilities', streamCase, async () => {
+    const model = await loadModel(engine, vadStreamPath, 'voice-activity');
+    const audio = await readWav(recordingPath);
+    assert.equal(audio.channels, 1);
+    const expected = (await model.detectVoice(audio)).probabilities;
+    assert.ok(expected.length > 100);
+    const stream = await model.createVoiceActivityStream(audio.sampleRate);
+    const info = await stream.info();
+    assert.ok(info.sampleRate === audio.sampleRate && info.detectorSampleRate === audio.sampleRate && info.frameSamples > 0);
+    assert.ok(Math.abs(info.frameMs - (info.frameSamples * 1000) / info.detectorSampleRate) < 1e-6);
+    const pieces = [1, 300, 777, 4096, 5003];
+    const actual = [];
+    for (let position = 0, i = 0; position < audio.samples.length; i++) {
+      const count = Math.min(pieces[i % pieces.length], audio.samples.length - position);
+      const needed = await stream.frameCount(count);
+      const piece = await stream.push(audio.samples.subarray(position, position + count));
+      assert.ok(piece instanceof Float32Array && piece.length === needed);
+      actual.push(...piece);
+      position += count;
+    }
+    const last = await stream.flush();
+    assert.ok(last.length <= 2);
+    actual.push(...last);
+    assert.equal(actual.length, expected.length);
+    actual.forEach((p, i) => assert.ok(Math.abs(p - expected[i]) < 1e-5, `probability ${i}: ${p} instead of ${expected[i]}`));
+    // Flush started over; reset() drops what was pushed. Calls made without awaiting run in order.
+    const dropped = stream.push(audio.samples.subarray(0, 1000));
+    const reset = stream.reset();
+    const again = stream.push(Array.from(audio.samples));
+    const tail = stream.flush();
+    await Promise.all([dropped, reset]);
+    const repeated = [...(await again), ...(await tail)];
+    assert.equal(repeated.length, expected.length);
+    assert.ok(Math.abs(repeated.at(-1) - expected.at(-1)) < 1e-5);
+    await model.unload();
+    await rejectsWith(stream.push(audio.samples.subarray(0, 512)), 'invalid_state');
+    await stream.close();
+    await stream.close();
+    await rejectsWith(stream.reset(), 'invalid_state');
   });
 
   test('encodeAudio and decodeAudio round trip', { skip: skipWithout(codecPath, recordingPath) }, async () => {
@@ -87,6 +136,29 @@ describe('audio tasks', { skip: skipWithout() }, () => {
     await assert.rejects(model.detectVoice(tone(1)), (error) => error.name === 'SharplightError' && error.status !== undefined);
     await model.close();
     await rejectsWith(model.encodeAudio(tone(1)), 'invalid_state');
+  });
+
+  test('identifyLanguage checks its arguments', async () => {
+    await rejectsWith(identifyLanguage(null, tone(1), {}), 'invalid_argument');
+    await rejectsWith(identifyLanguage(null, tone(1), { candidates: [42] }), 'invalid_argument');
+  });
+
+  test('identifyLanguage ranks the spoken languages', { skip: skipWithout(languageIdPath, recordingPath, frenchPath) }, async () => {
+    const model = await loadModel(engine, languageIdPath, 'spoken-language-identification');
+    const result = await model.identifyLanguage(await readWav(recordingPath), { topK: 3 });
+    assert.equal(result.language, 'en');
+    assert.equal(result.languages.length, 3);
+    assert.ok(result.languages[0].score > 0.5 && result.languages[0].score >= result.languages[1].score && result.totalMs > 0);
+    const french = await model.identifyLanguage(await readWav(frenchPath));
+    assert.equal(french.language, 'fr');
+    assert.ok(french.languages.length > 100);
+    const restricted = await model.identifyLanguage(await readWav(recordingPath), { candidates: ['de', 'en-US'] });
+    assert.deepEqual(
+      restricted.languages.map((l) => l.label),
+      ['en-US', 'de'],
+    );
+    assert.ok(Math.abs(restricted.languages[0].score + restricted.languages[1].score - 1) < 1e-4);
+    await rejectsWith(model.identifyLanguage(tone(1), { candidates: ['klingon'] }), 'invalid_argument');
   });
 
   test('generateAudio is reproducible and reports progress', { skip: skipWithout(generationPath) }, async () => {

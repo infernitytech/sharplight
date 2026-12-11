@@ -67,7 +67,7 @@
                 <Button Classes="small" Content="Save as WAV" Command="{Binding SaveCommand}" />
               </WrapPanel>
             </StackPanel>
-            <ItemsControl ItemsSource="{Binding Tags}" IsVisible="{Binding IsTagging}">
+            <ItemsControl ItemsSource="{Binding Tags}" IsVisible="{Binding ShowsScores}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="au:TagScoreViewModel">
                   <StackPanel Spacing="2" Margin="0,2">

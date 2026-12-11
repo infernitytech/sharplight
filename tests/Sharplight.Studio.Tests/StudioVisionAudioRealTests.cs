@@ -219,6 +219,29 @@ public sealed partial class StudioVisionAudioRealTests
     }
 
     [Fact]
+    public async Task LanguageIdentification_NamesEnglishFirst_ForJfk()
+    {
+        // The SpeechBrain folder as the Hub installs it (artifact models/lang-id-voxlingua107-ecapa.tar.gz, #2880).
+        string folder = RealStudioSession.Require("audio-models/lang-id-voxlingua107-ecapa/embedding_model.ckpt");
+        string jfk = RealStudioSession.Require("audio/jfk.wav");
+        using var session = new RealStudioSession();
+        var ct = TestContext.Current.CancellationToken;
+        await session.LoadAsync("voxlingua107-ecapa", Path.GetDirectoryName(folder)!, ModelKinds.SpokenLanguageIdentification, ct);
+
+        var page = new AudioPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        Assert.Equal(AudioMode.LanguageIdentification, page.Mode);
+        Assert.True(await page.SetAudioAsync(jfk));
+        page.RunCommand.Execute(null);
+        await RealStudioSession.FinishAsync(page);
+        await RealStudioSession.WaitFor(() => page.Tags.Count > 0);
+
+        Assert.Equal(AudioPageViewModel.IdentifiedLanguages, page.Tags.Count);
+        Assert.Equal("English (en)", page.Tags[0].Label);
+        Assert.True(page.Tags[0].Score > 0.5, $"English at {page.Tags[0].Score}");
+    }
+
+    [Fact]
     public async Task Music_GeneratesAShortClipWithMusicGenSmall()
     {
         string musicgen = RealStudioSession.Require("audio-models/musicgen-small");
