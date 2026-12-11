@@ -35,7 +35,7 @@
 // 5 of the triangular P product's 10 blocks) and update their own key columns of S. Early staging is the default there (two parts
 // 16 value heads 1 x 2048 on the RTX 5090: 172 -> 149 us). Grid y = DV / (16 * DCR_WARPS / DCR_KSPLIT).
 // STATE_FMT: a 16-bit state is widened on load and rounded to its format after every chunk (as delta_chunk_state). SNAPSHOT: the state
-// after the run's row k is also stored into state row `row` (the run's first chunk is shortened so that a chunk ends there).
+// after the run's rows k1 and k2 is also stored into state rows row1 / row2 (chunks end there: chunked.slang's chunk_end).
 // Not served (they stay on delta_chunk_state): SSD, NO_DELTA, KV_REP / KV_SHARED, SEGS, DK other than 64 / 128.
 // Macros: HK HV DK DV VS0 VS1 SCALE PARTS SROWS CHUNK_MIN MULTI_SEQ SNAPSHOT STATE_FMT GROUPED_HEADS, DCR_WARPS (warps per block, 16 value
 // rows each, or 16 / DCR_KSPLIT), DCR_KSPLIT, DCR_COR16, DCR_EXPT, DCR_FUSED_SQ, DCR_EARLY. Grid: x = value heads, y = DV / DCR_ROWS,
@@ -633,16 +633,18 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
 #endif
     dcr_state* st = p.state + ((dcr_u64)slot * HV + h) * DV * DK;
 
-    // The first chunk ends after the snapshot row k (chunked.slang's chunk_shift).
+    // Chunks end after the snapshot rows k1 and k2 (chunked.slang's chunk_end): the first one after k1 mod 64 rows, the one across k2 there.
 #if SNAPSHOT
-    const int snapRow = p.snaps[z * 2];
-    const dcr_u32 snapK = (dcr_u32)max(snapRow, 0);
-    const dcr_u32 shift = snapRow > 0 ? (DCR_CH - (dcr_u32)snapRow % DCR_CH) % DCR_CH : 0u;
-    dcr_state* snapSt = p.state + ((dcr_u64)p.snaps[z * 2 + 1] * HV + h) * DV * DK;
+    const dcr_u32 snapK = (dcr_u32)max(p.snaps[z * 4], 0), snapK2 = (dcr_u32)max(p.snaps[z * 4 + 2], 0);
+    const dcr_u32 shift = snapK > 0 ? (DCR_CH - snapK % DCR_CH) % DCR_CH : 0u;
+    dcr_state* snapSt = p.state + ((dcr_u64)p.snaps[z * 4 + 1] * HV + h) * DV * DK;
+    dcr_state* snapSt2 = p.state + ((dcr_u64)p.snaps[z * 4 + 3] * HV + h) * DV * DK;
+#define DCR_CHUNK_END(c0_) (snapK2 > (c0_) ? min(min(n, (c0_) + DCR_CH), snapK2) : min(n, (c0_) + DCR_CH))
 #else
-    const dcr_u32 shift = 0;
+    const dcr_u32 shift = 0, snapK2 = 0;
+#define DCR_CHUNK_END(c0_) min(n, (c0_) + DCR_CH)
 #endif
-    dcr_u32 c0 = 0, c1 = min(n, DCR_CH - shift);
+    dcr_u32 c0 = 0, c1 = snapK2 > 0 ? min(min(n, DCR_CH - shift), snapK2) : min(n, DCR_CH - shift);
     dcr_stage_chunk(p, sbase, sG, h, hk, first, c1, tid);
 
     // S rows jw + g (elements 0, 1) and jw + g + 8 (2, 3) of the n8 tiles of DK columns.
@@ -689,7 +691,7 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
         // device memory.
         if (more)
         {
-            const dcr_u32 lines = DCR_ROWS >= 32 ? DCR_ROWS / 32 : 1, nNext = min(n - c1, (dcr_u32)DCR_CH);
+            const dcr_u32 lines = DCR_ROWS >= 32 ? DCR_ROWS / 32 : 1, nNext = DCR_CHUNK_END(c1) - c1;
             for (dcr_u32 i = tid; i < nNext * lines; i += DCR_THREADS)
             {
                 const dcr_u64 off = (dcr_u64)(first + c1 + i / lines) * VS0 + (dcr_u64)h * VS1 + blockIdx.y * DCR_ROWS + (i % lines) * 32;
@@ -939,16 +941,16 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
         __syncthreads();
         if (more)
         {
-            dcr_stage_chunk(p, sbase, sG, h, hk, first + c1, min(n, c1 + DCR_CH) - c1, tid, !DCR_EARLY);
+            dcr_stage_chunk(p, sbase, sG, h, hk, first + c1, DCR_CHUNK_END(c1) - c1, tid, !DCR_EARLY);
         }
 #if SNAPSHOT
-        if (c1 == snapK)
+        if (c1 == snapK || c1 == snapK2)
         {
-            dcr_store_state(snapSt, S, jw, i0, g, c);
+            dcr_store_state(c1 == snapK ? snapSt : snapSt2, S, jw, i0, g, c);
         }
 #endif
         c0 = c1;
-        c1 = min(n, c1 + DCR_CH);
+        c1 = DCR_CHUNK_END(c1);
     }
 
     dcr_store_state(st, S, jw, i0, g, c);

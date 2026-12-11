@@ -253,8 +253,9 @@ internal sealed partial class GraphLowerer
         TensorRef[] ssdA = ssd is { } sa ? [sa.A] : [];
         TensorRef[] ssdD = ssd is { } sd ? [sd.D] : [];
         TensorRef[] runTable = SequenceTables(runs, null, null, snapshots);
-        // A run keeping a snapshot inside starts with a shorter chunk (chunked.slang), so it may span one chunk more.
-        long extraRows = snapshots is null ? 0 : DeltaChunkRows - 1;
+        // A run keeping snapshots inside starts with a shorter chunk and has one cut at its second snapshot (chunked.slang chunk_bounds),
+        // so it may span two chunks more.
+        long extraRows = snapshots is null ? 0 : 2 * DeltaChunkRows - 1;
         string name = nodes[^1].Outputs[0].Name;
 
         // The steps whose q / k planes the producing conv did not write (qkWritten, #1117).

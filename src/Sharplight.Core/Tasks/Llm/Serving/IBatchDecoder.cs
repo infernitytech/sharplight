@@ -222,9 +222,16 @@ public interface IBatchDecoder : IDisposable
     /// </summary>
     public bool SnapshotsInsideSteps => false;
     /// <summary>
-    /// Keeps the state the last step stored for the slot's input (<see cref="SequenceInput.StateSnapshotRows"/>), the state after the slot's
-    /// first <paramref name="length"/> tokens, as the snapshot of its block published as <paramref name="hash"/> (the block ending at
-    /// <paramref name="length"/>). Returns false when the step stored no such state (no snapshot row was free, or another length).
+    /// States a step can keep inside one input (<see cref="SnapshotsInsideSteps"/>): 2 when it also takes
+    /// <see cref="SequenceInput.StateSnapshotRows2"/> (a prompt chunk keeps a branch snapshot and its prompt-end one in the same step, #2885),
+    /// 1 when only <see cref="SequenceInput.StateSnapshotRows"/>, 0 without in-step snapshots.
+    /// </summary>
+    public int SnapshotsInsideStep => SnapshotsInsideSteps ? 1 : 0;
+    /// <summary>
+    /// Keeps a state the last step stored for the slot's input (<see cref="SequenceInput.StateSnapshotRows"/> or
+    /// <see cref="SequenceInput.StateSnapshotRows2"/>), the state after the slot's first <paramref name="length"/> tokens, as the snapshot of
+    /// its block published as <paramref name="hash"/> (the block ending at <paramref name="length"/>). Returns false when the step stored no
+    /// such state (no snapshot row was free, or another length).
     /// </summary>
     public bool SaveKvStateSnapshotAt(int slot, int length, UInt128 hash) => false;
     /// <summary>

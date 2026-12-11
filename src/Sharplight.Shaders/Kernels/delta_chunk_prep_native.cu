@@ -423,21 +423,24 @@ extern "C" __global__ void __launch_bounds__(128, DCP_MIN_BLOCKS) delta_chunk_pr
 #else
     const dcp_u32 runFirst = 0, n = p.T;
 #endif
-    // Chunk c covers the run's rows [c * 64 - shift, (c + 1) * 64 - shift), the first one from row 0 (chunked.slang chunk_shift).
+    // Chunk c covers the run's rows [start, end) (chunked.slang chunk_bounds): before the snapshot row k2 [c * 64 - shift,
+    // (c + 1) * 64 - shift) (the first one from row 0; a chunk ends after k1), the one across k2 ends there, then 64 rows from k2 on.
 #if SNAPSHOT
-    const int snapK = p.snaps[z * 2];
-    const dcp_u32 shift = snapK > 0 ? (DCP_CH - (dcp_u32)snapK % DCP_CH) % DCP_CH : 0u;
+    const dcp_u32 snapK = (dcp_u32)max(p.snaps[z * 4], 0), snapK2 = (dcp_u32)max(p.snaps[z * 4 + 2], 0);
+    const dcp_u32 shift = snapK > 0 ? (DCP_CH - snapK % DCP_CH) % DCP_CH : 0u;
+    const dcp_u32 m2 = snapK2 > 0 ? (snapK2 + shift + DCP_CH - 1) / DCP_CH : 0xFFFFFFFFu;
 #else
-    const dcp_u32 shift = 0;
+    const dcp_u32 shift = 0, snapK2 = 0, m2 = 0xFFFFFFFFu;
 #endif
-    const dcp_u32 start = c == 0 ? 0u : c * DCP_CH - shift;
+    const dcp_u32 start = c >= m2 ? snapK2 + (c - m2) * DCP_CH : c == 0 ? 0u : c * DCP_CH - shift;
     if (start >= n || n < CHUNK_MIN)
     {
         return;
     }
 
+    const dcp_u32 end = c >= m2 ? min(n, start + DCP_CH) : min(min(n, (c + 1) * DCP_CH - shift), snapK2 > 0 ? snapK2 : n);
     const dcp_u32 row0 = runFirst + start;
-    const dcp_u32 nv = min((c + 1) * DCP_CH - shift, n) - start;
+    const dcp_u32 nv = end - start;
     const dcp_u16* kRows = p.qk + dcp_qk_off(1, row0, hk);
     const dcp_u16* qRows = p.qk + dcp_qk_off(0, row0, hk);
 

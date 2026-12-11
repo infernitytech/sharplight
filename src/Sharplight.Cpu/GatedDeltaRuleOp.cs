@@ -208,10 +208,10 @@ internal sealed unsafe class GatedDeltaRuleOp : CpuOp
                 S = copy - (long)j0 * _dk;
             }
 
-            var (snapRows, snapRow) = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
+            var snaps = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
             for (long t = t0; t < t1; t++)
             {
-                if (snapRows > 0 && t == t0 + snapRows)
+                if (snaps.RowAfter(t - t0) is var snapRow and >= 0)
                 {
                     StoreRows(S, snapRow, h, j0, j1);
                 }
@@ -230,9 +230,9 @@ internal sealed unsafe class GatedDeltaRuleOp : CpuOp
                 Rows(S, k, q, v, decay, decays, beta, j0, j1, (float*)_y.P + (t * _hv + h) * _dv);
             }
 
-            if (snapRows > 0 && t1 == t0 + snapRows)
+            if (snaps.RowAfter(t1 - t0) is var lastRow and >= 0)
             {
-                StoreRows(S, snapRow, h, j0, j1);
+                StoreRows(S, lastRow, h, j0, j1);
             }
 
             if (stored is not null && !plan.Tentative)

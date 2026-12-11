@@ -10,7 +10,7 @@
 #define ROLLBACK 0
 #endif
 // SNAPSHOT (multi-sequence snapshot form, see RecurrentSnapshots): one more binding after the runs table and the rollback bindings,
-// snapshots [U, 2] i32 (k, row): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
+// snapshots [U, 4] i32 (k1, row1, k2, row2): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
 #ifndef SNAPSHOT
 #define SNAPSHOT 0
 #endif
@@ -151,8 +151,9 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
     bool tentative = false;
 #endif
 #if SNAPSHOT
-    int snapK = tentative ? 0 : p.snaps[dtid.z * 2];
-    STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
+    int snapK = tentative ? 0 : p.snaps[dtid.z * 4], snapK2 = tentative ? 0 : p.snaps[dtid.z * 4 + 2];
+    STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 4 + 1]) * (KS - 1) * C;
+    STATE_T* snapSt2 = p.state + uint64_t(p.snaps[dtid.z * 4 + 3]) * (KS - 1) * C;
 #endif
 
     for (uint t = tBeg; t < tEnd; t++)
@@ -176,9 +177,10 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
         conv_store(p, t, c, s);
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
 #if SNAPSHOT
-        if (snapK > 0 && t + 1 == tBeg + uint(snapK))
+        if ((snapK > 0 && t + 1 == tBeg + uint(snapK)) || (snapK2 > 0 && t + 1 == tBeg + uint(snapK2)))
         {
-            [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = state_store(win[j]);
+            STATE_T* dst = snapK > 0 && t + 1 == tBeg + uint(snapK) ? snapSt : snapSt2;
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) dst[uint64_t(j) * C + c] = state_store(win[j]);
         }
 #endif
     }
@@ -446,7 +448,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         // with the inputs and stored at the end. Runs that end in the block store theirs at their last row (below).
         int slot[TOK];
 #if SNAPSHOT
-        int2 snap[TOK];
+        int4 snap[TOK];
 #endif
         int4 tail = rr[0];
         [ForceUnroll]
@@ -454,7 +456,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         {
             slot[j] = rr[j].x;
 #if SNAPSHOT
-            snap[j] = int2(p.snaps[(u0 + j) * 2], p.snaps[(u0 + j) * 2 + 1]);   // entries past the table: rows never reached
+            snap[j] = int4(p.snaps[(u0 + j) * 4], p.snaps[(u0 + j) * 4 + 1], p.snaps[(u0 + j) * 4 + 2], p.snaps[(u0 + j) * 4 + 3]);   // entries past the table: rows never reached
 #endif
             tail = rr[j].y < int(r0 + TOK) ? rr[j] : tail;
         }
@@ -495,7 +497,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #if STATE_FUSED
             int runSlot = slot[0];
 #if SNAPSHOT
-            int2 runSnap = snap[0];
+            int4 runSnap = snap[0];
 #endif
 #endif
             [ForceUnroll]
@@ -539,6 +541,10 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             if (written && runSnap.x > 0 && int(t) == runStart + runSnap.x - 1)
             {
                 [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.y) * (KS - 1) + m) * C + c] = state_store(in[m + 1]);
+            }
+            if (written && runSnap.z > 0 && int(t) == runStart + runSnap.z - 1)
+            {
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.w) * (KS - 1) + m) * C + c] = state_store(in[m + 1]);
             }
 #endif
 #endif   // STATE_FUSED
@@ -708,13 +714,17 @@ void conv1d_state(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #endif
     float win[KS - 1];
 #if SNAPSHOT
-    int snapK = p.snaps[dtid.z * 2];
-    if (snapK > 0)
+    [ForceUnroll]
+    for (int i = 0; i < 2; i++)
     {
-        // The window after the run's first k rows (read before this thread overwrites its channel of the state).
-        STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 2 + 1]) * (KS - 1) * C;
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, snapK - (KS - 1) + j, c);
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = state_store(win[j]);
+        int snapK = p.snaps[dtid.z * 4 + 2 * i];
+        if (snapK > 0)
+        {
+            // The window after the run's first k rows (read before this thread overwrites its channel of the state).
+            STATE_T* snapSt = p.state + uint64_t(p.snaps[dtid.z * 4 + 2 * i + 1]) * (KS - 1) * C;
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, snapK - (KS - 1) + j, c);
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) snapSt[uint64_t(j) * C + c] = state_store(win[j]);
+        }
     }
 #endif
     [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, int(n) - (KS - 1) + j, c);
@@ -871,10 +881,11 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #endif
     uint rEnd = replay + (tEnd - tBeg);
 #if SNAPSHOT
-    // In-step snapshot: the state after the run's first k rows (record row index replay + k) into state row snaps[z].y.
-    int snapK = tentative ? 0 : p.snaps[gid.z * 2];
-    uint snapEnd = snapK > 0 ? replay + uint(snapK) : 0u;
-    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 2 + 1]) * HV + h) * DV + j) * DK + part;
+    // In-step snapshots: the state after the run's first k1 / k2 rows (record row index replay + k) into state rows row1 / row2.
+    int snapK = tentative ? 0 : p.snaps[gid.z * 4], snapK2 = tentative ? 0 : p.snaps[gid.z * 4 + 2];
+    uint snapEnd = snapK > 0 ? replay + uint(snapK) : 0u, snapEnd2 = snapK2 > 0 ? replay + uint(snapK2) : 0u;
+    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 4 + 1]) * HV + h) * DV + j) * DK + part;
+    STATE_T* snapSt2 = p.state + ((uint64_t(p.snaps[gid.z * 4 + 3]) * HV + h) * DV + j) * DK + part;
 #endif
 
     for (uint r0 = 0; r0 < rEnd; r0 += TB)
@@ -1026,9 +1037,10 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #endif
             if (part == 0 && r0 + tt >= replay) out_store(p.o, p.T, (uint64_t(tBeg + r0 + tt - replay) * HV + h) * DV + j, od * SCALE);
 #if SNAPSHOT
-            if (r0 + tt + 1 == snapEnd)
+            if (r0 + tt + 1 == snapEnd || r0 + tt + 1 == snapEnd2)
             {
-                [ForceUnroll] for (int e = 0; e < EPL; e++) snapSt[e * LPR] = state_store(M[e]);
+                STATE_T* dst = r0 + tt + 1 == snapEnd ? snapSt : snapSt2;
+                [ForceUnroll] for (int e = 0; e < EPL; e++) dst[e * LPR] = state_store(M[e]);
             }
 #endif
         }

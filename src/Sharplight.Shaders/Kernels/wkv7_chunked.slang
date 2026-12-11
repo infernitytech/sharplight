@@ -22,8 +22,9 @@
 // base(z) + c, base(z) = the chunks of the runs before z (runs below CHUNK_MIN rows have none).
 // STATE_FMT (state16.slang): a 16-bit state is rounded after every chunk (the token kernel rounds after every row).
 // MULTI_SEQ: runs [U, 4] (slot, first row, row count, first position), grid z = run, state [S, H, N, N]; runs below CHUNK_MIN rows are left
-// to the token kernel (SEQ_MAX_ROWS there). SNAPSHOT: snapshots [U, 2] i32 (k, row): a run with k > 0 starts with a chunk of k mod CH rows
-// (when not 0), so that a chunk ends after its row k; the scan stores the state there into state row `row` as well.
+// to the token kernel (SEQ_MAX_ROWS there). SNAPSHOT: snapshots [U, 4] i32 (k1, row1, k2, row2): a run with k1 > 0 starts with a chunk of
+// k1 mod CH rows (when not 0), so that a chunk ends after its row k1, and the chunk across k2 > 0 ends there (the chunks after it start
+// there, wkv_chunk_bounds); the scan stores the state at both into state rows row1 / row2 as well.
 // Macros: H, N (64), BV (value channels per scan workgroup: 8 or 16), SROWS, MULTI_SEQ, CHUNK_MIN, SNAPSHOT, STATE_FMT. Needs 32-wide subgroups.
 #include "state16.slang"
 
@@ -65,16 +66,47 @@ struct Wkv7ChunkParams
     uint T;
 };
 
-// Rows the chunks of run z are shifted by: the first chunk has CH - shift rows, so that a chunk ends after the run's row k when it
-// keeps a snapshot there (SNAPSHOT); 0 otherwise.
-uint wkv_chunk_shift(Wkv7ChunkParams p, uint z)
+// The snapshot rows (k1, k2) of run z (SNAPSHOT; 0 for none, k1 < k2): chunks end after both.
+uint2 wkv_chunk_snaps(Wkv7ChunkParams p, uint z)
 {
 #if SNAPSHOT
-    int k = p.snaps[z * 2];
-    return k > 0 ? (CH - uint(k) % CH) % CH : 0u;
+    return uint2(uint(max(p.snaps[z * 4], 0)), uint(max(p.snaps[z * 4 + 2], 0)));
 #else
-    return 0u;
+    return uint2(0u, 0u);
 #endif
+}
+
+// Rows the chunks of a run are shifted by: the first chunk has CH - shift rows, so that a chunk ends after the run's row k1 when it
+// keeps a snapshot there; 0 otherwise.
+uint wkv_chunk_shift(uint2 ks)
+{
+    return ks.x > 0 ? (CH - ks.x % CH) % CH : 0u;
+}
+
+// Chunks of a run before its snapshot row k2 (the last one ends there), or all of them without one.
+uint wkv_chunks_before(uint2 ks, uint n)
+{
+    return ks.y > 0 ? (ks.y + wkv_chunk_shift(ks) + CH - 1) / CH : (n + wkv_chunk_shift(ks) + CH - 1) / CH;
+}
+
+// Rows [start, end) of chunk c of a run (n rows; start >= n: no such chunk): before k2 chunk c covers [c CH - shift,
+// (c + 1) CH - shift) (the first one from row 0), the one across k2 ends there, and the chunks after it start at k2 + i CH.
+uint2 wkv_chunk_bounds(uint2 ks, uint c, uint n)
+{
+    uint shift = wkv_chunk_shift(ks);
+    uint m2 = ks.y > 0 ? wkv_chunks_before(ks, n) : 0xFFFFFFFFu;
+    if (c >= m2)
+    {
+        uint s = ks.y + (c - m2) * CH;
+        return uint2(s, min(n, s + CH));
+    }
+    return uint2(c == 0 ? 0u : c * CH - shift, min(min(n, (c + 1) * CH - shift), ks.y > 0 ? ks.y : n));
+}
+
+// Chunks of a run of n rows (wkv_chunk_bounds).
+uint wkv_chunk_count(uint2 ks, uint n)
+{
+    return ks.y > 0 ? wkv_chunks_before(ks, n) + (n - ks.y + CH - 1) / CH : wkv_chunks_before(ks, n);
 }
 
 // (slot, first row, row count, fresh) of run z.
@@ -95,7 +127,7 @@ uint wkv_chunk_base(Wkv7ChunkParams p, uint z)
     for (uint u = 0; u < z; u++)
     {
         uint n = uint(p.runs[u * 4 + 2]);
-        if (n > 0 && n >= CHUNK_MIN) base += (n + wkv_chunk_shift(p, u) + CH - 1) / CH;
+        if (n > 0 && n >= CHUNK_MIN) base += wkv_chunk_count(wkv_chunk_snaps(p, u), n);
     }
 #endif
     return base;
@@ -158,11 +190,11 @@ void wkv7_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     uint h = gid.x, c = gid.y, tid = ltid.x;
     int4 run = wkv_chunk_run(p, gid.z);
     uint n = uint(run.z);
-    uint shift = wkv_chunk_shift(p, gid.z);
-    uint start = c == 0 ? 0u : c * CH - shift;
+    uint2 bounds = wkv_chunk_bounds(wkv_chunk_snaps(p, gid.z), c, n);
+    uint start = bounds.x;
     if (n == 0 || n < CHUNK_MIN || start >= n) return;
     uint row0 = uint(run.y) + start;
-    uint nv = min((c + 1) * CH - shift, n) - start;
+    uint nv = bounds.y - start;
     uint slot = wkv_chunk_base(p, gid.z) + c;
     uint seg = tid / N, jc = tid % N;
     uint rg = tid / 32, l = tid % 32;
@@ -566,13 +598,14 @@ void wkv7_chunk_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
         cS[k * BV4 + cc / 4][cc % 4] = fresh ? 0.0 : state_load(st[cc * N + k]);
     }
 #if SNAPSHOT
-    uint snapK = uint(max(p.snaps[gid.z * 2], 0));
-    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 2 + 1]) * H + h) * N + j0) * N;
+    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 4 + 1]) * H + h) * N + j0) * N;
+    STATE_T* snapSt2 = p.state + ((uint64_t(p.snaps[gid.z * 4 + 3]) * H + h) * N + j0) * N;
 #endif
 
     uint i = tid % N, cg = tid / N;
     uint slot = wkv_chunk_base(p, gid.z);
-    uint c0 = 0, c1 = min(n, CH - wkv_chunk_shift(p, gid.z));
+    const uint2 ks = wkv_chunk_snaps(p, gid.z);
+    uint c0 = 0, c1 = wkv_chunk_bounds(ks, 0, n).y;
     float4 nA[A_PER], nH;
     float nG;
     LOAD_AC(slot)
@@ -587,7 +620,7 @@ void wkv7_chunk_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
         float4 s = nH;
         float gamma = nG;
         GroupMemoryBarrierWithGroupSync();
-        uint c2 = min(n, c1 + CH);
+        uint c2 = ks.y > c1 ? min(min(n, c1 + CH), ks.y) : min(n, c1 + CH);
         if (c1 < n) LOAD_AC(slot + 1)
 
         // S_L^T = (diag(Gamma_L) + B-^T W) S0^T + Hc (row i, columns 4 cg ..); S0^T replaces the Hc columns (for wkv7_chunk_out).
@@ -611,9 +644,10 @@ void wkv7_chunk_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
         cS[i * BV4 + cg] = float4(state_round(s.x), state_round(s.y), state_round(s.z), state_round(s.w));
         GroupMemoryBarrierWithGroupSync();
 #if SNAPSHOT
-        if (c1 == snapK)
+        if (c1 == ks.x || c1 == ks.y)
         {
-            STORE_STATE(snapSt)
+            STATE_T* snapDst = c1 == ks.x ? snapSt : snapSt2;
+            STORE_STATE(snapDst)
         }
 #endif
         c0 = c1;
@@ -638,11 +672,11 @@ void wkv7_chunk_out(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     uint h = gid.x, c = gid.y, tid = ltid.x;
     int4 run = wkv_chunk_run(p, gid.z);
     uint n = uint(run.z);
-    uint shift = wkv_chunk_shift(p, gid.z);
-    uint start = c == 0 ? 0u : c * CH - shift;
+    uint2 bounds = wkv_chunk_bounds(wkv_chunk_snaps(p, gid.z), c, n);
+    uint start = bounds.x;
     if (n == 0 || n < CHUNK_MIN || start >= n) return;
     uint row0 = uint(run.y) + start;
-    uint nv = min((c + 1) * CH - shift, n) - start;
+    uint nv = bounds.y - start;
     uint slot = wkv_chunk_base(p, gid.z) + c;
     // S0^T [N][N] from the Hc blocks [N / BV][N][BV].
     float* sp = p.ac + (uint64_t(slot) * H + h) * SLOT + N * N;

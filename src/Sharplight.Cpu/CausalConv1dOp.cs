@@ -165,13 +165,16 @@ internal sealed unsafe class CausalConv1dOp : CpuOp
             if (!plan.Tentative)
             {
                 float* st = StateF + sl * _slotStride;
-                var (k, row) = _snapshots?.At(u, cnt, _state.Dims[0], Name) ?? default;
-                if (k > 0)
+                var snaps = _snapshots?.At(u, cnt, _state.Dims[0], Name) ?? default;
+                if (snaps.K1 > 0)
                 {
-                    // The window after the run's first k rows, from the state the run started with.
-                    float* snapshot = StateF + row * _slotStride;
-                    Buffer.MemoryCopy(st, snapshot, _slotStride * 4, _slotStride * 4);
-                    UpdateState(snapshot, r0, k);
+                    // The windows after the run's first k rows, from the state the run started with.
+                    StoreSnapshot(st, snaps.Row1, r0, snaps.K1);
+                }
+
+                if (snaps.K2 > 0)
+                {
+                    StoreSnapshot(st, snaps.Row2, r0, snaps.K2);
                 }
 
                 UpdateState(st, r0, cnt);
@@ -204,6 +207,14 @@ internal sealed unsafe class CausalConv1dOp : CpuOp
 
         Buffer.MemoryCopy(st + _c, st, (km1 - 1) * _c * 4, (km1 - 1) * _c * 4);
         Buffer.MemoryCopy(row, st + (km1 - 1) * _c, _c * 4, _c * 4);
+    }
+
+    /// <summary>The window after the first <paramref name="k"/> rows of the run at row <paramref name="r0"/> (slot window <paramref name="st"/> at its start) into state row <paramref name="row"/>.</summary>
+    private void StoreSnapshot(float* st, long row, long r0, long k)
+    {
+        float* snapshot = StateF + row * _slotStride;
+        Buffer.MemoryCopy(st, snapshot, _slotStride * 4, _slotStride * 4);
+        UpdateState(snapshot, r0, k);
     }
 
     /// <summary>state := last K-1 rows of [state; x[r0 .. r0+t)].</summary>

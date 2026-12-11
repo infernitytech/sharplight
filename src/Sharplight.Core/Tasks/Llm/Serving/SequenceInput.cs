@@ -64,6 +64,13 @@ public readonly record struct SequenceInput(int Slot, ReadOnlyMemory<int> Tokens
     /// </summary>
     public bool SpeculativeSnapshot { get; init; }
     /// <summary>
+    /// Rows of the input after which the step keeps a second state, after more rows than <see cref="StateSnapshotRows"/> (which must be set);
+    /// the same rules. 0 for none; ignored unless <see cref="IBatchDecoder.SnapshotsInsideStep"/> is 2.
+    /// </summary>
+    public int StateSnapshotRows2 { get; init; }
+    /// <summary>The snapshot of <see cref="StateSnapshotRows2"/> is speculative (as <see cref="SpeculativeSnapshot"/>).</summary>
+    public bool SpeculativeSnapshot2 { get; init; }
+    /// <summary>
     /// The reasoning-effort steering factor of every row (<see cref="ReasoningEffortSteering.TryGetScale"/> of the sequence's effort;
     /// <see cref="Models.InputRole.SteeringScale"/>); null = the default effort's. Ignored by decoders without <see cref="IBatchDecoder.ReasoningEfforts"/>.
     /// </summary>

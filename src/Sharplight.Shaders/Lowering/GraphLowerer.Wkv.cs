@@ -156,8 +156,9 @@ internal sealed partial class GraphLowerer
         long maxRows = r.Shape[0];
         long scratchRows = maxRows + WkvChunkRows;
         long chunks = (maxRows + WkvChunkRows - 1) / WkvChunkRows;
-        // Every chunked run has at least chunkMin rows and may add a partial first (snapshot) and last chunk.
-        long slots = runs is null ? chunks + 1 : chunks + 2 * ((maxRows + chunkMin - 1) / chunkMin) + 1;
+        // Every chunked run has at least chunkMin rows and may add a partial first (snapshot) chunk, one cut at its second snapshot and a
+        // partial last chunk.
+        long slots = runs is null ? chunks + 1 : chunks + 3 * ((maxRows + chunkMin - 1) / chunkMin) + 1;
         long qeBytes = Align256(scratchRows * H * N * 4);
         long acBytes = Align256(slots * H * (2 * N * N + N) * 4);
         _wkvChunkScratch ??= NewBuffer(BufferKind.Activations, "wkv-chunk", 0);
@@ -169,7 +170,9 @@ internal sealed partial class GraphLowerer
             ("STATE_FMT", RecurrentStateFormat(state.Type)), .. snapshot]);
         Func<Bindings, bool> when = runs is null ? b => Rows(b, r) >= chunkMin : b => Rows(b, r) - Rows(b, runs) + 1 >= chunkMin;
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
-        long extraRows = snaps is null ? 0 : WkvChunkRows - 1;
+        // A run keeping snapshots inside starts with a shorter chunk and has one cut at its second snapshot (wkv7_chunked.slang), so it
+        // may span two chunks more.
+        long extraRows = snaps is null ? 0 : 2 * WkvChunkRows - 1;
         KernelArg[] args = [.. t.Select(x => Pointer(x)), Pointer(state), Pointer(y), Pointer(qe), Pointer(ac), .. SeqArgs(runs, snaps), TokenArg(r)];
         TensorRef[] tables = SequenceTables(runs, null, null, snaps);
 

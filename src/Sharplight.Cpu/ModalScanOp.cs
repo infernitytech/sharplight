@@ -149,10 +149,10 @@ internal sealed unsafe class ModalScanOp : CpuOp
                 }
             }
 
-            var (k, snapshotRow) = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
+            var snaps = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
             for (long t = t0; t < t1; t++)
             {
-                if (k > 0 && t == t0 + k)
+                if (snaps.RowAfter(t - t0) is var snapshotRow and >= 0)
                 {
                     StoreSnapshot(S, snapshotRow, c0, c1);
                 }
@@ -160,9 +160,9 @@ internal sealed unsafe class ModalScanOp : CpuOp
                 Advance(S, (float*)_x.P + t * _x.Strides[0], (float*)_y.P + t * _c, c0, c1);
             }
 
-            if (k > 0 && t1 == t0 + k)
+            if (snaps.RowAfter(t1 - t0) is var lastRow and >= 0)
             {
-                StoreSnapshot(S, snapshotRow, c0, c1);
+                StoreSnapshot(S, lastRow, c0, c1);
             }
         }
     }

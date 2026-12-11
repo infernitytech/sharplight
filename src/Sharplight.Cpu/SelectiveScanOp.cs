@@ -200,10 +200,10 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
                 S = copy - (long)p0 * _n;
             }
 
-            var (snapRows, snapRow) = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
+            var snaps = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
             for (long t = t0; t < t1; t++)
             {
-                if (snapRows > 0 && t == t0 + snapRows)
+                if (snaps.RowAfter(t - t0) is var snapRow and >= 0)
                 {
                     StoreRows(S, snapRow, h, p0, p1);
                 }
@@ -230,9 +230,9 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
                 StepRow(S, dtRaw, B, C, x, (float*)_y.P + (t * _h + h) * _p, h, p0, p1, bias, A, D);
             }
 
-            if (snapRows > 0 && t1 == t0 + snapRows)
+            if (snaps.RowAfter(t1 - t0) is var lastRow and >= 0)
             {
-                StoreRows(S, snapRow, h, p0, p1);
+                StoreRows(S, lastRow, h, p0, p1);
             }
 
             if (stored is not null && !plan.Tentative)

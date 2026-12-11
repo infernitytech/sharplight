@@ -13,7 +13,7 @@
 #define ROLLBACK 0
 #endif
 // SNAPSHOT (multi-sequence snapshot form, see RecurrentSnapshots): one more binding after the runs table and the rollback bindings,
-// snapshots [U, 2] i32 (k, row): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
+// snapshots [U, 4] i32 (k1, row1, k2, row2): a run with k > 0 also stores the state after its first k rows (after a replay) into state row `row`.
 #ifndef SNAPSHOT
 #define SNAPSHOT 0
 #endif
@@ -206,10 +206,11 @@ void wkv6(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform WkvPara
 #endif
     uint rEnd = replay + (tEnd - tBeg);
 #if SNAPSHOT
-    // In-step snapshot: the state after the run's first k rows into state row snaps[z].y.
-    int snapK = tentative ? 0 : p.snaps[gid.z * 2];
-    uint snapEnd = snapK > 0 ? replay + uint(snapK) : 0u;
-    STATE_T* snapSt = p.state + (((uint64_t(p.snaps[gid.z * 2 + 1]) * H + h) * N) + row) * N + part;
+    // In-step snapshots: the state after the run's first k1 / k2 rows into state rows row1 / row2 (snaps[z] = (k1, row1, k2, row2)).
+    int snapK = tentative ? 0 : p.snaps[gid.z * 4], snapK2 = tentative ? 0 : p.snaps[gid.z * 4 + 2];
+    uint snapEnd = snapK > 0 ? replay + uint(snapK) : 0u, snapEnd2 = snapK2 > 0 ? replay + uint(snapK2) : 0u;
+    STATE_T* snapSt = p.state + (((uint64_t(p.snaps[gid.z * 4 + 1]) * H + h) * N) + row) * N + part;
+    STATE_T* snapSt2 = p.state + (((uint64_t(p.snaps[gid.z * 4 + 3]) * H + h) * N) + row) * N + part;
 #endif
 
     for (uint r0 = 0; r0 < rEnd; r0 += TB)
@@ -257,9 +258,10 @@ void wkv6(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform WkvPara
 #endif
             if (part == 0 && r0 + tt >= replay) p.y[(uint64_t(tBeg + r0 + tt - replay) * H + h) * N + row] = y;
 #if SNAPSHOT
-            if (r0 + tt + 1 == snapEnd)
+            if (r0 + tt + 1 == snapEnd || r0 + tt + 1 == snapEnd2)
             {
-                [ForceUnroll] for (int e = 0; e < EPL; e++) snapSt[e * LPR] = state_store(M[e]);
+                STATE_T* dst = r0 + tt + 1 == snapEnd ? snapSt : snapSt2;
+                [ForceUnroll] for (int e = 0; e < EPL; e++) dst[e * LPR] = state_store(M[e]);
             }
 #endif
         }

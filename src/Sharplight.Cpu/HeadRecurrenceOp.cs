@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Sharplight.Graph;
 using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
@@ -179,11 +180,18 @@ internal abstract unsafe class HeadRecurrenceOp : CpuOp
                 }
             }
 
-            var (k, snapshotRow) = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
-            if (k > 0)
+            var snaps = plan.Tentative || _snapshots is null ? default : _snapshots.At(u, t1 - t0, _state.Dims[0], Name);
+            long runStart = t0;
+            for (int i = 0; i < RecurrentSnapshots.PerRun; i++)
             {
+                var (k, snapshotRow) = i == 0 ? (snaps.K1, snaps.Row1) : (snaps.K2, snaps.Row2);
+                if (k <= 0)
+                {
+                    break;
+                }
+
                 // The state after the run's first k rows: this task's rows into the snapshot row.
-                Advance(state, t0, t0 + k, head, row0, row1);
+                Advance(state, t0, runStart + k, head, row0, row1);
                 long at = ((snapshotRow * _heads + head) * _size + row0) * (long)_size;
                 if (stored is not null)
                 {
@@ -194,7 +202,7 @@ internal abstract unsafe class HeadRecurrenceOp : CpuOp
                     Buffer.MemoryCopy(state + (long)row0 * _size, (float*)_state.P + at, rowFloats * 4, rowFloats * 4);
                 }
 
-                t0 += k;
+                t0 = runStart + k;
             }
 
             Advance(state, t0, t1, head, row0, row1);

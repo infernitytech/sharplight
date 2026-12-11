@@ -135,6 +135,11 @@ public sealed class EngineSequence
     /// </summary>
     public int InsideSnapshot { get; set; }
     /// <summary>
+    /// A second block boundary inside the current prompt chunk, after <see cref="InsideSnapshot"/>, whose state the step keeps too
+    /// (<see cref="IBatchDecoder.SnapshotsInsideStep"/> = 2), 0 for none.
+    /// </summary>
+    public int InsideSnapshot2 { get; set; }
+    /// <summary>
     /// Window-sized caches: ranges of block boundaries (prompt positions) whose window blocks are to stay cached longest once the slot's context
     /// reaches them (<see cref="IBatchDecoder.KeepKvWindow"/>, firmly): the prefix shared with other contexts and the prompt's end. Null for none.
     /// </summary>

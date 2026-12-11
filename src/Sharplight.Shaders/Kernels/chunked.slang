@@ -27,9 +27,10 @@
 // STATE_THREADS (128 or 256: subgroups of delta_chunk_state), STATE_FMT (state16.slang: a 16-bit state is widened through the
 // f32 staging tile at the run start and rounded to the state format after every chunk, the chunked analogue of the
 // token-by-token kernel's rounding after every row; within a chunk the products use the f32 accumulators).
-// SNAPSHOT (multi-sequence snapshot form, see RecurrentSnapshots): one more binding after the runs table, snapshots [U, 2] i32 (k, row).
-// A run with k > 0 starts with a chunk of k mod 64 rows (when not 0), so that a chunk ends after its row k; delta_chunk_state stores
-// the state there into state row `row` as well.
+// SNAPSHOT (multi-sequence snapshot form, see RecurrentSnapshots): one more binding after the runs table, snapshots [U, 4] i32
+// (k1, row1, k2, row2). A run with k1 > 0 starts with a chunk of k1 mod 64 rows (when not 0), so that a chunk ends after its row k1;
+// with k2 > 0 the chunk across row k2 is cut there and the chunks go on from k2 (chunk_bounds); delta_chunk_state stores the state
+// at both into state rows row1 / row2 as well.
 // SSD (Mamba-2 selective scan with a scalar decay per head, SelectiveScan): the same chunk algebra without the delta correction,
 // S_t = exp(dt_t A) S_{t-1} + dt_t x_t B_t^T, y_t = S_t C_t + D x_t, i.e. q = C, k = B (HK = groups, GROUPED_HEADS), v = x, SCALE = 1,
 // beta_t = dt_t = max(softplus(raw_t + dt_bias), DT_MIN) and g_t = dt_t A. There is no L and no solve: Tb = diag(dt), R = V, so
@@ -161,16 +162,44 @@ struct ChunkParams
     uint T;
 };
 
-// Rows the chunks of run z are shifted by: the first chunk has 64 - shift rows, so that a chunk ends after the run's row k when it
-// keeps a snapshot there (SNAPSHOT); 0 otherwise.
-uint chunk_shift(ChunkParams p, uint z)
+// The snapshot rows (k1, k2) of run z (SNAPSHOT; 0 for none, k1 < k2): chunks end after both.
+uint2 chunk_snaps(ChunkParams p, uint z)
 {
 #if SNAPSHOT
-    int k = p.snaps[z * 2];
-    return k > 0 ? (CH - uint(k) % CH) % CH : 0u;
+    return uint2(uint(max(p.snaps[z * 4], 0)), uint(max(p.snaps[z * 4 + 2], 0)));
 #else
-    return 0u;
+    return uint2(0u, 0u);
 #endif
+}
+
+// Rows the chunks of a run are shifted by: the first chunk has 64 - shift rows, so that a chunk ends after the run's row k1 when it
+// keeps a snapshot there; 0 otherwise.
+uint chunk_shift(uint2 ks)
+{
+    return ks.x > 0 ? (CH - ks.x % CH) % CH : 0u;
+}
+
+// End of the chunk of a run (n rows) that starts at its row c0: 64 rows on (the first chunk 64 - shift), cut at the snapshot row k2
+// when it lies inside; the chunks after k2 start there.
+uint chunk_end(uint2 ks, uint c0, uint n)
+{
+    uint e = min(n, c0 == 0 ? CH - chunk_shift(ks) : c0 + CH);
+    return ks.y > c0 ? min(e, ks.y) : e;
+}
+
+// Rows [start, end) of chunk c of a run (n rows; start >= n: no such chunk): before k2 chunk c covers [c * 64 - shift,
+// (c + 1) * 64 - shift) (the first one from row 0), the one across k2 ends there, and chunk m2 + i (m2 = the chunks before k2)
+// covers [k2 + 64 i, k2 + 64 (i + 1)). The same chunks chunk_end walks.
+uint2 chunk_bounds(uint2 ks, uint c, uint n)
+{
+    uint shift = chunk_shift(ks);
+    uint m2 = ks.y > 0 ? (ks.y + shift + CH - 1) / CH : 0xFFFFFFFFu;
+    if (c >= m2)
+    {
+        uint s = ks.y + (c - m2) * CH;
+        return uint2(s, min(n, s + CH));
+    }
+    return uint2(c == 0 ? 0u : c * CH - shift, min(min(n, (c + 1) * CH - shift), ks.y > 0 ? ks.y : n));
 }
 
 // (slot, first row, row count, fresh) of this workgroup's run.
@@ -344,12 +373,12 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     uint tid = ltid.x, sg = tid / 32;
     int4 run = chunk_run(p, gid.z);
     uint n = uint(run.z);
-    // Chunk c covers the run's rows [c * 64 - shift, (c + 1) * 64 - shift), the first one from row 0.
-    uint shift = chunk_shift(p, gid.z);
-    uint start = c == 0 ? 0u : c * CH - shift;
+    // Chunk c covers the run's rows [start, end) (chunk_bounds).
+    uint2 bounds = chunk_bounds(chunk_snaps(p, gid.z), c, n);
+    uint start = bounds.x;
     if (start >= n || n < CHUNK_MIN) return;
     uint row0 = uint(run.y) + start;
-    uint nv = min((c + 1) * CH - shift, n) - start;
+    uint nv = bounds.y - start;
     const uint64_t qkStride = uint64_t(HK) * DK;
     // This thread's head (of the workgroup's) and row / column in the per-head phases.
     uint hi = tid / CH, ht = tid % CH;
@@ -535,11 +564,11 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     uint tid = ltid.x, sg = tid / 32;
     int4 run = chunk_run(p, gid.z);
     uint n = uint(run.z);
-    uint shift = chunk_shift(p, gid.z);
-    uint start = c == 0 ? 0u : c * CH - shift;
+    uint2 bounds = chunk_bounds(chunk_snaps(p, gid.z), c, n);
+    uint start = bounds.x;
     if (start >= n || n < CHUNK_MIN) return;
     uint row0 = uint(run.y) + start;
-    uint nv = min((c + 1) * CH - shift, n) - start;
+    uint nv = bounds.y - start;
     const uint64_t qkStride = uint64_t(HK) * DK;
 
     // dt and the two 32-row subgroup scans of g per head (entry i: head h0 + i / 64, row i % 64; a subgroup's lanes share a head).
@@ -839,11 +868,12 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     float gNext = 0, dtNext = 0;
     float vr[V_PER];
 #if SNAPSHOT
-    uint snapK = uint(max(p.snaps[gid.z * 2], 0));
-    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 2 + 1]) * HV + h) * DV + j0) * DK;
+    STATE_T* snapSt = p.state + ((uint64_t(p.snaps[gid.z * 4 + 1]) * HV + h) * DV + j0) * DK;
+    STATE_T* snapSt2 = p.state + ((uint64_t(p.snaps[gid.z * 4 + 3]) * HV + h) * DV + j0) * DK;
 #endif
-    // Chunk [c0, c1) of the run; the first one is shorter when a snapshot row inside the run needs a chunk end (chunk_shift).
-    uint c0 = cBegin, c1 = min(nEnd, cBegin + CH - chunk_shift(p, gid.z));
+    // Chunk [c0, c1) of the run; chunks end after the snapshot rows inside the run (chunk_end; no snapshots with SEGS).
+    const uint2 ks = chunk_snaps(p, gid.z);
+    uint c0 = cBegin, c1 = chunk_end(ks, cBegin, nEnd);
     LOAD_V_G(c0, c1)
 #if SSD
     const float ssmD = p.ssmD[h];
@@ -1038,7 +1068,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             STORE_PARTS(fB, CH * FS, t * FS + j, u);
             STORE_PARTS(fA, ROWS_A * FS, t * FS + j, u * exp(gLast - fG[gb + t]));
         }
-        if (more) LOAD_V_G(c1, min(nEnd, c1 + CH))
+        if (more) LOAD_V_G(c1, chunk_end(ks, c1, nEnd))
         GroupMemoryBarrierWithGroupSync();
 #else
         // 3. R = V - diag(exp(G)) K S^T -> fB.
@@ -1049,7 +1079,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             float r = t < nv ? vr[i] - exp(fG[gb + t]) * fX[t * XS + j] : 0.0;
             STORE_PARTS(fB, CH * FS, t * FS + j, r);
         }
-        if (more) LOAD_V_G(c1, min(nEnd, c1 + CH))
+        if (more) LOAD_V_G(c1, chunk_end(ks, c1, nEnd))
         GroupMemoryBarrierWithGroupSync();
 
         // 4. U = Tb R -> fX rows 0..63.
@@ -1185,12 +1215,13 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 #endif
         // REG_SPLIT: the next chunk writes the other fG / fDt buffer and fX only after its step 1 barrier.
 #if SNAPSHOT
-        if (c1 == snapK)
+        if (c1 == ks.x || c1 == ks.y)
         {
 #if STATE_FMT && REG_SPLIT
             GroupMemoryBarrierWithGroupSync();   // step 7 reads fX
 #endif
-            STORE_STATE(snapSt)
+            STATE_T* snapDst = c1 == ks.x ? snapSt : snapSt2;
+            STORE_STATE(snapDst)
 #if STATE_FMT
             GroupMemoryBarrierWithGroupSync();   // fX is rewritten by the next chunk
 #endif
@@ -1198,7 +1229,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 #endif
         parity ^= 1u;
         c0 = c1;
-        c1 = min(nEnd, c1 + CH);
+        c1 = chunk_end(ks, c1, nEnd);
     }
 
 #if STATE_FMT && REG_SPLIT

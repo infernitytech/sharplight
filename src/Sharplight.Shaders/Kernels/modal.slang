@@ -98,8 +98,9 @@ void modal_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform M
     const bool tentative = false;
 #endif
 #if SNAPSHOT
-    int snapK = tentative ? 0 : p.snaps[gid.z * 2];
-    float* snapSt = p.state + (uint64_t(p.snaps[gid.z * 2 + 1]) * C + c) * (N * 2);
+    int snapK = tentative ? 0 : p.snaps[gid.z * 4], snapK2 = tentative ? 0 : p.snaps[gid.z * 4 + 2];
+    float* snapSt = p.state + (uint64_t(p.snaps[gid.z * 4 + 1]) * C + c) * (N * 2);
+    float* snapSt2 = p.state + (uint64_t(p.snaps[gid.z * 4 + 3]) * C + c) * (N * 2);
 #endif
 
     for (uint t0 = tBeg; t0 < tEnd; t0 += TB)
@@ -127,7 +128,14 @@ void modal_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform M
                 }
                 p.y[uint64_t(t) * C + c] = acc;
 #if SNAPSHOT
-                if (snapK > 0 && t + 1 == tBeg + uint(snapK)) modal_store(snapSt, sr, si);
+                if (snapK > 0 && t + 1 == tBeg + uint(snapK))
+                {
+                    modal_store(snapSt, sr, si);
+                }
+                if (snapK2 > 0 && t + 1 == tBeg + uint(snapK2))
+                {
+                    modal_store(snapSt2, sr, si);
+                }
 #endif
             }
         }
