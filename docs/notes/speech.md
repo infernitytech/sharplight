@@ -272,6 +272,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   fallback configurations, JSON lines) and its `scripts/` (phrase-aligned pause clips with per-passage references, character recall,
   transformers reference). Leading digital silence alone can still loop in both modes (even 50 ms before obama-45s.wav 15.05 s); dither and
   trimming did not help there.
+- Missing end (#2888, docs/benchmarks/2888.md): Whisper sometimes ends a window with end-of-text before its last phrase (or, timestamped, closes
+  the last segment at the clip's end with words left out). `EncoderDecoderSpeechRecognizer` finds where a consumed window's text ends (a window
+  without timestamp tokens, or one ending in a lone timestamp) by word alignment (`AlignedTextEnd`, the align graph + `WordAlignment.Find`; the
+  last timestamp on models without an align graph). When at least 1 s of the window after it is loud (`WaveformChunking.LoudSeconds` with the
+  noise floor of the whole window), the next window starts there, prompted with the window's text (`RecognitionState.Carry`; without the prompt
+  the continuation skipped the half-heard word). Toggle `SHARPLIGHT_SPEECH_CONTINUE_END=0`; `SHARPLIGHT_SPEECH_CHUNK_LOG=1` prints each check.
+  Test `WhisperMissingEndTests`. Before blaming the engine for a "dropped" last phrase, decode the clip's tail alone: #2871's obama d001
+  "and on the streets," was a hallucination (of transformers' timestamped run too), not speech.
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
   with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
   (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a

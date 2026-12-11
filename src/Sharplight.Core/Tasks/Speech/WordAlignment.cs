@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Sharplight.Speech;
 
 /// <summary>
@@ -76,7 +78,8 @@ internal static class WordAlignment
             }
 
             Standardize(weights.AsSpan(a * rows * cols, rows * cols), rows, cols);
-            for (int t = 0; t < rows; t++)
+            // Only the rows the cost matrix below reads are filtered (#2888: the filter is most of the alignment's host time).
+            for (int t = promptLength; t <= promptLength + textTokens.Count; t++)
             {
                 MedianFilter(weights.AsSpan(((a * rows) + t) * cols, cols));
             }
@@ -363,29 +366,48 @@ internal static class WordAlignment
         }
     }
 
-    // (w - mean) / std over the rows of each column (population standard deviation).
+    // (w - mean) / std over the rows of each column (population standard deviation). Row by row, so the memory is read in order; each column
+    // still sums its rows in the same order.
     private static void Standardize(Span<float> w, int rows, int cols)
     {
+        var mean = new double[cols];
+        for (int t = 0; t < rows; t++)
+        {
+            var row = w.Slice(t * cols, cols);
+            for (int j = 0; j < cols; j++)
+            {
+                mean[j] += row[j];
+            }
+        }
+
         for (int j = 0; j < cols; j++)
         {
-            double mean = 0;
-            for (int t = 0; t < rows; t++)
-            {
-                mean += w[(t * cols) + j];
-            }
+            mean[j] /= rows;
+        }
 
-            mean /= rows;
-            double variance = 0;
-            for (int t = 0; t < rows; t++)
+        var variance = new double[cols];
+        for (int t = 0; t < rows; t++)
+        {
+            var row = w.Slice(t * cols, cols);
+            for (int j = 0; j < cols; j++)
             {
-                double d = w[(t * cols) + j] - mean;
-                variance += d * d;
+                double d = row[j] - mean[j];
+                variance[j] += d * d;
             }
+        }
 
-            float std = (float)Math.Sqrt(variance / rows);
-            for (int t = 0; t < rows; t++)
+        var std = new float[cols];
+        for (int j = 0; j < cols; j++)
+        {
+            std[j] = (float)Math.Sqrt(variance[j] / rows);
+        }
+
+        for (int t = 0; t < rows; t++)
+        {
+            var row = w.Slice(t * cols, cols);
+            for (int j = 0; j < cols; j++)
             {
-                w[(t * cols) + j] = (float)((w[(t * cols) + j] - mean) / std);
+                row[j] = (float)((row[j] - mean[j]) / std[j]);
             }
         }
     }
@@ -400,20 +422,61 @@ internal static class WordAlignment
         }
 
         var padded = new float[row.Length + (2 * pad)];
-        for (int i = 0; i < padded.Length; i++)
+        for (int p = 0; p < padded.Length; p++)
         {
-            int k = i - pad;
+            int k = p - pad;
             k = k < 0 ? -k : k >= row.Length ? (2 * (row.Length - 1)) - k : k;
-            padded[i] = row[Math.Clamp(k, 0, row.Length - 1)];
+            padded[p] = row[Math.Clamp(k, 0, row.Length - 1)];
+        }
+
+        // The median of the 7 values (MedianWidth) around each position by a sorting network (16 compare-exchanges), Vector<float>.Count positions at a time
+        // (#2888: the filter was most of the alignment's host time). The same median as sorting the window, for values that are not NaN.
+        int i = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            for (; i + Vector<float>.Count <= row.Length; i += Vector<float>.Count)
+            {
+                var v0 = new Vector<float>(padded, i);
+                var v1 = new Vector<float>(padded, i + 1);
+                var v2 = new Vector<float>(padded, i + 2);
+                var v3 = new Vector<float>(padded, i + 3);
+                var v4 = new Vector<float>(padded, i + 4);
+                var v5 = new Vector<float>(padded, i + 5);
+                var v6 = new Vector<float>(padded, i + 6);
+                Exchange(ref v0, ref v6);
+                Exchange(ref v2, ref v3);
+                Exchange(ref v4, ref v5);
+                Exchange(ref v0, ref v2);
+                Exchange(ref v1, ref v4);
+                Exchange(ref v3, ref v6);
+                Exchange(ref v0, ref v1);
+                Exchange(ref v2, ref v5);
+                Exchange(ref v3, ref v4);
+                Exchange(ref v1, ref v2);
+                Exchange(ref v4, ref v6);
+                Exchange(ref v2, ref v3);
+                Exchange(ref v4, ref v5);
+                Exchange(ref v1, ref v2);
+                Exchange(ref v3, ref v4);
+                v3.CopyTo(row[i..]);
+            }
         }
 
         Span<float> window = stackalloc float[MedianWidth];
-        for (int i = 0; i < row.Length; i++)
+        for (; i < row.Length; i++)
         {
             padded.AsSpan(i, MedianWidth).CopyTo(window);
             window.Sort();
             row[i] = window[pad];
         }
+    }
+
+    // One compare-exchange of the sorting network: the smaller values to a, the larger to b.
+    private static void Exchange(ref Vector<float> a, ref Vector<float> b)
+    {
+        var low = Vector.Min(a, b);
+        b = Vector.Max(a, b);
+        a = low;
     }
 
     /// <summary>Dynamic time warping of a cost matrix [n, m] (the reference's <c>dtw_cpu</c> with f32 costs): the path's row and column indices.</summary>

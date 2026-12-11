@@ -31,6 +31,9 @@ namespace Sharplight.Llm;
 /// 2 s and more at their full length instead of shortened to 1 s (<see cref="Speech.SilenceCompaction"/>), for A/B measurements. Read once per process.</item>
 /// <item><c>SHARPLIGHT_SPEECH_ALTERNATE_MODE=0</c> (#2871): encoder-decoder speech recognizers with timestamp tokens keep a window whose text is a
 /// decoding loop (compression ratio above 2.4) instead of decoding it again with the other timestamp mode, for A/B measurements. Read once per process.</item>
+/// <item><c>SHARPLIGHT_SPEECH_CONTINUE_END=0</c> (#2888): encoder-decoder speech recognizers consume a window whose text ended before at least 1 s
+/// of its loud audio whole, as the reference implementations do, instead of decoding on from the end of its last aligned word (Whisper's
+/// "missing end"), for A/B measurements. Read once per process.</item>
 /// <item><c>SHARPLIGHT_SPEECH_TIMING=1</c>: encoder-decoder speech recognizers (Whisper and its derivatives) write one report per request to
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
