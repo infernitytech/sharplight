@@ -817,7 +817,8 @@ public static class PlacementPlanner
             else
             {
                 throw new InsufficientMemoryException(
-                    $"Model does not fit: needs {total / (1024.0 * 1024 * 1024):F2} GiB, group '{g}' ({b / (1024.0 * 1024 * 1024):F2} GiB) has no room and no fallback device is configured.");
+                    $"Model does not fit: needs {total / (1024.0 * 1024 * 1024):F2} GiB, group '{g}' ({b / (1024.0 * 1024 * 1024):F2} GiB) has no room and no fallback device is configured."
+                    + string.Concat(options.Devices.Select(d => UnifiedMemory.RefusalNote(d.Device.Info.Name, d.Device.GetMemoryInfo(), total + options.DeviceReserveBytes + overhead))));
             }
 
             groupDevice[g] = slot;

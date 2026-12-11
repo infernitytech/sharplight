@@ -7,8 +7,8 @@ namespace Sharplight.Metal.Tests;
 
 /// <summary>
 /// <c>fa</c>'s tensor-op form (<c>FA_TM</c>, #1140): S = Q·Kᵀ and O += P·V as Metal 4 matmul2d with the output accumulators carried in
-/// registers, against the same device without tensor operations, for bidirectional (encoder) attention: the 8x8 simdgroup-matrix form
-/// (<c>FA_FRAG8</c>) under reduced precision, the f32 encoder kernel (<c>fes</c>) under strict precision (the split-f16 <c>fa</c> only fits
+/// registers, against the same device without tensor operations, for bidirectional (encoder) attention: the 8x8 simdgroup-matrix forms
+/// under reduced precision (<c>fm</c>'s FULL_ATTN form for plain single sequences since #1440, else <c>FA_FRAG8</c>), the f32 encoder kernel (<c>fes</c>) under strict precision (the split-f16 <c>fa</c> only fits
 /// 32 KiB of threadgroup memory without FA_FRAG8's P·V staging).
 /// </summary>
 public sealed class TensorOpsFlashAttentionTests

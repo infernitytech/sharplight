@@ -26,7 +26,10 @@ V[oldsg]="SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0"   
 V[nosplit]="SHARPLIGHT_ATTN_SPLIT_FULL=0"                                          # decoder cross attention without the key split (#939)
 V[mvfam10]="SHARPLIGHT_MTL_MV_FAMILY=10"                                           # decoder matvecs on the M6's layout instead of Apple7's matvec_nr (#1104)
 V[hostmel]="SHARPLIGHT_AUDIO_FEATURES=host"                                        # log-mel on the CPU instead of the GPU graph (#1170)
-variants=(${=VARIANTS:-base sgm16 sgm16w sgn16 t6464 db1 oldsg nosplit mvfam10 hostmel})
+V[fafrag8]="SHARPLIGHT_ATTN_FM_FULL=0"                                             # encoder attention on fa FA_FRAG8 instead of fm's FULL_ATTN form (#1440; M1-M4 only)
+V[fmbk16]="SHARPLIGHT_ATTN_FM_CFG=16"                                              # fm with 16-key tiles (default 32; #1440)
+V[fmqreg]="SHARPLIGHT_ATTN_FM_CFG=32,1"                                            # fm with its query fragments in registers instead of threadgroup memory (#1440)
+variants=(${=VARIANTS:-base fafrag8 fmbk16 fmqreg sgm16 sgm16w sgn16 t6464 db1 oldsg nosplit mvfam10 hostmel})
 out=$(mktemp -t sl-1260-ab)
 langarg=(); [[ -n $lang ]] && langarg=(-l $lang)
 for r in $(seq 1 $rounds); do

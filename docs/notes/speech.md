@@ -188,6 +188,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A/B with unprofiled device times). The M1-M4 kernels on the M6: `SHARPLIGHT_MTL_TENSOR_OPS=0 SHARPLIGHT_MTL_MV_FAMILY=7`
   (transcribe.cpp: `GGML_METAL_TENSOR_DISABLE=1`). `bench/results/s1260/whisper-ab.sh` runs the encoder / decoder switch variants
   against transcribe.cpp (written for the customer's M1 Pro). transcribe.cpp's `timings:` line covers the first window only.
+  M1 Pro results (#1440, docs/benchmarks/1440.md): `gemm_sg`'s default block stays (no SG_SGM / SG_SGN win), the decoder is level, and the
+  gap was the encoder attention (3.8x the M6's time on `fa` FA_FRAG8), which now runs `fm`'s FULL_ATTN form on M1-M4.
 
 - Conformer RelativeAttention on GPU (#1123, docs/benchmarks/1123.md): `GraphLowerer.RelativeAttention.cs` is a tiled flash kernel (64 query rows,
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,
