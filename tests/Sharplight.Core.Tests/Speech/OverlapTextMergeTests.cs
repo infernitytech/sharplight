@@ -349,6 +349,17 @@ public sealed class OverlapTextMergeTests
         }
 
         Assert.Equal(4.0, WaveformChunking.LoudSeconds(samples, 0, samples.Length, rate / 10, rate), 3);
+
+        // #2888: a stretch of speech alone has no quiet window to measure the noise floor in; with the floor of the longer stretch it counts.
+        for (int i = 5 * rate; i < 7 * rate; i++)
+        {
+            samples[i] += MathF.Sin(i * 0.11f) * 0.3f * (1 + MathF.Sin(i * 0.0004f));
+        }
+
+        Assert.True(WaveformChunking.LoudSeconds(samples, 5 * rate, 7 * rate, rate / 10, rate) < 2.0);
+        Assert.Equal(2.0, WaveformChunking.LoudSeconds(samples, 0, 5 * rate, 7 * rate, rate / 10, rate), 3);
+        Assert.Equal(4.0, WaveformChunking.LoudSeconds(samples, 0, 0, samples.Length, rate / 10, rate), 3);
+        Assert.Equal(0, WaveformChunking.LoudSeconds(samples, 0, 8 * rate, samples.Length, rate / 10, rate));
     }
 
     /// <summary>Without an overlap the chunks meet at their cuts, as before (Cohere Transcribe's chunking).</summary>

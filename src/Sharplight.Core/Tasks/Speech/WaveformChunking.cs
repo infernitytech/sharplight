@@ -146,9 +146,25 @@ internal sealed class WaveformChunking
     /// <param name="energyWindow">The samples of each RMS window.</param>
     /// <param name="sampleRate">The recording's sample rate.</param>
     public static double LoudSeconds(ReadOnlySpan<float> samples, int start, int end, int energyWindow, int sampleRate)
+        => LoudSeconds(samples, start, start, end, energyWindow, sampleRate);
+
+    /// <summary>
+    /// The seconds of [<paramref name="start"/>, <paramref name="end"/>) that are not quiet, with the noise floor taken over the longer stretch
+    /// [<paramref name="floorStart"/>, <paramref name="end"/>) (#2888: a short stretch of speech alone has no quiet window to measure the floor in).
+    /// The RMS windows start at <paramref name="floorStart"/>; those starting at or after <paramref name="start"/> count.
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="floorStart">The first sample of the stretch the noise floor is measured over; at most <paramref name="start"/>.</param>
+    /// <param name="start">The first sample of the stretch measured.</param>
+    /// <param name="end">The end (exclusive) of both stretches.</param>
+    /// <param name="energyWindow">The samples of each RMS window.</param>
+    /// <param name="sampleRate">The recording's sample rate.</param>
+    public static double LoudSeconds(ReadOnlySpan<float> samples, int floorStart, int start, int end, int energyWindow, int sampleRate)
     {
-        int windows = (end - start) / Math.Max(1, energyWindow);
-        if (windows == 0)
+        energyWindow = Math.Max(1, energyWindow);
+        int windows = (end - floorStart) / energyWindow;
+        int first = Math.Max(0, (start - floorStart + energyWindow - 1) / energyWindow);
+        if (windows <= first)
         {
             return 0;
         }
@@ -158,7 +174,7 @@ internal sealed class WaveformChunking
         for (int w = 0; w < windows; w++)
         {
             double sum = 0;
-            foreach (float sample in samples.Slice(start + (w * energyWindow), energyWindow))
+            foreach (float sample in samples.Slice(floorStart + (w * energyWindow), energyWindow))
             {
                 sum += (double)sample * sample;
             }
@@ -168,10 +184,10 @@ internal sealed class WaveformChunking
         }
 
         double threshold = Math.Max(LoudLevel, 4 * floor);
-        return (double)levels.Count(level => level >= threshold) * energyWindow / sampleRate;
+        return (double)levels.Skip(first).Count(level => level >= threshold) * energyWindow / sampleRate;
     }
 
-    /// <summary>The least RMS of a window <see cref="LoudSeconds"/> counts (-50 dBFS).</summary>
+    /// <summary>The least RMS of a window <see cref="LoudSeconds(ReadOnlySpan{float}, int, int, int, int)"/> counts (-50 dBFS).</summary>
     public const double LoudLevel = 0.00316;
 
     /// <summary>

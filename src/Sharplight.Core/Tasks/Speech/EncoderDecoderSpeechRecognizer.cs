@@ -43,6 +43,15 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     // SHARPLIGHT_SPEECH_COMPACT_SILENCE=0 (#2871): timestamp-token models decode long pauses at their full length (SilenceCompaction).
     private static readonly bool s_compactSilence = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_COMPACT_SILENCE") != false;
 
+    /// <summary>
+    /// A window whose text ends before this much loud audio of the window (seconds) is decoded on from the text's end instead of being consumed
+    /// whole (#2888, Whisper's "missing end").
+    /// </summary>
+    internal const double ContinueLoudSeconds = 1.0;
+
+    // SHARPLIGHT_SPEECH_CONTINUE_END=0 (#2888): a window that ends its text before loud audio is consumed whole, as in the reference.
+    private static readonly bool s_continueEnd = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_CONTINUE_END") != false;
+
     private readonly TaskModel _model;
     private readonly IAudioFeatureExtractor _features;
     private readonly SpeechTokenProtocol _protocol;
@@ -230,7 +239,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
             using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
             var history = PromptHistory(options);
-            var state = new RecognitionState(options, samples.Length / _features.HopLength, history);
+            var state = new RecognitionState(options, samples.Length / _features.HopLength, history) { Samples = samples };
             bool any = false;
             while (state.Seek < state.ContentFrames)
             {
@@ -396,7 +405,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         int start, int end, SpeechRecognitionOptions options, List<int> history, int? language, CancellationToken cancellationToken)
     {
         using var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
-        var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
+        var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language, Samples = samples[start..end] };
         var offset = TimeSpan.FromSeconds((double)start / SampleRate);
         var placed = new List<TranscriptionSegment>();
         while (state.Seek < state.ContentFrames)
@@ -421,7 +430,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     /// speech at its first token, transcribe.cpp as well, and the same audio cut 0.2-0.5 s earlier or later, or in two, mostly decodes fine):
     /// split in two at the quietest 0.1 s of its middle third and each half decoded on its own, an empty half that does not sound silent split
     /// again (<see cref="RedecodeDepth"/> times, pieces of at least <see cref="RedecodeMinSeconds"/>). What stays empty is reported on stderr
-    /// instead of vanishing silently. Silent chunks (<see cref="WaveformChunking.LoudSeconds"/> under <see cref="RedecodeLoudSeconds"/>) are left
+    /// instead of vanishing silently. Silent chunks (<see cref="WaveformChunking.LoudSeconds(ReadOnlySpan{float}, int, int, int, int)"/> under <see cref="RedecodeLoudSeconds"/>) are left
     /// empty without a second decode.
     /// </summary>
     private async Task<List<TranscriptionSegment>> RedecodeSilentChunkAsync(SpeechEncoderDecoder network, ReadOnlyMemory<float> samples, int start, int end,
@@ -582,6 +591,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
         }
 
+        state.Carry = null;
         double frameSeconds = (double)_features.HopLength / SampleRate;
         double offset = state.Seek * frameSeconds;
         string? language = state.Language is int languageToken ? _protocol.LanguageCode(languageToken) : null;
@@ -621,10 +631,28 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 last = boundary;
             }
 
-            // Continue after the last complete segment; a window that ended in silence (a lone timestamp) is consumed whole.
-            int advance = singleTimestampEnding ? segmentFrames : (tokens[last - 1] - begin) * framesPerRow;
+            // Continue after the last complete segment; a window that ended in silence (a lone timestamp) is consumed whole, unless loud audio
+            // follows the end of its text (#2888: the decoder ended the text early).
+            bool consumed = singleTimestampEnding;
+            int advance = (tokens[last - 1] - begin) * framesPerRow;
+            if (singleTimestampEnding)
+            {
+                int textEnd = TextEnd(network, state, tokens, advance, segmentFrames, cancellationToken);
+                consumed = !ContinuesAfter(state, textEnd, segmentFrames);
+                if (!consumed)
+                {
+                    advance = textEnd;
+                    EndLastSegmentAt(segments, offset + (textEnd * frameSeconds));
+                    state.Carry = tokens;
+                }
+                else
+                {
+                    advance = segmentFrames;
+                }
+            }
+
             int seek = state.Seek + (advance > 0 ? advance : segmentFrames);
-            if (AddWords(network, state, segments, decoding, segmentFrames, offset, cancellationToken) is double lastWordEnd && !singleTimestampEnding
+            if (AddWords(network, state, segments, decoding, segmentFrames, offset, cancellationToken) is double lastWordEnd && !consumed
                 && lastWordEnd > offset)
             {
                 // The reference continues at the last word's end instead.
@@ -642,9 +670,19 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 duration = (lastTimestamp - begin) * _protocol.TimestampStep;
             }
 
-            AddSegment(segments, tokens, offset, offset + duration, decoding, language);
+            // Loud audio after the end of the text (#2888) is decoded in the next window instead of being dropped with the rest of this one.
+            int textEnd = TextEnd(network, state, tokens, timestamps && lastTimestamp > begin ? (lastTimestamp - begin) * framesPerRow : 0, segmentFrames,
+                cancellationToken);
+            int advance = segmentFrames;
+            if (ContinuesAfter(state, textEnd, segmentFrames))
+            {
+                advance = textEnd;
+                state.Carry = tokens;
+            }
+
+            AddSegment(segments, tokens, offset, offset + (advance < segmentFrames ? advance * frameSeconds : duration), decoding, language);
             AddWords(network, state, segments, decoding, segmentFrames, offset, cancellationToken);
-            state.Seek += segmentFrames;
+            state.Seek += advance;
         }
 
         if (decoding.Temperature > 0.5f)
@@ -660,6 +698,90 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         return timestamps && state.Options.Timestamps == TimestampGranularity.None
             ? MergeWindow(segments, offset, state.Seek * frameSeconds, decoding, language)
             : segments;
+    }
+
+    /// <summary>
+    /// True when at least <see cref="ContinueLoudSeconds"/> of the window's audio after its text's end (<paramref name="textEnd"/> frames into the
+    /// window) is loud (<see cref="WaveformChunking.LoudSeconds(ReadOnlySpan{float}, int, int, int, int, int)"/>, noise floor of the whole window):
+    /// the decoder ended the text before the speech (#2888, Whisper's "missing end"), so the next window starts there.
+    /// </summary>
+    private bool ContinuesAfter(RecognitionState state, int textEnd, int segmentFrames)
+    {
+        if (!s_continueEnd || textEnd <= 0 || textEnd >= segmentFrames || state.Samples.IsEmpty)
+        {
+            return false;
+        }
+
+        int hop = _features.HopLength;
+        int windowStart = Math.Min(state.Seek * hop, state.Samples.Length);
+        int end = Math.Min((state.Seek + segmentFrames) * hop, state.Samples.Length);
+        int start = Math.Min((state.Seek + textEnd) * hop, end);
+        double loud = WaveformChunking.LoudSeconds(state.Samples.Span, windowStart, start, end, SampleRate / 10, SampleRate);
+        if (s_chunkLog)
+        {
+            Console.Error.WriteLine($"[speech-chunks] window at {(double)windowStart / SampleRate:F2} s: text ends {(double)(start - windowStart) / SampleRate:F2} s into it, {loud:F1} s loud after it");
+        }
+
+        return loud >= ContinueLoudSeconds;
+    }
+
+    /// <summary>
+    /// Where a window's text ends (feature frames into the window): the end of its last word by the cross-attention alignment, or
+    /// <paramref name="timestampEnd"/> (its last timestamp; 0 without) when the model cannot align. The alignment also sees the last segment of a
+    /// window whose closing timestamp reaches past words the decoder left out (#2888).
+    /// </summary>
+    private int TextEnd(SpeechEncoderDecoder network, RecognitionState state, IReadOnlyList<int> tokens, int timestampEnd, int segmentFrames,
+        CancellationToken cancellationToken)
+    {
+        if (!s_continueEnd || state.Samples.IsEmpty)
+        {
+            return 0;
+        }
+
+        int aligned = AlignedTextEnd(network, state, tokens, segmentFrames, cancellationToken);
+        return aligned > 0 ? aligned : timestampEnd;
+    }
+
+    /// <summary>Ends the last segment at <paramref name="end"/> (seconds) when that is inside it.</summary>
+    private static void EndLastSegmentAt(List<TranscriptionSegment> segments, double end)
+    {
+        if (segments.Count > 0 && segments[^1].Start.TotalSeconds < end && end < segments[^1].End.TotalSeconds)
+        {
+            segments[^1] = segments[^1] with { End = TimeSpan.FromSeconds(end) };
+        }
+    }
+
+    /// <summary>
+    /// The end (feature frames into the window) of the last word of a window, by the cross-attention alignment
+    /// (<see cref="WordAlignment"/>); 0 when the model cannot align, the window has no text or nothing was aligned.
+    /// </summary>
+    private int AlignedTextEnd(SpeechEncoderDecoder network, RecognitionState state, IReadOnlyList<int> tokens, int segmentFrames, CancellationToken cancellationToken)
+    {
+        if (!s_continueEnd || !network.CanAlign || state.Samples.IsEmpty)
+        {
+            return 0;
+        }
+
+        int[] text = [.. tokens.Where(t => t < _protocol.EndId)];
+        if (text.Length == 0)
+        {
+            return 0;
+        }
+
+        var prompt = _protocol.StartSequence(state.Language, state.Options.Translate, timestamps: false);
+        int[] sequence = [.. prompt, .. text, _protocol.EndId];
+        if (sequence.Length > network.ContextLength)
+        {
+            return 0;
+        }
+
+        var scores = network.Align(sequence, out int heads, cancellationToken);
+        int framesPerRow = network.FeatureFrames / network.MaxSourceRows;
+        double rowSeconds = (double)framesPerRow * _features.HopLength / SampleRate;
+        string? language = state.Language is int languageToken ? _protocol.LanguageCode(languageToken) : null;
+        var words = WordAlignment.Find(scores, heads, network.SourceRows, Math.Max(1, segmentFrames / framesPerRow), prompt.Count - 1, text, null, rowSeconds,
+            ids => _tokenizer.Decode([.. ids], skipSpecial: false), _protocol.EndId, language);
+        return words.Count == 0 ? 0 : (int)Math.Round(words[^1].End * SampleRate / _features.HopLength, MidpointRounding.ToEven);
     }
 
     /// <summary>
@@ -828,11 +950,14 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         var start = _protocol.StartSequence(state.Language, state.Options.Translate, timestamps);
         var prompt = new List<int>();
-        if (state.History.Count > 0 && _protocol.PreviousId is int previous)
+        // A window that continues where the previous one ended its text early (#2888) is prompted with that text, so it goes on from it (when
+        // conditioning on previous text, the history holds it already).
+        var history = state.Carry is { } carry && !state.Options.ConditionOnPreviousText ? [.. state.History, .. carry.Where(t => t < _protocol.EndId)] : state.History;
+        if (history.Count > 0 && _protocol.PreviousId is int previous)
         {
-            int keep = Math.Min(state.History.Count, (network.ContextLength / 2) - 1);
+            int keep = Math.Min(history.Count, (network.ContextLength / 2) - 1);
             prompt.Add(previous);
-            prompt.AddRange(state.History.Skip(state.History.Count - keep));
+            prompt.AddRange(history.Skip(history.Count - keep));
         }
 
         // The no-speech probability is read at the start token, so the prompt is fed up to it first.

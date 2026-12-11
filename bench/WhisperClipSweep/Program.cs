@@ -12,7 +12,7 @@ using Sharplight.Tasks;
 // A configuration is granularity:language[:flags]: granularity none | segment | word; language lang (from the file name: mls-german* / *-de
 // -> de, mls-french* -> fr, else en) or auto (detected); flags prev (Prompt = the previous file's text of the first configuration),
 // fb (TemperatureFallbackOptions.Whisper), cond (ConditionOnPreviousText). Default: none:lang,segment:lang,word:lang,none:auto,segment:auto.
-// A/B the #2871 changes with SHARPLIGHT_SPEECH_COMPACT_SILENCE=0 / SHARPLIGHT_SPEECH_ALTERNATE_MODE=0.
+// A/B the #2871 changes with SHARPLIGHT_SPEECH_COMPACT_SILENCE=0 / SHARPLIGHT_SPEECH_ALTERNATE_MODE=0, #2888 with SHARPLIGHT_SPEECH_CONTINUE_END=0.
 string modelPath = args[0];
 string[] files = File.ReadAllLines(args[1]).Where(l => l.Length > 0).ToArray();
 string outPath = args[2];
@@ -51,7 +51,10 @@ foreach (string file in files)
             segments = result.Segments.Select(s => new { s = s.Start.TotalSeconds, e = s.End.TotalSeconds, t = s.Text, lp = s.AverageLogProbability, ns = s.NoSpeechProbability }),
         });
         output.WriteLine(line);
-        if (config == configs[0]) { nextPrevious = result.Text; }
+        if (config == configs[0])
+        {
+            nextPrevious = result.Text;
+        }
         output.Flush();
         Console.Out.Flush();
         Console.WriteLine($"{Path.GetFileName(file)} {config} {sw.Elapsed.TotalSeconds:F1}s chars={result.Text.Length} :: {result.Text}");

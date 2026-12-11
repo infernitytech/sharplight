@@ -6,7 +6,7 @@ namespace Sharplight.Speech;
 /// word per second stepping through it — and the timestamps it walks through the pause swallow the passage on the other side: whole passages of a
 /// single ≤ 30 s clip went missing, before or after the pause, in Sharplight and transcribe.cpp alike. Each quiet stretch of at least
 /// <see cref="MinPause"/> keeps <see cref="KeptEdge"/> at both ends (the rest is cut), as faster-whisper's VAD filter joins speech chunks. Quiet is
-/// <see cref="WaveformChunking.LoudSeconds"/>' rule per 0.1 s window: below -50 dBFS or less than 12 dB above the recording's quietest window.
+/// <see cref="WaveformChunking.LoudSeconds(ReadOnlySpan{float}, int, int, int, int)"/>' rule per 0.1 s window: below -50 dBFS or less than 12 dB above the recording's quietest window.
 /// </summary>
 internal sealed class SilenceCompaction
 {
