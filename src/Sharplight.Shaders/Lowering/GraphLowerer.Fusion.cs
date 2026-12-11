@@ -110,6 +110,11 @@ internal sealed partial class GraphLowerer
         FindMultiGemmGroups(units);
         PlanCodebookPanelSlots(units);
         IndexNormHeadUnits(units);
+        if (!DiagnosticSwitches.NoMatMulEpilogue)
+        {
+            FindStreamMixes(units, consumers);
+        }
+
         return units;
     }
 

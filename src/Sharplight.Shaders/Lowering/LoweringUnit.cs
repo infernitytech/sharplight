@@ -74,6 +74,12 @@ internal sealed class LoweringUnit
     public LoweringUnit? SliceHead;
 
     /// <summary>
+    /// On a unit with a <see cref="MatMulHead"/> (#2819): the stream mix of gated hyper-connections reading the group's output in column
+    /// slices (<see cref="StreamMixPlan"/>), which the hand-written f16 GEMM's store computes for the row counts it serves.
+    /// </summary>
+    public StreamMixPlan? StreamMix;
+
+    /// <summary>
     /// An Add of a constant row vector (a bias) that is the only consumer of this single-node unit's MatMul: single activation
     /// rows add it in the matvec's store instead of a separate elementwise launch.
     /// </summary>

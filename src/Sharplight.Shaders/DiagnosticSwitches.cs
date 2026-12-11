@@ -204,6 +204,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_SPLITK_EPILOGUE=0</c>: run a matmul's bias / residual group as its own launch instead of in the split-K
 /// reduction of the f16 tensor-core GEMM.</item>
 /// <item><c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>: keep f16-weight matmuls with a folded group off the hand-written f16 GEMM (#1691).</item>
+/// <item><c>SHARPLIGHT_NATIVE_STREAM_MIX=0</c>: keep the hyper-connection stream mix as its own launch after the gate GEMM (#2819);
+/// <c>SHARPLIGHT_NATIVE_STREAM_MIX_MIN_ROWS=N</c>: its first row count; <c>SHARPLIGHT_NATIVE_STREAM_MIX_CONFIG=0|1|3</c>: its only tile configuration.</item>
 /// <item><c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>: a fixed-batch product with a folded group takes the hand-written f16 GEMM at every
 /// row count from 1,024 instead of where it is estimated faster than gemm_cm2 + the group's launch (#1706).</item>
 /// <item><c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>: the hand-written f16 GEMM's tile choice without tensor copies counts a token tile past the
@@ -2911,6 +2913,19 @@ internal static class DiagnosticSwitches
     /// on the generated GEMMs instead of the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691).
     /// </summary>
     public static bool NativeGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_STREAM_MIX=0</c>) keeps the stream mix of gated hyper-connections (a sum over column slices of an f16-weight
+    /// product's group times slices of the streams) as its own launch after the product's GEMM, instead of the hand-written f16 GEMM's
+    /// <c>H_MIX</c> store writing the mix (#2819).
+    /// </summary>
+    public static bool NativeStreamMix { get; } = IsNotZero("SHARPLIGHT_NATIVE_STREAM_MIX");
+
+    /// <summary>First row count of the hand-written f16 GEMM's stream-mix store (<c>SHARPLIGHT_NATIVE_STREAM_MIX_MIN_ROWS</c>, #2819).</summary>
+    public static long? NativeStreamMixMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_STREAM_MIX_MIN_ROWS");
+
+    /// <summary>The only tile configuration (<c>H_CFG</c> 0, 1 or 3) of the stream-mix store (<c>SHARPLIGHT_NATIVE_STREAM_MIX_CONFIG</c>, #2819); else the estimate's.</summary>
+    public static int? NativeStreamMixConfig { get; } = ReadInt("SHARPLIGHT_NATIVE_STREAM_MIX_CONFIG");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>) runs a fixed-batch f16-weight matmul with a folded group on the hand-written f16 GEMM

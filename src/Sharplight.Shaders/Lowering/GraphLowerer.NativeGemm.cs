@@ -1144,9 +1144,9 @@ internal sealed partial class GraphLowerer
     /// <c>SHARPLIGHT_NATIVE_F16_CONFIG</c> when that is allowed; StreamK tells whether it walks stream-K.
     /// </summary>
     private (int Config, bool StreamK) NativeF16Config(long rows, long n, long k, bool dual, Func<int, bool>? allowed = null, long streamKSteps = 0,
-        int storeBytes = 4)
+        int storeBytes = 4, int mix = 0)
     {
-        var (config, streamK, _) = NativeF16Estimate(rows, n, k, dual, allowed, streamKSteps, storeBytes);
+        var (config, streamK, _) = NativeF16Estimate(rows, n, k, dual, allowed, streamKSteps, storeBytes, mix);
         return (config, streamK);
     }
 
@@ -1162,12 +1162,13 @@ internal sealed partial class GraphLowerer
     /// faster than the fastest tile-by-tile one by <see cref="StreamKMinGain"/>; StreamK tells which.
     /// </summary>
     private (int Config, bool StreamK, double Cost) NativeF16Estimate(long rows, long n, long k, bool dual, Func<int, bool>? allowed, long streamKSteps,
-        int storeBytes)
+        int storeBytes, int mix = 0)
     {
         int sms = Math.Max(1, _opt.ComputeUnits);
         bool waveCost = NativeF16WaveCost;
         var speeds = NativeF16TensorCopies ? s_nativeF16TmaSpeed : waveCost ? NativeF16WaveSpeed(k) : s_nativeF16Speed;
-        long Columns(int c) => dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
+        // The dual form's tiles hold half as many outputs as weight rows, the stream-mix form's (H_MIX, #2819) one in mix.
+        long Columns(int c) => dual ? s_nativeF16TileColumns[c] / 2 : mix > 0 ? s_nativeF16TileColumns[c] / mix : s_nativeF16TileColumns[c];
         long Tiles(int c) => Grid.Div(rows, s_nativeF16TileRows[c]) * Grid.Div(n, Columns(c));
         double SharedSteps(int c) => TileWalkSteps(Tiles(c), Grid.Div(rows, s_nativeF16TileRows[c]), streamKSteps, true, s_f16StreamKCost, NativeF16FewerStreamKBlocks);
         // A K step of the configuration's tile, and the store of a tile's outputs, in K steps of a 128 x 256 tile.
@@ -1296,10 +1297,11 @@ internal sealed partial class GraphLowerer
     /// <paramref name="epilogueSource"/> (#1691, single matrix): the CUDA source defining <c>H_EPI1</c> (<see cref="EmitNativeEpilogueGemm"/>).
     /// <paramref name="storeBytes"/> (#1706): bytes the store moves per output (the f32 output, the epilogue's rows), for <see cref="NativeF16Estimate"/>.
     /// <paramref name="servedRows"/> (#1717): when set, only the row counts from <paramref name="minRows"/> it holds for (the others run on other launches).
+    /// <paramref name="mix"/> (#2819): the stream-mix form's streams (<c>H_MIX</c>; n is then its outputs, the weight [mix n, k]), 0 otherwise.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
         bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null, int storeBytes = 4,
-        Func<long, bool>? servedRows = null, ResidualBf16Rows res16 = default)
+        Func<long, bool>? servedRows = null, ResidualBf16Rows res16 = default, int mix = 0)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -1322,7 +1324,7 @@ internal sealed partial class GraphLowerer
                 return;
             }
 
-            var (c, sk) = NativeF16Config(r, n, k, dual, allowed, streamKSteps, storeBytes);
+            var (c, sk) = NativeF16Config(r, n, k, dual, allowed, streamKSteps, storeBytes, mix);
             if (c >= 0 && (streamK is null || sk == streamK))
             {
                 used.Add(c);
@@ -1392,7 +1394,7 @@ internal sealed partial class GraphLowerer
                 macros[m == 0 ? "Y16_MIN" : $"Y16_MIN_{m}"] = threshold.ToString(CultureInfo.InvariantCulture);
             }
 
-            long columns = dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
+            long columns = dual ? s_nativeF16TileColumns[c] / 2 : mix > 0 ? s_nativeF16TileColumns[c] / mix : s_nativeF16TileColumns[c];
             string? maps = null;
             // #1321: the codebook tile decode (H_CB) stages its weight tiles with the threads' own stores, not tensor copies.
             if (NativeF16TensorCopies && !macros.ContainsKey("H_CB"))
@@ -1415,7 +1417,7 @@ internal sealed partial class GraphLowerer
                     return false;
                 }
 
-                var (config, sk) = NativeF16Config(rows(b), n, k, dual, allowed, streamKSteps, storeBytes);
+                var (config, sk) = NativeF16Config(rows(b), n, k, dual, allowed, streamKSteps, storeBytes, mix);
                 return config == c && (streamK is null || sk == streamK);
             }
 

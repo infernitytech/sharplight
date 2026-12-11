@@ -65,6 +65,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `EmitNativeEpilogueGemm` returns the bindings they serve, which gate gemm_cm2 and the group's own launch): on the RTX 4090 gemm_cm2's 128 x 128 tiles are ~1.2x faster per tile, so the hand-written GEMM wins
   only where the group's launch (wide GELU outputs) costs more than that. Fitted on the 4090 only; LLM prefill (Llama-3.2-1B, Ministral-3B bf16)
   keeps its launches.
+- Hyper-connection stream mix in the gate GEMM's store (#2819, benchmarks/2819.md): `FindStreamMixes` (last pass of `FormUnits`) marks a
+  matmul-epilogue unit (f16 / bf16 weight, e.g. `up` + Sigmoid of `HyperConnections.Mix`) whose [T, S·H] output is read only by S column-block
+  Slices that one plain elementwise group of output [T, H] reads (with column blocks of other [T, S·H] f32 tensors — xn — scalars, rows);
+  `LoweringUnit.StreamMix`. At the head, `EmitStreamMixGemm` emits gemm_f16_native's `H_MIX` form (S boxes of stream rows per B tile, each
+  thread holds a column's S products, `H_MIX_EPI2` = the generated `sl_mix` over column pairs with float2 loads, all mixes computed before
+  the stores); the gate product and the mix group run under `!served` (`_streamMixServed`) for the other rows (decode).
+  The group expressions are those of the separate launches (StreamMixGemmCodeTests: within 2e-4 of the output scale of them on CUDA). `SHARPLIGHT_NATIVE_STREAM_MIX=0` off, `SHARPLIGHT_NATIVE_STREAM_MIX_MIN_ROWS`, `SHARPLIGHT_NATIVE_STREAM_MIX_CONFIG` (the estimate's choice, 128 x 256 at 2,048 rows, was the fastest).
 - Narrow f16 products at prompt sizes (#1283, benchmarks §371): at most 128 outputs (Qwen3.8's merged β / α [5120 → 96], routers) take the f16
   GEMM's decode form (`H_CFG 2`, 64 x 32 tiles, no K split) past 64 rows where `NativeF16NarrowFaster` estimates it faster than gemm_cm2's
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form

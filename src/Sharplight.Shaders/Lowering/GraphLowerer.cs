@@ -476,7 +476,18 @@ internal sealed partial class GraphLowerer
         {
             // A product sliced into column members (#1710): the int8 MMA GEMM may store the members' groups (NativeMmqEpilogueSource).
             _slicedHead = unit.SlicedEpilogues is null ? null : unit;
-            LowerMatMulEpilogue(matmulHead, new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            var epilogue = new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]);
+            // A hyper-connection stream mix over the group's output (#2819): where the hand-written f16 GEMM's store writes the mix, neither
+            // the product with its group nor the mix group's launch runs.
+            var beforeMix = _launchCondition;
+            if (unit.StreamMix is { } mix && EmitStreamMixGemm(matmulHead, epilogue, mix) is { } mixServed)
+            {
+                _streamMixServed[mix.Group] = mixServed;
+                _launchCondition = b => (beforeMix?.Invoke(b) ?? true) && !mixServed(b);
+            }
+
+            LowerMatMulEpilogue(matmulHead, epilogue);
+            _launchCondition = beforeMix;
             _slicedHead = null;
             FreeTemps();
         }
@@ -488,6 +499,13 @@ internal sealed partial class GraphLowerer
             if (_halvesServed.Remove(unit, out var served))
             {
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && !served(b);
+            }
+
+            // A stream mix runs only for the batches whose gate GEMM did not store it (#2819).
+            if (_streamMixServed.Remove(unit, out var mixed))
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !mixed(b);
             }
 
             // An attention output's codes run only for the batches whose attention did not write their q8_1 rows (#1715).

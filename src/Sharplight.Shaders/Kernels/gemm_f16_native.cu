@@ -14,6 +14,13 @@
 // thread holds both results of an output and stores H_EPI2(a, b) (the generated epilogue); a block covers half its weight rows of
 // outputs.
 //
+// H_MIX (2, 4 or 8; single matrix, prompt tiles, #2819): the stream mix of gated hyper-connections in the store. w holds H_MIX
+// stream blocks of N rows each ([H_MIX N, K], stream-major: row s N + n is stream s's output n); the B tile's 8-row groups cycle through
+// the streams (with H_TMA: H_MIX boxes of H_BOUT = H_BN / H_MIX rows, box s from row s N + n0), so each thread holds all H_MIX products of
+// its output columns and stores H_MIX_EPI2(m0, m1, t, n) (the lowering's source, a float2: m0 / m1 the H_MIX products of columns n / n + 1,
+// n even, after H_XRS), reading
+// H_EPI_ARGS (0-3) f32 tensors e0 .. e2: one [T, N] output instead of the [T, H_MIX N] product the mix's own launch read back.
+//
 // MULTI (2 or 3, not with DUAL): the multi-output form over the concatenated rows of two or three matrices of one K (q / k / v),
 // each with its own output (dense rows of its width) and, with H_BIAS, its own bias: rows [0, MULTI_O1) are w's into y, [MULTI_O1,
 // MULTI_O2) w_1's into y_1, the rest w_2's into y_2. A block's weight tile lies in one matrix (MULTI_O1, MULTI_O2 multiples of the
@@ -105,7 +112,7 @@
 // into that step's stage. The values are codebook.slang's codebook_decode's (0 + entry, times the scale rounded to the codebook type,
 // bf16 products rounded to bf16, then to f16 to nearest even), so the products are those of the GEMM on the decoded panel bit for bit.
 //
-// Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
+// Specialization macros: K, N (all rows with MULTI; outputs with H_MIX), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), H_MIX, H_MIX_EPI2, MULTI, MULTI_O1,
 // MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_DKS, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2), H_CB (CB_S, CB_BF16, CB_SCALE). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles (H_DKS: z = K slices).
 #ifndef DUAL
@@ -207,6 +214,12 @@
 #ifndef H_EPI_F16
 #define H_EPI_F16 0
 #endif
+#ifndef H_MIX
+#define H_MIX 0
+#endif
+#if H_MIX && (DUAL || MULTI || H_BIAS || H_RES || H_Y16 || defined(H_EPI1) || H_EPI_F16 || H_CB || H_CFG == 2 || H_DKS > 1 || !defined(H_MIX_EPI2))
+#error "gemm_f16_native: H_MIX is for single matrices of the prompt tiles with H_MIX_EPI2 and no other store"
+#endif
 #if H_EPI_F16 && !defined(H_EPI1)
 #error "gemm_f16_native: H_EPI_F16 is for H_EPI1"
 #endif
@@ -248,6 +261,11 @@
 #define H_RS ((unsigned long long)K * 2)
 #if DUAL
 #define H_BOUT (H_BN / 2)
+#elif H_MIX
+#define H_BOUT (H_BN / H_MIX)
+#if H_FN % H_MIX != 0
+#error "gemm_f16_native: H_MIX must divide a warp's 8-column fragments"
+#endif
 #else
 #define H_BOUT H_BN
 #endif
@@ -500,6 +518,11 @@ static __device__ __forceinline__ const unsigned char* h_wrow(const HParams& p, 
 #if DUAL
     const unsigned char* w = ((r >> 3) & 1) ? p.w2 : p.w;
     h_u32 n = min(n0 + (r >> 4) * 8 + (r & 7), m.rows - 1);
+#elif H_MIX
+    // 8-row group g of the tile: stream g % H_MIX, outputs n0 + (g / H_MIX) 8 ..; stream s's rows start at row s N.
+    const h_u32 g = r >> 3;
+    const unsigned char* w = m.w + (h_u64)(g % H_MIX) * N * H_RS;
+    h_u32 n = min(n0 + (g / H_MIX) * 8 + (r & 7), m.rows - 1);
 #else
     const unsigned char* w = m.w;
     h_u32 n = min(n0 + r, m.rows - 1);
@@ -804,6 +827,13 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         h_tma2(dst + H_BM * 128, map, kb * 128, copyN0, bar);
 #if DUAL
         h_tma2(dst + (H_BM + H_BOUT) * 128, &p.mw2, kb * 128, copyN0, bar);
+#elif H_MIX
+        // Box s holds stream s's rows (the first box above is stream 0's).
+#pragma unroll
+        for (h_u32 st = 1; st < H_MIX; st++)
+        {
+            h_tma2(dst + (H_BM + st * H_BOUT) * 128, map, kb * 128, st * N + copyN0, bar);
+        }
 #endif
     };
     if (tid == 0)
@@ -1211,6 +1241,9 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #if H_TMA && DUAL
                         // The B tile's halves are w's and w2's rows; fragment j reads w (even) or w2 (odd).
                         h_u32 r = (lane >> 4) * H_BOUT + wn * (H_TN / 2) + j * 4 + (lane & 7);
+#elif H_TMA && H_MIX
+                        // The B tile's boxes are the streams' rows; fragment j reads stream j % H_MIX (lanes 16-31: fragment j + 1's).
+                        h_u32 r = (j % H_MIX + (lane >> 4)) * H_BOUT + wn * (H_TN / H_MIX) + (j / H_MIX) * 8 + (lane & 7);
 #else
                         h_u32 r = wn * H_TN + j * 8 + (lane & 7) + ((lane >> 4) << 3);
 #endif
@@ -1417,6 +1450,67 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #endif
 
         const h_u32 g = lane >> 2, c4 = lane & 3;
+#if H_MIX
+        {
+            // Every mix of the thread first, then the stores: the stores (asm volatile, memory clobber) keep the operands' loads behind
+            // them, so a mix computed between two stores waits for its loads' whole latency (16 times per thread on 128 x 256 tiles).
+            float mv[H_FM][2][H_FN / H_MIX][2];
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    const h_u32 tr = t0 + wm * H_TM + i * 16 + g + h * 8;
+                    const h_u32 t = tr < p.T ? tr : p.T - 1;
+#ifdef H_XRS
+                    const h_u32 scaleWord = *(const h_u32*)(p.x + H_XRS + (h_u64)t * 4);
+                    const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
+#endif
+#pragma unroll
+                    for (int q = 0; q < H_FN / H_MIX; q++)
+                    {
+                        // Fragments q H_MIX .. q H_MIX + H_MIX - 1 hold the streams' products of the same output columns n, n + 1.
+                        const h_u32 n = n0 + (wn * H_TN) / H_MIX + q * 8 + c4 * 2;
+                        float m0[H_MIX], m1[H_MIX];
+#pragma unroll
+                        for (int st = 0; st < H_MIX; st++)
+                        {
+                            m0[st] = acc[i][q * H_MIX + st][h * 2];
+                            m1[st] = acc[i][q * H_MIX + st][h * 2 + 1];
+#ifdef H_XRS
+                            m0[st] *= rowInverse;
+                            m1[st] *= rowInverse;
+#endif
+                        }
+
+                        const float2 v = H_MIX_EPI2(m0, m1, t, n);
+                        mv[i][h][q][0] = v.x;
+                        mv[i][h][q][1] = v.y;
+                    }
+                }
+            }
+
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    const h_u32 tr = t0 + wm * H_TM + i * 16 + g + h * 8;
+                    const bool live = tr < p.T;
+                    float* yr = m.y + (h_u64)(live ? tr : p.T - 1) * Y_STRIDE;
+#pragma unroll
+                    for (int q = 0; q < H_FN / H_MIX; q++)
+                    {
+                        const h_u32 n = n0 + (wn * H_TN) / H_MIX + q * 8 + c4 * 2;
+                        h_st2(yr + n, mv[i][h][q][0], mv[i][h][q][1], live && n + 1 < m.rows);
+                        h_st1(yr + n, mv[i][h][q][0], live && n + 1 == m.rows);
+                    }
+                }
+            }
+        }
+#endif
 #if RES16_IN
         // Block-uniform (1: every step, no test).
         const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
@@ -1429,7 +1523,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         const bool y16 = m.y16 == 1u || (m.y16 != 0u && p.T >= m.y16);
 #endif
 #pragma unroll
-        for (int i = 0; i < H_FM; i++)
+        for (int i = 0; i < (H_MIX ? 0 : H_FM); i++)
         {
 #if H_RES
             // The fragment's residual pairs, loaded before any of its stores: y may be res, so a load after a store would wait to be
