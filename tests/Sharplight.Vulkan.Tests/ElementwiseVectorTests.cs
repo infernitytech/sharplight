@@ -4,10 +4,12 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// Generated elementwise kernels with four consecutive elements per thread (#2818, CUDA; <c>SHARPLIGHT_ELEMENTWISE_VEC4</c>): <c>float4</c>
+/// Generated elementwise kernels with four consecutive elements per thread (#2818, #2889; <c>SHARPLIGHT_ELEMENTWISE_VEC4</c>): <c>float4</c>
 /// loads and stores of inputs dense along the last axis, inputs broadcast along it, and inputs read element by element (a slice at an
 /// offset that is no multiple of four, an f16 input) in the same kernel, against the CPU. The groups are larger than a launch batch's
-/// parts, so each runs as a launch of its own (the vectorized form). Run on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.
+/// parts, so each runs as a launch of its own (the vectorized form). The lowering picks the form on CUDA, HIP and NVIDIA Ada / Blackwell
+/// on Vulkan (<c>SHARPLIGHT_TEST_PROVIDER=cuda|hip|vulkan</c>); on Metal and other Vulkan devices run with <c>SHARPLIGHT_ELEMENTWISE_VEC4=1</c>
+/// (<c>SHARPLIGHT_DUMP_KERNELS</c> shows <c>LOAD16AF</c> / <c>STORE16A</c> in the elementwise kernels).
 /// </summary>
 public sealed class ElementwiseVectorTests
 {

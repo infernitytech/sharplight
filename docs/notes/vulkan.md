@@ -57,7 +57,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to
   -14 % on Vulkan). The effect varies by kernel and format (gemm_cm2's `GEMM_X_ALIGN` / `GEMM_W_ALIGN`), so measure. Stores too:
   `STORE16A(p, v)` (conv_cl's 16-byte items: reduced-precision resnet50 b8 -23 % on Vulkan, #468 §265). Not everywhere: conv_cm's weight loads
-  with `LOAD16A` were 3-8 % slower on Vulkan (#575 §313). Tools:
+  with `LOAD16A` were 3-8 % slower on Vulkan (#575 §313). Generated elementwise kernels (#2889) use `LOAD16AF` / `STORE16A` for their
+  `float4` form (checked: the SPIR-V declares `Aligned 16`). Tools:
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads

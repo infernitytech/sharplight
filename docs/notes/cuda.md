@@ -15,7 +15,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
 - Generated elementwise kernels (#2818, docs/benchmarks/2818.md): launches of their own (not launch-batch parts) take four elements of the
   last axis per thread (`VectorElementwiseBody`): `float4` only for f32 tensors of the activation arena (256-byte aligned allocations) that are
   dense along the last axis at 16-byte aligned offsets; weights, segment inputs / outputs, shared arenas and misaligned views go element by
-  element, since their buffers' alignment is not known at lowering. CUDA only so far (#2889). On the HC mixers of Qwen4-35B-A3B, fusing the
+  element, since their buffers' alignment is not known at lowering. Targets (#2889, `VectorElementwiseTarget`): CUDA, HIP, NVIDIA Ada / Blackwell on Vulkan; not Metal / MoltenVK (no gain) nor WGSL. On the HC mixers of Qwen4-35B-A3B, fusing the
   injection with the next stream norm or writing the norm's f16 copy beside its f32 rows lost to L2 effects (the GEMM's conversion then reads
   xn from DRAM) — measure whole steps, not single kernels.
 - GDN prompt rows have CUDA kernels of their own (#2312, benchmarks/2312.md). The first is `conv_tokens_native.cu`, the QK-planes form of

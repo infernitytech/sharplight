@@ -1229,10 +1229,11 @@ internal static class DiagnosticSwitches
     public static bool NormHeadAndTail { get; } = IsNotZero("SHARPLIGHT_NORM_HEAD_TAIL");
 
     /// <summary>
-    /// <c>SHARPLIGHT_ELEMENTWISE_VEC4=0</c>: generated elementwise kernels compute one element per thread instead of four consecutive ones of
-    /// the last axis with <c>float4</c> loads and stores (CUDA, #2818).
+    /// <c>SHARPLIGHT_ELEMENTWISE_VEC4=0|1</c>: generated elementwise kernels compute one element per thread (0) or four consecutive ones of
+    /// the last axis with <c>float4</c> loads and stores (1) on every target but WGSL, instead of the lowering's choice (four on CUDA and HIP
+    /// and on Vulkan devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, one on Metal and other Vulkan devices; #2818, #2889).
     /// </summary>
-    public static bool ElementwiseVector { get; } = IsNotZero("SHARPLIGHT_ELEMENTWISE_VEC4");
+    public static bool? ElementwiseVector { get; } = ReadBool("SHARPLIGHT_ELEMENTWISE_VEC4");
 
     /// <summary>Extra macros for the hand-written int8 MMA GEMM (<c>SHARPLIGHT_NATIVE_MMQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> NativeMmqExtraMacros { get; } = (Read("SHARPLIGHT_NATIVE_MMQ_MACROS") ?? "")
