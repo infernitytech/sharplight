@@ -60,8 +60,19 @@ internal static class RealtimeTranscriptionApi
         (ClientSlots<ISpeechRecognizer>.Slot? Slot, IDisposable? Lease) bound = queryModel is null ? (null, null) : await LiveTranscriptionApi.AcquireAsync(http, models, queryModel);
         RealtimeTranscriptionSession? session = null;
         (IVoiceActivityDetector Detector, IDisposable? Lease)? vad = null;
+
+        // A recognizer that needs a language gets the server's spoken-language identifier for turns without one (#2876).
+        IDisposable? languageLease = null;
+        async Task<ISpeechRecognizer> WithLanguageIdentifierAsync(ISpeechRecognizer recognizer)
+        {
+            languageLease?.Dispose();
+            (recognizer, languageLease) = await SpokenLanguageModels.AttachAsync(http, recognizer);
+            return recognizer;
+        }
+
         try
         {
+            ISpeechRecognizer? boundRecognizer = bound.Slot is null ? null : await WithLanguageIdentifierAsync(bound.Slot.Client);
             // The query's voice activity model is looked up before the upgrade too: an unknown name is a 404.
             if (settings.TurnDetection?.Model is { } vadModel)
             {
@@ -81,11 +92,11 @@ internal static class RealtimeTranscriptionApi
                 DefaultVoiceActivity = () => DefaultVoiceActivityAsync(http),
                 BufferPool = ServerBuffers.Pool(http),
                 AudioReportInterval = models.LiveAudioReportInterval,
-                Bound = bound.Slot is null ? null : (bound.Slot.Client, SharplightRequestFeature.Of(http)?.Model ?? queryModel),
+                Bound = boundRecognizer is null ? null : (boundRecognizer, SharplightRequestFeature.Of(http)?.Model ?? queryModel),
                 Acquire = async name =>
                 {
                     bound = await LiveTranscriptionApi.AcquireAsync(http, models, name);
-                    return (bound.Slot!.Client, SharplightRequestFeature.Of(http)?.Model ?? name ?? models.DefaultRecognizer);
+                    return (await WithLanguageIdentifierAsync(bound.Slot!.Client), SharplightRequestFeature.Of(http)?.Model ?? name ?? models.DefaultRecognizer);
                 },
             };
             await session.RunAsync(session.Describe());
@@ -93,6 +104,7 @@ internal static class RealtimeTranscriptionApi
         finally
         {
             (session is null ? vad : session.VoiceActivity)?.Lease?.Dispose();
+            languageLease?.Dispose();
             bound.Lease?.Dispose();
             bound.Slot?.Dispose();
         }

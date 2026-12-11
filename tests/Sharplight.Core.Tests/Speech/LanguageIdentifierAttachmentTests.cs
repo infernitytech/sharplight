@@ -70,9 +70,89 @@ public sealed class LanguageIdentifierAttachmentTests
         Assert.Equal(0, identifier.Calls);
     }
 
+    [Fact]
+    public async Task A_live_transcription_without_a_language_starts_after_the_identification_window_and_replays_the_held_audio()
+    {
+        using ISpeechRecognizer inner = new LanguageRecognizer(["en-US", "de-DE", "fr-FR"]);
+        var identifier = new FixedIdentifier("de");
+        using var recognizer = inner.WithLanguageIdentifier(identifier);
+
+        // 2 s of silence, then 1.5 s of tone, in 100 ms pieces: the identifier hears 250 ms before the onset and the 1 s window after it.
+        var updates = await CollectAsync(recognizer.TranscribeLiveAsync(Pieces(Silence(2.0), Tone(1.5)), cancellationToken: TestContext.Current.CancellationToken));
+        var update = Assert.Single(updates);
+        Assert.Equal("de-DE", update.Language);
+        Assert.Equal(TimeSpan.FromSeconds(3.5), update.End);
+        Assert.Equal(1, identifier.Calls);
+        Assert.InRange(identifier.Heard.TotalSeconds, 1.25, 1.36);
+
+        // A named language skips the identifier.
+        updates = await CollectAsync(recognizer.TranscribeLiveAsync(Pieces(Tone(1.5)), new SpeechRecognitionOptions { Language = "fr" },
+            TestContext.Current.CancellationToken));
+        Assert.Equal("fr", Assert.Single(updates).Language);
+        Assert.Equal(1, identifier.Calls);
+    }
+
+    [Fact]
+    public async Task A_live_transcription_shorter_than_the_window_is_identified_at_its_end()
+    {
+        var identifier = new FixedIdentifier("fr");
+        using var recognizer = new LanguageRecognizer(["en", "fr"]).WithLanguageIdentifier(identifier);
+        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { LanguageIdentificationWindow = TimeSpan.FromSeconds(2) } };
+        var update = Assert.Single(await CollectAsync(recognizer.TranscribeLiveAsync(Pieces(Tone(0.5)), options, TestContext.Current.CancellationToken)));
+        Assert.Equal("fr", update.Language);
+        Assert.Equal(TimeSpan.FromSeconds(0.5), update.End);
+        Assert.InRange(identifier.Heard.TotalSeconds, 0.49, 0.51);
+
+        // No audio at all: nothing to transcribe, no identification.
+        Assert.Empty(await CollectAsync(recognizer.TranscribeLiveAsync(Pieces(), options, TestContext.Current.CancellationToken)));
+        Assert.Equal(1, identifier.Calls);
+    }
+
+    [Fact]
+    public async Task Long_leading_silence_is_dropped_and_the_update_times_still_count_from_the_stream_start()
+    {
+        var inner = new LanguageRecognizer(["en", "de"]);
+        using var recognizer = inner.WithLanguageIdentifier(new FixedIdentifier("en"));
+        var update = Assert.Single(await CollectAsync(recognizer.TranscribeLiveAsync(Pieces(Silence(30), Tone(1.5)), cancellationToken: TestContext.Current.CancellationToken)));
+        Assert.Equal(TimeSpan.FromSeconds(31.5), update.End);
+        Assert.Equal(TimeSpan.FromSeconds(31.5), update.Received);
+        Assert.Equal(TimeSpan.FromSeconds(31.5), Assert.Single(update.Words).End);
+
+        // The inner transcription got at most the held-back leading audio before the speech.
+        Assert.InRange(inner.LiveReceived.TotalSeconds, 1.5, 1.5 + LiveLanguageIdentification.MaxLeadingAudio.TotalSeconds);
+    }
+
+    private static float[] Silence(double seconds) => new float[(int)(seconds * Rate)];
+
+    private static float[] Tone(double seconds)
+        => Enumerable.Range(0, (int)(seconds * Rate)).Select(i => 0.1f * MathF.Sin(2 * MathF.PI * 220 * i / Rate)).ToArray();
+
+    // The parts in 100 ms pieces.
+    private static async IAsyncEnumerable<AudioBuffer> Pieces(params float[][] parts)
+    {
+        foreach (float[] samples in parts.SelectMany(p => p).Chunk(Rate / 10))
+        {
+            await Task.Yield();
+            yield return new AudioBuffer(samples, Rate);
+        }
+    }
+
+    private static async Task<List<SpeechRecognitionUpdate>> CollectAsync(IAsyncEnumerable<SpeechRecognitionUpdate> updates)
+    {
+        var list = new List<SpeechRecognitionUpdate>();
+        await foreach (var update in updates)
+        {
+            list.Add(update);
+        }
+
+        return list;
+    }
+
     // Reports the request's language on its result and segment.
     private sealed class LanguageRecognizer(IReadOnlyList<string> languages, bool detects = false) : ISpeechRecognizer
     {
+        public TimeSpan LiveReceived { get; private set; }
+
         public TaskClientMetadata Metadata { get; } = new(ModelKinds.SpeechRecognition, "languages", "fake");
 
         public int SampleRate => Rate;
@@ -93,6 +173,29 @@ public sealed class LanguageIdentifierAttachmentTests
             yield return new TranscriptionSegment { Start = TimeSpan.Zero, End = audio.Duration, Text = "text", Language = options?.Language };
         }
 
+        // One final update over everything received, when the audio ends.
+        public async IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Assert.NotNull(options?.Language);
+            long frames = 0;
+            await foreach (var piece in audio.WithCancellation(cancellationToken))
+            {
+                frames += piece.FrameCount;
+            }
+
+            LiveReceived = TimeSpan.FromSeconds((double)frames / Rate);
+            yield return new SpeechRecognitionUpdate
+            {
+                Kind = SpeechRecognitionUpdateKind.Final,
+                Text = "text",
+                End = LiveReceived,
+                Received = LiveReceived,
+                Words = [new WordTiming("text", TimeSpan.Zero, LiveReceived)],
+                Language = options.Language,
+            };
+        }
+
         public void Dispose()
         {
         }
@@ -102,6 +205,8 @@ public sealed class LanguageIdentifierAttachmentTests
     private sealed class FixedIdentifier(string language) : ISpokenLanguageIdentifier
     {
         public int Calls { get; private set; }
+
+        public TimeSpan Heard { get; private set; }
 
         public IReadOnlyCollection<string>? Candidates { get; private set; }
 
@@ -119,6 +224,7 @@ public sealed class LanguageIdentifierAttachmentTests
             CancellationToken cancellationToken = default)
         {
             Calls++;
+            Heard = audio.Duration;
             Candidates = options?.Candidates;
             string label = options?.Candidates?.First(c => SpeechLanguages.Normalize(c) == language) ?? language;
             return Task.FromResult(new SpokenLanguageIdentification([new LabelScore(Languages.ToList().IndexOf(language), label, 1f, 0f)]));
