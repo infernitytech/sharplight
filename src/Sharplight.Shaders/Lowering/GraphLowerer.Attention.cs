@@ -2881,6 +2881,15 @@ internal sealed partial class GraphLowerer
                         ["FSL_COMPACT"] = "0", ["FSL_ROWS"] = r.ToString(CultureInfo.InvariantCulture), ["FSL_M"] = mmaRows.ToString(CultureInfo.InvariantCulture),
                         ["FSR_WORDS"] = (DiagnosticSwitches.AttentionSparseFlashWindowWords ?? SparseFlashRowsWords).ToString(CultureInfo.InvariantCulture),
                     };
+                    if (InvariantRows > 0)
+                    {
+                        // Row-invariant passes (speculative verification rows, #2923): one row per workgroup of the same form (FSR_SOLO), which
+                        // is what a pass of that row alone computes; the union would make a row's sums follow the other rows' selections.
+                        long invariant = InvariantRows;
+                        var soloMacros = new Dictionary<string, string>(rowsMacros) { ["FSR_SOLO"] = "1" };
+                        variants.Add(new KernelVariant(b => Rows(b, q) <= invariant, Lib("attention.slang", "fsel", soloMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
+                    }
+
                     variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", rowsMacros), b => Grid.Rows(plan.HKV, (Rows(b, q) + r - 1) / r)));
                 }
                 else
@@ -3030,7 +3039,8 @@ internal sealed partial class GraphLowerer
     /// one workgroup per (row, KV head). A workgroup takes the R = M / G consecutive rows whose G query heads fill M = <see cref="SparseFlashRowsDefault"/>
     /// MMA rows (<c>SHARPLIGHT_ATTN_FSEL_ROWS</c>) and attends the union of their selections, so a key tile is gathered once for R rows instead
     /// of once per row. The union counts a position once, so the form needs a selection of distinct positions: an IndexerTopK output.
-    /// Not in batch-invariant compiles (a row's sums would follow the other rows' selections), nor for G above M / 2.
+    /// Not in batch-invariant compiles (a row's sums would follow the other rows' selections), nor for G above M / 2; passes of up to
+    /// <see cref="InvariantRows"/> rows run it with one row per workgroup (<c>FSR_SOLO</c>, #2923).
     /// </summary>
     private (int Rows, int MmaRows) SparseFlashRows(AttentionPlan plan)
     {

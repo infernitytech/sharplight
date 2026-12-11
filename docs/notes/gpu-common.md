@@ -538,7 +538,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
   each differ; #10, benchmarks §123), so after touching matvec / int-dot sums run `*RowInvarianceTests*` on both providers
-  and `VerificationRowInvarianceTests` (Families). Row-invariant sums must not imitate what one driver makes of the plain
+  and `VerificationRowInvarianceTests` (in sharplight-server's Engine.ModelTests since #1947; build it with `-p:SharplightSource=local` to test
+  this checkout — package builds test the pinned engine, #2923). A kernel form that shares work among rows (fsel's rows form, #2886) must
+  not serve row-invariant passes: they run it with one row per workgroup (`FSR_SOLO`, `RowInvarianceTests.SparseCachedAttention`). Row-invariant sums must not imitate what one driver makes of the plain
   expression: give plain and row-invariant SPIR-V compiles the same explicit `fma` / `precise` form (mmvq.slang
   `MQ_FMA_CHAIN`, #102). The Families test needs `~/models/gguf/Qwen3-0.6B/Qwen3-0.6B-{Q8_0,Q4_K_M}.gguf` (unsloth/Qwen3-0.6B-GGUF).
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow

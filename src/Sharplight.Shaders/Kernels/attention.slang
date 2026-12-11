@@ -2384,6 +2384,9 @@ typealias FslC = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #ifndef FSL_ROWS
 #define FSL_ROWS 1
 #endif
+#ifndef FSR_SOLO
+#define FSR_SOLO 0   // rows form with one row per workgroup (#2923), see fsel's entry
+#endif
 #ifndef FSL_M
 #define FSL_M 16
 #endif
@@ -2921,7 +2924,11 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     g_pages = p.pages;
 #endif
     uint hk = gid.x;
+#if FSR_SOLO
+    uint tB = FOLDED_ROW(gid) + p.row0;   // one row per workgroup: what a pass of this row alone computes (row-invariant passes, #2923)
+#else
     uint tB = FOLDED_ROW(gid) * FSL_ROWS + p.row0;
+#endif
     if (tB >= p.T)
     {
         return;   // past the rows of a folded grid
@@ -2930,7 +2937,11 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     uint h0 = hk * FSL_G;
     int* selBase = p.sel + uint64_t(h0 / (HQ / SEL_HEADS)) * SELECTED;
     uint pending = 0;
+#if FSR_SOLO
+    pending = 1u;
+#else
     [ForceUnroll] for (uint r = 0; r < FSL_ROWS; r++) pending |= tB + r < p.T ? 1u << r : 0u;
+#endif
 
     // Softmax: MMA row = tid / 4 (a quad), columns sub * FSL_CPT .. of the tile; every thread takes part (the quad operations stay in
     // uniform control flow), threads past the FSL_M rows read the last row and write nothing.

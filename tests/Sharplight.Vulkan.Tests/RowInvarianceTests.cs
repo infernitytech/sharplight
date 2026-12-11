@@ -235,6 +235,68 @@ public sealed class RowInvarianceTests
     }
 
     /// <summary>
+    /// Sparse attention (an IndexerTopK selection of 32 of the 300+ cached positions, too few for the split forms): steps of 2-8 rows after
+    /// a 300-row prompt compute every row as a step of that row alone does, and those single rows equal a plain compile's. #2923: fsel's
+    /// rows form (#2886) attended the union of the step's rows' selections, so a verification row's sums followed the other rows'
+    /// selections (tiny GigaChat4 verification rows 4.8e-6 off); row-invariant passes now run it with one row per workgroup (FSR_SOLO).
+    /// </summary>
+    [Theory]
+    [InlineData(16, 2)]
+    [InlineData(4, 2)]
+    public void SparseCachedAttention(int hq, int hkv)
+    {
+        Gpu.Require();
+        const int Prompt = 300, MaxRows = 8, D = 64, IndexHeads = 2, IndexDims = 32, Budget = 32;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hq, D);
+        var ki = tg.InF("k", TG.T, hkv, D);
+        var vi = tg.InF("v", TG.T, hkv, D);
+        var iq = tg.InF("iq", TG.T, IndexHeads, IndexDims);
+        var ik = tg.InF("ik", TG.T, 1, IndexDims);
+        var iw = tg.InF("iw", TG.T, IndexHeads);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, D);
+        var keys = tg.State("ikc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), 1, IndexDims);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.CacheWrite(keys, ik);
+        tg.B.RuntimeScalar("n_past");
+        var selection = tg.B.Emit1("IndexerTopK", [iq, keys, iw], Attributes.From(("k", (long)Budget), ("offset", "n_past")));
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc, selection],
+            Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past"), ("selection", true))));
+        int all = Prompt + MaxRows;
+        float[] qs = Rnd.F(all * hq * D, 1).Select(x => x * 4).ToArray(), ks = Rnd.F(all * hkv * D, 2), vs = Rnd.F(all * hkv * D, 3);
+        float[] iqs = Rnd.F(all * IndexHeads * IndexDims, 4), iks = Rnd.F(all * IndexDims, 5), iws = Rnd.F(all * IndexHeads, 6);
+        Step At(int rows, int past) => new(rows, past,
+            (q, qs[(past * hq * D)..((past + rows) * hq * D)]),
+            (ki, ks[(past * hkv * D)..((past + rows) * hkv * D)]),
+            (vi, vs[(past * hkv * D)..((past + rows) * hkv * D)]),
+            (iq, iqs[(past * IndexHeads * IndexDims)..((past + rows) * IndexHeads * IndexDims)]),
+            (ik, iks[(past * IndexDims)..((past + rows) * IndexDims)]),
+            (iw, iws[(past * IndexHeads)..((past + rows) * IndexHeads)]));
+        List<Step> steps = [At(Prompt, 0), .. Enumerable.Range(0, MaxRows).Select(r => At(1, Prompt + r))];
+        steps.AddRange(Enumerable.Range(2, MaxRows - 1).Select(t => At(t, Prompt)));
+        var graph = tg.B.Build();
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: 512, ctx: 512, rowInvariantRows: MaxRows);
+        var plain = Diff.RunVulkan(graph, steps[..(MaxRows + 1)], maxTokens: 512, ctx: 512);
+        int width = hq * D;
+        for (int r = 0; r < MaxRows; r++)
+        {
+            Assert.True(MemoryMarshal.AsBytes(outputs[1 + r].AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(plain[1 + r].AsSpan())),
+                $"single row {r}: row-invariant compile vs plain compile");
+        }
+
+        for (int t = 2; t <= MaxRows; t++)
+        {
+            for (int r = 0; r < t; r++)
+            {
+                var row = outputs[MaxRows + t - 1].AsSpan(r * width, width);
+                Assert.True(MemoryMarshal.AsBytes(row).SequenceEqual(MemoryMarshal.AsBytes(outputs[1 + r].AsSpan())), $"{t}-row step, row {r}");
+            }
+        }
+    }
+
+    /// <summary>
     /// Runs rows 1-<paramref name="rows"/> one per step, then the same rows in one step of 2 to <paramref name="rows"/> rows each, and compares
     /// bit for bit; <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance
     /// (every vendor and provider: plain and row-invariant compiles share the explicit sums, <c>MV_FMA_CHAIN</c> of the f32 matvecs on every
