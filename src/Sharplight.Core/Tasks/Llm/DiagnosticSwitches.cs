@@ -24,6 +24,10 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_SPEECH_CHUNK_LOG=1</c> (#2251): encoder-decoder speech recognizers that cut long recordings into overlapping chunks
 /// (<see cref="Speech.WaveformChunking"/>) write each chunk's text and, per seam, the alignment chosen (words aligned, words kept of the earlier
 /// chunk, words skipped of the later one) to stderr. Diagnostics only. Read once per process.</item>
+/// <item><c>SHARPLIGHT_SPEECH_COMPACT_SILENCE=0</c> (#2871): encoder-decoder speech recognizers with timestamp tokens (Whisper) decode pauses of
+/// 2 s and more at their full length instead of shortened to 1 s (<see cref="Speech.SilenceCompaction"/>), for A/B measurements. Read once per process.</item>
+/// <item><c>SHARPLIGHT_SPEECH_ALTERNATE_MODE=0</c> (#2871): encoder-decoder speech recognizers with timestamp tokens keep a window whose text is a
+/// decoding loop (compression ratio above 2.4) instead of decoding it again with the other timestamp mode, for A/B measurements. Read once per process.</item>
 /// <item><c>SHARPLIGHT_SPEECH_TIMING=1</c>: encoder-decoder speech recognizers (Whisper and its derivatives) write one report per request to
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind

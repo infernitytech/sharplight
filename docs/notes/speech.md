@@ -242,6 +242,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Test: `CanaryLongFormTests.Gb0_stretch_the_small_model_ends_at_once_keeps_its_words` (the seven stretches vs canary-1b-v2). `OverlapTextMerge`
   also aligns resembling words of >= 4 letters (`Resembles`, score 1 vs 2 for equal; switch point at the middle equal pair), so
   "Catalogue." / "catalog" is kept once.
+- Pauses in Whisper clips (#2871, docs/benchmarks/2871.md): large-v3-turbo hallucinates around long pauses and after digital silence at a
+  clip's start (a phrase in a loop, or one word per second through the pause) and the loop replaces speech — transformers' fp32 checkpoint and
+  transcribe.cpp do it too, so compare against them before suspecting the engine. `EncoderDecoderSpeechRecognizer` (timestamp-token models,
+  not the chunked path) shortens quiet stretches >= 2 s to 1 s (`SilenceCompaction`, `WaveformChunking.LoudSeconds`' quiet rule, times mapped
+  back) and decodes a window whose text compresses above 2.4 again in the other timestamp mode (`IsRepetitive`). Toggles
+  `SHARPLIGHT_SPEECH_COMPACT_SILENCE=0` / `SHARPLIGHT_SPEECH_ALTERNATE_MODE=0`. Test `WhisperPauseTests` (obama-45s.wav spliced with 3 s / 10 s
+  of digital silence, CPU ~20 s). Clip sweeps: `bench/WhisperClipSweep` (one model load, a list of WAVs x granularity / language / prompt /
+  fallback configurations, JSON lines) and its `scripts/` (phrase-aligned pause clips with per-passage references, character recall,
+  transformers reference). Leading digital silence alone can still loop in both modes (even 50 ms before obama-45s.wav 15.05 s); dither and
+  trimming did not help there.
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
   with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
   (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a
