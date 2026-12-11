@@ -93,7 +93,7 @@ internal static class PlacementAlternatives
                 launch = new KernelLaunch
                 {
                     Name = launch.Name, Variants = launch.Variants, Args = launch.Args, Reads = launch.Reads, Writes = launch.Writes,
-                    WriteGroup = launch.WriteGroup, Nodes = launch.Nodes, StartsAfter = mapped, Detached = launch.Detached,
+                    WriteGroup = launch.WriteGroup, DisjointGroup = launch.DisjointGroup, Nodes = launch.Nodes, StartsAfter = mapped, Detached = launch.Detached,
                 };
             }
 
@@ -144,7 +144,8 @@ internal static class PlacementAlternatives
     private static KernelLaunch? Rebind(KernelLaunch launch, KernelLaunch counterpart, Dictionary<BufferDecl, BufferDecl> buffers, BufferDecl arena)
     {
         if (launch.Name != counterpart.Name || launch.Variants.Count != counterpart.Variants.Count || launch.Args.Count != counterpart.Args.Count
-            || !launch.Nodes.SequenceEqual(counterpart.Nodes) || (launch.WriteGroup is null) != (counterpart.WriteGroup is null))
+            || !launch.Nodes.SequenceEqual(counterpart.Nodes) || (launch.WriteGroup is null) != (counterpart.WriteGroup is null)
+            || (launch.DisjointGroup is null) != (counterpart.DisjointGroup is null))
         {
             return null;
         }
@@ -197,6 +198,7 @@ internal static class PlacementAlternatives
             Reads = reads,
             Writes = writes,
             WriteGroup = launch.WriteGroup,
+            DisjointGroup = launch.DisjointGroup,
             Nodes = counterpart.Nodes,
             Detached = launch.Detached,
         };

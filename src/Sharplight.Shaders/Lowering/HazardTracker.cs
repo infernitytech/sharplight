@@ -9,8 +9,8 @@ internal sealed class HazardTracker
     /// <summary>Launches examined ahead of the first deferred one when filling a barrier batch (see <see cref="Order(IReadOnlyList{KernelLaunch}, Bindings, bool)"/>).</summary>
     private const int Lookahead = 32;
 
-    private readonly List<(BufferRange Range, object? Group)> _pendingWrites = [];
-    private readonly List<BufferRange> _pendingReads = [];
+    private readonly List<(BufferRange Range, object? Group, object? Disjoint)> _pendingWrites = [];
+    private readonly List<(BufferRange Range, object? Disjoint)> _pendingReads = [];
     private readonly List<KernelLaunch> _pendingLaunches = [];
 
     /// <summary>True when <paramref name="launch"/> conflicts with a launch recorded since the last barrier.</summary>
@@ -28,9 +28,9 @@ internal sealed class HazardTracker
         for (int r = 0; r < launch.Reads.Count; r++)
         {
             var read = launch.Reads[r];
-            foreach (var (range, _) in _pendingWrites)
+            foreach (var (range, _, disjoint) in _pendingWrites)
             {
-                if (range.Overlaps(read))
+                if (range.Overlaps(read) && !KernelLaunch.Disjoint(disjoint, launch.DisjointGroup))
                 {
                     return true;
                 }
@@ -40,17 +40,17 @@ internal sealed class HazardTracker
         for (int w = 0; w < launch.Writes.Count; w++)
         {
             var write = launch.Writes[w];
-            foreach (var (range, group) in _pendingWrites)
+            foreach (var (range, group, disjoint) in _pendingWrites)
             {
-                if (range.Overlaps(write) && (group is null || !ReferenceEquals(group, launch.WriteGroup)))
+                if (range.Overlaps(write) && (group is null || !ReferenceEquals(group, launch.WriteGroup)) && !KernelLaunch.Disjoint(disjoint, launch.DisjointGroup))
                 {
                     return true;
                 }
             }
 
-            foreach (var range in _pendingReads)
+            foreach (var (range, disjoint) in _pendingReads)
             {
-                if (range.Overlaps(write))
+                if (range.Overlaps(write) && !KernelLaunch.Disjoint(disjoint, launch.DisjointGroup))
                 {
                     return true;
                 }
@@ -71,8 +71,8 @@ internal sealed class HazardTracker
     /// <summary>Records the accesses of <paramref name="launch"/> as pending.</summary>
     public void Add(KernelLaunch launch)
     {
-        _pendingWrites.AddRange(launch.Writes.Select(w => (w, launch.WriteGroup)));
-        _pendingReads.AddRange(launch.Reads);
+        _pendingWrites.AddRange(launch.Writes.Select(w => (w, launch.WriteGroup, launch.DisjointGroup)));
+        _pendingReads.AddRange(launch.Reads.Select(r => (r, launch.DisjointGroup)));
         _pendingLaunches.Add(launch);
     }
 

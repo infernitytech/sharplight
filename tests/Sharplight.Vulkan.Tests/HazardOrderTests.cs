@@ -114,10 +114,53 @@ public sealed class HazardOrderTests
         Assert.Equal([decodeOrder.IndexOf(matvec)], HazardTracker.Dependencies(decodeOrder)[decodeOrder.IndexOf(prefetch)]);
     }
 
-    /// <summary>A random launch list with shared buffers, overlapping ranges and write groups.</summary>
+    /// <summary>
+    /// Two launches of one disjoint-access group (the decode runs' token-by-token delta rule and the prompt runs' chunked state pass, #2895)
+    /// share a barrier batch and get no graph edge between them although both read and write the same state and output, while a launch
+    /// that reads what one of them writes (the gated norm), or writes what one of them reads (the next step's conv), still waits for both.
+    /// </summary>
+    [Fact]
+    public void DisjointGroupsShareBatchesButOrderAgainstOthers()
+    {
+        var buffers = Enumerable.Range(0, 5).Select(i => new BufferDecl { Id = i, Kind = BufferKind.Activations, Name = $"b{i}", Bytes = 4096 }).ToArray();
+        var variant = new KernelVariant(_ => true, new Sharplight.Shaders.CompiledKernel("k", "main", Sharplight.Shaders.ShaderTarget.Ptx, [], "k"),
+            _ => new Grid(1, 1, 1));
+        BufferRange All(int b) => new(buffers[b], 0, 4096);
+        var group = new object();
+        KernelLaunch Launch(string name, int[] reads, int[] writes, object? disjoint = null) => new()
+        {
+            Name = name, Variants = [variant], Args = [], Reads = [.. reads.Select(All)], Writes = [.. writes.Select(All)], DisjointGroup = disjoint,
+        };
+
+        // b0 = conv output (q / k / v), b1 = state, b2 = rule output, b3 = prep planes, b4 = norm output.
+        var conv = Launch("conv", [], [0]);
+        var prep = Launch("prep", [0], [3]);
+        var chunked = Launch("chunked state pass", [0, 1, 3], [2, 1], group);
+        var rule = Launch("delta_rule", [0, 1], [2, 1], group);
+        var norm = Launch("norm", [2], [4]);
+        var nextConv = Launch("next conv", [4], [0]);
+        List<KernelLaunch> program = [conv, prep, chunked, rule, norm, nextConv];
+        var order = HazardTracker.Order(program, new Bindings(new Dictionary<string, long>()), reorder: true);
+        var launches = order.Select(o => o.Launch).ToList();
+        Assert.True(launches.IndexOf(rule) < launches.IndexOf(chunked), "the rule moves ahead into the prep's batch");
+        var dependencies = HazardTracker.Dependencies(launches);
+        Assert.Equal([launches.IndexOf(conv)], dependencies[launches.IndexOf(rule)]);
+        Assert.Equal([launches.IndexOf(prep)], dependencies[launches.IndexOf(chunked)]);
+        Assert.Equal([.. new[] { launches.IndexOf(chunked), launches.IndexOf(rule) }.Order()], [.. dependencies[launches.IndexOf(norm)].Order()]);
+
+        // Without the group the rule waits for the state pass as before.
+        List<KernelLaunch> plain = [conv, prep, Launch("chunked", [0, 1, 3], [2, 1]), Launch("rule", [0, 1], [2, 1]), norm, nextConv];
+        var plainOrder = HazardTracker.Order(plain, new Bindings(new Dictionary<string, long>()), reorder: true).Select(o => o.Launch).ToList();
+        Assert.Equal([plainOrder.IndexOf(plain[2])], HazardTracker.Dependencies(plainOrder)[plainOrder.IndexOf(plain[3])]);
+    }
+
+    /// <summary>A random launch list with shared buffers, overlapping ranges, write groups and disjoint-access groups.</summary>
     private static List<KernelLaunch> RandomProgram(int seed, int count, int bufferCount)
     {
         var random = new Random(seed);
+        // Its own generator, so the other draws (and the programs of the cases before #2895) stay as they were.
+        var disjointRandom = new Random(seed + 1000);
+        var disjointGroups = new[] { new object(), new object() };
         var buffers = Enumerable.Range(0, bufferCount)
             .Select(i => new BufferDecl { Id = i, Kind = BufferKind.Activations, Name = $"b{i}", Bytes = 4096 })
             .ToArray();
@@ -138,22 +181,25 @@ public sealed class HazardOrderTests
             Reads = [.. Enumerable.Range(0, random.Next(0, 6)).Select(_ => Range())],
             Writes = [.. Enumerable.Range(0, random.Next(1, 3)).Select(_ => Range())],
             WriteGroup = random.Next(4) == 0 ? groups[random.Next(2)] : null,
+            DisjointGroup = disjointRandom.Next(5) == 0 ? disjointGroups[disjointRandom.Next(2)] : null,
         }).ToList();
     }
 
     /// <summary>True when <paramref name="later"/> must run after <paramref name="earlier"/> (read after write, write after read or write).</summary>
     private static bool Conflict(KernelLaunch earlier, KernelLaunch later)
-        => later.Reads.Any(r => earlier.Writes.Any(w => w.Overlaps(r)))
-           || later.Writes.Any(w => earlier.Writes.Any(o => o.Overlaps(w) && (earlier.WriteGroup is null || !ReferenceEquals(earlier.WriteGroup, later.WriteGroup)))
-                                    || earlier.Reads.Any(r => r.Overlaps(w)));
+        => !KernelLaunch.Disjoint(earlier.DisjointGroup, later.DisjointGroup)
+           && (later.Reads.Any(r => earlier.Writes.Any(w => w.Overlaps(r)))
+               || later.Writes.Any(w => earlier.Writes.Any(o => o.Overlaps(w) && (earlier.WriteGroup is null || !ReferenceEquals(earlier.WriteGroup, later.WriteGroup)))
+                                        || earlier.Reads.Any(r => r.Overlaps(w))));
 
     /// <summary>The original placement: pending accesses as lists, every check against the union of a batch's or the deferred launches' accesses.</summary>
     private static List<(int Index, bool BarrierBefore)> Reference(List<KernelLaunch> launches)
     {
         bool Conflicts(KernelLaunch launch, List<KernelLaunch> set)
-            => set.Any(m => launch.Reads.Any(r => m.Writes.Any(w => w.Overlaps(r)))
-                            || launch.Writes.Any(w => m.Writes.Any(o => o.Overlaps(w) && (m.WriteGroup is null || !ReferenceEquals(m.WriteGroup, launch.WriteGroup)))
-                                                      || m.Reads.Any(r => r.Overlaps(w))));
+            => set.Any(m => !KernelLaunch.Disjoint(m.DisjointGroup, launch.DisjointGroup)
+                            && (launch.Reads.Any(r => m.Writes.Any(w => w.Overlaps(r)))
+                                || launch.Writes.Any(w => m.Writes.Any(o => o.Overlaps(w) && (m.WriteGroup is null || !ReferenceEquals(m.WriteGroup, launch.WriteGroup)))
+                                                          || m.Reads.Any(r => r.Overlaps(w)))));
 
         var order = new List<(int, bool)>();
         var pending = Enumerable.Range(0, launches.Count).ToList();

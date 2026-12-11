@@ -59,7 +59,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool TryBatch(LaunchPart part)
     {
-        if (!_batchCapturing || _batchFlushing || DiagnosticSwitches.NoLaunchBatch || _launchCondition is not null || _writeGroup is not null)
+        if (!_batchCapturing || _batchFlushing || DiagnosticSwitches.NoLaunchBatch || _launchCondition is not null || _writeGroup is not null
+            || _disjointGroup is not null)
         {
             return false;
         }
@@ -118,8 +119,10 @@ internal sealed partial class GraphLowerer
         // The parts were captured without a launch condition or write group; whatever launch triggered the flush may have one.
         var condition = _launchCondition;
         var group = _writeGroup;
+        var disjoint = _disjointGroup;
         _launchCondition = null;
         _writeGroup = null;
+        _disjointGroup = null;
         _batchFlushing = true;
         try
         {
@@ -137,6 +140,7 @@ internal sealed partial class GraphLowerer
             _batchFlushing = false;
             _launchCondition = condition;
             _writeGroup = group;
+            _disjointGroup = disjoint;
         }
     }
 

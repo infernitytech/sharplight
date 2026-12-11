@@ -1884,6 +1884,13 @@ internal static class DiagnosticSwitches
     /// <summary>Value channels per workgroup of the chunked Wkv7 scan (8 or 16; 0 = the lowering's default: 16 on CUDA, 8 otherwise).</summary>
     public static int WkvChunkColumns { get; } = ReadInt("SHARPLIGHT_WKV_CHUNK_BV") ?? 0;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_DELTA_SIDE_BY_SIDE=0</c>: the token-by-token delta rule (the decode runs of a multi-sequence step) waits for the
+    /// chunked state pass (the prompt runs) as before #2895. By default the two share a disjoint-access group (each touches only its
+    /// own runs' state and output rows), so they run side by side: the prompt's state pass fills only part of the GPU.
+    /// </summary>
+    public static bool DeltaSideBySide { get; } = ReadBool("SHARPLIGHT_DELTA_SIDE_BY_SIDE") ?? true;
+
     /// <summary>Rows of one sequence from which the chunked delta rule serves it.</summary>
     public static int DeltaChunkMinRows { get; } = ReadInt("SHARPLIGHT_DELTA_CHUNK_MIN") ?? 64;
 

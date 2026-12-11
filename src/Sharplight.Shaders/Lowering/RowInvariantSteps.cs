@@ -90,6 +90,7 @@ internal static class RowInvariantSteps
                 Reads = [.. launch.Reads.Select(r => r with { Buffer = map[r.Buffer] })],
                 Writes = [.. launch.Writes.Select(r => r with { Buffer = map[r.Buffer] })],
                 WriteGroup = launch.WriteGroup,
+                DisjointGroup = launch.DisjointGroup,
                 Nodes = launch.Nodes,
                 Detached = launch.Detached,
                 StartsAfter = [.. launch.StartsAfter.Select(a => plainIndex.TryGetValue(a, out int at) ? rebound[at]
@@ -147,6 +148,7 @@ internal static class RowInvariantSteps
                 Reads = launch.Reads,
                 Writes = launch.Writes,
                 WriteGroup = launch.WriteGroup,
+                DisjointGroup = launch.DisjointGroup,
                 Nodes = launch.Nodes,
                 Detached = launch.Detached,
                 StartsAfter = [.. launch.StartsAfter.Select(a => gated[index[a]])],

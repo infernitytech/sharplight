@@ -198,11 +198,13 @@ internal sealed partial class GraphLowerer
     /// dt, beta = the dt bias, plus A and D per head; G and dt then take two planes of the decay scratch. <paramref name="valueHeads"/>,
     /// when positive, is the value-head count HV of the launches instead of v's head count (LinearAttention's virtual heads, <c>KV_REP</c>).
     /// <paramref name="prepGroup"/>: virtual heads per <c>delta_chunk_prep</c> workgroup (<c>KV_SHARED</c>: one workgroup per key/value head).
+    /// <paramref name="stateGroup"/>: disjoint-access group (<see cref="KernelLaunch.DisjointGroup"/>) of the unsegmented state pass, shared
+    /// with the token-by-token launch serving the other runs of the step.
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
         TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
         long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0, long prepGroup = 1,
-        Func<Bindings, bool>? qkWritten = null)
+        Func<Bindings, bool>? qkWritten = null, object? stateGroup = null)
     {
         // A static view already counts every row.
         long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
@@ -453,7 +455,10 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        // The state pass shares the token-by-token rule's disjoint-access group, if any (multi-sequence steps, #2895).
+        _disjointGroup = stateGroup;
         Emit($"delta_chunk {name}", nodes, [.. stateVariants], args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
+        _disjointGroup = null;
     }
 
     /// <summary>

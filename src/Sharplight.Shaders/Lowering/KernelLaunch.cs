@@ -23,6 +23,16 @@ internal sealed class KernelLaunch
     public object? WriteGroup { get; init; }
 
     /// <summary>
+    /// Launches sharing a non-null group read and write disjoint elements of every range they both touch (e.g. the runs of one
+    /// recurrent op split between two kernel forms: each form reads and writes only its own runs' state and output rows), so they
+    /// need no barrier or graph edge between them for those ranges; ranges only one of them touches order as usual (#2895).
+    /// </summary>
+    public object? DisjointGroup { get; init; }
+
+    /// <summary>True when <paramref name="a"/> and <paramref name="b"/> share a <see cref="DisjointGroup"/>.</summary>
+    public static bool Disjoint(object? a, object? b) => a is not null && ReferenceEquals(a, b);
+
+    /// <summary>
     /// Launches (earlier in the program) this one must start after although it touches none of their memory: an ordering hint for
     /// launches without buffer accesses of their own, such as <see cref="Detached"/> weight prefetches, which would otherwise be free to
     /// run at the step's start. Several when the work they mark has alternative launches for different row counts (a matvec, a GEMM and

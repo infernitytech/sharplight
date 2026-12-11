@@ -1,0 +1,24 @@
+toggle: SHARPLIGHT_DELTA_SIDE_BY_SIDE=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 6144 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 20+1000: 139.4 ms; recorded True replayed False record 18.5 submit 0.1 wait 116.9 gpu 135.4
+[run 2] 20+1000: 126.4 ms; recorded False replayed True record 0.0 submit 4.4 wait 119.1 gpu 118.9
+[run 3] 20+1000: 124.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 124.0 gpu 123.9
+[run 4] 20+1000: 125.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 125.1 gpu 124.7
+| 20 | 1000 (1) | 139.4 | 812 / 0 | 122.34 / 124.25, 121.19; mean 124.20 ± 0.63 |  |
+[first] 24+1000: 133.0 ms; recorded True replayed False record 12.5 submit 0.0 wait 120.2 gpu 132.4
+[run 2] 24+1000: 127.1 ms; recorded False replayed True record 0.0 submit 4.6 wait 122.3 gpu 122.4
+[run 3] 24+1000: 125.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 125.1 gpu 125.0
+[run 4] 24+1000: 125.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 125.2 gpu 125.1
+| 24 | 1000 (1) | 133.0 | 812 / 0 | 125.75 / 126.82, 125.35; mean 127.16 ± 1.11 |  |
+[first] 16+1000: 132.7 ms; recorded True replayed False record 6.5 submit 0.3 wait 125.5 gpu 131.8
+[run 2] 16+1000: 127.5 ms; recorded False replayed True record 0.0 submit 5.0 wait 122.2 gpu 121.9
+[run 3] 16+1000: 125.7 ms; recorded False replayed True record 0.0 submit 0.1 wait 125.4 gpu 125.4
+[run 4] 16+1000: 126.7 ms; recorded False replayed True record 0.0 submit 0.1 wait 126.5 gpu 126.4
+| 16 | 1000 (1) | 132.7 | 812 / 0 | 123.96 / 124.93, 123.62; mean 125.36 ± 1.38 |  |
+clock warm-ups: 3, 0.4 s

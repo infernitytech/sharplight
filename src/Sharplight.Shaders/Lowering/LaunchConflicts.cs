@@ -15,6 +15,7 @@ internal sealed class LaunchConflicts
     private readonly BufferRange[][] _reads;
     private readonly BufferRange[][] _writes;
     private readonly object?[] _groups;
+    private readonly object?[] _disjoint;
     private readonly KernelLaunch[] _launches;
     private readonly ulong[]? _known;
     private readonly ulong[]? _conflicts;
@@ -29,6 +30,7 @@ internal sealed class LaunchConflicts
         _reads = [.. launches.Select(l => l.Reads.ToArray())];
         _writes = [.. launches.Select(l => l.Writes.ToArray())];
         _groups = [.. launches.Select(l => l.WriteGroup)];
+        _disjoint = [.. launches.Select(l => l.DisjointGroup)];
         _launches = [.. launches];
         long n = launches.Count;
         if (!remember)
@@ -101,6 +103,12 @@ internal sealed class LaunchConflicts
             {
                 return true;
             }
+        }
+
+        if (KernelLaunch.Disjoint(_disjoint[earlier], _disjoint[later]))
+        {
+            // Every range both touch holds disjoint elements; a range only one of them touches cannot conflict.
+            return false;
         }
 
         var reads = _reads[later];

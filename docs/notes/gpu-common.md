@@ -117,6 +117,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   with `BenchTests.ChunkedDeltaRule` (both providers).
   The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
+  Multi-sequence steps without rollback run the token-by-token `delta_rule` (runs below `SHARPLIGHT_DELTA_CHUNK_MIN` rows) and the
+  chunked form's unsegmented state pass (the longer runs) side by side (#2895, benchmarks/2895.md): both launches carry one
+  `KernelLaunch.DisjointGroup` (they read and write disjoint runs of the same state / output, so `HazardTracker` and the CUDA graph edges
+  order them against nothing of each other; everything else orders against both). Keep the two forms' run tests complementary
+  (`SEQ_MAX_ROWS` = chunkMin - 1 in recurrent.slang, `CHUNK_MIN` in the chunked kernels), and never put a launch into such a group that
+  reads what another member writes (the prep's planes, the segmented SSD pass's scratch). `SHARPLIGHT_DELTA_SIDE_BY_SIDE=0` off.
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
   benchmarks §340; `DeltaChunkRowsForm`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
   4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`) on devices with `half_rate_f32_accumulation` (GeForce),

@@ -928,6 +928,9 @@ internal sealed partial class GraphLowerer
     /// <summary>Write group of the launches emitted while set (see <see cref="KernelLaunch.WriteGroup"/>).</summary>
     private object? _writeGroup;
 
+    /// <summary>Disjoint-access group of the launches emitted while set (see <see cref="KernelLaunch.DisjointGroup"/>).</summary>
+    private object? _disjointGroup;
+
     private void Emit(string name, IEnumerable<Node> nodes, IReadOnlyList<KernelVariant> variants, IReadOnlyList<KernelArg> args,
         IEnumerable<TensorRef> reads, IEnumerable<TensorRef> writes)
     {
@@ -958,6 +961,7 @@ internal sealed partial class GraphLowerer
             Writes = written,
             Nodes = launchNodes,
             WriteGroup = group,
+            DisjointGroup = _disjointGroup,
         });
     }
 

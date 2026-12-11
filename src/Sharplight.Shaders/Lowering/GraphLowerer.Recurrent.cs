@@ -363,9 +363,13 @@ internal sealed partial class GraphLowerer
 
         // The conv producing q and k may have written the chunked form's q / k planes (#1117).
         var qkWritten = ConvWroteQkPlanes(n, q, k, chunked is not null && records is null);
+        // Multi-sequence steps without rollback: the chunked form serves the runs of at least chunkMin rows and the token-by-token
+        // kernel the shorter ones, each reading and writing only its own runs' state and output rows, so the two run side by side
+        // (#2895: the state pass of one ~1K-row prompt fills about half of the SMs, the decode runs' state traffic fills the rest).
+        object? sideBySide = chunked is not null && records is null && runs is not null && DiagnosticSwitches.DeltaSideBySide ? new object() : null;
         if (chunked is { } plan && records is null)
         {
-            EmitChunkedDeltaRule(nodes, plan, common, chunkMin, q, k, v, g, beta, st, o, runs, snaps, qkWritten: qkWritten);
+            EmitChunkedDeltaRule(nodes, plan, common, chunkMin, q, k, v, g, beta, st, o, runs, snaps, qkWritten: qkWritten, stateGroup: sideBySide);
         }
 
         int lanesPerRow = Math.Min(DiagnosticSwitches.DeltaLanesPerRow, _opt.SubgroupSize);
@@ -387,12 +391,14 @@ internal sealed partial class GraphLowerer
 
         var kern = Lib("recurrent.slang", "delta_rule", macros);
         Func<Bindings, bool> when = chunked is null || runs is not null ? _ => true : b => Rows(b, q) < chunkMin;
+        _disjointGroup = sideBySide;
         Emit($"delta_rule {n.Output.Name}", nodes,
             [new KernelVariant(when, kern, b => new Grid((uint)HV, (uint)(DV / dvb), runs is null ? 1u : (uint)Rows(b, runs)))],
             [Pointer(q), Pointer(k), Pointer(v),
              Pointer(g), Pointer(beta), Pointer(st),
              Pointer(o), .. SeqArgs(runs, commits, records, snaps), TokenArg(q)],
             [q, k, v, g, beta, st, .. SequenceTables(runs, commits, records, snaps)], [o, st, .. records is null ? [] : (TensorRef[])[records]]);
+        _disjointGroup = null;
         if (chunked is { } rollbackPlan && records is not null)
         {
             EmitChunkedDeltaRule(nodes, rollbackPlan, common, chunkMin, q, k, v, g, beta, st, o, runs, snaps);
