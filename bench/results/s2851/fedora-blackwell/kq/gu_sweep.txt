@@ -1,0 +1,15 @@
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 79.9 us (1290 GB/s), sustained 88.1 us (1169 GB/s), max err 2.00e-04 of max |y| 51.21
+1 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] isolated 77.8 us (1324 GB/s), sustained 78.2 us (1317 GB/s), max err 2.00e-04 of max |y| 51.21
+1 [-DKQ_FN=2 -DKQ_STAGES=2 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 87.6 us (1177 GB/s), sustained 91.1 us (1132 GB/s), max err 2.00e-04 of max |y| 51.21
+1 [-DKQ_FN=2 -DKQ_STAGES=4 -DKQ_SPLIT=1] cudaFuncSetAttribute(gemm_kq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem): invalid argument
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] isolated 79.9 us (1290 GB/s), sustained 82.3 us (1253 GB/s), max err 2.00e-04 of max |y| 51.21
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 79.9 us (1290 GB/s), sustained 88.3 us (1167 GB/s), max err 2.00e-04 of max |y| 51.21
+2 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] isolated 77.8 us (1324 GB/s), sustained 78.3 us (1316 GB/s), max err 2.00e-04 of max |y| 51.21
+2 [-DKQ_FN=2 -DKQ_STAGES=2 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 87.5 us (1178 GB/s), sustained 91.1 us (1132 GB/s), max err 2.00e-04 of max |y| 51.21
+2 [-DKQ_FN=2 -DKQ_STAGES=4 -DKQ_SPLIT=1] cudaFuncSetAttribute(gemm_kq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem): invalid argument
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] isolated 79.9 us (1290 GB/s), sustained 82.4 us (1251 GB/s), max err 2.00e-04 of max |y| 51.21
+3 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 79.9 us (1290 GB/s), sustained 88.3 us (1166 GB/s), max err 2.00e-04 of max |y| 51.21
+3 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] isolated 79.4 us (1299 GB/s), sustained 78.4 us (1315 GB/s), max err 2.00e-04 of max |y| 51.21
+3 [-DKQ_FN=2 -DKQ_STAGES=2 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 87.5 us (1178 GB/s), sustained 91.2 us (1130 GB/s), max err 2.00e-04 of max |y| 51.21
+3 [-DKQ_FN=2 -DKQ_STAGES=4 -DKQ_SPLIT=1] cudaFuncSetAttribute(gemm_kq_native, cudaFuncAttributeMaxDynamicSharedMemorySize, smem): invalid argument
+3 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] isolated 79.9 us (1290 GB/s), sustained 82.5 us (1250 GB/s), max err 2.00e-04 of max |y| 51.21

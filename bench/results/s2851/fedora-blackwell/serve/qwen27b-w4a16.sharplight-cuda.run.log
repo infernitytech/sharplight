@@ -1,0 +1,9 @@
+ready=1 after 96 s
+== closed c4
+{"concurrency": 4, "requests": 16, "errors": 0, "wall_s": 18.28943420498399, "agg_tok_s": 223.95444025730512, "out_tokens": 4096, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 64.01162383603314, "ttft_p50_ms": 626.483181520598, "ttft_p95_ms": 885.4
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 24.98411732603563, "agg_tok_s": 491.83246458720527, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 39.2070708138767, "ttft_p50_ms": 1823.5584424983244, "ttft_p95_ms": 33
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 69.83442044595722, "agg_tok_s": 703.8362985776802, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 12.922749510162934, "ttft_p50_ms": 1770.5600860062987, "
+done qwen27b-w4a16.sharplight-cuda
+rc=0

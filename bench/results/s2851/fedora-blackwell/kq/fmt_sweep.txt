@@ -1,0 +1,22 @@
+FMT 62
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] sustained 50.4 us 
+1 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] sustained 45.2 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] sustained 51.1 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] sustained 50.5 us 
+2 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] sustained 45.2 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] sustained 51.1 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=2] sustained 40.5 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=2 -DKQ_SS=2 -DKQ_WST=2] sustained 39.4 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=2] sustained 40.5 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=2 -DKQ_SS=2 -DKQ_WST=2] sustained 39.5 us 
+FMT 61
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] sustained 61.6 us 
+1 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] sustained 45.8 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] sustained 56.0 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] sustained 61.6 us 
+2 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] sustained 45.8 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] sustained 56.1 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=2] sustained 43.6 us 
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=2 -DKQ_SS=2 -DKQ_WST=2] sustained 48.1 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=2] sustained 43.6 us 
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=2 -DKQ_SS=2 -DKQ_WST=2] sustained 48.0 us 

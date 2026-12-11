@@ -1,0 +1,8 @@
+1 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 59.4 us (979 GB/s), sustained 59.5 us (978 GB/s), max err 2.46e-04 of max |y| 36.68
+1 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] isolated 46.6 us (1249 GB/s), sustained 46.7 us (1246 GB/s), max err 2.46e-04 of max |y| 36.68
+1 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] isolated 53.2 us (1093 GB/s), sustained 54.3 us (1072 GB/s), max err 2.46e-04 of max |y| 36.68
+1 [-DKQ_FN=2 -DKQ_STAGES=3 -DKQ_SPLIT=1] isolated 58.9 us (987 GB/s), sustained 57.9 us (1005 GB/s), max err 2.46e-04 of max |y| 36.68
+2 [-DKQ_FN=1 -DKQ_STAGES=3 -DKQ_SPLIT=1 -DKQ_SS=2 -DKQ_WST=2] isolated 59.0 us (986 GB/s), sustained 59.6 us (977 GB/s), max err 2.46e-04 of max |y| 36.68
+2 [-DKQ_FN=4 -DKQ_STAGES=2 -DKQ_SPLIT=1] isolated 44.6 us (1304 GB/s), sustained 46.8 us (1245 GB/s), max err 2.46e-04 of max |y| 36.68
+2 [-DKQ_FN=1 -DKQ_STAGES=4 -DKQ_SPLIT=1] isolated 53.2 us (1093 GB/s), sustained 54.2 us (1073 GB/s), max err 2.46e-04 of max |y| 36.68
+2 [-DKQ_FN=2 -DKQ_STAGES=3 -DKQ_SPLIT=1] isolated 59.0 us (986 GB/s), sustained 57.9 us (1006 GB/s), max err 2.46e-04 of max |y| 36.68

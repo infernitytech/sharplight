@@ -1,0 +1,9 @@
+ready=1 after 103 s
+== closed c4
+{"concurrency": 4, "requests": 16, "errors": 0, "wall_s": 19.21694104402559, "agg_tok_s": 213.1452654517779, "out_tokens": 4096, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 64.08218895983067, "ttft_p50_ms": 896.5350130165461, "ttft_p95_ms": 905.7
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 25.127698619966395, "agg_tok_s": 489.02210209716503, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 49.64191146141495, "ttft_p50_ms": 3177.470130525762, "ttft_p95_ms": 3
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 73.30254067399073, "agg_tok_s": 670.5361034974352, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 14.233634001692844, "ttft_p50_ms": 5521.3457965001, "ttf
+done qwen27b-w4a16.vllm
+rc=0

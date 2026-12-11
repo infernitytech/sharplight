@@ -455,6 +455,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   form too since #2430 (296-byte windows, 4-byte aligned: 20 chunks; `NativeKQuantWindowChunks` sizes the ring like `KQ_WCH`); without it
   the #2191 rule gave its 16-row dual gate / up 256-row tiles, slower than the stored blocks' pairs (docs/benchmarks/2430.md). Note: with one commit
   group per step, a shallow activation ring caps the weight lookahead (the wait for x(s) also waits for every older weight copy).
+  Per GPU (#2851, docs/benchmarks/2851.md): the pair form is an RTX 4090 gain. On compute capability 12.x (`KQuantPairsKeepTiling`, RTX PRO
+  6000 measured) the tile is the single windows' (one round of 256-row tiles for the dual gate / up, 78 vs 88 µs with 64-row pair tiles on
+  Qwen3.8-27B) and only Q4Z_G128 takes pairs where that tile's ring fits them; Q4Z_G32 / Q4Z_G32C pairs are slower there even on the same
+  tile (down 43.4 → 46.1 µs). `bench/results/s2851/kq_sweep27.sh` sweeps the 27B / 8B shapes on sm_120.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

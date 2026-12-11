@@ -142,7 +142,8 @@ public sealed class Q4zCompactWeightTests
         }
 
         // "wide": the K-quant decode GEMM on Qwen3-8B's hidden size and a [4096 → 8192] gate / up, whose dual form and K split 2 down
-        // [8192 → 4096] stream 16 superblocks per block over grids of 128 blocks or more: superblock-pair copies (KQ_SS 2, #2430) on the RTX 4090.
+        // [8192 → 4096] stream 16 superblocks per block over grids of 128 blocks or more: superblock-pair copies (KQ_SS 2, #2430) on the RTX 4090
+        // (not on compute capability 12.x, #2851: single windows there).
         var (hidden, ffn) = kernels == "wide" ? (4096, 8192) : (Hidden, Ffn);
         var launches = new List<string>();
         var compact = Run(Open(), rows, compact: true, launches, int8: kernels == "int8", width: hidden, ffnRows: ffn);

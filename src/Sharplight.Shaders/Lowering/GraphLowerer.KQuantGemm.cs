@@ -149,9 +149,24 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when <paramref name="type"/> weights with K = <paramref name="k"/> may be copied in superblock pairs (<c>KQ_SS</c> 2, #2055): the Q4Z
     /// formats with K a multiple of 512 (<c>SHARPLIGHT_NATIVE_KQ_PAIRS=0</c>: never). Their K splits always cut at pairs (<c>KQ_SU</c>).
+    /// Not the group-32 formats (Q4Z_G32, Q4Z_G32C) on compute capability 12.x (<see cref="KQuantPairsKeepTiling"/>, #2851): bench/s77_kq on
+    /// the RTX PRO 6000 at 16 rows, same tiles, sustained µs single windows → pairs: Qwen3.8-27B down [17408 → 5120] split 2 43.4 → 46.1
+    /// (Q4Z_G32C) and 43.6 → 48.0 (Q4Z_G32), dual gate / up [5120 → 17408] x 2 on 64-row tiles 82.4 → 88.2 (Q4Z_G32C), Qwen3-8B's
+    /// [4096 → 12288] x 2 54.2 → 59.5 / 56.0 → 61.6; Q4Z_G128 gains a little (down 40.5 → 39.4, dual 51.1 → 50.4) and keeps them.
     /// </summary>
-    private static bool NativeKQuantPairs(DataType type, long k)
-        => DiagnosticSwitches.NativeKQuantPairs && (type == DataType.Q4Z_G128 || type == DataType.Q4Z_G32 || type == ShaderTypes.Q4Z_G32C) && k % 512 == 0;
+    private bool NativeKQuantPairs(DataType type, long k)
+        => DiagnosticSwitches.NativeKQuantPairs && (type == DataType.Q4Z_G128 || type == DataType.Q4Z_G32 || type == ShaderTypes.Q4Z_G32C) && k % 512 == 0
+           && !(KQuantPairsKeepTiling && type != DataType.Q4Z_G128);
+
+    /// <summary>
+    /// CUDA compute capability 12.x (Blackwell workstation / desktop, <see cref="DeepKBlackwell"/>): the pair form only where the single
+    /// windows' tiling fits it, instead of choosing the tile among those the pair ring fits (#2851). There one round of 256-row tiles (whose
+    /// ring holds no pairs) beats three rounds of 64-row tiles with pairs: bench/s77_kq on the RTX PRO 6000 (188 SMs, 300 W cap), 16 rows,
+    /// dual gate / up sustained µs: Qwen3.8-27B [5120 → 17408] x 2 Q4Z_G32C 78.3 vs 88.2; Qwen3-8B [4096 → 12288] x 2 Q4Z_G128 45.2 vs 50.4,
+    /// Q4Z_G32C 46.7 vs 59.5, Q4Z_G32 45.8 vs 61.6. On the RTX 4090 the 64-row tiles with pairs win (#2055: 60.2-61.6 vs 70.2; #2430).
+    /// The RTX 5090 (also 12.x) is not measured.
+    /// </summary>
+    private bool KQuantPairsKeepTiling => DeepKBlackwell;
 
     /// <summary>Superblocks a block of the pair form streams at least (#2430): shallower blocks keep single windows.</summary>
     private const long NativeKQuantPairMinSteps = 16;
@@ -194,10 +209,11 @@ internal sealed partial class GraphLowerer
         // 61 µs in three rounds of 64-row tiles with pairs. Grids of fewer blocks than SMs keep single windows: [4096 → 4096] (64 blocks)
         // 13.9 µs, 14.5 with pairs. Nor do blocks of fewer than 16 superblocks (#2430): o [4096 → 4096] at split 2 (8 per block, 128 blocks)
         // 13.8 → 14.4 µs with pairs in Q4Z_G32C, 14.8 → 15.0 in Q4Z_G32, 12.9 → 13.0 in Q4Z_G128.
+        // Compute capability 12.x (#2851): the tile the single windows take, with pairs only where their ring fits it.
         if (pairs && !CoopKQuantDecode && NativeKQuantPairRing(tileRows, blockBytes, k, NativeKQuantColumns) is not null)
         {
             var (columns, s) = NativeKQuantTiling(weightRows, tokenTiles, tileRows, steps, memberEnds, multi,
-                c => NativeKQuantPairRing(tileRows, blockBytes, k, c) is not null, split);
+                c => KQuantPairsKeepTiling ? NativeKQuantStages(tileRows, blockBytes, k, c) >= 2 : NativeKQuantPairRing(tileRows, blockBytes, k, c) is not null, split);
             if (NativeKQuantPairRing(tileRows, blockBytes, k, columns) is not null && Grid.Div(weightRows, columns) * tokenTiles * s >= Math.Max(1, _opt.ComputeUnits)
                 && steps >= NativeKQuantPairMinSteps * s)
             {
