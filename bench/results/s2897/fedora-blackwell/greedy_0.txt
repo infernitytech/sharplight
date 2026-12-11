@@ -1,0 +1,52 @@
+toggle: SHARPLIGHT_INDEXER_BLOCK_KEYS_RUNS=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 248320, device sampling: True, KV paged 2304 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 26.5 | 1753 / 0 | 7.88 / 8.12, 7.84; mean 8.12 ± 0.14 |
+--- profile batch 4 (greedy)
+GPU time 174.25 ms
+    18.784 ms  10.8%    820x  min     21.1 us  matmul [2048→8192] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+    18.187 ms  10.4%   1620x  min      9.0 us  matmul [8192→256] f16 fused[Scale,Silu] skinny gemm_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+    13.104 ms   7.5%    800x  min     14.0 us  matmul-id2 [256x2048→512]x2 nvfp4p_gs fused[Silu,Mul] int-dot moe_mmvq T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+    12.722 ms   7.3%    800x  min     14.4 us  matmul-id-sum [256x512→2048] nvfp4p_gs fused[Mul]+slot-sum int-dot moe_mmvq T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+    12.623 ms   7.2%    200x  min     60.7 us  attention main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+    10.208 ms   5.9%    800x  min     10.9 us  matmul [4096→2048] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     7.655 ms   4.4%    600x  min     11.2 us  matmul [2048→4096] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     7.592 ms   4.4%   1620x  min      3.1 us  matmul [256→8192] f16 fused[Sigmoid] skinny gemm_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     7.116 ms   4.1%   1600x  min      2.7 us  matmul [8192→4] bf16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     6.764 ms   3.9%     20x  min    335.8 us  matmul [2048→248320] q8_0r int-dot mmvq T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     6.404 ms   3.7%    600x  min      9.2 us  delta_rule delta_rule T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     4.020 ms   2.3%   3240x  min      0.0 us  matmul [256→8192] f16 x→ranged f16 to_f16_ranged T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     3.936 ms   2.3%    800x  min      3.4 us  matmul2 [2048→512]x2 f16 fused[Silu,Mul] matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     3.565 ms   2.0%   1620x  min      0.7 us  matmul [8192→256] f16 x→ranged f16 to_f16_ranged T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.894 ms   1.7%   2400x  min      0.0 us  fused[Mul,Add] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.770 ms   1.6%    800x  min      2.0 us  matmul [2048→256] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.703 ms   1.6%    800x  min      1.9 us  matmul [512→2048] f16 skinny gemm_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.702 ms   1.6%   1640x  min      0.1 us  RmsNorm+fused[Mul] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.463 ms   1.4%   1620x  min      0.1 us  fused[Mul,Mul,Add,Mul,Add,Mul,Add,Scale] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     2.194 ms   1.3%    600x  min      2.1 us  matmul [2048→512] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.958 ms   1.1%   1600x  min      0.0 us  fused[Scale,Sigmoid,Scale] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.606 ms   0.9%    800x  min      0.6 us  matmul [2048→1] bf16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.594 ms   0.9%    640x  min      0.9 us  conv1d conv1d T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.479 ms   0.8%    600x  min      1.0 us  matmul [2048→64] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.136 ms   0.7%    800x  min      0.0 us  matmul [2048→1] bf16 x→ranged f16 to_f16_ranged T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.128 ms   0.6%    800x  min      0.0 us  matmul-id2 [256x2048→512]x2 nvfp4p_gs fused[Silu,Mul] x→q8 quantize_q8_1 T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.109 ms   0.6%    800x  min      0.0 us  matmul [512→2048] f16 x→ranged f16 to_f16_ranged T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.086 ms   0.6%    800x  min      0.0 us  matmul-id-sum [256x512→2048] nvfp4p_gs fused[Mul]+slot-sum x→q8 quantize_q8_1 T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     1.043 ms   0.6%    600x  min      0.3 us  RmsNorm+fused[Sigmoid,Mul] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.944 ms   0.5%     20x  min     46.6 us  sample sample T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.909 ms   0.5%    200x  min      3.1 us  rope+qkv+cache_write rope_qkv T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.893 ms   0.5%    800x  min      0.0 us  fused[Sigmoid] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.835 ms   0.5%    600x  min      0.0 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.593 ms   0.3%    200x  min      1.6 us  matmul [2048→128] f16 matvec_sk T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.552 ms   0.3%    360x  min      1.3 us  gather gather T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.488 ms   0.3%    200x  min      1.1 us  rope+norm rope_row T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.483 ms   0.3%    200x  min      1.0 us  attention combine combine T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.395 ms   0.2%    200x  min      0.5 us  fused[Sigmoid,Mul] main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.290 ms   0.2%    320x  min      0.8 us  densify:gather-idx main T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+     0.259 ms   0.1%    200x  min      0.0 us  cache_write cache_write T=4,U=4,R=4,short_context=0,empty_runs=0|0,2,3
+
+profile scale: profiled 8.71 ms GPU per step (mean of 20; min 8.51); unprofiled before 7.84 min / 8.08 median (10 steps), after 7.78 min / 8.08 median (5 steps): profile / unprofiled 1.078 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

@@ -234,6 +234,8 @@ namespace Sharplight.Shaders;
 /// of scoring the keys index_block_keys computes once per launch (#2660).</item>
 /// <item><c>SHARPLIGHT_INDEXER_ROW_SCORES=0</c>: IndexerTopK mean groups score a query row that is alone in its run (decode) through
 /// index_block_keys and the tiled product too, instead of index_scores_row's fused mean keys (#2689).</item>
+/// <item><c>SHARPLIGHT_INDEXER_BLOCK_KEYS_RUNS=0</c>: index_block_keys of multi-sequence steps launches one grid row per query row (all but each
+/// run's last returning at once) instead of one per run (#2897).</item>
 /// <item><c>SHARPLIGHT_INDEXER_SELECT_SG=0</c>: IndexerTopK selects with the 8-bit radix passes over the score row in memory instead of
 /// index_select's subgroup form (three radix passes over the row in registers, ordered listing through bitmaps, #2689).</item>
 /// </list>
@@ -242,6 +244,9 @@ internal static class DiagnosticSwitches
 {
     /// <summary>False (<c>SHARPLIGHT_INDEXER_BLOCK_KEYS=0</c>) when IndexerTopK mean groups keep the per-row mean keys (#2660).</summary>
     public static bool IndexerBlockKeys { get; } = ReadBool("SHARPLIGHT_INDEXER_BLOCK_KEYS") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_INDEXER_BLOCK_KEYS_RUNS=0</c>) when index_block_keys launches one grid row per query row, not per run (#2897).</summary>
+    public static bool IndexerBlockKeysRunGrid { get; } = ReadBool("SHARPLIGHT_INDEXER_BLOCK_KEYS_RUNS") is not false;
 
     /// <summary>False (<c>SHARPLIGHT_INDEXER_ROW_SCORES=0</c>) when lone query rows of IndexerTopK mean groups keep the block keys (#2689).</summary>
     public static bool IndexerRowScores { get; } = ReadBool("SHARPLIGHT_INDEXER_ROW_SCORES") is not false;

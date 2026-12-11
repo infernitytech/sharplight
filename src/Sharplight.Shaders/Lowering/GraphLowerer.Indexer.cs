@@ -97,7 +97,10 @@ internal sealed partial class GraphLowerer
             blocks = new TensorRef(_indexerBlockKeys, 0, DataType.F32, [blockBytes / 4], [1], null);
         }
 
-        var macros = Macros([.. PageMacros(n, pages), ("MULTI_SEQ", seq is not null), ("SLOT_CTX", seq is null ? 0 : SlotContext(n, keys)),
+        // index_block_keys over the runs table (one grid row per run, #2897) when the node has one.
+        var runs = seq is not null && n.Inputs.Length > tableInput + 1 ? Ref(n.Inputs[tableInput + 1]) : null;
+        bool runGrid = blockKeys && runs is not null && DiagnosticSwitches.IndexerBlockKeysRunGrid;
+        var macros = Macros([.. PageMacros(n, pages), ("BK_RUNS", runGrid), ("MULTI_SEQ", seq is not null), ("SLOT_CTX", seq is null ? 0 : SlotContext(n, keys)),
             ("H", heads), ("D", dims), ("BUDGET", selection.Budget), ("GROUP", selection.Group), ("GROUP_POOLED", selection.Pooled),
             ("GROUP_MEAN", selection.Mean), ("POOL_NORM", selection.PoolNormEps > 0f), ("POOL_EPS", selection.PoolNormEps), ("POOL_ROPE", selection.PoolRopeDims),
             ("POOL_BASE", selection.PoolRopeBase), ("POOL_GPTJ", selection.PoolRopeGptj), ("POOL_LAST", selection.PoolRopeLast), ("OWN_GROUP", selection.OwnGroup),
@@ -112,7 +115,6 @@ internal sealed partial class GraphLowerer
         // Rows alone in their runs (decode): index_scores_row instead of index_block_keys + the tiled product, when every row of the step is
         // (as many runs as rows). It scores any row correctly (each row reads its own slot), but rereads the keys per row: runs of several
         // rows share the block keys.
-        var runs = seq is not null && n.Inputs.Length > tableInput + 1 ? Ref(n.Inputs[tableInput + 1]) : null;
         int rowLanes = blockKeys && (seq is null || runs is not null) ? IndexerRowScoreLanes(dims, selection.PoolRopeDims) : 0;
         var rowKernel = rowLanes > 0
             ? Lib("indexer.slang", "index_scores_row", new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["RS_LANES"] = rowLanes.ToString(CultureInfo.InvariantCulture) })
@@ -123,15 +125,17 @@ internal sealed partial class GraphLowerer
         TensorRef[] keyInputs = [keys, .. gate is null ? [] : (TensorRef[])[gate], .. poolNorm is null ? [] : (TensorRef[])[poolNorm],
             .. candidates is null ? [] : (TensorRef[])[candidates], .. positions is null ? [] : (TensorRef[])[positions]];
         KernelArg[] Args(long first) => [Pointer(q), Pointer(keys), Pointer(weights ?? q), Pointer(gate ?? q), Pointer(poolNorm ?? q), Pointer(candidates ?? q),
-            Pointer(positions ?? q), Pointer(scores), Pointer(blocks ?? scores), Pointer(output), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(q),
+            Pointer(positions ?? q), Pointer(scores), Pointer(blocks ?? scores), Pointer(output), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), .. runGrid ? (KernelArg[])[Pointer(runs!)] : [], TokenArg(q),
             new UIntArg((uint)first)];
         if (blocks is not null)
         {
-            // The mean keys of every group the batch sees, once for all row slices.
+            // The mean keys of every group the batch sees, once for all row slices: one grid row per run (BK_RUNS), per query row without
+            // a runs table (only each run's last row works), one for a single sequence.
             var blockKernel = Lib("indexer.slang", "index_block_keys", macros);
+            Func<Bindings, uint> gridRows = runGrid ? b => (uint)Rows(b, runs!) : seq is null ? _ => 1u : b => (uint)Rows(b, q);
             Emit($"indexer block keys {n.Output.Name}", [n],
-                [new KernelVariant(b => Rows(b, q) > 0 && !lone(b), blockKernel, b => new Grid(Grid.Div(groups, IndexerWorkgroup / dims), seq is null ? 1u : (uint)Rows(b, q)))],
-                Args(0), [.. keyInputs, .. tables], [blocks]);
+                [new KernelVariant(b => Rows(b, q) > 0 && !lone(b), blockKernel, b => new Grid(Grid.Div(groups, IndexerWorkgroup / dims), gridRows(b)))],
+                Args(0), [.. keyInputs, .. tables, .. runGrid ? (TensorRef[])[runs!] : []], [blocks]);
         }
 
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)

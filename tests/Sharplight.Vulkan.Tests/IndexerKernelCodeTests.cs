@@ -6,7 +6,7 @@ namespace Sharplight.Vulkan.Tests;
 /// The IndexerTopK kernels (indexer.slang) of every selection form compile to SPIR-V, CUDA C++ and Metal without a device: Kolibri 1.1's
 /// NVFP4 pools of mean blocks and its selection with sink and latest positions next to candidate blocks, on one sequence and on paged slots,
 /// besides the older forms, Hunyuan v4 Flash's M-RoPE pooled keys (#478: rotated at their first row's stored positions, paged) and Qwen QSA's
-/// mean groups scored through block keys (#2660).
+/// mean groups scored through block keys (#2660; one index_block_keys grid row per run, #2897).
 /// </summary>
 public sealed class IndexerKernelCodeTests
 {
@@ -43,6 +43,11 @@ public sealed class IndexerKernelCodeTests
             }
 
             yield return ($"Qwen QSA mean groups through block keys (#2660){(paged ? ", paged" : "")}", blocks);
+            if (paged)
+            {
+                // index_block_keys over the runs table (#2897).
+                yield return ("Qwen QSA mean groups through block keys, paged, one grid row per run (#2897)", new Dictionary<string, string>(blocks) { ["BK_RUNS"] = "1" });
+            }
         }
     }
 

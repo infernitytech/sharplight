@@ -57,6 +57,9 @@
 #ifndef BLOCK_KEYS
 #define BLOCK_KEYS 0
 #endif
+#ifndef BK_RUNS
+#define BK_RUNS 0
+#endif
 #ifndef SELECT_SG
 #define SELECT_SG 0
 #endif
@@ -112,6 +115,9 @@ struct IndexerParams
 #endif
 #if PAGED
     int* pages;  // [slots, PAGE_MB] block table of the paged cache
+#endif
+#if BK_RUNS
+    int* runs;   // [U, 4] (slot, first row, row count, first position) per run: index_block_keys' grid rows
 #endif
     uint T;
     uint row0;   // first query row of this launch
@@ -274,7 +280,9 @@ uint row_run(IndexerParams p, uint t)
 // index_block_keys (BLOCK_KEYS, GROUP_MEAN): the mean key of every complete group the last row of a run sees, RMS-normed (POOL_NORM, weight
 // `gate`) and its first POOL_ROPE channels rotated as neox pairs at the group's first position (or POOL_MROPE positions), into `blocks` —
 // once per launch instead of once per (query row, group) in index_scores. One thread per channel, WG / D groups per workgroup;
-// grid (ceil(NG / (WG / D)), MULTI_SEQ ? T : 1): with MULTI_SEQ only the last row of each run works (it sees the most of its slot).
+// grid (ceil(NG / (WG / D)), BK_RUNS ? U : MULTI_SEQ ? T : 1): with MULTI_SEQ only the last row of each run works (it sees the most of its
+// slot); BK_RUNS (#2897) launches one grid row per run (its last row from the runs table) instead of one per query row, of which all but the
+// runs' last rows returned at once (a 2,048-row prompt step: ~2.4M empty workgroups, 2.5 ms per layer whatever the depth).
 #define BK_GPW (WG / D)
 groupshared float sMean[WG];
 groupshared float sSquares[BK_GPW];
@@ -284,7 +292,14 @@ groupshared float sSquares[BK_GPW];
 void index_block_keys(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform IndexerParams p)
 {
     uint tid = ltid.x;
-#if MULTI_SEQ
+#if MULTI_SEQ && BK_RUNS
+    int runRows = p.runs[gid.y * 4 + 2];
+    if (SL_UNIFORM(runRows <= 0))
+    {
+        return;
+    }
+    uint t = uint(p.runs[gid.y * 4 + 1] + runRows) - 1;   // the run's last row
+#elif MULTI_SEQ
     uint t = gid.y;
     uint next = uint(p.seq[min(t + 1, p.T - 1) * 4 + 3]);   // the next row's run (t's own after the last row)
     if (SL_UNIFORM(t + 1 < p.T && next == uint(p.seq[t * 4 + 3])))
