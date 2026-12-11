@@ -14,7 +14,19 @@ public interface IVoiceActivityDetector : ITaskClient
     /// <summary>The number of samples one probability covers.</summary>
     public int FrameSamples { get; }
 
-    /// <summary>The speech probability of every frame of the audio (frame <c>i</c> covers the samples <c>[i · FrameSamples, (i + 1) · FrameSamples)</c> at <see cref="SampleRate"/>).</summary>
+    /// <summary>
+    /// Starts a stateful frame-by-frame analysis of an audio stream (#2873): push the audio in pieces of any size as it arrives (a recording, a live
+    /// connection) and get the probabilities of the frames each piece completes; the detector's state carries over between the pieces. Several streams
+    /// of one detector may run at once (their frames are serialized).
+    /// </summary>
+    /// <param name="sampleRate">The rate of the mono audio the stream takes, or <see langword="null"/> for the detector's <see cref="SampleRate"/> (other rates are resampled on the fly).</param>
+    /// <returns>The stream; the caller disposes it.</returns>
+    public IVoiceActivityStream CreateStream(int? sampleRate = null);
+
+    /// <summary>
+    /// The speech probability of every frame of the audio (frame <c>i</c> covers the samples <c>[i · FrameSamples, (i + 1) · FrameSamples)</c> at <see cref="SampleRate"/>):
+    /// one <see cref="CreateStream">stream</see> over the whole audio, flushed at its end.
+    /// </summary>
     /// <param name="audio">The audio.</param>
     /// <param name="cancellationToken">Stops the analysis between frames.</param>
     /// <returns>One probability per frame, rented from the model's <see cref="BufferPool"/>: the caller owns it and disposes it (docs/api/buffers.md).</returns>

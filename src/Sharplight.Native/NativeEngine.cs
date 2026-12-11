@@ -49,6 +49,8 @@ internal sealed class NativeEngine : IDisposable
 
     /// <summary>The encoded segmentation image handles (#1499), which the engine's disposal removes.</summary>
     private readonly ConcurrentDictionary<nint, bool> _segmentationImages = new();
+    /// <summary>The voice activity stream handles (#2873), which the engine's disposal removes.</summary>
+    private readonly ConcurrentDictionary<nint, bool> _vadStreams = new();
     /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
     private readonly CancellationTokenSource _closing = new();
     private readonly DeviceUse _deviceUse;
@@ -386,6 +388,14 @@ internal sealed class NativeEngine : IDisposable
 
             model.SegmentationImages.Clear();
 
+            // Voice activity streams likewise (a push running on one has its own lease and drains first).
+            foreach (var stream in model.VadStreams)
+            {
+                stream.Invalidate();
+            }
+
+            model.VadStreams.Clear();
+
             try
             {
                 Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
@@ -722,6 +732,50 @@ internal sealed class NativeEngine : IDisposable
         encoded.Invalidate();
     }
 
+    /// <summary>
+    /// Creates the managed stream of <paramref name="created"/> on a loaded voice activity model (#2873); it belongs to the model from the start, so that an
+    /// unload meanwhile invalidates it.
+    /// </summary>
+    public void CreateVadStream(NativeVadStream created, int? sampleRate, CancellationToken cancellationToken)
+    {
+        var model = created.Model;
+        lock (model.Gate)
+        {
+            model.VadStreams.Add(created);
+        }
+
+        try
+        {
+            OnTask<IVoiceActivityDetector, bool>(model, Models.ModelKinds.VoiceActivity, cancellationToken, (detector, _) =>
+            {
+                created.Attach(detector, detector.CreateStream(sampleRate));
+                return true;
+            });
+        }
+        catch
+        {
+            DetachVadStream(created);
+            throw;
+        }
+    }
+
+    /// <summary>Detaches a destroyed (or failed) voice activity stream from its model and disposes it.</summary>
+    public static void DetachVadStream(NativeVadStream stream)
+    {
+        lock (stream.Model.Gate)
+        {
+            stream.Model.VadStreams.Remove(stream);
+        }
+
+        stream.Invalidate();
+    }
+
+    /// <summary>Remembers a voice activity stream handle, which the engine's disposal removes.</summary>
+    public void TrackVadStream(nint stream) => _vadStreams[stream] = true;
+
+    /// <summary>Forgets a destroyed voice activity stream handle.</summary>
+    public void ForgetVadStream(nint stream) => _vadStreams.TryRemove(stream, out _);
+
     /// <summary>Remembers an encoded segmentation image handle, which the engine's disposal removes.</summary>
     public void TrackSegmentationImage(nint encoded) => _segmentationImages[encoded] = true;
 
@@ -822,6 +876,18 @@ internal sealed class NativeEngine : IDisposable
             try
             {
                 DetachSegmentationImage(NativeHandles.SegmentationImages.Remove(handle));
+            }
+            catch (NativeApiException)
+            {
+                // Destroyed meanwhile.
+            }
+        }
+
+        foreach (var handle in _vadStreams.Keys)
+        {
+            try
+            {
+                DetachVadStream(NativeHandles.VadStreams.Remove(handle));
             }
             catch (NativeApiException)
             {

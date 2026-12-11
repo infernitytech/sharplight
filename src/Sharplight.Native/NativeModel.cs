@@ -46,6 +46,9 @@ internal sealed class NativeModel(nint engine, string name, HostedModelOptions o
     /// </summary>
     public HashSet<NativeSegmentationImage> SegmentationImages { get; } = [];
 
+    /// <summary>The streams of its voice activity detector (#2873), guarded by <see cref="Gate"/>; <see cref="NativeEngine.Release"/> invalidates them.</summary>
+    public HashSet<NativeVadStream> VadStreams { get; } = [];
+
     /// <summary>Where it was loaded last.</summary>
     public string? LastDevice { get; set; }
 }

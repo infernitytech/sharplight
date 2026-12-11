@@ -313,7 +313,7 @@ public sealed class OnnxImporter : IModelImporter
         return result;
     }
 
-    private static WeightInfo? ToWeight(OnnxTensor t)
+    internal static WeightInfo? ToWeight(OnnxTensor t)
     {
         if (t.Source is null || ToDataType(t.ElemType) is not { } dt)
         {

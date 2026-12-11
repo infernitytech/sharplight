@@ -17,10 +17,29 @@ internal sealed class FakeVoiceActivityDetector : IVoiceActivityDetector
 
     public int FrameSamples => 512;
 
-    /// <summary>The number of <see cref="GetProbabilitiesAsync"/> calls.</summary>
+    /// <summary>The number of <see cref="GetProbabilitiesAsync"/> calls and stream pushes.</summary>
     public int Calls => Volatile.Read(ref _calls);
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+    public IVoiceActivityStream CreateStream(int? sampleRate = null)
+        => new FakeVoiceActivityStream(this, sampleRate ?? SampleRate);
+
+    /// <summary>Counts a call.</summary>
+    internal void Count()
+        => Interlocked.Increment(ref _calls);
+
+    /// <summary>The probability of a frame of samples (at any rate).</summary>
+    internal static float Probability(ReadOnlySpan<float> frame)
+    {
+        int same = 0;
+        for (int j = 1; j < frame.Length; j++)
+        {
+            same += MathF.Sign(frame[j]) == MathF.Sign(frame[j - 1]) && frame[j] != 0 ? 1 : 0;
+        }
+
+        return frame.Length > 1 && same >= 0.9 * (frame.Length - 1) ? 0.9f : 0.1f;
+    }
 
     public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
     {
@@ -31,14 +50,7 @@ internal sealed class FakeVoiceActivityDetector : IVoiceActivityDetector
         var result = BufferPool.Shared.Rent<float>(frames);
         for (int i = 0; i < frames; i++)
         {
-            var frame = samples.Slice(i * FrameSamples, Math.Min(FrameSamples, samples.Length - (i * FrameSamples)));
-            int same = 0;
-            for (int j = 1; j < frame.Length; j++)
-            {
-                same += MathF.Sign(frame[j]) == MathF.Sign(frame[j - 1]) && frame[j] != 0 ? 1 : 0;
-            }
-
-            result.Span[i] = frame.Length > 1 && same >= 0.9 * (frame.Length - 1) ? 0.9f : 0.1f;
+            result.Span[i] = Probability(samples.Slice(i * FrameSamples, Math.Min(FrameSamples, samples.Length - (i * FrameSamples))));
         }
 
         return Task.FromResult(result);
