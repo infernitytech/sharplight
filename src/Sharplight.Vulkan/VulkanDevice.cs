@@ -123,7 +123,9 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>The persistent artifact store (per user unless the options say otherwise), or null when disabled.</summary>
     public ArtifactStore? ArtifactStore { get; }
     private bool Has(string feature) => EnabledFeatures.Contains(feature);
-    public long AvailableMemory => GetMemoryInfo().Available;
+    /// <inheritdoc />
+    /// <remarks><see cref="DeviceMemoryInfo.PlanningAvailable"/>: on an integrated GPU it counts the host's reclaimable memory (#2869).</remarks>
+    public long AvailableMemory => GetMemoryInfo().PlanningAvailable;
     /// <inheritdoc />
     public bool SharesWeights => true;
 
@@ -152,7 +154,21 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// Live memory figures of the largest device-local heap: VK_EXT_memory_budget when the driver has it (accounts for other
     /// processes), else our own tally against the configured budget. <see cref="DeviceMemoryLimits.DeviceMemory"/> caps the total.
     /// </summary>
+    /// <remarks>
+    /// On an integrated GPU (NVIDIA GB10 and other unified-memory devices on Linux) the host's MemAvailable within the configured budget and
+    /// the heap is <see cref="DeviceMemoryInfo.StableAvailable"/>, the figure placements admit loads against (<see cref="AvailableMemory"/>):
+    /// the driver's budget counts the page cache as used there (#2869, <see cref="UnifiedMemory"/>).
+    /// </remarks>
     public DeviceMemoryInfo GetMemoryInfo()
+    {
+        var info = DriverMemory();
+        return Phys.Type == VkPhysicalDeviceType.IntegratedGpu
+            ? UnifiedMemory.Apply(info, Math.Max(0, Math.Min(_configuredBudget ?? info.Total, info.Total) - info.UsedByUs))
+            : info;
+    }
+
+    /// <summary>The device-local heap's figures as the driver (or our tally) reports them; see <see cref="GetMemoryInfo"/>.</summary>
+    private DeviceMemoryInfo DriverMemory()
     {
         long ours = Interlocked.Read(ref _used);
         long total = DeviceMemoryLimits.Apply(Phys.DeviceLocalBytes, Limits.DeviceMemory);

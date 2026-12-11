@@ -165,7 +165,9 @@ public sealed unsafe class VulkanProvider : IExecutionProvider, IKnownDeviceCata
         }
 
         long total = phys.DeviceLocalBytes;
-        return new DeviceMemoryInfo(total, Math.Min(total, budget), Math.Min(total, usage), 0, true);
+        var info = new DeviceMemoryInfo(total, Math.Min(total, budget), Math.Min(total, usage), 0, true);
+        // An integrated GPU: the host's MemAvailable within the heap, as the opened device reports it (#2869).
+        return phys.Type == VkPhysicalDeviceType.IntegratedGpu ? UnifiedMemory.Apply(info, total) : info;
     }
 
     /// <inheritdoc />
