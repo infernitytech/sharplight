@@ -35,6 +35,7 @@ internal static class LiveLanguageIdentification
     {
         var window = options?.Live?.LanguageIdentificationWindow ?? new LiveTranscriptionOptions().LanguageIdentificationWindow;
         var source = audio.GetAsyncEnumerator(cancellationToken);
+        bool handedOver = false;
         try
         {
             var held = new HeldAudio(identifier.SampleRate);
@@ -54,6 +55,9 @@ internal static class LiveLanguageIdentification
                 cancellationToken).ConfigureAwait(false);
             var resolved = (options ?? new SpeechRecognitionOptions()) with { Language = identified.Language };
             var offset = held.Dropped;
+
+            // The replay reads the rest of the source on the inner transcription's reader and disposes it there (never concurrently with a read).
+            handedOver = more;
             await foreach (var update in inner.TranscribeLiveAsync(Replay(held.Pieces, more ? source : null), resolved, cancellationToken).ConfigureAwait(false))
             {
                 yield return offset == TimeSpan.Zero ? update : Shift(update, offset);
@@ -61,27 +65,35 @@ internal static class LiveLanguageIdentification
         }
         finally
         {
-            await source.DisposeAsync().ConfigureAwait(false);
+            if (!handedOver)
+            {
+                await source.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
-    // The held-back pieces, then the rest of the source (null: it ended).
+    // The held-back pieces, then the rest of the source (null: it ended), which it disposes when the reader stops.
     private static async IAsyncEnumerable<AudioBuffer> Replay(List<AudioBuffer> held, IAsyncEnumerator<AudioBuffer>? rest)
     {
-        foreach (var piece in held)
+        try
         {
-            yield return piece;
-        }
+            foreach (var piece in held)
+            {
+                yield return piece;
+            }
 
-        held.Clear();
-        if (rest is null)
-        {
-            yield break;
+            held.Clear();
+            while (rest is not null && await rest.MoveNextAsync().ConfigureAwait(false))
+            {
+                yield return rest.Current;
+            }
         }
-
-        while (await rest.MoveNextAsync().ConfigureAwait(false))
+        finally
         {
-            yield return rest.Current;
+            if (rest is not null)
+            {
+                await rest.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
