@@ -1264,7 +1264,7 @@ time, never after the function returned; a callback may cancel.
 
 | Task | Models (as `.slm`) | Functions |
 | --- | --- | --- |
-| `voice-activity` | Silero VAD | `sharplight_model_detect_voice` |
+| `voice-activity` | Silero VAD | `sharplight_model_detect_voice`, `sharplight_vad_stream_*` (streaming) |
 | `spoken-language-identification` | SpeechBrain ECAPA VoxLingua107 | `sharplight_model_identify_language` |
 | `audio-embedding` | CLAP | `sharplight_model_embed_audio`, `sharplight_model_embed_audio_text`, `sharplight_model_classify_audio` |
 | `audio-separation` | Demucs (htdemucs, _ft, _6s) | `sharplight_model_separate_audio` (progress) |
@@ -1304,7 +1304,18 @@ sharplight_model_generate_music(musicgen, "calm lo-fi piano", &music, &audio, &e
   `negative_threshold`, `min_speech_ms` 250, `max_speech_ms` unlimited, `min_silence_ms` 100, `speech_pad_ms` 30; 0 = default,
   `SHARPLIGHT_VAD_NO_PAD` for no padding, `SHARPLIGHT_VAD_SPLIT_AT_LAST`). Segments carry `start_ms` / `end_ms`, `start_frame` /
   `end_frame` in frames of the input and the mean `probability` of their frames; the result also holds every frame's probability
-  (`frame_ms` apart). The model analyzes the recording once. There is no streaming form yet (the .NET client has none).
+  (`frame_ms` apart). The model analyzes the recording once. For audio that arrives in pieces (#2873) create a `sharplight_vad_stream`
+  (`sharplight_vad_stream_create(model, sample_rate, &stream, &error)`; mono audio, `sample_rate` 0 = the detector's, other rates are
+  resampled on the fly): each `sharplight_vad_stream_push(stream, samples, count, probabilities, capacity, &written, &error)` runs on the
+  calling thread and writes the probabilities of the frames it completed (size the buffer with `sharplight_vad_stream_frame_count`;
+  a smaller `capacity` is `INVALID_ARGUMENT` and changes nothing), `sharplight_vad_stream_flush` completes the last partial frame with zeros
+  (at most 2 probabilities: `capacity` 2 always suffices) and restarts the stream, `sharplight_vad_stream_reset` restarts it at once,
+  `sharplight_vad_stream_get_info` gives `frame_ms` / `frame_samples` / the rates, `sharplight_vad_stream_destroy` releases it. The
+  probabilities equal those of `sharplight_model_detect_voice` on the same audio whatever the piece sizes. A stream holds no lease on
+  the model (an unload invalidates it: `INVALID_STATE`); calls on one stream wait for each other, several streams may run in parallel.
+  The host segments the probabilities itself (thresholds, minimum lengths) as it needs.
+  The library opens transcribe.cpp's Silero GGUF (`silero-vad-v6.2-F32.gguf`) directly; Silero's ONNX exports and whisper.cpp's
+  `ggml-silero-v*.bin` load as `.slm` packages converted with `Sharplight.Convert` (the native library registers the GGUF and `.slm` importers only).
 - **Spoken-language identification** (`ISpokenLanguageIdentifier`, #2872): `sharplight_model_identify_language` returns a
   `sharplight_audio_classification_result`, best first: `label` the language (an ISO 639 code of the model, listed in
   `sharplight_task_info.languages`), `score` its probability, `index` its position in that list, `logit` the raw output.

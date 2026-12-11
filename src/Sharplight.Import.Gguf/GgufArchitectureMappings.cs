@@ -32,6 +32,7 @@ internal static class GgufArchitectureMappings
         Register(table, new Eagle3GgufMapping());
         Register(table, new WavTokenizerGgufMapping());
         Register(table, new WhisperGgufMapping());
+        Register(table, new SileroVadGgufMapping());
         Register(table, new ParakeetGgufMapping());
         Register(table, new NemoAsrGgufMapping());
         Register(table, new Qwen3AsrGgufMapping());
