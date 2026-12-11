@@ -1,0 +1,9 @@
+mode 0 CL 1 chunk 16 KB stages 4 blocks 188: 814.2 us/launch, 7566 GB/s delivered, 26.7 pJ/B delivered, 202 W, clk 2332 MHz
+mode 1 CL 1 chunk 16 KB stages 4 blocks 188: 86767.8 us/launch, 7 GB/s delivered, 17444.1 pJ/B delivered, 124 W, clk 2272 MHz
+mode 1 CL 2 chunk 16 KB stages 4 blocks 188: 87392.7 us/launch, 7 GB/s delivered, 16042.6 pJ/B delivered, 113 W, clk 2310 MHz
+mode 2 CL 2 chunk 16 KB stages 4 blocks 188: 11266.5 us/launch, 547 GB/s delivered, 226.4 pJ/B delivered, 124 W, clk 2272 MHz
+launch invalid argument
+rd mode 0 CL 1: 89423 GB/s, 3.4 pJ/B, 302 W, clk 2144 MHz
+rd mode 1 CL 2: 1108 GB/s, 114.1 pJ/B, 126 W, clk 2235 MHz
+rd mode 1 CL 4: 558 GB/s, 207.5 pJ/B, 116 W, clk 2237 MHz
+rd mode 2 CL 1: 12689 GB/s, 19.5 pJ/B, 247 W, clk 2332 MHz

@@ -576,6 +576,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   SHARPLIGHT_CUDA_DUMP_SOURCE=dir` writes every compiled kernel with its `#define`s (the 27B's o / down carry `F4_RES` / `F8N_RES`, which
   #1340 / #1341's harnesses left out).
 
+- Thread-block clusters on sm_120 (#2909, docs/benchmarks/2909.md): no multicast hardware. `cp.async.bulk{.tensor} ... .multicast::cluster`
+  compiles (with a ptxas advisory) but runs emulated at ~7 GB/s for the whole GPU, even with a mask of only the issuing CTA, and CUTLASS's sm120
+  builders assert 1x1x1 clusters. DSMEM costs 114-226 pJ per byte against ~20-27 for an L2 byte (thread loads / bulk forwarding, `bench/results/s2909/micro`).
+  So on RTX 50xx / RTX PRO Blackwell a GEMM cannot share tile copies between CTAs; the widest tile the register file allows (256 x 128 f32
+  accumulators, FP4 / FP8) is the copy floor.
+
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).

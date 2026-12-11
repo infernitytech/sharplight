@@ -1,0 +1,44 @@
+# round 1 T=1024 21:16 57 C
+ours fp4/gu_w T=1024 n=16129 yhash 66253c495c2e184b energy 123.0 mJ/launch avg 298 W clk 1575 MHz sustained 412.3 us 
+ours fp4/gu_n T=1024 n=15560 yhash 66253c495c2e184b energy 130.4 mJ/launch avg 302 W clk 1500 MHz sustained 431.9 us 
+ours fp4/dn_w T=1024 n=34522 yhash 47abde745c341f4e energy 58.1 mJ/launch avg 301 W clk 1620 MHz sustained 192.8 us 
+ours fp4/dn_n T=1024 n=31965 yhash 47abde745c341f4e energy 63.4 mJ/launch avg 301 W clk 1515 MHz sustained 210.5 us 
+ours fp8/in_w T=1024 n=16997 yhash 363c9c980d9bbc97 energy 120.3 mJ/launch avg 300 W sustained 401.6 us 
+ours fp8/in_n T=1024 n=15974 yhash 363c9c980d9bbc97 energy 129.8 mJ/launch avg 300 W sustained 433.5 us 
+ours fp8/qkv_w T=1024 n=18192 yhash 8f4b861f50931e03 energy 112.5 mJ/launch avg 303 W sustained 371.6 us 
+ours fp8/qkv_n T=1024 n=18633 yhash 8f4b861f50931e03 energy 114.7 mJ/launch avg 303 W sustained 377.9 us 
+ours fp8/o_w T=1024 n=45871 yhash dcf572c2e4cab5c2 energy 43.7 mJ/launch avg 302 W sustained 144.8 us 
+ours fp8/o_n T=1024 n=42857 yhash dcf572c2e4cab5c2 energy 47.0 mJ/launch avg 301 W sustained 156.1 us 
+# round 1 T=1016 21:20 67 C
+ours fp4/gu_w T=1016 n=15957 yhash 135b37b25d96d13a energy 125.9 mJ/launch avg 300 W clk 1552 MHz sustained 419.9 us 
+ours fp4/gu_n T=1016 n=15360 yhash 135b37b25d96d13a energy 132.6 mJ/launch avg 301 W clk 1470 MHz sustained 440.3 us 
+ours fp4/dn_w T=1016 n=34423 yhash 2115c1e130bccac2 energy 58.9 mJ/launch avg 302 W clk 1597 MHz sustained 195.0 us 
+ours fp4/dn_n T=1016 n=31678 yhash 2115c1e130bccac2 energy 63.6 mJ/launch avg 300 W clk 1500 MHz sustained 212.4 us 
+ours fp8/in_w T=1016 n=16844 yhash 92f91288883d090a energy 123.1 mJ/launch avg 301 W sustained 409.0 us 
+ours fp8/in_n T=1016 n=15752 yhash 92f91288883d090a energy 135.4 mJ/launch avg 305 W sustained 444.5 us 
+ours fp8/qkv_w T=1016 n=18231 yhash dbc97b70d53b6274 energy 112.0 mJ/launch avg 301 W sustained 371.8 us 
+ours fp8/qkv_n T=1016 n=18633 yhash dbc97b70d53b6274 energy 116.1 mJ/launch avg 302 W sustained 384.0 us 
+ours fp8/o_w T=1016 n=34403 yhash fdbb11b2dec45b5b energy 49.6 mJ/launch avg 302 W sustained 164.5 us 
+ours fp8/o_n T=1016 n=36674 yhash fdbb11b2dec45b5b energy 54.1 mJ/launch avg 299 W sustained 180.7 us 
+# round 2 T=1024 21:23 71 C
+ours fp4/gu_n T=1024 n=13221 yhash 66253c495c2e184b energy 152.4 mJ/launch avg 299 W clk 1591 MHz sustained 508.8 us 
+ours fp4/gu_w T=1024 n=13774 yhash 66253c495c2e184b energy 146.1 mJ/launch avg 302 W clk 1659 MHz sustained 484.1 us 
+ours fp4/dn_n T=1024 n=29282 yhash 47abde745c341f4e energy 72.5 mJ/launch avg 298 W clk 1635 MHz sustained 243.2 us 
+ours fp4/dn_w T=1024 n=31413 yhash 47abde745c341f4e energy 66.0 mJ/launch avg 300 W clk 1732 MHz sustained 219.9 us 
+ours fp8/in_n T=1024 n=13593 yhash 363c9c980d9bbc97 energy 152.6 mJ/launch avg 303 W sustained 503.9 us 
+ours fp8/in_w T=1024 n=14709 yhash 363c9c980d9bbc97 energy 141.0 mJ/launch avg 304 W sustained 463.1 us 
+ours fp8/qkv_n T=1024 n=16406 yhash 8f4b861f50931e03 energy 128.3 mJ/launch avg 302 W sustained 424.9 us 
+ours fp8/qkv_w T=1024 n=16068 yhash 8f4b861f50931e03 energy 127.4 mJ/launch avg 300 W sustained 424.3 us 
+ours fp8/o_n T=1024 n=37500 yhash dcf572c2e4cab5c2 energy 53.6 mJ/launch avg 301 W sustained 177.8 us 
+ours fp8/o_w T=1024 n=40026 yhash dcf572c2e4cab5c2 energy 49.6 mJ/launch avg 299 W sustained 166.1 us 
+# round 2 T=1016 21:27 71 C
+ours fp4/gu_n T=1016 n=13404 yhash 135b37b25d96d13a energy 151.4 mJ/launch avg 303 W clk 1597 MHz sustained 500.3 us 
+ours fp4/gu_w T=1016 n=13654 yhash 135b37b25d96d13a energy 146.4 mJ/launch avg 302 W clk 1672 MHz sustained 484.8 us 
+ours fp4/dn_n T=1016 n=28449 yhash 2115c1e130bccac2 energy 72.8 mJ/launch avg 299 W clk 1615 MHz sustained 243.5 us 
+ours fp4/dn_w T=1016 n=30674 yhash 2115c1e130bccac2 energy 66.1 mJ/launch avg 299 W clk 1710 MHz sustained 221.0 us 
+ours fp8/in_n T=1016 n=13599 yhash 92f91288883d090a energy 148.1 mJ/launch avg 297 W sustained 498.4 us 
+ours fp8/in_w T=1016 n=14720 yhash 92f91288883d090a energy 140.8 mJ/launch avg 302 W sustained 466.0 us 
+ours fp8/qkv_n T=1016 n=16451 yhash dbc97b70d53b6274 energy 127.9 mJ/launch avg 300 W sustained 426.6 us 
+ours fp8/qkv_w T=1016 n=15777 yhash dbc97b70d53b6274 energy 125.7 mJ/launch avg 300 W sustained 419.8 us 
+ours fp8/o_n T=1016 n=35906 yhash fdbb11b2dec45b5b energy 53.6 mJ/launch avg 301 W sustained 177.8 us 
+ours fp8/o_w T=1016 n=38860 yhash fdbb11b2dec45b5b energy 50.0 mJ/launch avg 300 W sustained 166.6 us 
