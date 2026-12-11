@@ -156,8 +156,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (`ActivationCode.F16`, per token for gate / up, per item for down; a row-ranged copy's scales via `X_RS`). Each block of 32 values feeds two
   MMAs with K permuted inside the block (nibble masks of one code word, `__byte_perm` pairs of x), since the result does not depend on the
   order. Off: `SHARPLIGHT_Q4Z_MOE_DECODE=0`; `SHARPLIGHT_Q4Z_MOE_DECODE_ITEMS`, `SHARPLIGHT_Q4Z_MOE_DECODE_CONFIG=rf,ks,rt,sg,stages,ct`.
-  **Findings:** 2 ring stages of 8 blocks beat deeper / smaller rings (more resident warps); 4-block stages lost ~10 %. The K-split reduction
-  buffer (`red`) is static shared memory on top of the rings — RF 4 with K split 4 does not fit 99 KB (`Q4zMoeDecodeFits`). Gate / up reads
+  **Findings:** 2 ring stages of 8 blocks beat deeper / smaller rings (more resident warps); 4-block stages lost ~10 %. The K-split partial
+  sums go over the split warps' own rings since #2894 (`Q4D_RED_RING`; before, a static buffer beside the rings, which grew with `Q4D_NT`
+  and dropped wider tiles to one block per SM); only where a ring is smaller than a slot is it still static (`Q4zMoeDecodeFits`). Gate / up reads
   ~1.49 TB/s, down ~1.41 TB/s at 64 rows (harness), against ~1.6 TB/s of a plain copy (#2767).
   #2850 (docs/benchmarks/2850.md): the f16 rows of x are read through L1 (`__ldca`; `SHARPLIGHT_Q4Z_MOE_DECODE_X_L1=0` / `Q4D_XCG` 1 goes
   back to `ld.global.cg`): every warp of a routing tile's blocks reads the same 16 rows, so from L2 they cost more than the weights at
@@ -169,6 +170,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   weights hit L2, so experts with more than 16 items pay full price per extra tile. Tried without gain: 2 or 4 routing tiles of one expert
   per block (`NT` 4 / 8: +35-50 % on single-tile experts, registers / dead fragments), x loaded at use instead of double-buffered (107
   registers, but the rings still cap occupancy; +3-5 %), K split 1 instead of 2 (±3 %, sign depends on routing).
+  #2894 (docs/benchmarks/2894.md, `bench/s2894`): at serving routing the kernel is bound by the weight stream, not by the per-tile decode.
+  The GPU streams 1.59 TB/s (plain reads); the kernel's copies alone take 55-58 µs for 64 experts in every one of 98 launch shapes (1.53 TB/s),
+  and duplicate tiles of one expert cost the copies almost nothing from DRAM (skew 2: 60.6 µs, one tile per expert 60.2). Decode + MMA + x add
+  ~10 µs on top (skew 2: 70.1 full, 62.5 without decode and MMA); the per-tile cost of #2850 only shows when the touched experts sit in L2
+  (E <= 24), and there an L2-warm launch is no faster than a cold one: each warp's stage takes ~2 µs either way (globaltimer traces). Tried
+  without gain: a persistent walk with the rings running across work items (static: 68.0-68.7 µs vs 69-70 at skew 2, worse at E = 16 / down;
+  with a work queue worse everywhere), an L2 bulk prefetch of the block tile's rows (+10-17 %), the routing words read in parallel. Kept:
+  the ring reduction and per-block tile forms, so that 32-row routing tiles (`Q4D_NT` 4, `Q4D_XNT` 1) cost the same as 16-row ones where
+  tiles hold at most 16 rows: they save 15-21 % at 16-24 experts but lose 2-6 % (gate / up) around serving routing (skew 1.5-3), so the lowering
+  keeps 16-row tiles. Wider tiles than 32 rows lose (wave quantization and at-use loads of x). The FP8 form (`bench/s2767_moe`) behaves alike:
+  1.59 TB/s at uniform routing, 1.47 at 64 experts, 1.30 at skew 2.
 - Expert-grouped FP8 prompt GEMM for routed experts (#2772, docs/benchmarks/2772.md, `bench/s2772_moe`): above the FP8 decode GEMM's range
   (`MoeSkinnyItems` ends at `Fp8MoeDecodeItemsPerExpert` = 4 items per expert for these experts) every batch over block-scaled E4M3 experts in
   the split row layout runs `gemm_fp8_native.cu` with `F8N_MOE` (`GraphLowerer.Fp8Moe.cs` `EmitFp8MoePrompt`) instead of the grouped `gemm_cm2`
