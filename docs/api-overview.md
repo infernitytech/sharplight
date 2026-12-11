@@ -479,6 +479,10 @@ audio first, so nothing is lost and the first update comes that much later (#287
 to recognizers that need a language: a `spoken-language-identification` model of the host (leased with the request, no second admission) or an identifier
 registered under that key; without a name, the container's unkeyed `ISpokenLanguageIdentifier`. A name the server does not serve is skipped (such requests then
 fail as before). On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
+A multilingual Whisper recognizer (`CanDetectLanguage`) is a spoken-language identifier too (#2877): `recognizer.GetService(typeof(ISpokenLanguageIdentifier))`
+returns one over the recognizer's own network (owned by the recognizer; null on English-only models) — the encoder over the first 30 s and one decoder step from
+the start token, the softmax over the language tokens (the step the recognizer's own detection takes the argmax of; it matches transformers' `detect_language`
+step within 2e-5 for whisper-tiny / base on the CPU). `Candidates` and `TopK` work as above.
 
 ```csharp
 using var identifier = provider.GetRequiredService<TaskClientProvider>().Create<ISpokenLanguageIdentifier>(languageModel);

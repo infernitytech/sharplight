@@ -1018,6 +1018,14 @@ export const VadResult = koffi.struct('sharplight_vad_result', {
   total_ms: 'double',
 });
 
+export const VadStreamInfo = koffi.struct('sharplight_vad_stream_info', {
+  struct_size: 'uint32_t',
+  sample_rate: 'uint32_t',
+  detector_sample_rate: 'uint32_t',
+  frame_samples: 'uint32_t',
+  frame_ms: 'double',
+});
+
 export const AudioEmbeddingOptions = koffi.struct('sharplight_audio_embedding_options', {
   struct_size: 'uint32_t',
   flags: 'uint32_t',
@@ -1362,6 +1370,7 @@ export const STRUCTS = {
   sharplight_vad_options: VadOptions,
   sharplight_voice_segment: VoiceSegment,
   sharplight_vad_result: VadResult,
+  sharplight_vad_stream_info: VadStreamInfo,
   sharplight_audio_embedding_options: AudioEmbeddingOptions,
   sharplight_audio_classification_options: AudioClassificationOptions,
   sharplight_audio_classification_result: AudioClassificationResult,
@@ -1472,6 +1481,17 @@ const PROTOTYPES = {
     'int32_t sharplight_model_forecast(void *model, void *series, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_detect_voice:
     'int32_t sharplight_model_detect_voice(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_vad_stream_create:
+    'int32_t sharplight_vad_stream_create(void *model, uint32_t sample_rate, _Out_ void **stream, _Out_ void **error)',
+  sharplight_vad_stream_get_info: 'int32_t sharplight_vad_stream_get_info(void *stream, void *info, _Out_ void **error)',
+  sharplight_vad_stream_frame_count:
+    'int32_t sharplight_vad_stream_frame_count(void *stream, size_t samples, _Out_ size_t *count, _Out_ void **error)',
+  sharplight_vad_stream_push:
+    'int32_t sharplight_vad_stream_push(void *stream, void *samples, size_t count, void *probabilities, size_t capacity, _Out_ size_t *written, _Out_ void **error)',
+  sharplight_vad_stream_flush:
+    'int32_t sharplight_vad_stream_flush(void *stream, void *probabilities, size_t capacity, _Out_ size_t *written, _Out_ void **error)',
+  sharplight_vad_stream_reset: 'int32_t sharplight_vad_stream_reset(void *stream, _Out_ void **error)',
+  sharplight_vad_stream_destroy: 'int32_t sharplight_vad_stream_destroy(void *stream, _Out_ void **error)',
   sharplight_model_embed_audio:
     'int32_t sharplight_model_embed_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_embed_audio_text:

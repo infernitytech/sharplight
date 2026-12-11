@@ -23,6 +23,8 @@ from ._audio_tasks import (
     Separation,
     Stem,
     VoiceActivity,
+    VoiceActivityStream,
+    VoiceActivityStreamInfo,
     VoiceSegment,
 )
 from ._engine import Cancellation, ChatStream, Engine, Model
@@ -232,6 +234,8 @@ __all__ = [
     "VideoEnhancementInfo",
     "VideoGenerationInfo",
     "VoiceActivity",
+    "VoiceActivityStream",
+    "VoiceActivityStreamInfo",
     "VoiceSegment",
     "abi_version",
     "library_version",

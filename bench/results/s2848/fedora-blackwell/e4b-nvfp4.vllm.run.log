@@ -1,0 +1,7 @@
+ready=1 after 58 s
+== closed c16
+{"concurrency": 16, "requests": 192, "errors": 0, "wall_s": 20.077208006987348, "agg_tok_s": 2448.1491641115604, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 55.525480409448605, "ttft_p50_ms": 222.5862284831237, "ttft_p95_ms":
+== closed c64
+{"concurrency": 64, "requests": 768, "errors": 0, "wall_s": 37.11638906598091, "agg_tok_s": 5297.067008606216, "out_tokens": 196608, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 25.934576970712158, "ttft_p50_ms": 473.9438020042144, "ttft_p95_ms": 
+done e4b-nvfp4.vllm
+rc=0

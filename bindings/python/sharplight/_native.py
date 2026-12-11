@@ -902,6 +902,17 @@ class VadResult(_Struct):
     ]
 
 
+class VadStreamInfo(_Struct):
+    _c_name_ = "sharplight_vad_stream_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("sample_rate", c_uint32),
+        ("detector_sample_rate", c_uint32),
+        ("frame_samples", c_uint32),
+        ("frame_ms", c_double),
+    ]
+
+
 class AudioEmbeddingOptions(_Struct):
     _c_name_ = "sharplight_audio_embedding_options"
     _fields_ = [
@@ -1730,6 +1741,13 @@ _FUNCTIONS.update(
             [_P, POINTER(MeshView), c_size_t, POINTER(MeshGenerationOptions), POINTER(_P), _E],
         ),
         "sharplight_model_detect_voice": (c_status, [_P, *_AUDIO_IN, POINTER(VadOptions), POINTER(_P), _E]),
+        "sharplight_vad_stream_create": (c_status, [_P, c_uint32, POINTER(_P), _E]),
+        "sharplight_vad_stream_get_info": (c_status, [_P, POINTER(VadStreamInfo), _E]),
+        "sharplight_vad_stream_frame_count": (c_status, [_P, c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_push": (c_status, [_P, POINTER(c_float), c_size_t, POINTER(c_float), c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_flush": (c_status, [_P, POINTER(c_float), c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_reset": (c_status, [_P, _E]),
+        "sharplight_vad_stream_destroy": (c_status, [_P, _E]),
         "sharplight_model_embed_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
         "sharplight_model_embed_audio_text": (c_status, [_P, c_char_pp, c_size_t, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
         "sharplight_model_classify_audio": (

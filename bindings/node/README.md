@@ -261,6 +261,8 @@ Audio arguments are `{ samples, sampleRate, channels? }` (`readWav` gives one); 
 const vad = await engine.loadModel({ path: 'silero.slm', task: 'voice-activity' });
 const speech = await vad.detectVoice(await readWav('talk.wav'), { speechPadMs: 0 });
 for (const { startMs, endMs, probability } of speech.segments) console.log(startMs, endMs, probability);
+await using live = await vad.createVoiceActivityStream(16000); // live audio in pieces of any size
+const probabilities = await live.push(piece); // the frames the piece completed; live.flush() at the end
 
 const codec = await engine.loadModel({ path: 'encodec.slm', task: 'audio-codec' });
 const codes = await codec.encodeAudio(await readWav('talk.wav'), { codebooks: 4 }); // { codes: Int32Array, codebooks, frames, scales, ... }

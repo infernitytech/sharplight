@@ -363,6 +363,14 @@ export class Model {
     return audioTasks.detectVoice(this.handle, audio, options);
   }
 
+  /**
+   * Starts a streaming voice activity analysis (task "voice-activity"): mono audio at `sampleRate` Hz (1000..768000; 0 = the detector's
+   * own rate; other rates are resampled on the fly) pushed in pieces of any size. The stream keeps this model alive.
+   */
+  async createVoiceActivityStream(sampleRate = 0) {
+    return new audioTasks.VoiceActivityStream(this, await audioTasks.createVoiceActivityStream(this.handle, sampleRate));
+  }
+
   /** Embeds a recording (task "audio-embedding"). */
   async embedAudio(audio, options = {}) {
     return audioTasks.embedAudio(this.handle, audio, options);

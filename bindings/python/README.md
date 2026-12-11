@@ -217,6 +217,8 @@ Audio arguments take an `Audio`, a WAV path, or float samples with `sample_rate`
 ```python
 vad = engine.load_model("silero-vad.slm", task="voice-activity")
 [(s.start_ms, s.end_ms) for s in vad.detect_voice("meeting.wav")]
+with vad.create_voice_activity_stream(16000) as stream:            # live audio in pieces of any size
+    probabilities = stream.push(piece)                             # the frames the piece completed; .flush() at the end
 
 clap = engine.load_model("clap-htsat-unfused.slm", task="audio-embedding")
 clap.embed_audio("dog.wav"), clap.embed_audio_text(["a dog barking"])

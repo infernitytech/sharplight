@@ -23,6 +23,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   audio beyond 10 s dropped and update times shifted). The ASP.NET endpoints attach the server's identifier in `SpokenLanguageModels.AttachAsync`
   (`SharplightServerOptions.LanguageIdentificationModel`); never dispose the wrapper it returns (it disposes the recognizer). 1 s of speech was enough
   for en / fr / pl on the test clips (`A_live_transcription_gets_its_language_from_the_first_second_of_speech`).
+  Whisper path (#2877): `EncoderDecoderSpeechRecognizer.GetService` hands out an `EncoderDecoderLanguageIdentifier` when `CanDetectLanguage`
+  (shares the network and gate; `LanguageLogitsAsync` = the first window's `LanguageLogits`, the same step as `DetectLanguage`). Both identifiers
+  rank through `SpokenLanguageRanking` (candidates, softmax). Test: Speech.Tests `WhisperLanguageIdentifierTests` against
+  `Fixtures/language.whisper-{tiny,base}.json` (`tools/make_whisper_language_fixtures.py`; fedora-ws venv `~/venvs/hfcanary`, transformers 5.25).
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
