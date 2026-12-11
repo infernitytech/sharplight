@@ -607,6 +607,143 @@ public sealed class SparseAttentionTests
     }
 
     /// <summary>
+    /// #2886: passes of more rows than fsel's split forms take (here more than 192) run its rows form over an IndexerTopK selection: one
+    /// workgroup per block of consecutive rows (16 MMA rows: G = 8 heads x 2 rows, G = 4 x 4; 32: G = 4 x 8) and KV head attends the
+    /// union of the rows' selections. Positions past the budget (64 of groups of 4, or single positions) differ from row to row; blocks
+    /// straddle sequences (mixed steps with decode rows of other slots) and the union window (8,192 positions: here one window, see the
+    /// FSR_WORDS note in attention.slang). One sequence (n_past), several, and paged; against the CPU oracle.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", "single", 16, 1, false)]
+    [InlineData("f16", "multi", 16, 4, true)]
+    [InlineData("f16", "paged", 8, 4, false)]
+    [InlineData("q8_0", "paged", 16, 4, false)]
+    [InlineData("f16", "multi", 8, 1, true)]
+    public void PromptRowsShareTheUnionOfTheirSelections(string cacheType, string mode, int Hq, int group, bool sinks)
+    {
+        Gpu.Require();
+        const int Hkv = 2, D = 128, IndexHeads = 2, IndexDims = 32, Slots = 3, SlotContext = 768, BlockSize = 16, Budget = 64;
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var iq = tg.InF("iq", T, IndexHeads, IndexDims);
+        var ik = tg.InF("ik", T, 1, IndexDims);
+        var iw = tg.InF("iw", T, IndexHeads);
+        var ct = DataType.Get(cacheType);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        var keys = tg.State("ikc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), 1, IndexDims);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.CacheWrite(keys, ik);
+        tg.B.RuntimeScalar("n_past");
+        var selection = tg.B.Emit1("IndexerTopK", [iq, keys, iw], Attributes.From(("k", (long)Budget), ("offset", "n_past"), ("group", (long)group)));
+        var attributes = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past"), ("selection", true));
+        Value[] inputs = [qi, kc, vc, selection];
+        if (sinks)
+        {
+            inputs = [qi, kc, vc, tg.WF("sinks", Rnd.F(Hq, 9), Hq), selection];
+            attributes = attributes.With("sinks", true);
+        }
+
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", inputs, attributes));
+        var (atol, rtol) = cacheType == "q8_0" ? (3e-3, 2e-2) : (1.5e-3, 1e-2);
+        string what = $"{cacheType} {mode} Hq={Hq} group={group} sinks={sinks}";
+        int seed = 60;
+        List<(Value, Array)> Rows(Func<string, Value> input, int rows) =>
+        [
+            (input("q"), Rnd.F(rows * Hq * D, seed++).Select(x => x * 4).ToArray()), (input("k"), Rnd.F(rows * Hkv * D, seed++)),
+            (input("v"), Rnd.F(rows * Hkv * D, seed++)), (input("iq"), Rnd.F(rows * IndexHeads * IndexDims, seed++)),
+            (input("ik"), Rnd.F(rows * IndexDims, seed++)), (input("iw"), Rnd.F(rows * IndexHeads, seed++)),
+        ];
+        if (mode == "single")
+        {
+            var g1 = tg.B.Build();
+            Value In1(string name) => g1.Inputs.Single(v => v.Name == name);
+            var single = new List<Step>();
+            int past = 0;
+            foreach (int c in (int[])[250, 1, 300, 3, 210])
+            {
+                single.Add(new Step(c, past, [.. Rows(In1, c)]));
+                past += c;
+            }
+
+            Diff.Check("CachedAttention.fsel_rows", g1, single, atol: atol, rtol: rtol, maxTokens: 320, ctx: past + 8, what: what);
+            return;
+        }
+
+        bool paged = mode == "paged";
+        int blocksPerSlot = SlotContext / BlockSize;
+        var graph = paged ? MultiSequence.Transform(tg.B.Build(), Slots, BlockSize, blocksPerSlot).Graph : MultiSequence.Transform(tg.B.Build(), Slots).Graph;
+        Value In(string name) => graph.Inputs.Single(v => v.Name == name);
+        (int Slot, int Tokens)[][] script =
+        [
+            [(0, 250)],
+            [(0, 1), (1, 230), (2, 3)],
+            [(0, 300), (1, 1), (2, 200)],
+            [(1, 1), (2, 1), (0, 1), (1, 205), (2, 1)],
+        ];
+        var free = new Stack<int>(Enumerable.Range(0, Slots * blocksPerSlot).OrderBy(b => (b * 7) % (Slots * blocksPerSlot)));
+        var owned = Enumerable.Range(0, Slots).Select(_ => new List<int>()).ToArray();
+        var length = new int[Slots];
+        var steps = new List<Step>();
+        foreach (var step in script)
+        {
+            int rows = step.Sum(x => x.Tokens);
+            var seqRows = new int[rows * 4];
+            var runs = new int[step.Length * 4];
+            int r = 0;
+            for (int u = 0; u < step.Length; u++)
+            {
+                var (slot, n) = step[u];
+                while (paged && owned[slot].Count * BlockSize < length[slot] + n)
+                {
+                    owned[slot].Add(free.Pop());
+                }
+
+                for (int i = 0; i < n; i++, r++)
+                {
+                    seqRows[r * 4] = slot;
+                    seqRows[r * 4 + 1] = length[slot] + i;
+                    seqRows[r * 4 + 2] = n;
+                    seqRows[r * 4 + 3] = u;
+                }
+
+                runs[u * 4] = slot;
+                runs[u * 4 + 1] = r - n;
+                runs[u * 4 + 2] = n;
+                runs[u * 4 + 3] = length[slot];
+                length[slot] += n;
+            }
+
+            var stepInputs = Rows(In, rows);
+            stepInputs.Add((In(MultiSequence.RowsInput), seqRows));
+            stepInputs.Add((In("sequence_runs"), runs));
+            if (paged)
+            {
+                var table = new int[Slots * blocksPerSlot];
+                Array.Fill(table, -1);
+                for (int sl = 0; sl < Slots; sl++)
+                {
+                    for (int j = 0; j < owned[sl].Count; j++)
+                    {
+                        table[sl * blocksPerSlot + j] = owned[sl][j];
+                    }
+                }
+
+                stepInputs.Add((In(MultiSequence.BlockTableInput), table));
+            }
+
+            steps.Add(new Step(rows, 0, [.. stepInputs]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
+        }
+
+        Diff.Check("CachedAttention.fsel_rows", graph, steps, atol: atol, rtol: rtol, maxTokens: 512, ctx: paged ? Slots * blocksPerSlot * BlockSize : Slots * SlotContext,
+            what: what);
+    }
+
+    /// <summary>
     /// Batch-invariant compiles (#2659): a row of sparse attention comes out bit for bit the same whether its pass has one row (the split
     /// decode form in other compiles), a few or many (fsel), so the step's other rows never change it.
     /// </summary>

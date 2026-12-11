@@ -2873,7 +2873,20 @@ internal sealed partial class GraphLowerer
                     }
                 }
 
-                variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
+                if (SparseFlashRows(plan) is (> 1 and var r, var mmaRows))
+                {
+                    // Prompt rows (#2886): one workgroup per (r consecutive rows, KV head) over the union of their selections.
+                    var rowsMacros = new Dictionary<string, string>(fselMacros)
+                    {
+                        ["FSL_COMPACT"] = "0", ["FSL_ROWS"] = r.ToString(CultureInfo.InvariantCulture), ["FSL_M"] = mmaRows.ToString(CultureInfo.InvariantCulture),
+                        ["FSR_WORDS"] = (DiagnosticSwitches.AttentionSparseFlashWindowWords ?? SparseFlashRowsWords).ToString(CultureInfo.InvariantCulture),
+                    };
+                    variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", rowsMacros), b => Grid.Rows(plan.HKV, (Rows(b, q) + r - 1) / r)));
+                }
+                else
+                {
+                    variants.Add(new KernelVariant(b => Rows(b, q) > 0, Lib("attention.slang", "fsel", fselMacros), b => Grid.Rows(plan.HKV, Rows(b, q))));
+                }
             }
             else
             {
@@ -3012,15 +3025,44 @@ internal sealed partial class GraphLowerer
                && plan.D % 8 == 0 && plan.DV % 8 == 0 && paddedD <= 256 && paddedDV <= 256 && sharedBytes <= _opt.MaxSharedMemory;
     }
 
+    /// <summary>
+    /// fsel's rows form (#2886; <c>FSL_ROWS</c>, <c>FSL_M</c>) for passes past its split forms: (rows per workgroup, MMA rows), or (1, 16) for
+    /// one workgroup per (row, KV head). A workgroup takes the R = M / G consecutive rows whose G query heads fill M = <see cref="SparseFlashRowsDefault"/>
+    /// MMA rows (<c>SHARPLIGHT_ATTN_FSEL_ROWS</c>) and attends the union of their selections, so a key tile is gathered once for R rows instead
+    /// of once per row. The union counts a position once, so the form needs a selection of distinct positions: an IndexerTopK output.
+    /// Not in batch-invariant compiles (a row's sums would follow the other rows' selections), nor for G above M / 2.
+    /// </summary>
+    private (int Rows, int MmaRows) SparseFlashRows(AttentionPlan plan)
+    {
+        int mma = DiagnosticSwitches.AttentionSparseFlashRows ?? SparseFlashRowsDefault;
+        long g = plan.HQ / plan.HKV;
+        int index = 3 + (plan.Node.Attributes.Get("sinks", false) ? 1 : 0);
+        bool distinct = plan.Node.Inputs.Length > index && plan.Node.Inputs[index].Producer is { Op.Name: "IndexerTopK" };
+        if (mma == 0 || _opt.Compile.BatchInvariant || !distinct || g > mma / 2)
+        {
+            return (1, 16);
+        }
+
+        int rows = (int)Math.Min(8, mma / g);
+        long bytes = SparseFlashSharedBytes(plan, mma) + (rows + 2) * SparseFlashRowsWords * 4L + 4 * (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys) * 4 + 16;
+        return bytes <= Math.Min(_opt.MaxSharedMemory, 48 * 1024) ? (rows, mma) : (1, 16);
+    }
+
+    /// <summary>MMA rows of <see cref="SparseFlashRows"/> by default.</summary>
+    private const int SparseFlashRowsDefault = 32;
+
+    /// <summary>Bitmap words of the rows form's union window (<c>FSR_WORDS</c>: 8,192 positions).</summary>
+    private const int SparseFlashRowsWords = 256;
+
     /// <summary>fsel's shared memory without <c>FSL_COMPACT</c>'s list: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags and the two row factors.</summary>
-    private static long SparseFlashSharedBytes(AttentionPlan plan)
+    private static long SparseFlashSharedBytes(AttentionPlan plan, long mmaRows = 16)
     {
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 63) / 64 * 64;
         long keys = DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys;
         long scoreStride = Math.Max(keys, paddedDV / 4);
-        return 16 * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + 16 * scoreStride * 4 + 16 * (keys + 8) * 2
-               + keys * 4 + 16 + 2 * 16 * 4;
+        return mmaRows * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + mmaRows * scoreStride * 4 + mmaRows * (keys + 8) * 2
+               + keys * 4 + 16 + 2 * mmaRows * 4;
     }
 
     /// <summary>

@@ -57,7 +57,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   lowering (#445, benchmarks §250: gemm_kq's K split and the fused split-K GEMMs; +0-2.5 % per Q4_K step of 9-64 rows, the split itself saves 10-16 % on Qwen3-0.6B).
   No scalar `groupshared` flags beside fp8 cooperative-matrix tiles: a 4-byte `uint` made NVIDIA Vulkan compute wrong gemm_fp8 products
   (deterministic, unaffected by coherence; #540, benchmarks §304); splitk.slang's flag is a `uint4`. Same in attention.slang's `fsel`
-  (#2659): a `uint fslAny[2]` beside its f16 tiles gave NaN scores on the RTX PRO 6000 (CUDA fine); a `uint4` fixed it.
+  (#2659): a `uint fslAny[2]` beside its f16 tiles gave NaN scores on the RTX PRO 6000 (CUDA fine); a `uint4` fixed it. Its rows form
+  (#2886) has the same limit on its union bitmap: windows of 1 or 2 words (`uint fsrPre[2]`) gave wrong outputs, 4 words and up are fine
+  (`FSR_WORDS` >= 4).
 
 - Vector loads through pointers: Slang emits `*(uint4*)p` to SPIR-V with the element alignment (`Aligned 4`), and NVIDIA's Vulkan
   compiler then splits it into 4-byte loads (CUDA C++ assumes 16). In GEMM fetch paths use `LOAD16A(p)` (common.slang,

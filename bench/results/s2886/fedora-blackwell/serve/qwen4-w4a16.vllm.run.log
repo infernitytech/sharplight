@@ -1,0 +1,5 @@
+ready=1 after 90 s
+== long c16
+{"concurrency": 16, "requests": 32, "errors": 0, "wall_s": 17.02852479397552, "agg_tok_s": 481.0751429799854, "out_tokens": 8192, "avg_out_tokens": 256.0, "avg_prompt_tokens": 8000.03125, "shared_prefix_words": 0, "per_stream_tok_s": 42.99289265332074, "ttft_p50_ms": 1631.8761374859605, "ttft_p95_ms
+done qwen4-w4a16.vllm
+rc=0

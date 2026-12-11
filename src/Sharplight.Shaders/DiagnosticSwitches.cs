@@ -1708,6 +1708,20 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionSparseFlashSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FSEL_SPLIT");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FSEL_ROWS=0|16|32</c> (#2886): MMA rows of <c>fsel</c>'s rows form, whose workgroups attend the union of the
+    /// IndexerTopK selections of 16 / G or 32 / G consecutive query rows (G query heads per KV head), so a key tile is gathered once for
+    /// them; 0 keeps one workgroup per (row, KV head). Null: the default.
+    /// </summary>
+    public static int? AttentionSparseFlashRows { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_ROWS") is 0 or 16 or 32 ? ReadInt("SHARPLIGHT_ATTN_FSEL_ROWS") : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS</c> (#2886, a power of two from 4 to 256): 32-position bitmap words of the union window of
+    /// <c>fsel</c>'s rows form (tests: several windows over short contexts), or null for 256 (8,192 positions). Not below 4: with 1 or 2
+    /// words NVIDIA's Vulkan compiler computes wrong products (the small shared arrays beside the cooperative matrices, docs/notes/vulkan.md).
+    /// </summary>
+    public static int? AttentionSparseFlashWindowWords { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS") is { } w and >= 4 and <= 256 && (w & (w - 1)) == 0 ? w : null;
+
     /// <summary><c>SHARPLIGHT_ATTN_FSEL_KEYS=16|32|64</c>: key tile of the sparse flash kernel <c>fsel</c>, or null for the default.</summary>
     public static int? AttentionSparseFlashKeys { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") is 16 or 32 or 64 ? ReadInt("SHARPLIGHT_ATTN_FSEL_KEYS") : null;
 

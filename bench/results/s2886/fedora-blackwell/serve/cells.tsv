@@ -1,0 +1,6 @@
+qwen4-fp8.sharplight-cuda	sharplight-cuda	Qwen4-35B-A3B-FP8	-	-	long
+qwen4-fp8.vllm	vllm	Qwen4-35B-A3B-FP8-vllmcompat	-	-	long
+qwen4-nvfp4.sharplight-cuda	sharplight-cuda	Qwen4-35B-A3B-NVFP4	-	-	long
+qwen4-nvfp4.vllm	vllm	Qwen4-35B-A3B-NVFP4-vllmcompat	-	-	long
+qwen4-w4a16.sharplight-cuda	sharplight-cuda	Qwen4-35B-A3B-AWQ-INT4	-	-	long
+qwen4-w4a16.vllm	vllm	Qwen4-35B-A3B-AWQ-INT4	-	-	long

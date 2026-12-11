@@ -622,6 +622,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   S = 16 / 8 / 4 / 2 while HKV · rows · S ≤ 768 and a full selection gives each split ≥ 2 tiles (Qwen4: up to 24 / 48 / 96 / 192 rows). 2x
   the workgroups (1,536) or half (384) were slower at 64 rows, and 32- / 64-key tiles too. `SHARPLIGHT_ATTN_FSEL_SPLIT=0` /
   `SHARPLIGHT_ATTN_FSEL_COMPACT=0` restore the #2659 forms.
+  Passes past the split forms (prompt chunks) over an IndexerTopK selection run fsel's rows form (`FSL_ROWS`, `SparseFlashRows`, #2886,
+  docs/benchmarks/2886.md): one workgroup per (R consecutive rows, KV head), R = 32 / G (Qwen4: 4 rows x 8 heads = two 16-row fragments,
+  `FSL_M` 32), over the union of the rows' selections, so each key tile is gathered once for R rows. The union is built per window of
+  8,192 positions (`FSR_WORDS` 256 bitmap words per row, OR-ed, popcount prefix per word; tile entry k found by binary search), entries in
+  ascending position order with a per-entry row mask that skips the other rows' scores. Positions count once, hence IndexerTopK selections
+  only (distinct positions); rows of other sequences in a block are taken in turns. K / V go through registers: a tile's V loads during
+  its Q·Kᵀ, the next tile's K during P·V. 16-key tiles (32 / 64 slower; 32 keys at M 32 exceeds 48 KB of static shared memory). Not in
+  batch-invariant compiles. `SHARPLIGHT_ATTN_FSEL_ROWS=0|16|32` (0: one workgroup per row), `SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS` (tests;
+  not below 4 on NVIDIA Vulkan, docs/notes/vulkan.md).
   Each form computes a row independently of the pass's other rows, but the forms round differently: batch-invariant compiles take unsplit `fsel`
   (else unsplit `main`) for every row count. Compressed attention and the score-bias / per-row-sink plans stay on unsplit `main`.
 - IndexerTopK mean groups (Qwen4 QSA; #2660, docs/benchmarks/2660.md): with `BLOCK_KEYS` (`GraphLowerer.IndexerBlockKeys`: raw keys, no
