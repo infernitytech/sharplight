@@ -34,6 +34,15 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     // SHARPLIGHT_SPEECH_CHUNK_LOG=1 (#2251): each chunk's text and each seam's alignment on stderr.
     private static readonly bool s_chunkLog = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_CHUNK_LOG") == true;
 
+    /// <summary>The compression ratio above which a window's text counts as a decoding loop (openai-whisper's <c>compression_ratio_threshold</c>).</summary>
+    internal const double RepetitionThreshold = 2.4;
+
+    // SHARPLIGHT_SPEECH_ALTERNATE_MODE=0 (#2871): a repetitive window is not decoded again in the other timestamp mode.
+    private static readonly bool s_alternateMode = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_ALTERNATE_MODE") != false;
+
+    // SHARPLIGHT_SPEECH_COMPACT_SILENCE=0 (#2871): timestamp-token models decode long pauses at their full length (SilenceCompaction).
+    private static readonly bool s_compactSilence = Sharplight.Runtime.FeatureToggles.ReadBool("SHARPLIGHT_SPEECH_COMPACT_SILENCE") != false;
+
     private readonly TaskModel _model;
     private readonly IAudioFeatureExtractor _features;
     private readonly SpeechTokenProtocol _protocol;
@@ -209,6 +218,16 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 yield break;
             }
 
+            // Long pauses are shortened before timestamp-token models decode (#2871): Whisper hallucinates through them and loses the passage
+            // on the other side. The segments' times are moved back to the recording.
+            var compaction = _protocol.HasTimestamps && s_compactSilence ? SilenceCompaction.Find(samples.Span, SampleRate) : null;
+            using var compacted = compaction is null ? null : _model.BufferPool.Rent<float>(compaction.Length);
+            if (compaction is not null)
+            {
+                compaction.Compact(samples.Span, compacted!.Span);
+                samples = compacted.Memory;
+            }
+
             using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
             var history = PromptHistory(options);
             var state = new RecognitionState(options, samples.Length / _features.HopLength, history);
@@ -219,7 +238,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 foreach (var segment in segments)
                 {
                     any = true;
-                    yield return segment;
+                    yield return compaction?.ToRecording(segment) ?? segment;
                 }
             }
 
@@ -550,6 +569,19 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         bool longForm = state.ContentFrames > windowFrames;
         bool timestamps = _protocol.HasTimestamps && (state.Options.Timestamps != TimestampGranularity.None || longForm);
         var decoding = DecodeWindow(network, state, timestamps, cancellationToken);
+        if (_protocol.HasTimestamps && s_alternateMode && IsRepetitive(decoding, state.Options))
+        {
+            // A window whose text is a loop ("President Obama, President Obama, ...") is decoded again in the other mode (#2871): Whisper loops
+            // with or without timestamp tokens on different windows, and the loop replaces the window's speech. The other result is kept
+            // when it is not repetitive; without timestamps the window is consumed whole, as a single window always is.
+            network.Rewind(0);
+            var other = DecodeWindow(network, state, !timestamps, cancellationToken);
+            if (!IsRepetitive(other, state.Options))
+            {
+                (decoding, timestamps) = (other, !timestamps);
+            }
+        }
+
         double frameSeconds = (double)_features.HopLength / SampleRate;
         double offset = state.Seek * frameSeconds;
         string? language = state.Language is int languageToken ? _protocol.LanguageCode(languageToken) : null;
@@ -852,6 +884,17 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// True when the text of a result compresses better than the reference's repetition threshold (<see cref="TemperatureFallbackOptions.CompressionRatioThreshold"/>
+    /// of the request's fallback, else the reference's 2.4) — a decoding loop.
+    /// </summary>
+    private bool IsRepetitive(WindowDecoding decoding, SpeechRecognitionOptions options)
+    {
+        double threshold = options.TemperatureFallback is { } fallback ? fallback.CompressionRatioThreshold ?? double.PositiveInfinity : RepetitionThreshold;
+        string text = _tokenizer.Decode([.. decoding.Tokens.Where(t => t < _protocol.EndId)], skipSpecial: true).Trim();
+        return CompressionRatio(text) > threshold;
     }
 
     /// <summary>

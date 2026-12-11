@@ -51,6 +51,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The MP4-with-sound assertions need the bundled FFmpeg (skipped where it is not installed). `FakeRuntime.CompanionFiles` gives
   the load panel's companion list (`DescribeCompanions`).
 
+- Spoken-language identification (#2880): `LanguageIdentificationPageTests` run over `Fakes/FakeLanguageIdentifier` (scripted ranking, restricted to
+  the request's candidates); `FakeRecognizer` puts a request's language on its segments. The Transcribe page's *Automatic* (`AutomaticLanguage`, value
+  `auto`, mapped to no language in the options) exists only for `RequiresLanguage` models while `LanguageIdentifiers` (a picker of the kind) has models.
+  `StudioVisionAudioRealTests.LanguageIdentification_*` loads `~/models/audio-models/lang-id-voxlingua107-ecapa` (artifact
+  `models/lang-id-voxlingua107-ecapa.tar.gz`). Bind nothing to `ChoiceParameterViewModel.Value` without a null check on `Selected`: the ComboBox's
+  two-way binding sets it to null while the choices are replaced.
+
 ## Experimental WebGPU provider (#2185)
 
 *Settings > Engine > Experimental: WebGPU provider* (`AppSettings.WebGpuProvider`, read at start: `AddStudioProviders(webGpu)` in

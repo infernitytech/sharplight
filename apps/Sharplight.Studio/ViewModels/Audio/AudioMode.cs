@@ -20,4 +20,7 @@ internal enum AudioMode
 
     /// <summary>A source separator (Demucs): the stems of the input.</summary>
     Separation,
+
+    /// <summary>A spoken-language identifier (VoxLingua107 ECAPA): the most probable languages of the input with their probabilities.</summary>
+    LanguageIdentification,
 }
