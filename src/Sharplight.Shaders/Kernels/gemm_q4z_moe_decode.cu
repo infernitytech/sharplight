@@ -42,7 +42,15 @@
 // generated epilogues over NM_EPI_FIELDS), else the product. Each output sums its K blocks in a fixed order, so an item's row does not
 // depend on the batch or its place in the routing.
 //
-// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_XCG, Q4D_NT (token fragments), Q4D_XNT,
+// Compact experts (Q4D_FMT 161, #2903): rows of Q4Z_G32C's 148-byte blocks of 256 values { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] }
+// (WeightRepack.Q4zG32Compact: group i's codes at 16 i, + 20 from group 4, its scale d[i], its integer zero point in nibble i % 2 of z[i / 2]),
+// 0.578 instead of 0.625 bytes per weight, so the weight stream, which bounds this GEMM, is 7.5 % shorter. A stage is Q4D_SG / 8 whole blocks
+// (Q4D_SG 8 or 16): 148 or 296 bytes of each row, 4-byte aligned, copied as the 16-byte chunks that hold them (10 or up to 20, only chunks
+// with bytes of the stage, so no copy leaves the buffer) at the row's slot; a lane reads its row's stage at the start's offset in its first
+// chunk (the same for rows g and g + 8: 8 rows are a multiple of 16 bytes). The decode is the same: (1024 + q) - (1024 + z) with
+// 1024 + z = 0x6400 + z as f16 (exact), one rounding at * d, so a compact expert's products equal the stored blocks' bit for bit.
+//
+// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_XCG, Q4D_FMT (61, 161), Q4D_NT (token fragments), Q4D_XNT,
 // Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG (blocks per stage: 4, 8 or 16), Q4D_STAGES, NM_EPI2 / NM_EPI1 / NM_EPI_FIELDS. Requires K % 128 == 0,
 // (K / 32 / Q4D_KS) % Q4D_SG == 0 and N % Q4D_TILE_ROWS == 0. Grid: x = column tile groups (at most the block tiles), y = routing tiles
 // (blocks past the tile count return). Dynamic shared memory: Q4D_DYN_BYTES.
@@ -78,6 +86,24 @@
 #ifndef Q4D_STAGES
 #define Q4D_STAGES 2
 #endif
+#ifndef Q4D_FMT
+#define Q4D_FMT 61
+#endif
+#define Q4D_C (Q4D_FMT == 161)
+#if Q4D_FMT != 61 && Q4D_FMT != 161
+#error "gemm_q4z_moe_decode: Q4D_FMT must be 61 (Q4Z_G32) or 161 (Q4Z_G32C)"
+#endif
+// Compact rows: the chunk two stages share (a stage's start inside a chunk) copied once (Q4D_CSHARE 1, see the loop), so a row's stages
+// copy its RB / 16 chunks (+ one per tile and K range), not 10 per 148 bytes.
+#ifndef Q4D_CSHARE
+#define Q4D_CSHARE (Q4D_C && Q4D_STAGES >= 2)
+#endif
+#if Q4D_CSHARE && (!Q4D_C || Q4D_STAGES < 2)
+#error "gemm_q4z_moe_decode: Q4D_CSHARE needs compact experts and at least 2 stages"
+#endif
+#if Q4D_C && Q4D_SG != 8 && Q4D_SG != 16
+#error "gemm_q4z_moe_decode: compact experts stage whole 256-value blocks (Q4D_SG 8 or 16)"
+#endif
 #if DUAL && (Q4D_RF % 2) != 0
 #error "gemm_q4z_moe_decode: DUAL needs an even Q4D_RF"
 #endif
@@ -91,8 +117,17 @@
 #error "gemm_q4z_moe_decode: K must split into Q4D_KS ranges of whole Q4D_SG-block stages"
 #endif
 #define Q4D_THREADS (Q4D_RT * Q4D_KS * 32)
-// Bytes of a weight row, 32-value blocks of a warp's K range and its stages.
+// Bytes of a weight row, of a row's stage, the byte offset of 32-value block b in a row (b a multiple of Q4D_SG), 32-value blocks of a
+// warp's K range and its stages.
+#if Q4D_C
+#define Q4D_RB ((unsigned long long)K / 256 * 148)
+#define Q4D_STB (Q4D_SG / 8 * 148)
+#define Q4D_BOFF(b) ((q4d_u64)(b) / 8 * 148)
+#else
 #define Q4D_RB ((unsigned long long)K / 32 * 20)
+#define Q4D_STB (Q4D_SG * 20)
+#define Q4D_BOFF(b) ((q4d_u64)(b) * 20)
+#endif
 #define Q4D_NB (K / 32 / Q4D_KS)
 #define Q4D_NST (Q4D_NB / Q4D_SG)
 #if DUAL
@@ -133,8 +168,15 @@
 #define Q4D_RED_SLOT(rt, q) ((rt) * (Q4D_KS - 1) + (q))
 #define Q4D_RED_STRIDE (Q4D_RF * Q4D_NT * 4)
 #endif
-// 16-byte chunks of one row's stage.
-#define Q4D_CH (Q4D_SG * 20 / 16)
+// 16-byte chunks of one row's stage (compact: the chunks around a 4-byte aligned stage, at most 12 bytes into its first one).
+#if Q4D_C
+#define Q4D_CH ((Q4D_STB + 12 + 15) / 16)
+#else
+#define Q4D_CH (Q4D_STB / 16)
+#endif
+#if Q4D_CH * 16 > Q4D_SRS
+#error "gemm_q4z_moe_decode: a row's stage does not fit its shared row"
+#endif
 
 typedef unsigned char q4d_u8;
 typedef unsigned int q4d_u32;
@@ -243,13 +285,27 @@ static __device__ __forceinline__ void q4d_decode(q4d_u32 dz, q4d_u32 w, q4d_u32
     out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
 }
 
+// The same from a compact block row (Q4D_C): dw the row's four words of f16 scales d[8] (bytes 64..79 of its 148-byte block), zw its word
+// of zero-point nibbles z[4] (bytes 80..83), gi the group, w its code word. 1024 + z in f16 is 0x6400 + z (exact for z < 1024), the
+// stored form's cvt.rn of its f16 zero point + 1024.
+static __device__ __forceinline__ void q4d_decode_c(const q4d_u32 (&dw)[4], q4d_u32 zw, int gi, q4d_u32 w, q4d_u32* out)
+{
+    const q4d_u32 d2 = __byte_perm(dw[gi / 2], 0, (gi & 1) ? 0x3232 : 0x1010);
+    const q4d_u32 z = (zw >> (4 * gi)) & 0xFu;
+    const q4d_u32 z2 = 0x64006400u | (z * 0x00010001u);
+    out[0] = q4d_mul2(q4d_codes(w & 0x000F000Fu, z2), d2);
+    out[1] = q4d_mul2(q4d_codes((w >> 8) & 0x000F000Fu, z2), d2);
+    out[2] = q4d_mul2(q4d_codes((w >> 4) & 0x000F000Fu, z2), d2);
+    out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
+}
+
 // One ring stage of a warp with NTL token fragments: per 32-value block b of the stage, the token fragments' B pairs of x (values
 // 4 c + {0, 2} / {1, 3}, then the same + 16; fragments below Q4D_XNT from cur[b], loaded a stage ahead, the others at use from xs: the
-// rows at this stage's first block), each weight fragment's decoded rows g and g + 8 (ring slot buf) and their MMAs into acc for the live
-// token fragments (the first always; dead ones load and multiply nothing).
+// rows at this stage's first block), each weight fragment's decoded rows g and g + 8 (ring slot buf; compact: the stage at byte off[f] of
+// the fragment's rows) and their MMAs into acc for the live token fragments (the first always; dead ones load and multiply nothing).
 template <int NTL>
 static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], const q4d_u8* buf, const uint2 (&cur)[Q4D_SG][Q4D_XB][2],
-    const q4d_u8* const (&xs)[Q4D_NT], q4d_u32 liveFragments, q4d_u32 g, q4d_u32 c)
+    const q4d_u8* const (&xs)[Q4D_NT], q4d_u32 liveFragments, q4d_u32 g, q4d_u32 c, const q4d_u32 (&off)[Q4D_RF])
 {
     // The at-use fragments' x of block b + 1, loaded while block b computes.
     uint2 ahead[2][NTL][2];
@@ -266,6 +322,9 @@ static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], c
         }
     };
     atUse(0);
+#if Q4D_C
+    q4d_u32 dlo[Q4D_RF][4], dhi[Q4D_RF][4], zlo[Q4D_RF], zhi[Q4D_RF];
+#endif
 #pragma unroll
     for (int b = 0; b < Q4D_SG; b++)
     {
@@ -297,10 +356,31 @@ static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], c
         for (int f = 0; f < Q4D_RF; f++)
         {
             q4d_u32 lo[4], hi[4];
+#if Q4D_C
+            const int gi = b % 8;
+            const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + off[f] + b / 8 * 148;
+            const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
+            if (gi == 0)
+            {
+                // The scales and zero points of the 256-value block, once for its 8 groups.
+#pragma unroll
+                for (int i = 0; i < 4; i++)
+                {
+                    dlo[f][i] = *(const q4d_u32*)(r0 + 64 + 4 * i);
+                    dhi[f][i] = *(const q4d_u32*)(r1 + 64 + 4 * i);
+                }
+                zlo[f] = *(const q4d_u32*)(r0 + 80);
+                zhi[f] = *(const q4d_u32*)(r1 + 80);
+            }
+            const int codes = 16 * gi + (gi >= 4 ? 20 : 0) + 4 * c;
+            q4d_decode_c(dlo[f], zlo[f], gi, *(const q4d_u32*)(r0 + codes), lo);
+            q4d_decode_c(dhi[f], zhi[f], gi, *(const q4d_u32*)(r1 + codes), hi);
+#else
             const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + b * 20;
             const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
             q4d_decode(*(const q4d_u32*)r0, *(const q4d_u32*)(r0 + 4 + 4 * c), lo);
             q4d_decode(*(const q4d_u32*)r1, *(const q4d_u32*)(r1 + 4 + 4 * c), hi);
+#endif
 #pragma unroll
             for (int j = 0; j < NTL; j++)
             {
@@ -466,7 +546,7 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
             const q4d_u8* w = wExpert;
             const q4d_u32 n = n0 + f * 16;
 #endif
-            wr[f] = w + (q4d_u64)n * Q4D_RB + (q4d_u64)b0 * 20;
+            wr[f] = w + (q4d_u64)n * Q4D_RB + Q4D_BOFF(b0);
         }
     };
     // Stage st's copies (blocks b0 + Q4D_SG st ...) into ring slot st % Q4D_STAGES, one commit group (empty past the range, so that the
@@ -479,7 +559,18 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
             for (q4d_u32 i = lane; i < Q4D_RF * 16 * Q4D_CH; i += 32)
             {
                 const q4d_u32 r = i / Q4D_CH, ch = i % Q4D_CH, f = r / 16;
-                q4d_cp16(buf + r * Q4D_SRS + ch * 16, wr[f] + (q4d_u64)(r % 16) * Q4D_RB + stage * (Q4D_SG * 20) + ch * 16);
+                const q4d_u8* src = wr[f] + (q4d_u64)(r % 16) * Q4D_RB + (q4d_u64)stage * Q4D_STB;
+#if Q4D_C
+                // The chunks holding the stage's bytes, from the one its start lies in (Q4D_CSHARE: from the next one where the start lies
+                // inside a chunk, which the previous stage holds and the warp copies over in shared memory).
+                const q4d_u32 o = (q4d_u32)(size_t)src & 15u;
+                if (ch * 16 < o + Q4D_STB && (!Q4D_CSHARE || ch > 0 || stage == 0 || o == 0))
+                {
+                    q4d_cp16(buf + r * Q4D_SRS + ch * 16, src - o + ch * 16);
+                }
+#else
+                q4d_cp16(buf + r * Q4D_SRS + ch * 16, src + ch * 16);
+#endif
             }
         }
         q4d_cp_commit();
@@ -550,9 +641,35 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
                 {
                     xs[j] = xc[j] + (q4d_u64)(b0 + s * Q4D_SG) * 64;
                 }
+                // Compact rows: the stage's offset in the first chunk of rows g and g + 8 of each fragment.
+                q4d_u32 off[Q4D_RF];
+#pragma unroll
+                for (int f = 0; f < Q4D_RF; f++)
+                {
+                    off[f] = Q4D_C ? (q4d_u32)(size_t)(wr[f] + (q4d_u64)g * Q4D_RB + (q4d_u64)s * Q4D_STB) & 15u : 0u;
+                }
                 q4d_cp_wait<Q4D_STAGES - 1>();
                 __syncwarp();
-                q4d_stage<NTL>(acc, ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES, cur, xs, liveFragments, g, c);
+#if Q4D_C && Q4D_CSHARE
+                if (s + 1 < Q4D_NST)
+                {
+                    // The next stage's first chunk where its start lies inside the last chunk of this one: copied over from this stage's slot
+                    // instead of from global memory (issue() skips it), into a slot every lane has finished reading.
+                    const q4d_u8* const slot = ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES;
+                    q4d_u8* const nextSlot = ring + ((s + 1) % Q4D_STAGES) * Q4D_STAGE_BYTES;
+#pragma unroll
+                    for (q4d_u32 r = lane; r < Q4D_RF * 16; r += 32)
+                    {
+                        const q4d_u32 o = (q4d_u32)(size_t)(wr[r / 16] + (q4d_u64)(r % 16) * Q4D_RB + (q4d_u64)s * Q4D_STB) & 15u;
+                        const q4d_u32 on = (o + Q4D_STB) & 15u;
+                        if (on != 0)
+                        {
+                            *(uint4*)(nextSlot + r * Q4D_SRS) = *(const uint4*)(slot + r * Q4D_SRS + (o + Q4D_STB - on));
+                        }
+                    }
+                }
+#endif
+                q4d_stage<NTL>(acc, ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES, cur, xs, liveFragments, g, c, off);
                 // Every lane has read the slot before the next iteration's copies overwrite it.
                 __syncwarp();
 #pragma unroll

@@ -1,6 +1,5 @@
 using Sharplight.Graph;
 using Sharplight.Runtime;
-using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -20,7 +19,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long Q4zMoeDecodeItems(TensorRef w, long k)
     {
-        if (!(DiagnosticSwitches.Q4zMoeDecode ?? true) || w.Type != DataType.Q4Z_G32 || !_opt.Has(DeviceFeatures.NativeGemmKQuant)
+        if (!(DiagnosticSwitches.Q4zMoeDecode ?? true) || !IsQ4zG32(w.Type) || !_opt.Has(DeviceFeatures.NativeGemmKQuant)
             || !_compiler.CompilesCuda(_opt.Target) || BatchInvariantGemmForms || k % 128 != 0 || w.ByteOffset % 16 != 0
             || !MoeTensorCoreGemm(w, k) || !DiagnosticSwitches.MoeGemm2 || SmallFragments || !DiagnosticSwitches.MoeSortedHalfActivations
             || !DiagnosticSwitches.SkinnyGemm || DiagnosticSwitches.MoeTile != 0)
@@ -37,12 +36,13 @@ internal sealed partial class GraphLowerer
     /// the routing tile's block tiles, so the routing words are read once for them). Stages of 8 blocks (160 bytes of each of a warp's 32
     /// rows) and 2 of them per warp: the harness's best of ~250 shapes (bench/s2768_moe, docs/benchmarks/2768.md). Long rows
     /// (Qwen4-35B-A3B's gate / up pair, K = 2,048) split K 2 ways (64 rows: 197 µs, 1.49 TB/s; 4 ways with 4-block stages 220 µs); short
-    /// ones (its down projection, K = 512) keep K whole and walk 2 block tiles (64 rows: 105 µs, 1.41 TB/s).
+    /// ones (its down projection, K = 512) keep K whole and walk 2 block tiles (64 rows: 105 µs, 1.41 TB/s). Compact experts
+    /// (<paramref name="compact"/>, Q4Z_G32C, #2903) stage whole 256-value blocks (8 or 16 blocks of 32 values per stage).
     /// </summary>
-    private static (int Fragments, int Split, int RowTiles, int StageBlocks, int Stages, int ColumnTiles) Q4zMoeDecodeConfig(long k, bool dual)
+    private static (int Fragments, int Split, int RowTiles, int StageBlocks, int Stages, int ColumnTiles) Q4zMoeDecodeConfig(long k, bool dual, bool compact)
     {
         if (DiagnosticSwitches.Q4zMoeDecodeConfig is [var rf, var ks, var rt, var sg, var stages, var ct] && (!dual || rf % 2 == 0)
-            && sg is 4 or 8 or 16 && k / 32 % ((long)ks * sg) == 0)
+            && (compact ? sg is 8 or 16 : sg is 4 or 8 or 16) && k / 32 % ((long)ks * sg) == 0)
         {
             return (rf, ks, rt, sg, stages, ct);
         }
@@ -73,9 +73,9 @@ internal sealed partial class GraphLowerer
     /// True when the expert-grouped int4 decode GEMM can run <paramref name="n"/> outputs (of both matrices with <paramref name="dual"/>) of
     /// rows of <paramref name="k"/> values: whole block tiles and a ring that fits the device's shared memory.
     /// </summary>
-    private bool Q4zMoeDecodeFits(long n, long k, bool dual)
+    private bool Q4zMoeDecodeFits(long n, long k, bool dual, bool compact)
     {
-        var shape = Q4zMoeDecodeConfig(k, dual);
+        var shape = Q4zMoeDecodeConfig(k, dual, compact);
         // The K split's partial sums (one slot of 32 lanes' accumulators per warp past the first of a row tile) go over those warps' rings
         // (#2894, Q4D_RED_RING); only where a ring is smaller than a slot are they a static buffer on top of the rings.
         long slot = (long)shape.Fragments * (MoeSkinnyTile / 8) * 4 * 32 * 4;
@@ -103,8 +103,9 @@ internal sealed partial class GraphLowerer
         long maxRows = Math.Min(rowsMax, perSlot ? maxItems : (maxItems + slots - 1) / slots);
         var halves = QuantizedActivations(label, nodes, node.Inputs[0], x, xStride, rowsPerLead, k, minRows, maxRows, ActivationCode.F16);
         bool dual = w2 is not null;
-        var shape = Q4zMoeDecodeConfig(k, dual);
-        var macros = WithRangeScales(Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("Q4D_NT", MoeSkinnyTile / 8), ("Q4D_RF", shape.Fragments),
+        bool compact = w.Type == ShaderTypes.Q4Z_G32C;
+        var shape = Q4zMoeDecodeConfig(k, dual, compact);
+        var macros = WithRangeScales(Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("Q4D_FMT", compact ? 161 : 61), ("Q4D_NT", MoeSkinnyTile / 8), ("Q4D_RF", shape.Fragments),
             ("Q4D_KS", shape.Split), ("Q4D_RT", shape.RowTiles), ("Q4D_SG", shape.StageBlocks), ("Q4D_STAGES", shape.Stages),
             ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1),
             ("Q4D_XCG", DiagnosticSwitches.Q4zMoeDecodeXL1 ? 0 : 1)), halves);

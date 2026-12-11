@@ -1334,7 +1334,7 @@ internal sealed partial class GraphLowerer
                     }
 
                     // Batched decode over Q4Z_G32 experts (#2768): the expert-grouped int4 decode GEMM, the same stores.
-                    long q4zMax = fp8Epilogue is not null && fp8Y.IsDense && Q4zMoeDecodeFits(fp8N, K, dualForm) ? Math.Min(skinnyItems, Q4zMoeDecodeItems(w, K)) : 0;
+                    long q4zMax = fp8Epilogue is not null && fp8Y.IsDense && Q4zMoeDecodeFits(fp8N, K, dualForm, w.Type == ShaderTypes.Q4Z_G32C) ? Math.Min(skinnyItems, Q4zMoeDecodeItems(w, K)) : 0;
                     if (q4zMax > mv && decodeItems == 0)
                     {
                         decodeItems = q4zMax;

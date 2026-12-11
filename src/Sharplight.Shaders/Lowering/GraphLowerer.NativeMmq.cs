@@ -454,7 +454,7 @@ internal sealed partial class GraphLowerer
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
-        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32)
+        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || IsQ4zG32(type))
            && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || NativeMmqMoePreferred)) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 

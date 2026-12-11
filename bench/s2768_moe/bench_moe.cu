@@ -7,6 +7,8 @@
 // #2894: TILE_M (routing tile rows, 16; Q4D_NT follows), DEDUP=1 (one tile per expert: the time of a single pass over each touched
 // expert, wrong results), WARMUP=n (launches before timing), KERNEL_FILE=path (a modified kernel copy, e.g. bench/s2894/ablation.cu), TRACE
 // (with a copy that fills Q4dParams.trace: per block globaltimer stamps into $TRACE_FILE, one launch after an L2 flush, or warm with TRACE_WARM).
+// #2903: Q4D_FMT=161 runs the compact experts (Q4Z_G32C, WeightRepack.Q4zG32Compact: the same values in 148-byte blocks of 256); the
+// check line's y hash (the bits of every output) must equal Q4D_FMT=61's (the stored blocks) for the same shape.
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=2048 -DN=512 -DDUAL=1 -DX_TOKEN=1 -DTT=64 [-DQ4D_RF=.. -DQ4D_KS=.. -DQ4D_RT=.. -DQ4D_SG=..] bench_moe.cu
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -66,7 +68,11 @@
 #define Q4D_NT (TILE_M / 8)
 #endif
 #define Y_STRIDE N
+#if defined(Q4D_FMT) && Q4D_FMT == 161
+#define EXPERT_BYTES ((unsigned long long)N * (K / 256) * 148)
+#else
 #define EXPERT_BYTES ((unsigned long long)N * (K / 32) * 20)
+#endif
 #if DUAL
 #define NM_EPI2(m0, m1, e, n) ((m0) / (1.0f + __expf(-(m0) * 1e-1f)) * (m1))
 #else
@@ -125,6 +131,23 @@ static void make(size_t rows, unsigned seed, std::vector<unsigned char>& blocks,
             }
         }
 }
+// Q4Z_G32 rows → Q4Z_G32C rows (WeightRepacker.CompactQ4z): per 256 values { u8 qs[4][16]; f16 d[8]; u8 z[4]; u8 qs[4][16] }.
+static std::vector<unsigned char> compact(const std::vector<unsigned char>& src)
+{
+    size_t blocks = src.size() / 160;
+    std::vector<unsigned char> dst(blocks * 148, 0);
+    for (size_t b = 0; b < blocks; b++)
+        for (int i = 0; i < 8; i++)
+        {
+            const unsigned char* g = &src[(b * 8 + i) * 20];
+            unsigned char* o = &dst[b * 148];
+            memcpy(o + 16 * i + (i >= 4 ? 20 : 0), g + 4, 16);
+            memcpy(o + 64 + 2 * i, g, 2);
+            __half z; memcpy(&z, g + 2, 2);
+            o[80 + i / 2] |= (unsigned char)((int)__half2float(z) << (4 * (i & 1)));
+        }
+    return dst;
+}
 __global__ void flushRead(const uint4* p, size_t n, unsigned* out)
 {
     unsigned acc = 0;
@@ -176,6 +199,9 @@ int main()
     for (size_t i = 0; i < x.size(); i++) x[i] = __float2half(((int)(hash((unsigned)i * 3 + 11) % 2001) - 1000) / 1000.0f);
     std::vector<unsigned char> bw, bw2; std::vector<__half> vw, vw2;
     make((size_t)E * N, 2, bw, vw); make((size_t)E * N, 3, bw2, vw2);
+#if defined(Q4D_FMT) && Q4D_FMT == 161
+    bw = compact(bw); bw2 = compact(bw2);
+#endif
     __half* dx = upload(x);
     std::vector<unsigned char*> cw(COPIES), cw2(COPIES);
     for (int c = 0; c < COPIES; c++) { cw[c] = upload(bw); cw2[c] = DUAL ? upload(bw2) : nullptr; }
@@ -207,7 +233,9 @@ int main()
         cudaMemcpy(a.data(), y, a.size() * 4, cudaMemcpyDeviceToHost); cudaMemcpy(b.data(), yr, b.size() * 4, cudaMemcpyDeviceToHost);
         double maxe = 0, maxv = 0;
         for (size_t i = 0; i < a.size(); i++) { maxe = fmax(maxe, fabs(a[i] - b[i])); maxv = fmax(maxv, fabs(b[i])); }
-        printf("  check: max err %.3g of max |y| %.3g%s\n", maxe, maxv, maxe > 1e-5 * maxv ? "  MISMATCH" : "");
+        unsigned yh = 2166136261u;
+        for (size_t i = 0; i < a.size(); i++) { unsigned bits; memcpy(&bits, &a[i], 4); yh = (yh ^ bits) * 16777619u; }
+        printf("  check: max err %.3g of max |y| %.3g, y hash %08x%s\n", maxe, maxv, yh, maxe > 1e-5 * maxv ? "  MISMATCH" : "");
         cudaFree(rw); cudaFree(rw2); cudaFree(yr);
     }
     cudaEvent_t e0, e1; cudaEventCreate(&e0); cudaEventCreate(&e1);
@@ -249,6 +277,9 @@ int main()
     }
 #endif
     double wbytes = (double)touched * EXPERT_BYTES * (DUAL ? 2 : 1);
-    printf("TM=%d XNT=%d T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
-        TILE_M, Q4D_XNT, TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
+#ifndef Q4D_FMT
+#define Q4D_FMT 61
+#endif
+    printf("FMT=%d TM=%d XNT=%d T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
+        Q4D_FMT, TILE_M, Q4D_XNT, TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
 }
