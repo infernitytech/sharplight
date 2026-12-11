@@ -748,13 +748,6 @@ internal sealed partial class GraphLowerer
     private const int VectorWidth = 4;
 
     /// <summary>
-    /// The body of a generated elementwise kernel in which each thread computes <see cref="VectorWidth"/> consecutive elements of the last axis
-    /// (#2818), or null where it does not apply. Inputs and outputs dense along the last axis at 16-byte aligned element offsets (f32 values of
-    /// the activation arena, every other axis' stride a multiple of 4) move as one <c>float4</c>; inputs broadcast along it are loaded once; the
-    /// others element by element. Qwen4-35B-A3B's hyper-connection injection x + y · inject ([T, 4, 2048] f32, 2,048 rows) took ~103 µs
-    /// at ~1.3 TB/s with one element and its index divisions per thread. Where it applies: <see cref="VectorElementwiseTarget"/>.
-    /// </summary>
-    /// <summary>
     /// Whether the generated elementwise kernels of this target take <see cref="VectorWidth"/> elements per thread (#2889). The accesses go
     /// through <c>LOAD16AF</c> / <c>STORE16A</c>, so SPIR-V declares <c>Aligned 16</c> (a plain <c>float4*</c> access declares the element's 4,
     /// which NVIDIA's Vulkan compiler splits into 4-byte accesses) and MSL reads a <c>packed_float4</c>; arena offsets are multiples of 16
@@ -768,6 +761,13 @@ internal sealed partial class GraphLowerer
         => _opt.Target != ShaderTarget.Wgsl && (DiagnosticSwitches.ElementwiseVector
             ?? (_compiler.CompilesCuda(_opt.Target) || (_opt.Target == ShaderTarget.SpirV && _opt.Has(DeviceFeatures.AlignedVectorLoads))));
 
+    /// <summary>
+    /// The body of a generated elementwise kernel in which each thread computes <see cref="VectorWidth"/> consecutive elements of the last axis
+    /// (#2818), or null where it does not apply. Inputs and outputs dense along the last axis at 16-byte aligned element offsets (f32 values of
+    /// the activation arena, every other axis' stride a multiple of 4) move as one <c>float4</c>; inputs broadcast along it are loaded once; the
+    /// others element by element. Qwen4-35B-A3B's hyper-connection injection x + y · inject ([T, 4, 2048] f32, 2,048 rows) took ~103 µs
+    /// at ~1.3 TB/s with one element and its index divisions per thread. Where it applies: <see cref="VectorElementwiseTarget"/>.
+    /// </summary>
     private string? VectorElementwiseBody(long[] shape, long[] pitches, List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts)
     {
         if (!VectorElementwiseTarget() || shape.Length == 0 || shape[^1] % VectorWidth != 0)
