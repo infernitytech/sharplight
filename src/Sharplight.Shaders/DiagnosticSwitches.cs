@@ -2362,7 +2362,7 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? NativeF16DecodeColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_DECODE_BN");
 
-    /// <summary><c>SHARPLIGHT_NATIVE_F16_CONFIG=n</c>: the prompt tile configuration of the hand-written f16 GEMM (0, 1 or 3, see gemm_f16_native.cu) for every batch it may serve, or null for the estimate per batch (comparisons).</summary>
+    /// <summary><c>SHARPLIGHT_NATIVE_F16_CONFIG=n</c>: the prompt tile configuration of the hand-written f16 GEMM (0, 1, 3 or 4, see gemm_f16_native.cu) for every batch it may serve, or null for the estimate per batch (comparisons).</summary>
     public static int? NativeF16Config { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_CONFIG");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP8_PARTIAL=0</c>: the FP8 tensor-copy GEMM runs its full main loop on a token tile past the batch's last row too (comparisons), or null for the default (the partial form for batches a few rows past a tile).</summary>
@@ -2394,6 +2394,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_F16_PARTIAL=0</c>: the hand-written f16 GEMM's prompt tiles run the full main loop on a token tile past the batch's last row too (comparisons), or null for the default (the partial loop).</summary>
     public static bool? NativeF16Partial { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_PARTIAL");
+
+    /// <summary><c>SHARPLIGHT_NATIVE_F16_SMALL_TILE=0</c>: the hand-written f16 GEMM's estimate leaves out its 64 x 128 prompt tile (H_CFG 4, #2887; comparisons).</summary>
+    public static bool NativeF16SmallTile { get; } = IsNotZero("SHARPLIGHT_NATIVE_F16_SMALL_TILE");
+
+    /// <summary><c>SHARPLIGHT_NATIVE_F16_SPEED4=x</c>: the relative speed the tensor-copy estimate assumes for the 64 x 128 tiles of the hand-written f16 GEMM (#2887), or null for the default.</summary>
+    public static double? NativeF16Speed4 { get; } = ReadDouble("SHARPLIGHT_NATIVE_F16_SPEED4");
 
     /// <summary><c>SHARPLIGHT_NATIVE_F16_SPEED3=x</c>: the relative speed the estimate assumes for the 64 x 256 tiles of the hand-written f16 GEMM, or null for the default.</summary>
     public static double? NativeF16Speed3 { get; } = ReadDouble("SHARPLIGHT_NATIVE_F16_SPEED3");

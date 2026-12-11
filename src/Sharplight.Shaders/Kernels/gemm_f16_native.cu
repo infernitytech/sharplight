@@ -5,7 +5,9 @@
 //
 // Tiles (H_CFG): 0 = 128 tokens x 256 weight rows, 2 x 4 warps of 64 x 64 outputs, two stages (96 KB); 1 = 128 x 128, 2 x 2 warps
 // of 64 x 64, three stages (96 KB), for grids that the wide tile would fill in few waves; 3 = 64 x 256, 2 x 4 warps of 32 x 64, two
-// stages (80 KB), for batches whose last 128-row token tile would be mostly empty (benchmarks.md section 102); 2 = the decode form for batches of at
+// stages (80 KB), for batches whose last 128-row token tile would be mostly empty (benchmarks.md section 102); 4 = 64 x 128, 2 x 2 warps of
+// 32 x 64, four stages (96 KB; #2887: narrow or short products whose larger tiles fill few SMs, e.g. [2048 -> 512] at 1,000 rows; H_C4BM,
+// H_C4BN, H_C4STAGES change it for bench/s2887's sweeps); 2 = the decode form for batches of at
 // most 64 rows: 64 tokens x H_DBN (default 64) weight rows, 2 x (H_DBN / 16) warps of 32 x 16 outputs, four stages, no K split (one
 // launch where the generated GEMMs split K and reduce). Blocks are rasterized in groups of H_GROUP token tiles that walk all weight
 // tiles, so a group's activations stay in L2 while the weights stream through.
@@ -80,7 +82,7 @@
 // block still streams its whole weight tile, but its MMAs (what a full tile's time is) shrink with its rows, so a batch a few rows
 // past a tile boundary no longer pays a whole tile of tensor work (benchmarks.md section 102). Full tiles run the loop unchanged.
 //
-// H_SK (prompt tiles, H_CFG 0, 1 or 3): stream-K for batches whose tiles do not fill whole waves of the gridDim.x blocks (a 1-D grid,
+// H_SK (prompt tiles, H_CFG 0, 1, 3 or 4): stream-K for batches whose tiles do not fill whole waves of the gridDim.x blocks (a 1-D grid,
 // at most one block per SM), as gemm_fp8_tma.cu's F8N_SK: the tiles past the last full wave but one (all of them below two waves)
 // share their K steps evenly, one range per block after its tiles of the full waves; a range that starts inside a tile leaves its
 // partial sums (part: one slot of H_BM x H_BN floats per block, in the threads' register order) and raises its flag (flags[blockIdx.x]);
@@ -241,6 +243,20 @@
 #define H_BN 256
 #define H_WN 4
 #define H_STAGES 2
+#elif H_CFG == 4
+#ifndef H_C4BM
+#define H_C4BM 64
+#endif
+#ifndef H_C4BN
+#define H_C4BN 128
+#endif
+#ifndef H_C4STAGES
+#define H_C4STAGES 4
+#endif
+#define H_BM H_C4BM
+#define H_BN H_C4BN
+#define H_WN 2
+#define H_STAGES H_C4STAGES
 #else
 #ifndef H_DBN
 #define H_DBN 64

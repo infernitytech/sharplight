@@ -1,0 +1,1120 @@
+128:k2048n8192_c0_k0         0.0630 ms    68 TFLOPS  1689 MHz   69 W  11.1 mJ/launch  2.59 pJ/FLOP
+128:k2048n8192_c0_k1: no stream-K at 1 token tiles
+128:k2048n8192_c1_k0         0.0386 ms   111 TFLOPS  2340 MHz  171 W  7.1 mJ/launch  1.66 pJ/FLOP
+128:k2048n8192_c1_k1: no stream-K at 1 token tiles
+128:k2048n8192_c3_k0         0.0333 ms   129 TFLOPS  2340 MHz  216 W  7.7 mJ/launch  1.78 pJ/FLOP
+128:k2048n8192_c3_k1         0.0266 ms   162 TFLOPS  2142 MHz  257 W  9.7 mJ/launch  2.26 pJ/FLOP
+128:k2048n8192_t128x64x4_k0  0.0261 ms   164 TFLOPS  2295 MHz  268 W  9.8 mJ/launch  2.27 pJ/FLOP
+128:k2048n8192_t128x64x4_k1: no stream-K at 1 token tiles
+128:k2048n8192_t64x128x3_k0  0.0267 ms   161 TFLOPS  2250 MHz  261 W  7.3 mJ/launch  1.69 pJ/FLOP
+128:k2048n8192_t64x128x3_k1  0.0266 ms   161 TFLOPS  1979 MHz  262 W  7.2 mJ/launch  1.67 pJ/FLOP
+128:k2048n8192_t64x128x4_k0  0.0262 ms   164 TFLOPS  2200 MHz  259 W  7.2 mJ/launch  1.67 pJ/FLOP
+128:k2048n8192_t64x128x4_k1  0.0264 ms   163 TFLOPS  2032 MHz  278 W  7.2 mJ/launch  1.68 pJ/FLOP
+128:k2048n8192_t64x64x4_k0   0.0326 ms   132 TFLOPS  2007 MHz  263 W  9.2 mJ/launch  2.15 pJ/FLOP
+128:k2048n8192_t64x64x4_k1   0.0304 ms   141 TFLOPS  2212 MHz  259 W  8.1 mJ/launch  1.89 pJ/FLOP
+128:k2048n4096_c0_k0         0.0628 ms    34 TFLOPS  2347 MHz  226 W  9.1 mJ/launch  4.25 pJ/FLOP
+128:k2048n4096_c0_k1: no stream-K at 1 token tiles
+128:k2048n4096_c1_k0         0.0381 ms    56 TFLOPS  2355 MHz  140 W  6.7 mJ/launch  3.14 pJ/FLOP
+128:k2048n4096_c1_k1: no stream-K at 1 token tiles
+128:k2048n4096_c3_k0         0.0326 ms    66 TFLOPS  2348 MHz  162 W  6.7 mJ/launch  3.14 pJ/FLOP
+128:k2048n4096_c3_k1         0.0215 ms   100 TFLOPS  2280 MHz  217 W  6.4 mJ/launch  2.97 pJ/FLOP
+128:k2048n4096_t128x64x4_k0  0.0221 ms    97 TFLOPS  2327 MHz  259 W  6.0 mJ/launch  2.79 pJ/FLOP
+128:k2048n4096_t128x64x4_k1: no stream-K at 1 token tiles
+128:k2048n4096_t64x128x3_k0  0.0227 ms    94 TFLOPS  2340 MHz  217 W  6.0 mJ/launch  2.79 pJ/FLOP
+128:k2048n4096_t64x128x3_k1  0.0169 ms   127 TFLOPS  2206 MHz  245 W  4.8 mJ/launch  2.25 pJ/FLOP
+128:k2048n4096_t64x128x4_k0  0.0221 ms    97 TFLOPS  2299 MHz  251 W  6.0 mJ/launch  2.80 pJ/FLOP
+128:k2048n4096_t64x128x4_k1  0.0174 ms   123 TFLOPS  2285 MHz  254 W  5.0 mJ/launch  2.32 pJ/FLOP
+128:k2048n4096_t64x64x4_k0   0.0166 ms   129 TFLOPS  2212 MHz  284 W  4.7 mJ/launch  2.17 pJ/FLOP
+128:k2048n4096_t64x64x4_k1   0.0173 ms   124 TFLOPS  2077 MHz  264 W  4.8 mJ/launch  2.25 pJ/FLOP
+128:k4096n2048_c0_k0         0.1194 ms    18 TFLOPS  2349 MHz  224 W  15.1 mJ/launch  7.03 pJ/FLOP
+128:k4096n2048_c0_k1: no stream-K at 1 token tiles
+128:k4096n2048_c1_k0         0.0728 ms    29 TFLOPS  2343 MHz  126 W  10.6 mJ/launch  4.92 pJ/FLOP
+128:k4096n2048_c1_k1: no stream-K at 1 token tiles
+128:k4096n2048_c3_k0         0.0615 ms    35 TFLOPS  2344 MHz  137 W  9.7 mJ/launch  4.52 pJ/FLOP
+128:k4096n2048_c3_k1         0.0218 ms    98 TFLOPS  2309 MHz  194 W  6.5 mJ/launch  3.02 pJ/FLOP
+128:k4096n2048_t128x64x4_k0  0.0414 ms    52 TFLOPS  2340 MHz  243 W  7.8 mJ/launch  3.65 pJ/FLOP
+128:k4096n2048_t128x64x4_k1: no stream-K at 1 token tiles
+128:k4096n2048_t64x128x3_k0  0.0427 ms    50 TFLOPS  2348 MHz  164 W  7.8 mJ/launch  3.64 pJ/FLOP
+128:k4096n2048_t64x128x3_k1  0.0188 ms   114 TFLOPS  2291 MHz  201 W  5.5 mJ/launch  2.55 pJ/FLOP
+128:k4096n2048_t64x128x4_k0  0.0414 ms    52 TFLOPS  2348 MHz  248 W  5.9 mJ/launch  2.75 pJ/FLOP
+128:k4096n2048_t64x128x4_k1  0.0196 ms   110 TFLOPS  2272 MHz  211 W  5.7 mJ/launch  2.67 pJ/FLOP
+128:k4096n2048_t64x64x4_k0   0.0273 ms    79 TFLOPS  2325 MHz  254 W  7.2 mJ/launch  3.37 pJ/FLOP
+128:k4096n2048_t64x64x4_k1   0.0180 ms   119 TFLOPS  2201 MHz  243 W  5.1 mJ/launch  2.38 pJ/FLOP
+128:k2048n512_c0_k0          0.0627 ms     4 TFLOPS  2326 MHz  207 W  7.2 mJ/launch  26.97 pJ/FLOP
+128:k2048n512_c0_k1: no stream-K at 1 token tiles
+128:k2048n512_c1_k0          0.0379 ms     7 TFLOPS  2344 MHz  113 W  4.5 mJ/launch  16.76 pJ/FLOP
+128:k2048n512_c1_k1: no stream-K at 1 token tiles
+128:k2048n512_c3_k0          0.0326 ms     8 TFLOPS  2345 MHz  115 W  4.0 mJ/launch  14.83 pJ/FLOP
+128:k2048n512_c3_k1          0.0168 ms    16 TFLOPS  2343 MHz  121 W  2.3 mJ/launch  8.66 pJ/FLOP
+128:k2048n512_t128x64x4_k0   0.0219 ms    12 TFLOPS  2346 MHz  125 W  2.8 mJ/launch  10.45 pJ/FLOP
+128:k2048n512_t128x64x4_k1: no stream-K at 1 token tiles
+128:k2048n512_t64x128x3_k0   0.0223 ms    12 TFLOPS  2348 MHz  120 W  2.9 mJ/launch  10.70 pJ/FLOP
+128:k2048n512_t64x128x3_k1   0.0131 ms    21 TFLOPS  2344 MHz  128 W  2.1 mJ/launch  7.75 pJ/FLOP
+128:k2048n512_t64x128x4_k0   0.0217 ms    12 TFLOPS  2349 MHz  137 W  2.8 mJ/launch  10.45 pJ/FLOP
+128:k2048n512_t64x128x4_k1   0.0130 ms    21 TFLOPS  2341 MHz  128 W  2.1 mJ/launch  7.71 pJ/FLOP
+128:k2048n512_t64x64x4_k0    0.0145 ms    19 TFLOPS  2347 MHz  144 W  2.1 mJ/launch  7.81 pJ/FLOP
+128:k2048n512_t64x64x4_k1    0.0101 ms    27 TFLOPS  2325 MHz  145 W  1.8 mJ/launch  6.82 pJ/FLOP
+128:k8192n256_c0_k0          0.2335 ms     2 TFLOPS  2340 MHz  143 W  25.6 mJ/launch  47.67 pJ/FLOP
+128:k8192n256_c0_k1: no stream-K at 1 token tiles
+128:k8192n256_c1_k0          0.1424 ms     4 TFLOPS  2340 MHz  108 W  15.9 mJ/launch  29.70 pJ/FLOP
+128:k8192n256_c1_k1: no stream-K at 1 token tiles
+128:k8192n256_c3_k0          0.1189 ms     5 TFLOPS  2341 MHz  109 W  13.4 mJ/launch  24.92 pJ/FLOP
+128:k8192n256_c3_k1          0.0271 ms    20 TFLOPS  2340 MHz  116 W  3.7 mJ/launch  6.89 pJ/FLOP
+128:k8192n256_t128x64x4_k0   0.0804 ms     7 TFLOPS  2347 MHz  125 W  9.5 mJ/launch  17.61 pJ/FLOP
+128:k8192n256_t128x64x4_k1: no stream-K at 1 token tiles
+128:k8192n256_t64x128x3_k0   0.0829 ms     6 TFLOPS  2347 MHz  112 W  9.6 mJ/launch  17.91 pJ/FLOP
+128:k8192n256_t64x128x3_k1   0.0202 ms    27 TFLOPS  2340 MHz  123 W  3.2 mJ/launch  5.96 pJ/FLOP
+128:k8192n256_t64x128x4_k0   0.0805 ms     7 TFLOPS  2347 MHz  137 W  9.4 mJ/launch  17.51 pJ/FLOP
+128:k8192n256_t64x128x4_k1   0.0199 ms    27 TFLOPS  2347 MHz  126 W  3.2 mJ/launch  5.92 pJ/FLOP
+128:k8192n256_t64x64x4_k0    0.0523 ms    10 TFLOPS  2353 MHz  136 W  6.6 mJ/launch  12.21 pJ/FLOP
+128:k8192n256_t64x64x4_k1    0.0152 ms    35 TFLOPS  2332 MHz  137 W  2.8 mJ/launch  5.30 pJ/FLOP
+128:k2048n256_c0_k0          0.0616 ms     2 TFLOPS  2336 MHz  147 W  6.6 mJ/launch  49.09 pJ/FLOP
+128:k2048n256_c0_k1: no stream-K at 1 token tiles
+128:k2048n256_c1_k0          0.0379 ms     4 TFLOPS  2346 MHz  105 W  4.2 mJ/launch  31.13 pJ/FLOP
+128:k2048n256_c1_k1: no stream-K at 1 token tiles
+128:k2048n256_c3_k0          0.0325 ms     4 TFLOPS  2347 MHz  107 W  3.7 mJ/launch  27.32 pJ/FLOP
+128:k2048n256_c3_k1          0.0158 ms     9 TFLOPS  2347 MHz  112 W  2.0 mJ/launch  14.67 pJ/FLOP
+128:k2048n256_t128x64x4_k0   0.0217 ms     6 TFLOPS  2347 MHz  115 W  2.6 mJ/launch  19.19 pJ/FLOP
+128:k2048n256_t128x64x4_k1: no stream-K at 1 token tiles
+128:k2048n256_t64x128x3_k0   0.0224 ms     6 TFLOPS  2347 MHz  111 W  2.6 mJ/launch  19.58 pJ/FLOP
+128:k2048n256_t64x128x3_k1   0.0116 ms    12 TFLOPS  2342 MHz  115 W  1.5 mJ/launch  11.25 pJ/FLOP
+128:k2048n256_t64x128x4_k0   0.0218 ms     6 TFLOPS  2344 MHz  117 W  2.6 mJ/launch  19.05 pJ/FLOP
+128:k2048n256_t64x128x4_k1   0.0116 ms    12 TFLOPS  2340 MHz  114 W  1.5 mJ/launch  11.18 pJ/FLOP
+128:k2048n256_t64x64x4_k0    0.0144 ms     9 TFLOPS  2349 MHz  120 W  1.8 mJ/launch  13.61 pJ/FLOP
+128:k2048n256_t64x64x4_k1    0.0099 ms    13 TFLOPS  2339 MHz  121 W  1.4 mJ/launch  10.24 pJ/FLOP
+128:k512n2048_c0_k0          0.0198 ms    14 TFLOPS  2355 MHz  124 W  2.5 mJ/launch  9.24 pJ/FLOP
+128:k512n2048_c0_k1: no stream-K at 1 token tiles
+128:k512n2048_c1_k0          0.0120 ms    22 TFLOPS  2341 MHz  118 W  1.2 mJ/launch  4.52 pJ/FLOP
+128:k512n2048_c1_k1: no stream-K at 1 token tiles
+128:k512n2048_c3_k0          0.0110 ms    24 TFLOPS  2341 MHz  124 W  1.7 mJ/launch  6.23 pJ/FLOP
+128:k512n2048_c3_k1          0.0127 ms    21 TFLOPS  2340 MHz  141 W  2.1 mJ/launch  7.71 pJ/FLOP
+128:k512n2048_t128x64x4_k0   0.0073 ms    37 TFLOPS  2347 MHz  151 W  1.4 mJ/launch  5.03 pJ/FLOP
+128:k512n2048_t128x64x4_k1: no stream-K at 1 token tiles
+128:k512n2048_t64x128x3_k0   0.0075 ms    36 TFLOPS  2347 MHz  153 W  1.0 mJ/launch  3.83 pJ/FLOP
+128:k512n2048_t64x128x3_k1   0.0091 ms    30 TFLOPS  2333 MHz  162 W  1.7 mJ/launch  6.32 pJ/FLOP
+128:k512n2048_t64x128x4_k0   0.0073 ms    37 TFLOPS  2343 MHz  164 W  1.4 mJ/launch  5.03 pJ/FLOP
+128:k512n2048_t64x128x4_k1   0.0092 ms    29 TFLOPS  2339 MHz  159 W  1.7 mJ/launch  6.42 pJ/FLOP
+128:k512n2048_t64x64x4_k0    0.0050 ms    53 TFLOPS  2337 MHz  177 W  0.9 mJ/launch  3.44 pJ/FLOP
+128:k512n2048_t64x64x4_k1    0.0072 ms    37 TFLOPS  2332 MHz  210 W  1.9 mJ/launch  7.18 pJ/FLOP
+128:k5120n6144_c0_k0         0.1488 ms    54 TFLOPS  2347 MHz  213 W  25.1 mJ/launch  3.12 pJ/FLOP
+128:k5120n6144_c0_k1: no stream-K at 1 token tiles
+128:k5120n6144_c1_k0         0.0909 ms    89 TFLOPS  2342 MHz  164 W  20.2 mJ/launch  2.51 pJ/FLOP
+128:k5120n6144_c1_k1: no stream-K at 1 token tiles
+128:k5120n6144_c3_k0         0.0750 ms   107 TFLOPS  2343 MHz  203 W  20.3 mJ/launch  2.53 pJ/FLOP
+128:k5120n6144_c3_k1         0.0444 ms   182 TFLOPS  2257 MHz  246 W  11.9 mJ/launch  1.48 pJ/FLOP
+128:k5120n6144_t128x64x4_k0  0.0562 ms   143 TFLOPS  2240 MHz  286 W  15.7 mJ/launch  1.95 pJ/FLOP
+128:k5120n6144_t128x64x4_k1: no stream-K at 1 token tiles
+128:k5120n6144_t64x128x3_k0  0.0575 ms   140 TFLOPS  2248 MHz  255 W  16.2 mJ/launch  2.01 pJ/FLOP
+128:k5120n6144_t64x128x3_k1  0.0461 ms   175 TFLOPS  2230 MHz  244 W  12.3 mJ/launch  1.53 pJ/FLOP
+128:k5120n6144_t64x128x4_k0  0.0563 ms   143 TFLOPS  2250 MHz  283 W  15.8 mJ/launch  1.96 pJ/FLOP
+128:k5120n6144_t64x128x4_k1  0.0453 ms   178 TFLOPS  2072 MHz  268 W  12.2 mJ/launch  1.52 pJ/FLOP
+128:k5120n6144_t64x64x4_k0   0.0767 ms   105 TFLOPS  2263 MHz  274 W  23.2 mJ/launch  2.88 pJ/FLOP
+128:k5120n6144_t64x64x4_k1   0.0549 ms   147 TFLOPS  2137 MHz  286 W  15.0 mJ/launch  1.86 pJ/FLOP
+128:k6144n5120_c0_k0         0.1775 ms    45 TFLOPS  2321 MHz  220 W  28.8 mJ/launch  3.58 pJ/FLOP
+128:k6144n5120_c0_k1: no stream-K at 1 token tiles
+128:k6144n5120_c1_k0         0.1081 ms    75 TFLOPS  2347 MHz  160 W  22.5 mJ/launch  2.80 pJ/FLOP
+128:k6144n5120_c1_k1: no stream-K at 1 token tiles
+128:k6144n5120_c3_k0         0.0891 ms    90 TFLOPS  2347 MHz  187 W  21.9 mJ/launch  2.72 pJ/FLOP
+128:k6144n5120_c3_k1         0.0457 ms   176 TFLOPS  2055 MHz  243 W  12.2 mJ/launch  1.51 pJ/FLOP
+128:k6144n5120_t128x64x4_k0  0.0637 ms   126 TFLOPS  2224 MHz  278 W  18.8 mJ/launch  2.34 pJ/FLOP
+128:k6144n5120_t128x64x4_k1: no stream-K at 1 token tiles
+128:k6144n5120_t64x128x3_k0  0.0653 ms   123 TFLOPS  2343 MHz  249 W  19.1 mJ/launch  2.38 pJ/FLOP
+128:k6144n5120_t64x128x3_k1  0.0464 ms   174 TFLOPS  2169 MHz  251 W  12.2 mJ/launch  1.52 pJ/FLOP
+128:k6144n5120_t64x128x4_k0  0.0637 ms   126 TFLOPS  2340 MHz  281 W  18.8 mJ/launch  2.33 pJ/FLOP
+128:k6144n5120_t64x128x4_k1  0.0458 ms   176 TFLOPS  1923 MHz  283 W  12.3 mJ/launch  1.53 pJ/FLOP
+128:k6144n5120_t64x64x4_k0   0.0533 ms   151 TFLOPS  1929 MHz  261 W  14.3 mJ/launch  1.77 pJ/FLOP
+128:k6144n5120_t64x64x4_k1   0.0539 ms   149 TFLOPS  2182 MHz  267 W  19.5 mJ/launch  2.42 pJ/FLOP
+128:k5120n1024_c0_k0         0.1485 ms     9 TFLOPS  2347 MHz  224 W  18.3 mJ/launch  13.65 pJ/FLOP
+128:k5120n1024_c0_k1: no stream-K at 1 token tiles
+128:k5120n1024_c1_k0         0.0900 ms    15 TFLOPS  2355 MHz  120 W  11.5 mJ/launch  8.53 pJ/FLOP
+128:k5120n1024_c1_k1: no stream-K at 1 token tiles
+128:k5120n1024_c3_k0         0.0744 ms    18 TFLOPS  2356 MHz  123 W  9.9 mJ/launch  7.36 pJ/FLOP
+128:k5120n1024_c3_k1         0.0231 ms    58 TFLOPS  2332 MHz  150 W  5.3 mJ/launch  3.94 pJ/FLOP
+128:k5120n1024_t128x64x4_k0  0.0515 ms    26 TFLOPS  2347 MHz  194 W  8.0 mJ/launch  5.98 pJ/FLOP
+128:k5120n1024_t128x64x4_k1: no stream-K at 1 token tiles
+128:k5120n1024_t64x128x3_k0  0.0529 ms    25 TFLOPS  2347 MHz  142 W  8.2 mJ/launch  6.09 pJ/FLOP
+128:k5120n1024_t64x128x3_k1  0.0160 ms    84 TFLOPS  2325 MHz  181 W  5.0 mJ/launch  3.72 pJ/FLOP
+128:k5120n1024_t64x128x4_k0  0.0515 ms    26 TFLOPS  2347 MHz  231 W  8.0 mJ/launch  5.99 pJ/FLOP
+128:k5120n1024_t64x128x4_k1  0.0160 ms    84 TFLOPS  2326 MHz  194 W  5.0 mJ/launch  3.74 pJ/FLOP
+128:k5120n1024_t64x64x4_k0   0.0337 ms    40 TFLOPS  2343 MHz  236 W  6.2 mJ/launch  4.64 pJ/FLOP
+128:k5120n1024_t64x64x4_k1   0.0152 ms    88 TFLOPS  2268 MHz  211 W  4.5 mJ/launch  3.37 pJ/FLOP
+256:k2048n8192_c0_k0         0.0634 ms   135 TFLOPS  2324 MHz  267 W  18.3 mJ/launch  2.13 pJ/FLOP
+256:k2048n8192_c0_k1         0.0466 ms   184 TFLOPS  2227 MHz  258 W  12.4 mJ/launch  1.44 pJ/FLOP
+256:k2048n8192_c1_k0         0.0458 ms   187 TFLOPS  2227 MHz  274 W  12.6 mJ/launch  1.46 pJ/FLOP
+256:k2048n8192_c1_k1         0.0440 ms   195 TFLOPS  1898 MHz  275 W  11.8 mJ/launch  1.38 pJ/FLOP
+256:k2048n8192_c3_k0         0.0446 ms   192 TFLOPS  2117 MHz  262 W  16.1 mJ/launch  1.87 pJ/FLOP
+256:k2048n8192_c3_k1         0.0437 ms   197 TFLOPS  1890 MHz  280 W  16.0 mJ/launch  1.86 pJ/FLOP
+256:k2048n8192_t128x64x4_k0  0.0544 ms   158 TFLOPS  1831 MHz  271 W  14.6 mJ/launch  1.70 pJ/FLOP
+256:k2048n8192_t128x64x4_k1  0.0487 ms   176 TFLOPS  2190 MHz  257 W  13.0 mJ/launch  1.52 pJ/FLOP
+256:k2048n8192_t64x128x3_k0  0.0555 ms   155 TFLOPS  2030 MHz  288 W  15.1 mJ/launch  1.76 pJ/FLOP
+256:k2048n8192_t64x128x3_k1  0.0484 ms   177 TFLOPS  1926 MHz  269 W  12.8 mJ/launch  1.49 pJ/FLOP
+256:k2048n8192_t64x128x4_k0  0.0546 ms   157 TFLOPS  2242 MHz  280 W  19.4 mJ/launch  2.26 pJ/FLOP
+256:k2048n8192_t64x128x4_k1  0.0483 ms   178 TFLOPS  1819 MHz  280 W  13.2 mJ/launch  1.54 pJ/FLOP
+256:k2048n8192_t64x64x4_k0   0.0557 ms   154 TFLOPS  1976 MHz  259 W  14.8 mJ/launch  1.73 pJ/FLOP
+256:k2048n8192_t64x64x4_k1   0.0567 ms   152 TFLOPS  2077 MHz  274 W  15.3 mJ/launch  1.78 pJ/FLOP
+256:k2048n4096_c0_k0         0.0627 ms    68 TFLOPS  2300 MHz  246 W  12.9 mJ/launch  3.00 pJ/FLOP
+256:k2048n4096_c0_k1         0.0371 ms   116 TFLOPS  2283 MHz  211 W  10.9 mJ/launch  2.54 pJ/FLOP
+256:k2048n4096_c1_k0         0.0382 ms   112 TFLOPS  2347 MHz  250 W  10.8 mJ/launch  2.52 pJ/FLOP
+256:k2048n4096_c1_k1         0.0271 ms   158 TFLOPS  2212 MHz  262 W  7.4 mJ/launch  1.72 pJ/FLOP
+256:k2048n4096_c3_k0         0.0339 ms   127 TFLOPS  2272 MHz  281 W  10.1 mJ/launch  2.34 pJ/FLOP
+256:k2048n4096_c3_k1         0.0277 ms   155 TFLOPS  2164 MHz  259 W  7.5 mJ/launch  1.75 pJ/FLOP
+256:k2048n4096_t128x64x4_k0  0.0273 ms   157 TFLOPS  2220 MHz  270 W  7.3 mJ/launch  1.70 pJ/FLOP
+256:k2048n4096_t128x64x4_k1  0.0272 ms   158 TFLOPS  1878 MHz  283 W  7.4 mJ/launch  1.72 pJ/FLOP
+256:k2048n4096_t64x128x3_k0  0.0277 ms   155 TFLOPS  2106 MHz  255 W  10.0 mJ/launch  2.34 pJ/FLOP
+256:k2048n4096_t64x128x3_k1  0.0277 ms   155 TFLOPS  2130 MHz  284 W  7.5 mJ/launch  1.75 pJ/FLOP
+256:k2048n4096_t64x128x4_k0  0.0273 ms   157 TFLOPS  1926 MHz  278 W  7.3 mJ/launch  1.71 pJ/FLOP
+256:k2048n4096_t64x128x4_k1  0.0272 ms   158 TFLOPS  2153 MHz  260 W  7.4 mJ/launch  1.72 pJ/FLOP
+256:k2048n4096_t64x64x4_k0   0.0335 ms   128 TFLOPS  2152 MHz  281 W  12.3 mJ/launch  2.85 pJ/FLOP
+256:k2048n4096_t64x64x4_k1   0.0312 ms   138 TFLOPS  1941 MHz  270 W  11.2 mJ/launch  2.60 pJ/FLOP
+256:k4096n2048_c0_k0         0.1198 ms    36 TFLOPS  2313 MHz  228 W  19.3 mJ/launch  4.49 pJ/FLOP
+256:k4096n2048_c0_k1         0.0387 ms   111 TFLOPS  2316 MHz  192 W  11.7 mJ/launch  2.73 pJ/FLOP
+256:k4096n2048_c1_k0         0.0726 ms    59 TFLOPS  2356 MHz  257 W  14.5 mJ/launch  3.38 pJ/FLOP
+256:k4096n2048_c1_k1         0.0298 ms   144 TFLOPS  2197 MHz  217 W  8.3 mJ/launch  1.93 pJ/FLOP
+256:k4096n2048_c3_k0         0.0613 ms    70 TFLOPS  2290 MHz  244 W  14.2 mJ/launch  3.31 pJ/FLOP
+256:k4096n2048_c3_k1         0.0305 ms   141 TFLOPS  2260 MHz  212 W  8.4 mJ/launch  1.95 pJ/FLOP
+256:k4096n2048_t128x64x4_k0  0.0416 ms   103 TFLOPS  2347 MHz  275 W  9.3 mJ/launch  2.17 pJ/FLOP
+256:k4096n2048_t128x64x4_k1  0.0283 ms   152 TFLOPS  2070 MHz  276 W  10.4 mJ/launch  2.41 pJ/FLOP
+256:k4096n2048_t64x128x3_k0  0.0429 ms   100 TFLOPS  2260 MHz  264 W  12.6 mJ/launch  2.93 pJ/FLOP
+256:k4096n2048_t64x128x3_k1  0.0280 ms   153 TFLOPS  2146 MHz  256 W  7.6 mJ/launch  1.77 pJ/FLOP
+256:k4096n2048_t64x128x4_k0  0.0417 ms   103 TFLOPS  2347 MHz  269 W  12.2 mJ/launch  2.85 pJ/FLOP
+256:k4096n2048_t64x128x4_k1  0.0282 ms   152 TFLOPS  2167 MHz  273 W  7.6 mJ/launch  1.76 pJ/FLOP
+256:k4096n2048_t64x64x4_k0   0.0331 ms   130 TFLOPS  1959 MHz  281 W  8.8 mJ/launch  2.06 pJ/FLOP
+256:k4096n2048_t64x64x4_k1   0.0305 ms   141 TFLOPS  2172 MHz  262 W  11.0 mJ/launch  2.55 pJ/FLOP
+256:k2048n512_c0_k0          0.0626 ms     9 TFLOPS  2347 MHz  237 W  8.0 mJ/launch  14.81 pJ/FLOP
+256:k2048n512_c0_k1          0.0295 ms    18 TFLOPS  2340 MHz  131 W  4.5 mJ/launch  8.35 pJ/FLOP
+256:k2048n512_c1_k0          0.0379 ms    14 TFLOPS  2355 MHz  140 W  5.0 mJ/launch  9.35 pJ/FLOP
+256:k2048n512_c1_k1          0.0200 ms    27 TFLOPS  2348 MHz  140 W  2.6 mJ/launch  4.77 pJ/FLOP
+256:k2048n512_c3_k0          0.0325 ms    17 TFLOPS  2353 MHz  148 W  4.6 mJ/launch  8.59 pJ/FLOP
+256:k2048n512_c3_k1          0.0170 ms    32 TFLOPS  2343 MHz  144 W  3.1 mJ/launch  5.71 pJ/FLOP
+256:k2048n512_t128x64x4_k0   0.0218 ms    25 TFLOPS  2343 MHz  161 W  3.5 mJ/launch  6.48 pJ/FLOP
+256:k2048n512_t128x64x4_k1   0.0133 ms    40 TFLOPS  2336 MHz  162 W  2.9 mJ/launch  5.33 pJ/FLOP
+256:k2048n512_t64x128x3_k0   0.0225 ms    24 TFLOPS  2341 MHz  185 W  3.6 mJ/launch  6.65 pJ/FLOP
+256:k2048n512_t64x128x3_k1   0.0131 ms    41 TFLOPS  2332 MHz  162 W  2.8 mJ/launch  5.26 pJ/FLOP
+256:k2048n512_t64x128x4_k0   0.0219 ms    25 TFLOPS  2347 MHz  182 W  3.5 mJ/launch  6.49 pJ/FLOP
+256:k2048n512_t64x128x4_k1   0.0131 ms    41 TFLOPS  2320 MHz  165 W  2.8 mJ/launch  5.30 pJ/FLOP
+256:k2048n512_t64x64x4_k0    0.0145 ms    37 TFLOPS  2343 MHz  185 W  2.7 mJ/launch  5.09 pJ/FLOP
+256:k2048n512_t64x64x4_k1    0.0103 ms    52 TFLOPS  2333 MHz  201 W  3.1 mJ/launch  5.73 pJ/FLOP
+256:k8192n256_c0_k0          0.2346 ms     5 TFLOPS  2336 MHz  207 W  27.9 mJ/launch  25.96 pJ/FLOP
+256:k8192n256_c0_k1          0.0495 ms    22 TFLOPS  2340 MHz  124 W  7.0 mJ/launch  6.56 pJ/FLOP
+256:k8192n256_c1_k0          0.1422 ms     8 TFLOPS  2342 MHz  132 W  17.4 mJ/launch  16.17 pJ/FLOP
+256:k8192n256_c1_k1          0.0312 ms    34 TFLOPS  2340 MHz  130 W  5.2 mJ/launch  4.86 pJ/FLOP
+256:k8192n256_c3_k0          0.1189 ms     9 TFLOPS  2347 MHz  147 W  14.8 mJ/launch  13.81 pJ/FLOP
+256:k8192n256_c3_k1          0.0274 ms    39 TFLOPS  2340 MHz  133 W  5.0 mJ/launch  4.62 pJ/FLOP
+256:k8192n256_t128x64x4_k0   0.0802 ms    13 TFLOPS  2355 MHz  153 W  10.3 mJ/launch  9.58 pJ/FLOP
+256:k8192n256_t128x64x4_k1   0.0202 ms    53 TFLOPS  2326 MHz  153 W  4.5 mJ/launch  4.23 pJ/FLOP
+256:k8192n256_t64x128x3_k0   0.0826 ms    13 TFLOPS  2350 MHz  172 W  10.6 mJ/launch  9.85 pJ/FLOP
+256:k8192n256_t64x128x3_k1   0.0204 ms    53 TFLOPS  2334 MHz  151 W  4.6 mJ/launch  4.24 pJ/FLOP
+256:k8192n256_t64x128x4_k0   0.0803 ms    13 TFLOPS  2346 MHz  176 W  10.3 mJ/launch  9.56 pJ/FLOP
+256:k8192n256_t64x128x4_k1   0.0202 ms    53 TFLOPS  2334 MHz  147 W  4.5 mJ/launch  4.17 pJ/FLOP
+256:k8192n256_t64x64x4_k0    0.0526 ms    20 TFLOPS  2342 MHz  182 W  8.1 mJ/launch  7.51 pJ/FLOP
+256:k8192n256_t64x64x4_k1    0.0165 ms    65 TFLOPS  2326 MHz  177 W  4.9 mJ/launch  4.60 pJ/FLOP
+256:k2048n256_c0_k0          0.0627 ms     4 TFLOPS  2340 MHz  228 W  7.3 mJ/launch  27.32 pJ/FLOP
+256:k2048n256_c0_k1          0.0275 ms    10 TFLOPS  2347 MHz  117 W  3.5 mJ/launch  12.94 pJ/FLOP
+256:k2048n256_c1_k0          0.0379 ms     7 TFLOPS  2347 MHz  120 W  4.6 mJ/launch  17.05 pJ/FLOP
+256:k2048n256_c1_k1          0.0179 ms    15 TFLOPS  2340 MHz  120 W  2.4 mJ/launch  8.81 pJ/FLOP
+256:k2048n256_c3_k0          0.0325 ms     8 TFLOPS  2346 MHz  122 W  3.0 mJ/launch  11.13 pJ/FLOP
+256:k2048n256_c3_k1          0.0159 ms    17 TFLOPS  2342 MHz  123 W  2.2 mJ/launch  8.37 pJ/FLOP
+256:k2048n256_t128x64x4_k0   0.0217 ms    12 TFLOPS  2348 MHz  128 W  2.8 mJ/launch  10.45 pJ/FLOP
+256:k2048n256_t128x64x4_k1   0.0130 ms    21 TFLOPS  2347 MHz  129 W  2.1 mJ/launch  7.76 pJ/FLOP
+256:k2048n256_t64x128x3_k0   0.0224 ms    12 TFLOPS  2349 MHz  141 W  2.9 mJ/launch  10.71 pJ/FLOP
+256:k2048n256_t64x128x3_k1   0.0118 ms    23 TFLOPS  2340 MHz  128 W  1.9 mJ/launch  7.08 pJ/FLOP
+256:k2048n256_t64x128x4_k0   0.0217 ms    12 TFLOPS  2355 MHz  141 W  2.8 mJ/launch  10.45 pJ/FLOP
+256:k2048n256_t64x128x4_k1   0.0117 ms    23 TFLOPS  2340 MHz  130 W  1.9 mJ/launch  7.11 pJ/FLOP
+256:k2048n256_t64x64x4_k0    0.0145 ms    19 TFLOPS  2347 MHz  143 W  2.1 mJ/launch  7.80 pJ/FLOP
+256:k2048n256_t64x64x4_k1    0.0100 ms    27 TFLOPS  2330 MHz  145 W  1.8 mJ/launch  6.84 pJ/FLOP
+256:k512n2048_c0_k0          0.0199 ms    27 TFLOPS  2341 MHz  153 W  2.9 mJ/launch  5.43 pJ/FLOP
+256:k512n2048_c0_k1          0.0210 ms    26 TFLOPS  2344 MHz  140 W  3.4 mJ/launch  6.39 pJ/FLOP
+256:k512n2048_c1_k0          0.0122 ms    44 TFLOPS  2342 MHz  155 W  1.6 mJ/launch  3.07 pJ/FLOP
+256:k512n2048_c1_k1          0.0130 ms    41 TFLOPS  2332 MHz  168 W  2.7 mJ/launch  5.10 pJ/FLOP
+256:k512n2048_c3_k0          0.0111 ms    48 TFLOPS  2347 MHz  183 W  1.9 mJ/launch  3.49 pJ/FLOP
+256:k512n2048_c3_k1          0.0127 ms    42 TFLOPS  2329 MHz  184 W  2.9 mJ/launch  5.34 pJ/FLOP
+256:k512n2048_t128x64x4_k0   0.0074 ms    73 TFLOPS  2329 MHz  205 W  2.0 mJ/launch  3.64 pJ/FLOP
+256:k512n2048_t128x64x4_k1   0.0097 ms    55 TFLOPS  2330 MHz  231 W  3.0 mJ/launch  5.50 pJ/FLOP
+256:k512n2048_t64x128x3_k0   0.0076 ms    71 TFLOPS  2340 MHz  245 W  2.0 mJ/launch  3.68 pJ/FLOP
+256:k512n2048_t64x128x3_k1   0.0095 ms    56 TFLOPS  2332 MHz  232 W  3.0 mJ/launch  5.54 pJ/FLOP
+256:k512n2048_t64x128x4_k0   0.0074 ms    72 TFLOPS  2332 MHz  260 W  1.5 mJ/launch  2.72 pJ/FLOP
+256:k512n2048_t64x128x4_k1   0.0097 ms    56 TFLOPS  2319 MHz  240 W  2.9 mJ/launch  5.46 pJ/FLOP
+256:k512n2048_t64x64x4_k0    0.0054 ms   100 TFLOPS  2243 MHz  266 W  1.7 mJ/launch  3.15 pJ/FLOP
+256:k512n2048_t64x64x4_k1    0.0079 ms    68 TFLOPS  2275 MHz  265 W  2.5 mJ/launch  4.58 pJ/FLOP
+256:k5120n6144_c0_k0         0.1492 ms   108 TFLOPS  2337 MHz  261 W  36.1 mJ/launch  2.24 pJ/FLOP
+256:k5120n6144_c0_k1         0.0754 ms   214 TFLOPS  2197 MHz  237 W  27.2 mJ/launch  1.69 pJ/FLOP
+256:k5120n6144_c1_k0         0.0971 ms   166 TFLOPS  2143 MHz  281 W  27.9 mJ/launch  1.73 pJ/FLOP
+256:k5120n6144_c1_k1         0.0752 ms   214 TFLOPS  2154 MHz  257 W  20.3 mJ/launch  1.26 pJ/FLOP
+256:k5120n6144_c3_k0         0.0921 ms   175 TFLOPS  2205 MHz  285 W  24.9 mJ/launch  1.55 pJ/FLOP
+256:k5120n6144_c3_k1         0.0770 ms   209 TFLOPS  1775 MHz  276 W  21.0 mJ/launch  1.30 pJ/FLOP
+256:k5120n6144_t128x64x4_k0  0.1168 ms   138 TFLOPS  2107 MHz  253 W  34.1 mJ/launch  2.11 pJ/FLOP
+256:k5120n6144_t128x64x4_k1  0.0860 ms   187 TFLOPS  1866 MHz  279 W  23.3 mJ/launch  1.45 pJ/FLOP
+256:k5120n6144_t64x128x3_k0  0.1189 ms   135 TFLOPS  2067 MHz  271 W  35.0 mJ/launch  2.17 pJ/FLOP
+256:k5120n6144_t64x128x3_k1  0.0850 ms   190 TFLOPS  2190 MHz  268 W  30.7 mJ/launch  1.91 pJ/FLOP
+256:k5120n6144_t64x128x4_k0  0.1170 ms   138 TFLOPS  2175 MHz  277 W  33.5 mJ/launch  2.08 pJ/FLOP
+256:k5120n6144_t64x128x4_k1  0.0845 ms   191 TFLOPS  1845 MHz  280 W  30.6 mJ/launch  1.90 pJ/FLOP
+256:k5120n6144_t64x64x4_k0   0.1222 ms   132 TFLOPS  2071 MHz  257 W  44.2 mJ/launch  2.74 pJ/FLOP
+256:k5120n6144_t64x64x4_k1   0.1024 ms   157 TFLOPS  2017 MHz  277 W  27.5 mJ/launch  1.71 pJ/FLOP
+256:k6144n5120_c0_k0         0.1774 ms    91 TFLOPS  2267 MHz  252 W  40.3 mJ/launch  2.50 pJ/FLOP
+256:k6144n5120_c0_k1         0.0777 ms   207 TFLOPS  2087 MHz  227 W  27.5 mJ/launch  1.71 pJ/FLOP
+256:k6144n5120_c1_k0         0.1107 ms   145 TFLOPS  2283 MHz  260 W  32.9 mJ/launch  2.04 pJ/FLOP
+256:k6144n5120_c1_k1         0.0764 ms   211 TFLOPS  1972 MHz  282 W  27.6 mJ/launch  1.71 pJ/FLOP
+256:k6144n5120_c3_k0         0.1016 ms   159 TFLOPS  1973 MHz  272 W  27.6 mJ/launch  1.72 pJ/FLOP
+256:k6144n5120_c3_k1         0.0783 ms   206 TFLOPS  2190 MHz  258 W  21.4 mJ/launch  1.33 pJ/FLOP
+256:k6144n5120_t128x64x4_k0  0.0849 ms   190 TFLOPS  1854 MHz  286 W  23.0 mJ/launch  1.43 pJ/FLOP
+256:k6144n5120_t128x64x4_k1  0.0845 ms   191 TFLOPS  1843 MHz  264 W  23.1 mJ/launch  1.44 pJ/FLOP
+256:k6144n5120_t64x128x3_k0  0.0865 ms   186 TFLOPS  2190 MHz  277 W  31.1 mJ/launch  1.93 pJ/FLOP
+256:k6144n5120_t64x128x3_k1  0.0858 ms   188 TFLOPS  1772 MHz  286 W  23.1 mJ/launch  1.44 pJ/FLOP
+256:k6144n5120_t64x128x4_k0  0.0845 ms   191 TFLOPS  1939 MHz  258 W  23.0 mJ/launch  1.43 pJ/FLOP
+256:k6144n5120_t64x128x4_k1  0.0845 ms   191 TFLOPS  2092 MHz  268 W  22.5 mJ/launch  1.40 pJ/FLOP
+256:k6144n5120_t64x64x4_k0   0.1066 ms   151 TFLOPS  1795 MHz  281 W  38.9 mJ/launch  2.41 pJ/FLOP
+256:k6144n5120_t64x64x4_k1   0.1045 ms   154 TFLOPS  2009 MHz  257 W  27.9 mJ/launch  1.73 pJ/FLOP
+256:k5120n1024_c0_k0         0.1477 ms    18 TFLOPS  2356 MHz  231 W  20.1 mJ/launch  7.49 pJ/FLOP
+256:k5120n1024_c0_k1         0.0407 ms    66 TFLOPS  2340 MHz  153 W  9.3 mJ/launch  3.47 pJ/FLOP
+256:k5120n1024_c1_k0         0.0905 ms    30 TFLOPS  2347 MHz  193 W  14.2 mJ/launch  5.27 pJ/FLOP
+256:k5120n1024_c1_k1         0.0258 ms   104 TFLOPS  2326 MHz  201 W  7.8 mJ/launch  2.91 pJ/FLOP
+256:k5120n1024_c3_k0         0.0747 ms    36 TFLOPS  2344 MHz  231 W  12.9 mJ/launch  4.79 pJ/FLOP
+256:k5120n1024_c3_k1         0.0252 ms   107 TFLOPS  2252 MHz  203 W  7.4 mJ/launch  2.77 pJ/FLOP
+256:k5120n1024_t128x64x4_k0  0.0515 ms    52 TFLOPS  2318 MHz  244 W  10.6 mJ/launch  3.93 pJ/FLOP
+256:k5120n1024_t128x64x4_k1  0.0222 ms   121 TFLOPS  2325 MHz  201 W  6.5 mJ/launch  2.41 pJ/FLOP
+256:k5120n1024_t64x128x3_k0  0.0530 ms    51 TFLOPS  2355 MHz  251 W  10.8 mJ/launch  4.02 pJ/FLOP
+256:k5120n1024_t64x128x3_k1  0.0219 ms   123 TFLOPS  2232 MHz  212 W  6.3 mJ/launch  2.34 pJ/FLOP
+256:k5120n1024_t64x128x4_k0  0.0516 ms    52 TFLOPS  2311 MHz  231 W  10.6 mJ/launch  3.95 pJ/FLOP
+256:k5120n1024_t64x128x4_k1  0.0222 ms   121 TFLOPS  2317 MHz  207 W  6.6 mJ/launch  2.44 pJ/FLOP
+256:k5120n1024_t64x64x4_k0   0.0340 ms    79 TFLOPS  2335 MHz  270 W  9.5 mJ/launch  3.54 pJ/FLOP
+256:k5120n1024_t64x64x4_k1   0.0220 ms   122 TFLOPS  2169 MHz  256 W  6.1 mJ/launch  2.29 pJ/FLOP
+512:k2048n8192_c0_k0         0.0806 ms   213 TFLOPS  2221 MHz  261 W  21.3 mJ/launch  1.24 pJ/FLOP
+512:k2048n8192_c0_k1         0.0748 ms   230 TFLOPS  1840 MHz  285 W  20.4 mJ/launch  1.19 pJ/FLOP
+512:k2048n8192_c1_k0         0.0939 ms   183 TFLOPS  1878 MHz  270 W  33.8 mJ/launch  1.97 pJ/FLOP
+512:k2048n8192_c1_k1         0.0798 ms   215 TFLOPS  2182 MHz  274 W  21.6 mJ/launch  1.26 pJ/FLOP
+512:k2048n8192_c3_k0         0.0949 ms   181 TFLOPS  1872 MHz  285 W  25.5 mJ/launch  1.49 pJ/FLOP
+512:k2048n8192_c3_k1         0.0806 ms   213 TFLOPS  1828 MHz  267 W  22.0 mJ/launch  1.28 pJ/FLOP
+512:k2048n8192_t128x64x4_k0  0.0902 ms   190 TFLOPS  2145 MHz  277 W  33.0 mJ/launch  1.92 pJ/FLOP
+512:k2048n8192_t128x64x4_k1  0.0905 ms   190 TFLOPS  1729 MHz  285 W  24.2 mJ/launch  1.41 pJ/FLOP
+512:k2048n8192_t64x128x3_k0  0.0918 ms   187 TFLOPS  1904 MHz  257 W  25.1 mJ/launch  1.46 pJ/FLOP
+512:k2048n8192_t64x128x3_k1  0.0927 ms   185 TFLOPS  2107 MHz  267 W  25.4 mJ/launch  1.48 pJ/FLOP
+512:k2048n8192_t64x128x4_k0  0.0901 ms   191 TFLOPS  1729 MHz  278 W  33.1 mJ/launch  1.93 pJ/FLOP
+512:k2048n8192_t64x128x4_k1  0.0913 ms   188 TFLOPS  1966 MHz  255 W  24.4 mJ/launch  1.42 pJ/FLOP
+512:k2048n8192_t64x64x4_k0   0.1108 ms   155 TFLOPS  2070 MHz  285 W  30.0 mJ/launch  1.75 pJ/FLOP
+512:k2048n8192_t64x64x4_k1   0.1102 ms   156 TFLOPS  1749 MHz  278 W  39.9 mJ/launch  2.32 pJ/FLOP
+512:k2048n4096_c0_k0         0.0632 ms   136 TFLOPS  2215 MHz  261 W  19.0 mJ/launch  2.21 pJ/FLOP
+512:k2048n4096_c0_k1         0.0472 ms   182 TFLOPS  2287 MHz  271 W  16.9 mJ/launch  1.97 pJ/FLOP
+512:k2048n4096_c1_k0         0.0468 ms   184 TFLOPS  2130 MHz  285 W  16.5 mJ/launch  1.92 pJ/FLOP
+512:k2048n4096_c1_k1         0.0445 ms   193 TFLOPS  1919 MHz  274 W  15.8 mJ/launch  1.84 pJ/FLOP
+512:k2048n4096_c3_k0         0.0449 ms   191 TFLOPS  2182 MHz  275 W  11.8 mJ/launch  1.38 pJ/FLOP
+512:k2048n4096_c3_k1         0.0449 ms   191 TFLOPS  1739 MHz  289 W  12.0 mJ/launch  1.40 pJ/FLOP
+512:k2048n4096_t128x64x4_k0  0.0548 ms   157 TFLOPS  1889 MHz  265 W  19.7 mJ/launch  2.30 pJ/FLOP
+512:k2048n4096_t128x64x4_k1  0.0489 ms   176 TFLOPS  2175 MHz  266 W  17.8 mJ/launch  2.07 pJ/FLOP
+512:k2048n4096_t64x128x3_k0  0.0557 ms   154 TFLOPS  1916 MHz  280 W  14.9 mJ/launch  1.73 pJ/FLOP
+512:k2048n4096_t64x128x3_k1  0.0499 ms   172 TFLOPS  2011 MHz  259 W  13.4 mJ/launch  1.56 pJ/FLOP
+512:k2048n4096_t64x128x4_k0  0.0548 ms   157 TFLOPS  2190 MHz  272 W  14.6 mJ/launch  1.70 pJ/FLOP
+512:k2048n4096_t64x128x4_k1  0.0495 ms   174 TFLOPS  1813 MHz  280 W  17.6 mJ/launch  2.05 pJ/FLOP
+512:k2048n4096_t64x64x4_k0   0.0557 ms   154 TFLOPS  2031 MHz  261 W  20.1 mJ/launch  2.34 pJ/FLOP
+512:k2048n4096_t64x64x4_k1   0.0578 ms   149 TFLOPS  2062 MHz  276 W  15.6 mJ/launch  1.81 pJ/FLOP
+512:k4096n2048_c0_k0         0.1196 ms    72 TFLOPS  2270 MHz  243 W  25.1 mJ/launch  2.92 pJ/FLOP
+512:k4096n2048_c0_k1         0.0523 ms   164 TFLOPS  2182 MHz  217 W  14.5 mJ/launch  1.68 pJ/FLOP
+512:k4096n2048_c1_k0         0.0730 ms   118 TFLOPS  2321 MHz  256 W  20.8 mJ/launch  2.42 pJ/FLOP
+512:k4096n2048_c1_k1         0.0453 ms   190 TFLOPS  2190 MHz  267 W  16.1 mJ/launch  1.88 pJ/FLOP
+512:k4096n2048_c3_k0         0.0647 ms   133 TFLOPS  2310 MHz  284 W  19.0 mJ/launch  2.21 pJ/FLOP
+512:k4096n2048_c3_k1         0.0458 ms   188 TFLOPS  2030 MHz  268 W  16.7 mJ/launch  1.94 pJ/FLOP
+512:k4096n2048_t128x64x4_k0  0.0527 ms   163 TFLOPS  2242 MHz  260 W  13.9 mJ/launch  1.61 pJ/FLOP
+512:k4096n2048_t128x64x4_k1  0.0479 ms   179 TFLOPS  1800 MHz  284 W  14.3 mJ/launch  1.66 pJ/FLOP
+512:k4096n2048_t64x128x3_k0  0.0536 ms   160 TFLOPS  1895 MHz  283 W  18.9 mJ/launch  2.20 pJ/FLOP
+512:k4096n2048_t64x128x3_k1  0.0490 ms   175 TFLOPS  2106 MHz  261 W  17.6 mJ/launch  2.05 pJ/FLOP
+512:k4096n2048_t64x128x4_k0  0.0526 ms   163 TFLOPS  2160 MHz  276 W  14.1 mJ/launch  1.65 pJ/FLOP
+512:k4096n2048_t64x128x4_k1  0.0481 ms   179 TFLOPS  1799 MHz  280 W  12.8 mJ/launch  1.49 pJ/FLOP
+512:k4096n2048_t64x64x4_k0   0.0670 ms   128 TFLOPS  2167 MHz  262 W  18.0 mJ/launch  2.10 pJ/FLOP
+512:k4096n2048_t64x64x4_k1   0.0567 ms   152 TFLOPS  1942 MHz  284 W  20.3 mJ/launch  2.36 pJ/FLOP
+512:k2048n512_c0_k0          0.0624 ms    17 TFLOPS  2211 MHz  227 W  8.6 mJ/launch  8.02 pJ/FLOP
+512:k2048n512_c0_k1          0.0296 ms    36 TFLOPS  2350 MHz  145 W  5.3 mJ/launch  4.93 pJ/FLOP
+512:k2048n512_c1_k0          0.0381 ms    28 TFLOPS  2347 MHz  161 W  6.0 mJ/launch  5.59 pJ/FLOP
+512:k2048n512_c1_k1          0.0199 ms    54 TFLOPS  2337 MHz  164 W  4.5 mJ/launch  4.18 pJ/FLOP
+512:k2048n512_c3_k0          0.0327 ms    33 TFLOPS  2347 MHz  192 W  5.5 mJ/launch  5.12 pJ/FLOP
+512:k2048n512_c3_k1          0.0170 ms    63 TFLOPS  2325 MHz  177 W  3.4 mJ/launch  3.15 pJ/FLOP
+512:k2048n512_t128x64x4_k0   0.0219 ms    49 TFLOPS  2347 MHz  226 W  4.5 mJ/launch  4.16 pJ/FLOP
+512:k2048n512_t128x64x4_k1   0.0140 ms    77 TFLOPS  2302 MHz  224 W  4.2 mJ/launch  3.94 pJ/FLOP
+512:k2048n512_t64x128x3_k0   0.0226 ms    48 TFLOPS  2346 MHz  239 W  4.5 mJ/launch  4.21 pJ/FLOP
+512:k2048n512_t64x128x3_k1   0.0141 ms    76 TFLOPS  2310 MHz  219 W  4.3 mJ/launch  3.99 pJ/FLOP
+512:k2048n512_t64x128x4_k0   0.0220 ms    49 TFLOPS  2331 MHz  236 W  4.4 mJ/launch  4.13 pJ/FLOP
+512:k2048n512_t64x128x4_k1   0.0142 ms    75 TFLOPS  2317 MHz  212 W  4.3 mJ/launch  4.01 pJ/FLOP
+512:k2048n512_t64x64x4_k0    0.0146 ms    73 TFLOPS  2330 MHz  270 W  4.0 mJ/launch  3.74 pJ/FLOP
+512:k2048n512_t64x64x4_k1    0.0120 ms    89 TFLOPS  2309 MHz  258 W  3.6 mJ/launch  3.33 pJ/FLOP
+512:k8192n256_c0_k0          0.2344 ms     9 TFLOPS  2340 MHz  241 W  29.4 mJ/launch  13.68 pJ/FLOP
+512:k8192n256_c0_k1          0.0498 ms    43 TFLOPS  2340 MHz  135 W  8.8 mJ/launch  4.08 pJ/FLOP
+512:k8192n256_c1_k0          0.1417 ms    15 TFLOPS  2355 MHz  154 W  18.2 mJ/launch  8.48 pJ/FLOP
+512:k8192n256_c1_k1          0.0314 ms    68 TFLOPS  2326 MHz  158 W  7.2 mJ/launch  3.35 pJ/FLOP
+512:k8192n256_c3_k0          0.1182 ms    18 TFLOPS  2355 MHz  185 W  16.2 mJ/launch  7.52 pJ/FLOP
+512:k8192n256_c3_k1          0.0274 ms    78 TFLOPS  2339 MHz  175 W  7.4 mJ/launch  3.43 pJ/FLOP
+512:k8192n256_t128x64x4_k0   0.0806 ms    27 TFLOPS  2341 MHz  210 W  12.7 mJ/launch  5.89 pJ/FLOP
+512:k8192n256_t128x64x4_k1   0.0232 ms    93 TFLOPS  2303 MHz  186 W  6.9 mJ/launch  3.19 pJ/FLOP
+512:k8192n256_t64x128x3_k0   0.0831 ms    26 TFLOPS  2328 MHz  234 W  13.0 mJ/launch  6.06 pJ/FLOP
+512:k8192n256_t64x128x3_k1   0.0225 ms    96 TFLOPS  2310 MHz  187 W  6.7 mJ/launch  3.12 pJ/FLOP
+512:k8192n256_t64x128x4_k0   0.0807 ms    27 TFLOPS  2341 MHz  251 W  12.7 mJ/launch  5.90 pJ/FLOP
+512:k8192n256_t64x128x4_k1   0.0226 ms    95 TFLOPS  2310 MHz  186 W  6.8 mJ/launch  3.15 pJ/FLOP
+512:k8192n256_t64x64x4_k0    0.0526 ms    41 TFLOPS  2347 MHz  242 W  10.0 mJ/launch  4.66 pJ/FLOP
+512:k8192n256_t64x64x4_k1    0.0199 ms   108 TFLOPS  2231 MHz  209 W  5.9 mJ/launch  2.72 pJ/FLOP
+512:k2048n256_c0_k0          0.0628 ms     9 TFLOPS  2298 MHz  215 W  7.7 mJ/launch  14.34 pJ/FLOP
+512:k2048n256_c0_k1          0.0276 ms    19 TFLOPS  2340 MHz  124 W  3.9 mJ/launch  7.33 pJ/FLOP
+512:k2048n256_c1_k0          0.0379 ms    14 TFLOPS  2348 MHz  132 W  4.9 mJ/launch  9.07 pJ/FLOP
+512:k2048n256_c1_k1          0.0181 ms    30 TFLOPS  2340 MHz  131 W  3.0 mJ/launch  5.56 pJ/FLOP
+512:k2048n256_c3_k0          0.0324 ms    17 TFLOPS  2355 MHz  146 W  4.3 mJ/launch  7.95 pJ/FLOP
+512:k2048n256_c3_k1          0.0161 ms    33 TFLOPS  2332 MHz  138 W  2.9 mJ/launch  5.38 pJ/FLOP
+512:k2048n256_t128x64x4_k0   0.0218 ms    25 TFLOPS  2346 MHz  156 W  3.4 mJ/launch  6.32 pJ/FLOP
+512:k2048n256_t128x64x4_k1   0.0131 ms    41 TFLOPS  2332 MHz  160 W  2.7 mJ/launch  5.10 pJ/FLOP
+512:k2048n256_t64x128x3_k0   0.0225 ms    24 TFLOPS  2341 MHz  171 W  3.5 mJ/launch  6.45 pJ/FLOP
+512:k2048n256_t64x128x3_k1   0.0118 ms    45 TFLOPS  2333 MHz  157 W  2.6 mJ/launch  4.81 pJ/FLOP
+512:k2048n256_t64x128x4_k0   0.0219 ms    25 TFLOPS  2342 MHz  177 W  3.4 mJ/launch  6.29 pJ/FLOP
+512:k2048n256_t64x128x4_k1   0.0118 ms    46 TFLOPS  2331 MHz  157 W  2.6 mJ/launch  4.81 pJ/FLOP
+512:k2048n256_t64x64x4_k0    0.0145 ms    37 TFLOPS  2347 MHz  190 W  2.6 mJ/launch  4.90 pJ/FLOP
+512:k2048n256_t64x64x4_k1    0.0104 ms    52 TFLOPS  2325 MHz  194 W  2.2 mJ/launch  4.18 pJ/FLOP
+512:k512n2048_c0_k0          0.0200 ms    54 TFLOPS  2353 MHz  225 W  3.7 mJ/launch  3.42 pJ/FLOP
+512:k512n2048_c0_k1          0.0210 ms    51 TFLOPS  2325 MHz  177 W  4.7 mJ/launch  4.36 pJ/FLOP
+512:k512n2048_c1_k0          0.0123 ms    88 TFLOPS  2335 MHz  204 W  3.1 mJ/launch  2.87 pJ/FLOP
+512:k512n2048_c1_k1          0.0141 ms    76 TFLOPS  2328 MHz  229 W  4.4 mJ/launch  4.13 pJ/FLOP
+512:k512n2048_c3_k0          0.0113 ms    95 TFLOPS  2327 MHz  269 W  3.3 mJ/launch  3.07 pJ/FLOP
+512:k512n2048_c3_k1          0.0145 ms    74 TFLOPS  2319 MHz  253 W  4.8 mJ/launch  4.46 pJ/FLOP
+512:k512n2048_t128x64x4_k0   0.0083 ms   129 TFLOPS  2265 MHz  280 W  2.5 mJ/launch  2.30 pJ/FLOP
+512:k512n2048_t128x64x4_k1   0.0111 ms    96 TFLOPS  2257 MHz  285 W  3.2 mJ/launch  3.02 pJ/FLOP
+512:k512n2048_t64x128x3_k0   0.0084 ms   128 TFLOPS  2161 MHz  274 W  2.5 mJ/launch  2.32 pJ/FLOP
+512:k512n2048_t64x128x3_k1   0.0112 ms    96 TFLOPS  2198 MHz  271 W  3.3 mJ/launch  3.09 pJ/FLOP
+512:k512n2048_t64x128x4_k0   0.0083 ms   130 TFLOPS  2261 MHz  277 W  2.5 mJ/launch  2.30 pJ/FLOP
+512:k512n2048_t64x128x4_k1   0.0112 ms    96 TFLOPS  2317 MHz  290 W  3.3 mJ/launch  3.05 pJ/FLOP
+512:k512n2048_t64x64x4_k0    0.0099 ms   108 TFLOPS  2197 MHz  276 W  2.9 mJ/launch  2.68 pJ/FLOP
+512:k512n2048_t64x64x4_k1    0.0118 ms    91 TFLOPS  2180 MHz  271 W  3.5 mJ/launch  3.30 pJ/FLOP
+512:k5120n6144_c0_k0         0.1669 ms   193 TFLOPS  2185 MHz  274 W  60.6 mJ/launch  1.88 pJ/FLOP
+512:k5120n6144_c0_k1         0.1267 ms   254 TFLOPS  2130 MHz  262 W  46.5 mJ/launch  1.44 pJ/FLOP
+512:k5120n6144_c1_k0         0.1961 ms   164 TFLOPS  2160 MHz  272 W  60.0 mJ/launch  1.86 pJ/FLOP
+512:k5120n6144_c1_k1         0.1400 ms   230 TFLOPS  1895 MHz  280 W  50.8 mJ/launch  1.58 pJ/FLOP
+512:k5120n6144_c3_k0         0.1957 ms   165 TFLOPS  2070 MHz  256 W  73.0 mJ/launch  2.27 pJ/FLOP
+512:k5120n6144_c3_k1         0.1545 ms   208 TFLOPS  1950 MHz  274 W  41.5 mJ/launch  1.29 pJ/FLOP
+512:k5120n6144_t128x64x4_k0  0.1930 ms   167 TFLOPS  1787 MHz  273 W  51.4 mJ/launch  1.60 pJ/FLOP
+512:k5120n6144_t128x64x4_k1  0.1623 ms   199 TFLOPS  2152 MHz  258 W  43.9 mJ/launch  1.36 pJ/FLOP
+512:k5120n6144_t64x128x3_k0  0.1975 ms   163 TFLOPS  2025 MHz  284 W  70.4 mJ/launch  2.19 pJ/FLOP
+512:k5120n6144_t64x128x3_k1  0.1658 ms   194 TFLOPS  1852 MHz  271 W  45.3 mJ/launch  1.41 pJ/FLOP
+512:k5120n6144_t64x128x4_k0  0.1933 ms   167 TFLOPS  2205 MHz  256 W  51.7 mJ/launch  1.60 pJ/FLOP
+512:k5120n6144_t64x128x4_k1  0.1641 ms   196 TFLOPS  1814 MHz  287 W  44.3 mJ/launch  1.38 pJ/FLOP
+512:k5120n6144_t64x64x4_k0   0.2160 ms   149 TFLOPS  1849 MHz  268 W  77.1 mJ/launch  2.39 pJ/FLOP
+512:k5120n6144_t64x64x4_k1   0.2011 ms   160 TFLOPS  2197 MHz  276 W  55.0 mJ/launch  1.71 pJ/FLOP
+512:k6144n5120_c0_k0         0.1875 ms   172 TFLOPS  2207 MHz  284 W  53.8 mJ/launch  1.67 pJ/FLOP
+512:k6144n5120_c0_k1         0.1276 ms   253 TFLOPS  2137 MHz  258 W  34.6 mJ/launch  1.07 pJ/FLOP
+512:k6144n5120_c1_k0         0.1456 ms   221 TFLOPS  2130 MHz  285 W  38.3 mJ/launch  1.19 pJ/FLOP
+512:k6144n5120_c1_k1         0.1419 ms   227 TFLOPS  1755 MHz  281 W  51.2 mJ/launch  1.59 pJ/FLOP
+512:k6144n5120_c3_k0         0.1589 ms   203 TFLOPS  2036 MHz  257 W  57.8 mJ/launch  1.79 pJ/FLOP
+512:k6144n5120_c3_k1         0.1487 ms   217 TFLOPS  1957 MHz  275 W  40.6 mJ/launch  1.26 pJ/FLOP
+512:k6144n5120_t128x64x4_k0  0.1695 ms   190 TFLOPS  1696 MHz  276 W  45.7 mJ/launch  1.42 pJ/FLOP
+512:k6144n5120_t128x64x4_k1  0.1651 ms   195 TFLOPS  2096 MHz  257 W  59.9 mJ/launch  1.86 pJ/FLOP
+512:k6144n5120_t64x128x3_k0  0.1727 ms   187 TFLOPS  1972 MHz  281 W  62.2 mJ/launch  1.93 pJ/FLOP
+512:k6144n5120_t64x128x3_k1  0.1678 ms   192 TFLOPS  1772 MHz  272 W  45.9 mJ/launch  1.42 pJ/FLOP
+512:k6144n5120_t64x128x4_k0  0.1689 ms   191 TFLOPS  2167 MHz  264 W  45.3 mJ/launch  1.41 pJ/FLOP
+512:k6144n5120_t64x128x4_k1  0.1657 ms   194 TFLOPS  1852 MHz  285 W  60.0 mJ/launch  1.86 pJ/FLOP
+512:k6144n5120_t64x64x4_k0   0.2107 ms   153 TFLOPS  1798 MHz  269 W  75.9 mJ/launch  2.35 pJ/FLOP
+512:k6144n5120_t64x64x4_k1   0.2025 ms   159 TFLOPS  2182 MHz  259 W  55.3 mJ/launch  1.72 pJ/FLOP
+512:k5120n1024_c0_k0         0.1488 ms    36 TFLOPS  2347 MHz  245 W  23.9 mJ/launch  4.44 pJ/FLOP
+512:k5120n1024_c0_k1         0.0441 ms   122 TFLOPS  2277 MHz  199 W  13.0 mJ/launch  2.43 pJ/FLOP
+512:k5120n1024_c1_k0         0.0902 ms    60 TFLOPS  2320 MHz  236 W  18.0 mJ/launch  3.35 pJ/FLOP
+512:k5120n1024_c1_k1         0.0346 ms   155 TFLOPS  2297 MHz  193 W  9.7 mJ/launch  1.82 pJ/FLOP
+512:k5120n1024_c3_k0         0.0746 ms    72 TFLOPS  2355 MHz  248 W  17.3 mJ/launch  3.23 pJ/FLOP
+512:k5120n1024_c3_k1         0.0356 ms   151 TFLOPS  2115 MHz  235 W  9.8 mJ/launch  1.83 pJ/FLOP
+512:k5120n1024_t128x64x4_k0  0.0519 ms   103 TFLOPS  2236 MHz  268 W  15.2 mJ/launch  2.83 pJ/FLOP
+512:k5120n1024_t128x64x4_k1  0.0339 ms   159 TFLOPS  2197 MHz  257 W  12.2 mJ/launch  2.28 pJ/FLOP
+512:k5120n1024_t64x128x3_k0  0.0533 ms   101 TFLOPS  2341 MHz  257 W  15.5 mJ/launch  2.88 pJ/FLOP
+512:k5120n1024_t64x128x3_k1  0.0341 ms   158 TFLOPS  2167 MHz  271 W  9.2 mJ/launch  1.71 pJ/FLOP
+512:k5120n1024_t64x128x4_k0  0.0520 ms   103 TFLOPS  2295 MHz  266 W  15.1 mJ/launch  2.81 pJ/FLOP
+512:k5120n1024_t64x128x4_k1  0.0336 ms   160 TFLOPS  2114 MHz  267 W  9.1 mJ/launch  1.69 pJ/FLOP
+512:k5120n1024_t64x64x4_k0   0.0410 ms   131 TFLOPS  2205 MHz  264 W  11.0 mJ/launch  2.05 pJ/FLOP
+512:k5120n1024_t64x64x4_k1   0.0385 ms   140 TFLOPS  2001 MHz  284 W  13.8 mJ/launch  2.58 pJ/FLOP
+768:k2048n8192_c0_k0         0.1405 ms   183 TFLOPS  1981 MHz  268 W  42.1 mJ/launch  1.63 pJ/FLOP
+768:k2048n8192_c0_k1         0.1100 ms   234 TFLOPS  2085 MHz  259 W  39.5 mJ/launch  1.53 pJ/FLOP
+768:k2048n8192_c1_k0         0.1398 ms   184 TFLOPS  1856 MHz  280 W  49.6 mJ/launch  1.93 pJ/FLOP
+768:k2048n8192_c1_k1         0.1180 ms   218 TFLOPS  2041 MHz  258 W  31.8 mJ/launch  1.23 pJ/FLOP
+768:k2048n8192_c3_k0         0.1335 ms   193 TFLOPS  2032 MHz  274 W  36.1 mJ/launch  1.40 pJ/FLOP
+768:k2048n8192_c3_k1         0.1195 ms   216 TFLOPS  1651 MHz  279 W  32.3 mJ/launch  1.25 pJ/FLOP
+768:k2048n8192_t128x64x4_k0  0.1433 ms   180 TFLOPS  2050 MHz  261 W  51.7 mJ/launch  2.00 pJ/FLOP
+768:k2048n8192_t128x64x4_k1  0.1337 ms   193 TFLOPS  1882 MHz  282 W  48.7 mJ/launch  1.89 pJ/FLOP
+768:k2048n8192_t64x128x3_k0  0.1465 ms   176 TFLOPS  1750 MHz  274 W  39.3 mJ/launch  1.52 pJ/FLOP
+768:k2048n8192_t64x128x3_k1  0.1381 ms   187 TFLOPS  2152 MHz  270 W  37.3 mJ/launch  1.45 pJ/FLOP
+768:k2048n8192_t64x128x4_k0  0.1436 ms   179 TFLOPS  1836 MHz  287 W  38.7 mJ/launch  1.50 pJ/FLOP
+768:k2048n8192_t64x128x4_k1  0.1357 ms   190 TFLOPS  1828 MHz  269 W  49.3 mJ/launch  1.91 pJ/FLOP
+768:k2048n8192_t64x64x4_k0   0.1658 ms   155 TFLOPS  2197 MHz  275 W  45.0 mJ/launch  1.74 pJ/FLOP
+768:k2048n8192_t64x64x4_k1   0.1657 ms   156 TFLOPS  1787 MHz  287 W  44.7 mJ/launch  1.74 pJ/FLOP
+768:k2048n4096_c0_k0         0.0709 ms   182 TFLOPS  2005 MHz  265 W  19.6 mJ/launch  1.52 pJ/FLOP
+768:k2048n4096_c0_k1         0.0621 ms   207 TFLOPS  2152 MHz  281 W  22.0 mJ/launch  1.71 pJ/FLOP
+768:k2048n4096_c1_k0         0.0850 ms   152 TFLOPS  2118 MHz  286 W  24.4 mJ/launch  1.90 pJ/FLOP
+768:k2048n4096_c1_k1         0.0620 ms   208 TFLOPS  2002 MHz  270 W  22.5 mJ/launch  1.75 pJ/FLOP
+768:k2048n4096_c3_k0         0.0822 ms   157 TFLOPS  2227 MHz  273 W  22.6 mJ/launch  1.75 pJ/FLOP
+768:k2048n4096_c3_k1         0.0629 ms   205 TFLOPS  1727 MHz  286 W  16.9 mJ/launch  1.31 pJ/FLOP
+768:k2048n4096_t128x64x4_k0  0.0824 ms   156 TFLOPS  1854 MHz  261 W  22.2 mJ/launch  1.72 pJ/FLOP
+768:k2048n4096_t128x64x4_k1  0.0702 ms   184 TFLOPS  2115 MHz  268 W  25.4 mJ/launch  1.97 pJ/FLOP
+768:k2048n4096_t64x128x3_k0  0.0834 ms   154 TFLOPS  1821 MHz  285 W  30.2 mJ/launch  2.35 pJ/FLOP
+768:k2048n4096_t64x128x3_k1  0.0724 ms   178 TFLOPS  2043 MHz  256 W  19.4 mJ/launch  1.51 pJ/FLOP
+768:k2048n4096_t64x128x4_k0  0.0822 ms   157 TFLOPS  2115 MHz  274 W  22.1 mJ/launch  1.71 pJ/FLOP
+768:k2048n4096_t64x128x4_k1  0.0708 ms   182 TFLOPS  1783 MHz  279 W  19.2 mJ/launch  1.49 pJ/FLOP
+768:k2048n4096_t64x64x4_k0   0.0889 ms   145 TFLOPS  2137 MHz  258 W  32.2 mJ/launch  2.50 pJ/FLOP
+768:k2048n4096_t64x64x4_k1   0.0857 ms   150 TFLOPS  1960 MHz  281 W  31.0 mJ/launch  2.41 pJ/FLOP
+768:k4096n2048_c0_k0         0.1201 ms   107 TFLOPS  2195 MHz  260 W  30.6 mJ/launch  2.37 pJ/FLOP
+768:k4096n2048_c0_k1         0.0655 ms   197 TFLOPS  2154 MHz  236 W  22.9 mJ/launch  1.78 pJ/FLOP
+768:k4096n2048_c1_k0         0.0796 ms   162 TFLOPS  2317 MHz  265 W  29.8 mJ/launch  2.31 pJ/FLOP
+768:k4096n2048_c1_k1         0.0625 ms   206 TFLOPS  1896 MHz  285 W  16.6 mJ/launch  1.29 pJ/FLOP
+768:k4096n2048_c3_k0         0.0761 ms   169 TFLOPS  1998 MHz  258 W  20.0 mJ/launch  1.55 pJ/FLOP
+768:k4096n2048_c3_k1         0.0641 ms   201 TFLOPS  2062 MHz  271 W  17.5 mJ/launch  1.36 pJ/FLOP
+768:k4096n2048_t128x64x4_k0  0.0958 ms   135 TFLOPS  1913 MHz  279 W  27.1 mJ/launch  2.10 pJ/FLOP
+768:k4096n2048_t128x64x4_k1  0.0682 ms   189 TFLOPS  2197 MHz  254 W  24.6 mJ/launch  1.91 pJ/FLOP
+768:k4096n2048_t64x128x3_k0  0.0971 ms   133 TFLOPS  2152 MHz  280 W  27.9 mJ/launch  2.16 pJ/FLOP
+768:k4096n2048_t64x128x3_k1  0.0703 ms   183 TFLOPS  1985 MHz  269 W  25.3 mJ/launch  1.96 pJ/FLOP
+768:k4096n2048_t64x128x4_k0  0.0954 ms   135 TFLOPS  2265 MHz  275 W  27.0 mJ/launch  2.09 pJ/FLOP
+768:k4096n2048_t64x128x4_k1  0.0691 ms   187 TFLOPS  1847 MHz  285 W  24.9 mJ/launch  1.94 pJ/FLOP
+768:k4096n2048_t64x64x4_k0   0.0992 ms   130 TFLOPS  2068 MHz  258 W  35.6 mJ/launch  2.77 pJ/FLOP
+768:k4096n2048_t64x64x4_k1   0.0835 ms   154 TFLOPS  2017 MHz  278 W  22.4 mJ/launch  1.74 pJ/FLOP
+768:k2048n512_c0_k0          0.0625 ms    26 TFLOPS  2207 MHz  235 W  9.7 mJ/launch  6.02 pJ/FLOP
+768:k2048n512_c0_k1          0.0296 ms    54 TFLOPS  2345 MHz  166 W  6.4 mJ/launch  3.97 pJ/FLOP
+768:k2048n512_c1_k0          0.0381 ms    42 TFLOPS  2344 MHz  187 W  6.7 mJ/launch  4.17 pJ/FLOP
+768:k2048n512_c1_k1          0.0206 ms    78 TFLOPS  2338 MHz  184 W  5.9 mJ/launch  3.64 pJ/FLOP
+768:k2048n512_c3_k0          0.0327 ms    49 TFLOPS  2342 MHz  228 W  6.3 mJ/launch  3.90 pJ/FLOP
+768:k2048n512_c3_k1          0.0179 ms    90 TFLOPS  2321 MHz  207 W  5.4 mJ/launch  3.32 pJ/FLOP
+768:k2048n512_t128x64x4_k0   0.0220 ms    73 TFLOPS  2347 MHz  271 W  5.4 mJ/launch  3.37 pJ/FLOP
+768:k2048n512_t128x64x4_k1   0.0160 ms   101 TFLOPS  2265 MHz  245 W  4.7 mJ/launch  2.94 pJ/FLOP
+768:k2048n512_t64x128x3_k0   0.0227 ms    71 TFLOPS  2319 MHz  254 W  5.5 mJ/launch  3.41 pJ/FLOP
+768:k2048n512_t64x128x3_k1   0.0156 ms   103 TFLOPS  2267 MHz  235 W  4.6 mJ/launch  2.86 pJ/FLOP
+768:k2048n512_t64x128x4_k0   0.0221 ms    73 TFLOPS  2316 MHz  256 W  5.4 mJ/launch  3.35 pJ/FLOP
+768:k2048n512_t64x128x4_k1   0.0155 ms   104 TFLOPS  2325 MHz  229 W  4.6 mJ/launch  2.86 pJ/FLOP
+768:k2048n512_t64x64x4_k0    0.0153 ms   105 TFLOPS  2317 MHz  285 W  4.6 mJ/launch  2.83 pJ/FLOP
+768:k2048n512_t64x64x4_k1    0.0149 ms   108 TFLOPS  2167 MHz  284 W  4.4 mJ/launch  2.73 pJ/FLOP
+768:k8192n256_c0_k0          0.2332 ms    14 TFLOPS  2291 MHz  215 W  29.8 mJ/launch  9.26 pJ/FLOP
+768:k8192n256_c0_k1          0.0498 ms    65 TFLOPS  2346 MHz  148 W  10.6 mJ/launch  3.29 pJ/FLOP
+768:k8192n256_c1_k0          0.1419 ms    23 TFLOPS  2348 MHz  176 W  20.3 mJ/launch  6.31 pJ/FLOP
+768:k8192n256_c1_k1          0.0351 ms    92 TFLOPS  2319 MHz  170 W  10.1 mJ/launch  3.14 pJ/FLOP
+768:k8192n256_c3_k0          0.1185 ms    27 TFLOPS  2344 MHz  229 W  18.5 mJ/launch  5.75 pJ/FLOP
+768:k8192n256_c3_k1          0.0325 ms    99 TFLOPS  2295 MHz  173 W  9.7 mJ/launch  3.01 pJ/FLOP
+768:k8192n256_t128x64x4_k0   0.0806 ms    40 TFLOPS  2347 MHz  239 W  14.3 mJ/launch  4.42 pJ/FLOP
+768:k8192n256_t128x64x4_k1   0.0260 ms   124 TFLOPS  2237 MHz  200 W  7.5 mJ/launch  2.34 pJ/FLOP
+768:k8192n256_t64x128x3_k0   0.0831 ms    39 TFLOPS  2294 MHz  226 W  14.5 mJ/launch  4.51 pJ/FLOP
+768:k8192n256_t64x128x3_k1   0.0248 ms   130 TFLOPS  2325 MHz  176 W  7.2 mJ/launch  2.23 pJ/FLOP
+768:k8192n256_t64x128x4_k0   0.0808 ms    40 TFLOPS  2334 MHz  244 W  14.2 mJ/launch  4.40 pJ/FLOP
+768:k8192n256_t64x128x4_k1   0.0254 ms   127 TFLOPS  2242 MHz  192 W  7.4 mJ/launch  2.29 pJ/FLOP
+768:k8192n256_t64x64x4_k0    0.0528 ms    61 TFLOPS  2305 MHz  236 W  12.4 mJ/launch  3.84 pJ/FLOP
+768:k8192n256_t64x64x4_k1    0.0254 ms   127 TFLOPS  2295 MHz  229 W  9.6 mJ/launch  2.98 pJ/FLOP
+768:k2048n256_c0_k0          0.0625 ms    13 TFLOPS  2317 MHz  232 W  8.0 mJ/launch  9.89 pJ/FLOP
+768:k2048n256_c0_k1          0.0278 ms    29 TFLOPS  2343 MHz  133 W  4.5 mJ/launch  5.57 pJ/FLOP
+768:k2048n256_c1_k0          0.0379 ms    21 TFLOPS  2350 MHz  143 W  5.2 mJ/launch  6.42 pJ/FLOP
+768:k2048n256_c1_k1          0.0182 ms    44 TFLOPS  2340 MHz  141 W  3.4 mJ/launch  4.25 pJ/FLOP
+768:k2048n256_c3_k0          0.0325 ms    25 TFLOPS  2341 MHz  165 W  5.0 mJ/launch  6.21 pJ/FLOP
+768:k2048n256_c3_k1          0.0162 ms    50 TFLOPS  2336 MHz  156 W  3.6 mJ/launch  4.52 pJ/FLOP
+768:k2048n256_t128x64x4_k0   0.0219 ms    37 TFLOPS  2341 MHz  193 W  3.8 mJ/launch  4.75 pJ/FLOP
+768:k2048n256_t128x64x4_k1   0.0136 ms    59 TFLOPS  2325 MHz  180 W  2.8 mJ/launch  3.49 pJ/FLOP
+768:k2048n256_t64x128x3_k0   0.0225 ms    36 TFLOPS  2347 MHz  222 W  3.9 mJ/launch  4.78 pJ/FLOP
+768:k2048n256_t64x128x3_k1   0.0120 ms    67 TFLOPS  2326 MHz  190 W  3.5 mJ/launch  4.30 pJ/FLOP
+768:k2048n256_t64x128x4_k0   0.0219 ms    37 TFLOPS  2344 MHz  218 W  3.8 mJ/launch  4.69 pJ/FLOP
+768:k2048n256_t64x128x4_k1   0.0120 ms    67 TFLOPS  2328 MHz  187 W  3.5 mJ/launch  4.31 pJ/FLOP
+768:k2048n256_t64x64x4_k0    0.0146 ms    55 TFLOPS  2333 MHz  232 W  3.3 mJ/launch  4.11 pJ/FLOP
+768:k2048n256_t64x64x4_k1    0.0107 ms    75 TFLOPS  2319 MHz  222 W  3.3 mJ/launch  4.06 pJ/FLOP
+768:k512n2048_c0_k0          0.0202 ms    80 TFLOPS  2336 MHz  254 W  4.6 mJ/launch  2.87 pJ/FLOP
+768:k512n2048_c0_k1          0.0219 ms    73 TFLOPS  2330 MHz  218 W  6.3 mJ/launch  3.89 pJ/FLOP
+768:k512n2048_c1_k0          0.0124 ms   130 TFLOPS  2332 MHz  256 W  2.9 mJ/launch  1.78 pJ/FLOP
+768:k512n2048_c1_k1          0.0158 ms   102 TFLOPS  2302 MHz  283 W  4.7 mJ/launch  2.91 pJ/FLOP
+768:k512n2048_c3_k0          0.0120 ms   134 TFLOPS  2209 MHz  278 W  3.6 mJ/launch  2.20 pJ/FLOP
+768:k512n2048_c3_k1          0.0162 ms    99 TFLOPS  2229 MHz  255 W  4.6 mJ/launch  2.88 pJ/FLOP
+768:k512n2048_t128x64x4_k0   0.0143 ms   113 TFLOPS  2272 MHz  269 W  4.3 mJ/launch  2.69 pJ/FLOP
+768:k512n2048_t128x64x4_k1   0.0138 ms   117 TFLOPS  2167 MHz  280 W  4.0 mJ/launch  2.47 pJ/FLOP
+768:k512n2048_t64x128x3_k0   0.0145 ms   111 TFLOPS  2174 MHz  270 W  4.4 mJ/launch  2.72 pJ/FLOP
+768:k512n2048_t64x128x3_k1   0.0138 ms   117 TFLOPS  2272 MHz  273 W  5.2 mJ/launch  3.26 pJ/FLOP
+768:k512n2048_t64x128x4_k0   0.0143 ms   112 TFLOPS  2257 MHz  275 W  4.2 mJ/launch  2.63 pJ/FLOP
+768:k512n2048_t64x128x4_k1   0.0141 ms   114 TFLOPS  2178 MHz  282 W  4.1 mJ/launch  2.52 pJ/FLOP
+768:k512n2048_t64x64x4_k0    0.0141 ms   114 TFLOPS  2180 MHz  250 W  4.0 mJ/launch  2.51 pJ/FLOP
+768:k512n2048_t64x64x4_k1    0.0146 ms   110 TFLOPS  2212 MHz  267 W  4.0 mJ/launch  2.51 pJ/FLOP
+768:k5120n6144_c0_k0         0.1991 ms   243 TFLOPS  1914 MHz  261 W  53.1 mJ/launch  1.10 pJ/FLOP
+768:k5120n6144_c0_k1         0.1818 ms   266 TFLOPS  2145 MHz  268 W  65.8 mJ/launch  1.36 pJ/FLOP
+768:k5120n6144_c1_k0         0.2313 ms   209 TFLOPS  2070 MHz  280 W  62.3 mJ/launch  1.29 pJ/FLOP
+768:k5120n6144_c1_k1         0.2079 ms   232 TFLOPS  1815 MHz  264 W  56.3 mJ/launch  1.16 pJ/FLOP
+768:k5120n6144_c3_k0         0.2660 ms   182 TFLOPS  2152 MHz  270 W  70.6 mJ/launch  1.46 pJ/FLOP
+768:k5120n6144_c3_k1         0.2265 ms   213 TFLOPS  1832 MHz  280 W  81.4 mJ/launch  1.69 pJ/FLOP
+768:k5120n6144_t128x64x4_k0  0.2668 ms   181 TFLOPS  1778 MHz  262 W  72.1 mJ/launch  1.49 pJ/FLOP
+768:k5120n6144_t128x64x4_k1  0.2405 ms   201 TFLOPS  2152 MHz  274 W  64.9 mJ/launch  1.34 pJ/FLOP
+768:k5120n6144_t64x128x3_k0  0.2730 ms   177 TFLOPS  1931 MHz  280 W  98.7 mJ/launch  2.04 pJ/FLOP
+768:k5120n6144_t64x128x3_k1  0.2469 ms   196 TFLOPS  1854 MHz  264 W  90.0 mJ/launch  1.86 pJ/FLOP
+768:k5120n6144_t64x128x4_k0  0.2671 ms   181 TFLOPS  2182 MHz  277 W  71.6 mJ/launch  1.48 pJ/FLOP
+768:k5120n6144_t64x128x4_k1  0.2435 ms   198 TFLOPS  1799 MHz  279 W  66.2 mJ/launch  1.37 pJ/FLOP
+768:k5120n6144_t64x64x4_k0   0.3076 ms   157 TFLOPS  1838 MHz  262 W  110.6 mJ/launch  2.29 pJ/FLOP
+768:k5120n6144_t64x64x4_k1   0.3021 ms   160 TFLOPS  2182 MHz  282 W  83.2 mJ/launch  1.72 pJ/FLOP
+768:k6144n5120_c0_k0         0.2228 ms   217 TFLOPS  1956 MHz  278 W  58.3 mJ/launch  1.21 pJ/FLOP
+768:k6144n5120_c0_k1         0.1822 ms   265 TFLOPS  1945 MHz  264 W  49.5 mJ/launch  1.02 pJ/FLOP
+768:k6144n5120_c1_k0         0.2570 ms   188 TFLOPS  2265 MHz  281 W  94.6 mJ/launch  1.96 pJ/FLOP
+768:k6144n5120_c1_k1         0.2094 ms   231 TFLOPS  1834 MHz  273 W  56.2 mJ/launch  1.16 pJ/FLOP
+768:k6144n5120_c3_k0         0.2895 ms   167 TFLOPS  1973 MHz  269 W  80.2 mJ/launch  1.66 pJ/FLOP
+768:k6144n5120_c3_k1         0.2264 ms   213 TFLOPS  1987 MHz  289 W  61.1 mJ/launch  1.27 pJ/FLOP
+768:k6144n5120_t128x64x4_k0  0.2526 ms   191 TFLOPS  1698 MHz  271 W  67.9 mJ/launch  1.40 pJ/FLOP
+768:k6144n5120_t128x64x4_k1  0.2433 ms   199 TFLOPS  2103 MHz  278 W  87.8 mJ/launch  1.82 pJ/FLOP
+768:k6144n5120_t64x128x3_k0  0.2575 ms   188 TFLOPS  2040 MHz  286 W  69.8 mJ/launch  1.44 pJ/FLOP
+768:k6144n5120_t64x128x3_k1  0.2493 ms   194 TFLOPS  1736 MHz  268 W  66.9 mJ/launch  1.39 pJ/FLOP
+768:k6144n5120_t64x128x4_k0  0.2512 ms   192 TFLOPS  2099 MHz  280 W  91.6 mJ/launch  1.90 pJ/FLOP
+768:k6144n5120_t64x128x4_k1  0.2458 ms   197 TFLOPS  1965 MHz  280 W  65.9 mJ/launch  1.36 pJ/FLOP
+768:k6144n5120_t64x64x4_k0   0.3134 ms   154 TFLOPS  1751 MHz  266 W  83.7 mJ/launch  1.73 pJ/FLOP
+768:k6144n5120_t64x64x4_k1   0.3018 ms   160 TFLOPS  2114 MHz  281 W  109.9 mJ/launch  2.28 pJ/FLOP
+768:k5120n1024_c0_k0         0.1484 ms    54 TFLOPS  2347 MHz  244 W  26.2 mJ/launch  3.26 pJ/FLOP
+768:k5120n1024_c0_k1         0.0527 ms   153 TFLOPS  2194 MHz  213 W  14.4 mJ/launch  1.79 pJ/FLOP
+768:k5120n1024_c1_k0         0.0907 ms    89 TFLOPS  2265 MHz  244 W  21.5 mJ/launch  2.67 pJ/FLOP
+768:k5120n1024_c1_k1         0.0447 ms   180 TFLOPS  2293 MHz  234 W  12.0 mJ/launch  1.49 pJ/FLOP
+768:k5120n1024_c3_k0         0.0750 ms   107 TFLOPS  2347 MHz  276 W  21.6 mJ/launch  2.68 pJ/FLOP
+768:k5120n1024_c3_k1         0.0452 ms   178 TFLOPS  2023 MHz  270 W  12.2 mJ/launch  1.51 pJ/FLOP
+768:k5120n1024_t128x64x4_k0  0.0575 ms   140 TFLOPS  1927 MHz  263 W  16.0 mJ/launch  1.99 pJ/FLOP
+768:k5120n1024_t128x64x4_k1  0.0464 ms   174 TFLOPS  2250 MHz  268 W  12.5 mJ/launch  1.55 pJ/FLOP
+768:k5120n1024_t64x128x3_k0  0.0584 ms   138 TFLOPS  2183 MHz  282 W  16.4 mJ/launch  2.04 pJ/FLOP
+768:k5120n1024_t64x128x3_k1  0.0474 ms   170 TFLOPS  2082 MHz  260 W  17.1 mJ/launch  2.13 pJ/FLOP
+768:k5120n1024_t64x128x4_k0  0.0575 ms   140 TFLOPS  2302 MHz  277 W  15.9 mJ/launch  1.98 pJ/FLOP
+768:k5120n1024_t64x128x4_k1  0.0465 ms   173 TFLOPS  1946 MHz  275 W  12.7 mJ/launch  1.57 pJ/FLOP
+768:k5120n1024_t64x64x4_k0   0.0760 ms   106 TFLOPS  1980 MHz  263 W  21.6 mJ/launch  2.68 pJ/FLOP
+768:k5120n1024_t64x64x4_k1   0.0554 ms   145 TFLOPS  2145 MHz  281 W  15.2 mJ/launch  1.88 pJ/FLOP
+1000:k2048n8192_c0_k0        0.1609 ms   209 TFLOPS  1875 MHz  269 W  57.3 mJ/launch  1.71 pJ/FLOP
+1000:k2048n8192_c0_k1        0.1453 ms   231 TFLOPS  2152 MHz  280 W  52.9 mJ/launch  1.58 pJ/FLOP
+1000:k2048n8192_c1_k0        0.1589 ms   211 TFLOPS  2040 MHz  286 W  42.0 mJ/launch  1.25 pJ/FLOP
+1000:k2048n8192_c1_k1        0.1603 ms   209 TFLOPS  1758 MHz  266 W  42.4 mJ/launch  1.26 pJ/FLOP
+1000:k2048n8192_c3_k0        0.1542 ms   218 TFLOPS  2115 MHz  271 W  41.2 mJ/launch  1.23 pJ/FLOP
+1000:k2048n8192_c3_k1        0.1584 ms   212 TFLOPS  1771 MHz  280 W  57.4 mJ/launch  1.71 pJ/FLOP
+1000:k2048n8192_t128x64x4_k0 0.1857 ms   181 TFLOPS  1732 MHz  264 W  67.5 mJ/launch  2.01 pJ/FLOP
+1000:k2048n8192_t128x64x4_k1 0.1932 ms   174 TFLOPS  2197 MHz  282 W  52.3 mJ/launch  1.56 pJ/FLOP
+1000:k2048n8192_t64x128x3_k0 0.1832 ms   183 TFLOPS  1820 MHz  281 W  49.8 mJ/launch  1.48 pJ/FLOP
+1000:k2048n8192_t64x128x3_k1 0.1932 ms   174 TFLOPS  1865 MHz  266 W  69.3 mJ/launch  2.07 pJ/FLOP
+1000:k2048n8192_t64x128x4_k0 0.1805 ms   186 TFLOPS  2160 MHz  282 W  66.0 mJ/launch  1.97 pJ/FLOP
+1000:k2048n8192_t64x128x4_k1 0.1916 ms   175 TFLOPS  1769 MHz  276 W  51.4 mJ/launch  1.53 pJ/FLOP
+1000:k2048n8192_t64x64x4_k0  0.2162 ms   155 TFLOPS  1954 MHz  270 W  58.8 mJ/launch  1.75 pJ/FLOP
+1000:k2048n8192_t64x64x4_k1  0.2511 ms   134 TFLOPS  2212 MHz  286 W  87.3 mJ/launch  2.60 pJ/FLOP
+1000:k2048n4096_c0_k0        0.0822 ms   204 TFLOPS  1960 MHz  275 W  21.7 mJ/launch  1.29 pJ/FLOP
+1000:k2048n4096_c0_k1        0.0773 ms   217 TFLOPS  1984 MHz  269 W  20.8 mJ/launch  1.24 pJ/FLOP
+1000:k2048n4096_c1_k0        0.0958 ms   175 TFLOPS  2250 MHz  285 W  34.1 mJ/launch  2.03 pJ/FLOP
+1000:k2048n4096_c1_k1        0.0845 ms   199 TFLOPS  1862 MHz  276 W  30.0 mJ/launch  1.79 pJ/FLOP
+1000:k2048n4096_c3_k0        0.0948 ms   177 TFLOPS  2017 MHz  265 W  25.0 mJ/launch  1.49 pJ/FLOP
+1000:k2048n4096_c3_k1        0.0829 ms   202 TFLOPS  1987 MHz  290 W  22.4 mJ/launch  1.33 pJ/FLOP
+1000:k2048n4096_t128x64x4_k0 0.0957 ms   175 TFLOPS  1691 MHz  269 W  25.7 mJ/launch  1.53 pJ/FLOP
+1000:k2048n4096_t128x64x4_k1 0.0991 ms   169 TFLOPS  2130 MHz  283 W  35.6 mJ/launch  2.12 pJ/FLOP
+1000:k2048n4096_t64x128x3_k0 0.0929 ms   181 TFLOPS  1920 MHz  281 W  33.9 mJ/launch  2.02 pJ/FLOP
+1000:k2048n4096_t64x128x3_k1 0.0986 ms   170 TFLOPS  1794 MHz  263 W  25.7 mJ/launch  1.53 pJ/FLOP
+1000:k2048n4096_t64x128x4_k0 0.0916 ms   183 TFLOPS  2130 MHz  276 W  24.8 mJ/launch  1.48 pJ/FLOP
+1000:k2048n4096_t64x128x4_k1 0.0973 ms   172 TFLOPS  1853 MHz  282 W  25.8 mJ/launch  1.54 pJ/FLOP
+1000:k2048n4096_t64x64x4_k0  0.1157 ms   145 TFLOPS  1877 MHz  266 W  41.8 mJ/launch  2.49 pJ/FLOP
+1000:k2048n4096_t64x64x4_k1  0.1266 ms   133 TFLOPS  2242 MHz  281 W  44.5 mJ/launch  2.65 pJ/FLOP
+1000:k4096n2048_c0_k0        0.1269 ms   132 TFLOPS  2305 MHz  274 W  37.2 mJ/launch  2.22 pJ/FLOP
+1000:k4096n2048_c0_k1        0.0793 ms   212 TFLOPS  2011 MHz  271 W  28.2 mJ/launch  1.68 pJ/FLOP
+1000:k4096n2048_c1_k0        0.0948 ms   177 TFLOPS  2081 MHz  279 W  34.0 mJ/launch  2.03 pJ/FLOP
+1000:k4096n2048_c1_k1        0.0841 ms   200 TFLOPS  2055 MHz  280 W  22.7 mJ/launch  1.35 pJ/FLOP
+1000:k4096n2048_c3_k0        0.0910 ms   184 TFLOPS  1787 MHz  268 W  24.3 mJ/launch  1.45 pJ/FLOP
+1000:k4096n2048_c3_k1        0.0822 ms   204 TFLOPS  2152 MHz  265 W  29.9 mJ/launch  1.78 pJ/FLOP
+1000:k4096n2048_t128x64x4_k0 0.1102 ms   152 TFLOPS  2145 MHz  280 W  29.2 mJ/launch  1.74 pJ/FLOP
+1000:k4096n2048_t128x64x4_k1 0.0994 ms   169 TFLOPS  1852 MHz  264 W  26.7 mJ/launch  1.59 pJ/FLOP
+1000:k4096n2048_t64x128x3_k0 0.1101 ms   152 TFLOPS  2152 MHz  269 W  39.6 mJ/launch  2.36 pJ/FLOP
+1000:k4096n2048_t64x128x3_k1 0.0989 ms   170 TFLOPS  1998 MHz  281 W  35.1 mJ/launch  2.09 pJ/FLOP
+1000:k4096n2048_t64x128x4_k0 0.1087 ms   154 TFLOPS  1859 MHz  267 W  28.9 mJ/launch  1.72 pJ/FLOP
+1000:k4096n2048_t64x128x4_k1 0.0981 ms   171 TFLOPS  2190 MHz  288 W  26.2 mJ/launch  1.56 pJ/FLOP
+1000:k4096n2048_t64x64x4_k0  0.1147 ms   146 TFLOPS  1867 MHz  283 W  31.0 mJ/launch  1.85 pJ/FLOP
+1000:k4096n2048_t64x64x4_k1  0.1250 ms   134 TFLOPS  1918 MHz  265 W  43.9 mJ/launch  2.62 pJ/FLOP
+1000:k2048n512_c0_k0         0.0653 ms    32 TFLOPS  2334 MHz  238 W  10.4 mJ/launch  4.98 pJ/FLOP
+1000:k2048n512_c0_k1         0.0300 ms    70 TFLOPS  2332 MHz  177 W  7.4 mJ/launch  3.51 pJ/FLOP
+1000:k2048n512_c1_k0         0.0414 ms    51 TFLOPS  2355 MHz  209 W  7.7 mJ/launch  3.70 pJ/FLOP
+1000:k2048n512_c1_k1         0.0220 ms    95 TFLOPS  2295 MHz  226 W  6.5 mJ/launch  3.12 pJ/FLOP
+1000:k2048n512_c3_k0         0.0353 ms    59 TFLOPS  2345 MHz  241 W  7.7 mJ/launch  3.67 pJ/FLOP
+1000:k2048n512_c3_k1         0.0200 ms   105 TFLOPS  2283 MHz  211 W  5.8 mJ/launch  2.78 pJ/FLOP
+1000:k2048n512_t128x64x4_k0  0.0255 ms    82 TFLOPS  2320 MHz  253 W  6.8 mJ/launch  3.24 pJ/FLOP
+1000:k2048n512_t128x64x4_k1  0.0180 ms   116 TFLOPS  2302 MHz  259 W  5.2 mJ/launch  2.46 pJ/FLOP
+1000:k2048n512_t64x128x3_k0  0.0251 ms    84 TFLOPS  2278 MHz  259 W  6.8 mJ/launch  3.24 pJ/FLOP
+1000:k2048n512_t64x128x3_k1  0.0173 ms   121 TFLOPS  2280 MHz  250 W  4.8 mJ/launch  2.31 pJ/FLOP
+1000:k2048n512_t64x128x4_k0  0.0246 ms    85 TFLOPS  2340 MHz  265 W  6.7 mJ/launch  3.20 pJ/FLOP
+1000:k2048n512_t64x128x4_k1  0.0172 ms   122 TFLOPS  2254 MHz  263 W  6.6 mJ/launch  3.14 pJ/FLOP
+1000:k2048n512_t64x64x4_k0   0.0193 ms   109 TFLOPS  2115 MHz  258 W  5.5 mJ/launch  2.63 pJ/FLOP
+1000:k2048n512_t64x64x4_k1   0.0190 ms   110 TFLOPS  2287 MHz  278 W  5.3 mJ/launch  2.51 pJ/FLOP
+1000:k8192n256_c0_k0         0.2476 ms    17 TFLOPS  2295 MHz  215 W  33.0 mJ/launch  7.86 pJ/FLOP
+1000:k8192n256_c0_k1         0.0509 ms    82 TFLOPS  2339 MHz  164 W  12.6 mJ/launch  3.00 pJ/FLOP
+1000:k8192n256_c1_k0         0.1576 ms    27 TFLOPS  2341 MHz  197 W  24.0 mJ/launch  5.72 pJ/FLOP
+1000:k8192n256_c1_k1         0.0348 ms   121 TFLOPS  2291 MHz  186 W  10.1 mJ/launch  2.40 pJ/FLOP
+1000:k8192n256_c3_k0         0.1330 ms    32 TFLOPS  2330 MHz  232 W  21.6 mJ/launch  5.15 pJ/FLOP
+1000:k8192n256_c3_k1         0.0330 ms   127 TFLOPS  2287 MHz  192 W  9.3 mJ/launch  2.21 pJ/FLOP
+1000:k8192n256_t128x64x4_k0  0.0949 ms    44 TFLOPS  2296 MHz  227 W  17.9 mJ/launch  4.27 pJ/FLOP
+1000:k8192n256_t128x64x4_k1  0.0309 ms   136 TFLOPS  2259 MHz  191 W  8.7 mJ/launch  2.08 pJ/FLOP
+1000:k8192n256_t64x128x3_k0  0.0939 ms    45 TFLOPS  2322 MHz  247 W  17.7 mJ/launch  4.22 pJ/FLOP
+1000:k8192n256_t64x128x3_k1  0.0296 ms   142 TFLOPS  2257 MHz  211 W  8.3 mJ/launch  1.97 pJ/FLOP
+1000:k8192n256_t64x128x4_k0  0.0919 ms    46 TFLOPS  2265 MHz  227 W  17.5 mJ/launch  4.16 pJ/FLOP
+1000:k8192n256_t64x128x4_k1  0.0294 ms   143 TFLOPS  2242 MHz  192 W  8.3 mJ/launch  1.99 pJ/FLOP
+1000:k8192n256_t64x64x4_k0   0.0661 ms    63 TFLOPS  2320 MHz  251 W  16.3 mJ/launch  3.88 pJ/FLOP
+1000:k8192n256_t64x64x4_k1   0.0343 ms   122 TFLOPS  2257 MHz  247 W  9.5 mJ/launch  2.27 pJ/FLOP
+1000:k2048n256_c0_k0         0.0651 ms    16 TFLOPS  2284 MHz  203 W  8.5 mJ/launch  8.06 pJ/FLOP
+1000:k2048n256_c0_k1         0.0282 ms    37 TFLOPS  2345 MHz  139 W  4.9 mJ/launch  4.71 pJ/FLOP
+1000:k2048n256_c1_k0         0.0415 ms    25 TFLOPS  2344 MHz  154 W  6.2 mJ/launch  5.95 pJ/FLOP
+1000:k2048n256_c1_k1         0.0185 ms    57 TFLOPS  2338 MHz  163 W  4.2 mJ/launch  3.97 pJ/FLOP
+1000:k2048n256_c3_k0         0.0355 ms    30 TFLOPS  2342 MHz  185 W  5.7 mJ/launch  5.40 pJ/FLOP
+1000:k2048n256_c3_k1         0.0162 ms    65 TFLOPS  2337 MHz  179 W  4.3 mJ/launch  4.13 pJ/FLOP
+1000:k2048n256_t128x64x4_k0  0.0253 ms    41 TFLOPS  2347 MHz  220 W  4.6 mJ/launch  4.35 pJ/FLOP
+1000:k2048n256_t128x64x4_k1  0.0141 ms    74 TFLOPS  2317 MHz  208 W  4.3 mJ/launch  4.12 pJ/FLOP
+1000:k2048n256_t64x128x3_k0  0.0249 ms    42 TFLOPS  2347 MHz  226 W  4.5 mJ/launch  4.30 pJ/FLOP
+1000:k2048n256_t64x128x3_k1  0.0126 ms    84 TFLOPS  2306 MHz  214 W  3.8 mJ/launch  3.64 pJ/FLOP
+1000:k2048n256_t64x128x4_k0  0.0244 ms    43 TFLOPS  2329 MHz  223 W  4.5 mJ/launch  4.27 pJ/FLOP
+1000:k2048n256_t64x128x4_k1  0.0125 ms    84 TFLOPS  2298 MHz  212 W  3.7 mJ/launch  3.57 pJ/FLOP
+1000:k2048n256_t64x64x4_k0   0.0177 ms    59 TFLOPS  2306 MHz  252 W  4.3 mJ/launch  4.10 pJ/FLOP
+1000:k2048n256_t64x64x4_k1   0.0118 ms    89 TFLOPS  2301 MHz  241 W  3.5 mJ/launch  3.37 pJ/FLOP
+1000:k512n2048_c0_k0         0.0202 ms   104 TFLOPS  2318 MHz  269 W  5.4 mJ/launch  2.58 pJ/FLOP
+1000:k512n2048_c0_k1         0.0239 ms    88 TFLOPS  2318 MHz  258 W  7.1 mJ/launch  3.40 pJ/FLOP
+1000:k512n2048_c1_k0         0.0140 ms   150 TFLOPS  2302 MHz  285 W  4.0 mJ/launch  1.92 pJ/FLOP
+1000:k512n2048_c1_k1         0.0177 ms   119 TFLOPS  2172 MHz  278 W  5.0 mJ/launch  2.39 pJ/FLOP
+1000:k512n2048_c3_k0         0.0140 ms   150 TFLOPS  2220 MHz  266 W  5.3 mJ/launch  2.54 pJ/FLOP
+1000:k512n2048_c3_k1         0.0175 ms   120 TFLOPS  2154 MHz  285 W  6.6 mJ/launch  3.16 pJ/FLOP
+1000:k512n2048_t128x64x4_k0  0.0162 ms   129 TFLOPS  2040 MHz  266 W  4.6 mJ/launch  2.21 pJ/FLOP
+1000:k512n2048_t128x64x4_k1  0.0180 ms   116 TFLOPS  2242 MHz  277 W  5.1 mJ/launch  2.44 pJ/FLOP
+1000:k512n2048_t64x128x3_k0  0.0161 ms   130 TFLOPS  2132 MHz  278 W  4.6 mJ/launch  2.20 pJ/FLOP
+1000:k512n2048_t64x128x3_k1  0.0174 ms   121 TFLOPS  2175 MHz  259 W  4.9 mJ/launch  2.32 pJ/FLOP
+1000:k512n2048_t64x128x4_k0  0.0160 ms   131 TFLOPS  2186 MHz  283 W  6.2 mJ/launch  2.94 pJ/FLOP
+1000:k512n2048_t64x128x4_k1  0.0177 ms   119 TFLOPS  2089 MHz  257 W  5.0 mJ/launch  2.38 pJ/FLOP
+1000:k512n2048_t64x64x4_k0   0.0164 ms   128 TFLOPS  2220 MHz  279 W  4.4 mJ/launch  2.09 pJ/FLOP
+1000:k512n2048_t64x64x4_k1   0.0195 ms   108 TFLOPS  1972 MHz  270 W  5.4 mJ/launch  2.58 pJ/FLOP
+1000:k5120n6144_c0_k0        0.3455 ms   182 TFLOPS  2167 MHz  256 W  100.9 mJ/launch  1.60 pJ/FLOP
+1000:k5120n6144_c0_k1        0.2568 ms   245 TFLOPS  2250 MHz  274 W  93.8 mJ/launch  1.49 pJ/FLOP
+1000:k5120n6144_c1_k0        0.3399 ms   185 TFLOPS  2118 MHz  277 W  96.8 mJ/launch  1.54 pJ/FLOP
+1000:k5120n6144_c1_k1        0.2904 ms   217 TFLOPS  1920 MHz  258 W  79.6 mJ/launch  1.27 pJ/FLOP
+1000:k5120n6144_c3_k0        0.3421 ms   184 TFLOPS  2190 MHz  271 W  94.3 mJ/launch  1.50 pJ/FLOP
+1000:k5120n6144_c3_k1        0.3110 ms   202 TFLOPS  1896 MHz  277 W  112.6 mJ/launch  1.79 pJ/FLOP
+1000:k5120n6144_t128x64x4_k0 0.3632 ms   173 TFLOPS  1783 MHz  260 W  97.9 mJ/launch  1.56 pJ/FLOP
+1000:k5120n6144_t128x64x4_k1 0.3500 ms   180 TFLOPS  2167 MHz  271 W  95.9 mJ/launch  1.52 pJ/FLOP
+1000:k5120n6144_t64x128x3_k0 0.3572 ms   176 TFLOPS  1969 MHz  283 W  128.5 mJ/launch  2.04 pJ/FLOP
+1000:k5120n6144_t64x128x3_k1 0.3562 ms   177 TFLOPS  1833 MHz  263 W  96.3 mJ/launch  1.53 pJ/FLOP
+1000:k5120n6144_t64x128x4_k0 0.3517 ms   179 TFLOPS  2160 MHz  286 W  126.8 mJ/launch  2.02 pJ/FLOP
+1000:k5120n6144_t64x128x4_k1 0.3500 ms   180 TFLOPS  1990 MHz  279 W  93.4 mJ/launch  1.48 pJ/FLOP
+1000:k5120n6144_t64x64x4_k0  0.4195 ms   150 TFLOPS  1791 MHz  263 W  114.2 mJ/launch  1.81 pJ/FLOP
+1000:k5120n6144_t64x64x4_k1  0.4559 ms   138 TFLOPS  2122 MHz  267 W  122.4 mJ/launch  1.95 pJ/FLOP
+1000:k6144n5120_c0_k0        0.2580 ms   244 TFLOPS  2047 MHz  281 W  69.7 mJ/launch  1.11 pJ/FLOP
+1000:k6144n5120_c0_k1        0.2584 ms   244 TFLOPS  1687 MHz  270 W  69.1 mJ/launch  1.10 pJ/FLOP
+1000:k6144n5120_c1_k0        0.2984 ms   211 TFLOPS  2077 MHz  280 W  106.7 mJ/launch  1.70 pJ/FLOP
+1000:k6144n5120_c1_k1        0.2932 ms   215 TFLOPS  2040 MHz  285 W  78.8 mJ/launch  1.25 pJ/FLOP
+1000:k6144n5120_c3_k0        0.3254 ms   193 TFLOPS  1757 MHz  268 W  88.8 mJ/launch  1.41 pJ/FLOP
+1000:k6144n5120_c3_k1        0.3055 ms   206 TFLOPS  2122 MHz  279 W  83.8 mJ/launch  1.33 pJ/FLOP
+1000:k6144n5120_t128x64x4_k0 0.3534 ms   178 TFLOPS  2062 MHz  287 W  94.9 mJ/launch  1.51 pJ/FLOP
+1000:k6144n5120_t128x64x4_k1 0.3525 ms   178 TFLOPS  1777 MHz  269 W  96.3 mJ/launch  1.53 pJ/FLOP
+1000:k6144n5120_t64x128x3_k0 0.3472 ms   181 TFLOPS  2130 MHz  280 W  95.5 mJ/launch  1.52 pJ/FLOP
+1000:k6144n5120_t64x128x3_k1 0.3588 ms   175 TFLOPS  2077 MHz  287 W  94.6 mJ/launch  1.50 pJ/FLOP
+1000:k6144n5120_t64x128x4_k0 0.3409 ms   185 TFLOPS  1777 MHz  270 W  93.1 mJ/launch  1.48 pJ/FLOP
+1000:k6144n5120_t64x128x4_k1 0.3514 ms   179 TFLOPS  2122 MHz  280 W  95.4 mJ/launch  1.52 pJ/FLOP
+1000:k6144n5120_t64x64x4_k0  0.4044 ms   156 TFLOPS  2047 MHz  280 W  111.0 mJ/launch  1.76 pJ/FLOP
+1000:k6144n5120_t64x64x4_k1  0.4568 ms   138 TFLOPS  1828 MHz  269 W  164.2 mJ/launch  2.61 pJ/FLOP
+1000:k5120n1024_c0_k0        0.1577 ms    66 TFLOPS  2218 MHz  232 W  31.4 mJ/launch  2.99 pJ/FLOP
+1000:k5120n1024_c0_k1        0.0598 ms   175 TFLOPS  2340 MHz  209 W  21.4 mJ/launch  2.04 pJ/FLOP
+1000:k5120n1024_c1_k0        0.0995 ms   105 TFLOPS  2347 MHz  261 W  26.4 mJ/launch  2.52 pJ/FLOP
+1000:k5120n1024_c1_k1        0.0567 ms   185 TFLOPS  2066 MHz  257 W  15.1 mJ/launch  1.44 pJ/FLOP
+1000:k5120n1024_c3_k0        0.0871 ms   120 TFLOPS  2148 MHz  266 W  26.3 mJ/launch  2.51 pJ/FLOP
+1000:k5120n1024_c3_k1        0.0581 ms   180 TFLOPS  2291 MHz  283 W  15.7 mJ/launch  1.50 pJ/FLOP
+1000:k5120n1024_t128x64x4_k0 0.0721 ms   145 TFLOPS  2257 MHz  288 W  19.6 mJ/launch  1.87 pJ/FLOP
+1000:k5120n1024_t128x64x4_k1 0.0661 ms   159 TFLOPS  1927 MHz  268 W  23.4 mJ/launch  2.23 pJ/FLOP
+1000:k5120n1024_t64x128x3_k0 0.0704 ms   149 TFLOPS  2115 MHz  265 W  25.9 mJ/launch  2.47 pJ/FLOP
+1000:k5120n1024_t64x128x3_k1 0.0661 ms   159 TFLOPS  2088 MHz  286 W  17.6 mJ/launch  1.68 pJ/FLOP
+1000:k5120n1024_t64x128x4_k0 0.0702 ms   149 TFLOPS  1911 MHz  261 W  19.0 mJ/launch  1.82 pJ/FLOP
+1000:k5120n1024_t64x128x4_k1 0.0643 ms   163 TFLOPS  2220 MHz  271 W  17.2 mJ/launch  1.64 pJ/FLOP
+1000:k5120n1024_t64x64x4_k0  0.0902 ms   116 TFLOPS  2096 MHz  279 W  25.1 mJ/launch  2.39 pJ/FLOP
+1000:k5120n1024_t64x64x4_k1  0.0815 ms   129 TFLOPS  2058 MHz  260 W  29.3 mJ/launch  2.80 pJ/FLOP
+1536:k2048n8192_c0_k0        0.2430 ms   212 TFLOPS  2220 MHz  278 W  65.3 mJ/launch  1.27 pJ/FLOP
+1536:k2048n8192_c0_k1        0.2170 ms   237 TFLOPS  1736 MHz  280 W  57.5 mJ/launch  1.12 pJ/FLOP
+1536:k2048n8192_c1_k0        0.2500 ms   206 TFLOPS  1758 MHz  262 W  90.3 mJ/launch  1.75 pJ/FLOP
+1536:k2048n8192_c1_k1        0.2417 ms   213 TFLOPS  2175 MHz  277 W  65.4 mJ/launch  1.27 pJ/FLOP
+1536:k2048n8192_c3_k0        0.2400 ms   215 TFLOPS  1699 MHz  280 W  64.3 mJ/launch  1.25 pJ/FLOP
+1536:k2048n8192_c3_k1: no stream-K at 24 token tiles
+1536:k2048n8192_t128x64x4_k0 0.2689 ms   192 TFLOPS  1728 MHz  250 W  73.4 mJ/launch  1.42 pJ/FLOP
+1536:k2048n8192_t128x64x4_k1 0.2751 ms   187 TFLOPS  1862 MHz  267 W  73.0 mJ/launch  1.42 pJ/FLOP
+1536:k2048n8192_t64x128x3_k0 0.2760 ms   187 TFLOPS  2130 MHz  282 W  100.4 mJ/launch  1.95 pJ/FLOP
+1536:k2048n8192_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k2048n8192_t64x128x4_k0 0.2696 ms   191 TFLOPS  2032 MHz  255 W  73.1 mJ/launch  1.42 pJ/FLOP
+1536:k2048n8192_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k2048n8192_t64x64x4_k0  0.3229 ms   160 TFLOPS  1918 MHz  258 W  86.5 mJ/launch  1.68 pJ/FLOP
+1536:k2048n8192_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k2048n4096_c0_k0        0.1401 ms   184 TFLOPS  2145 MHz  252 W  42.4 mJ/launch  1.65 pJ/FLOP
+1536:k2048n4096_c0_k1        0.1106 ms   233 TFLOPS  1886 MHz  260 W  30.2 mJ/launch  1.17 pJ/FLOP
+1536:k2048n4096_c1_k0        0.1387 ms   186 TFLOPS  2062 MHz  274 W  37.3 mJ/launch  1.45 pJ/FLOP
+1536:k2048n4096_c1_k1        0.1209 ms   213 TFLOPS  2062 MHz  278 W  33.4 mJ/launch  1.30 pJ/FLOP
+1536:k2048n4096_c3_k0        0.1323 ms   195 TFLOPS  1724 MHz  268 W  36.2 mJ/launch  1.40 pJ/FLOP
+1536:k2048n4096_c3_k1: no stream-K at 24 token tiles
+1536:k2048n4096_t128x64x4_k0 0.1424 ms   181 TFLOPS  1980 MHz  251 W  38.8 mJ/launch  1.51 pJ/FLOP
+1536:k2048n4096_t128x64x4_k1 0.1362 ms   189 TFLOPS  2160 MHz  285 W  36.7 mJ/launch  1.43 pJ/FLOP
+1536:k2048n4096_t64x128x3_k0 0.1450 ms   178 TFLOPS  1861 MHz  283 W  52.6 mJ/launch  2.04 pJ/FLOP
+1536:k2048n4096_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k2048n4096_t64x128x4_k0 0.1426 ms   181 TFLOPS  1825 MHz  255 W  38.6 mJ/launch  1.50 pJ/FLOP
+1536:k2048n4096_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k2048n4096_t64x64x4_k0  0.1640 ms   157 TFLOPS  1855 MHz  246 W  60.0 mJ/launch  2.33 pJ/FLOP
+1536:k2048n4096_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k4096n2048_c0_k0        0.1355 ms   190 TFLOPS  2093 MHz  252 W  36.8 mJ/launch  1.43 pJ/FLOP
+1536:k4096n2048_c0_k1        0.1070 ms   241 TFLOPS  2250 MHz  282 W  38.7 mJ/launch  1.50 pJ/FLOP
+1536:k4096n2048_c1_k0        0.1596 ms   162 TFLOPS  2197 MHz  282 W  47.5 mJ/launch  1.84 pJ/FLOP
+1536:k4096n2048_c1_k1        0.1162 ms   222 TFLOPS  1961 MHz  272 W  42.2 mJ/launch  1.64 pJ/FLOP
+1536:k4096n2048_c3_k0        0.1533 ms   168 TFLOPS  2115 MHz  276 W  58.0 mJ/launch  2.25 pJ/FLOP
+1536:k4096n2048_c3_k1: no stream-K at 24 token tiles
+1536:k4096n2048_t128x64x4_k0 0.1562 ms   165 TFLOPS  2265 MHz  266 W  42.1 mJ/launch  1.63 pJ/FLOP
+1536:k4096n2048_t128x64x4_k1 0.1335 ms   193 TFLOPS  1820 MHz  274 W  36.1 mJ/launch  1.40 pJ/FLOP
+1536:k4096n2048_t64x128x3_k0 0.1590 ms   162 TFLOPS  1857 MHz  265 W  56.5 mJ/launch  2.19 pJ/FLOP
+1536:k4096n2048_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k4096n2048_t64x128x4_k0 0.1557 ms   165 TFLOPS  2311 MHz  261 W  41.0 mJ/launch  1.59 pJ/FLOP
+1536:k4096n2048_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k4096n2048_t64x64x4_k0  0.1731 ms   149 TFLOPS  2347 MHz  264 W  62.5 mJ/launch  2.43 pJ/FLOP
+1536:k4096n2048_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k2048n512_c0_k0         0.0627 ms    51 TFLOPS  2343 MHz  216 W  11.1 mJ/launch  3.45 pJ/FLOP
+1536:k2048n512_c0_k1         0.0310 ms   104 TFLOPS  2329 MHz  202 W  9.3 mJ/launch  2.89 pJ/FLOP
+1536:k2048n512_c1_k0         0.0383 ms    84 TFLOPS  2347 MHz  256 W  9.2 mJ/launch  2.85 pJ/FLOP
+1536:k2048n512_c1_k1         0.0242 ms   133 TFLOPS  2270 MHz  242 W  7.0 mJ/launch  2.18 pJ/FLOP
+1536:k2048n512_c3_k0         0.0328 ms    98 TFLOPS  2264 MHz  256 W  9.2 mJ/launch  2.84 pJ/FLOP
+1536:k2048n512_c3_k1: no stream-K at 24 token tiles
+1536:k2048n512_t128x64x4_k0  0.0240 ms   134 TFLOPS  2294 MHz  239 W  6.8 mJ/launch  2.12 pJ/FLOP
+1536:k2048n512_t128x64x4_k1  0.0227 ms   142 TFLOPS  2272 MHz  280 W  6.1 mJ/launch  1.90 pJ/FLOP
+1536:k2048n512_t64x128x3_k0  0.0244 ms   132 TFLOPS  2287 MHz  278 W  7.0 mJ/launch  2.19 pJ/FLOP
+1536:k2048n512_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k2048n512_t64x128x4_k0  0.0239 ms   135 TFLOPS  2259 MHz  254 W  6.9 mJ/launch  2.13 pJ/FLOP
+1536:k2048n512_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k2048n512_t64x64x4_k0   0.0306 ms   105 TFLOPS  2194 MHz  245 W  11.8 mJ/launch  3.66 pJ/FLOP
+1536:k2048n512_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k8192n256_c0_k0         0.2337 ms    28 TFLOPS  2326 MHz  201 W  35.7 mJ/launch  5.54 pJ/FLOP
+1536:k8192n256_c0_k1         0.0561 ms   115 TFLOPS  2281 MHz  191 W  16.6 mJ/launch  2.58 pJ/FLOP
+1536:k8192n256_c1_k0         0.1425 ms    45 TFLOPS  2306 MHz  226 W  24.9 mJ/launch  3.86 pJ/FLOP
+1536:k8192n256_c1_k1         0.0396 ms   163 TFLOPS  2347 MHz  187 W  14.6 mJ/launch  2.27 pJ/FLOP
+1536:k8192n256_c3_k0         0.1188 ms    54 TFLOPS  2347 MHz  250 W  23.5 mJ/launch  3.65 pJ/FLOP
+1536:k8192n256_c3_k1: no stream-K at 24 token tiles
+1536:k8192n256_t128x64x4_k0  0.0808 ms    80 TFLOPS  2342 MHz  187 W  19.8 mJ/launch  3.08 pJ/FLOP
+1536:k8192n256_t128x64x4_k1  0.0395 ms   163 TFLOPS  2182 MHz  247 W  10.5 mJ/launch  1.63 pJ/FLOP
+1536:k8192n256_t64x128x3_k0  0.0841 ms    77 TFLOPS  2247 MHz  246 W  20.2 mJ/launch  3.14 pJ/FLOP
+1536:k8192n256_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k8192n256_t64x128x4_k0  0.0808 ms    80 TFLOPS  2347 MHz  208 W  20.0 mJ/launch  3.10 pJ/FLOP
+1536:k8192n256_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k8192n256_t64x64x4_k0   0.0566 ms   114 TFLOPS  2340 MHz  229 W  15.8 mJ/launch  2.46 pJ/FLOP
+1536:k8192n256_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k2048n256_c0_k0         0.0626 ms    26 TFLOPS  2347 MHz  207 W  9.3 mJ/launch  5.77 pJ/FLOP
+1536:k2048n256_c0_k1         0.0279 ms    58 TFLOPS  2332 MHz  165 W  6.2 mJ/launch  3.83 pJ/FLOP
+1536:k2048n256_c1_k0         0.0381 ms    42 TFLOPS  2346 MHz  186 W  5.0 mJ/launch  3.09 pJ/FLOP
+1536:k2048n256_c1_k1         0.0185 ms    87 TFLOPS  2330 MHz  201 W  5.4 mJ/launch  3.36 pJ/FLOP
+1536:k2048n256_c3_k0         0.0327 ms    49 TFLOPS  2338 MHz  230 W  6.1 mJ/launch  3.81 pJ/FLOP
+1536:k2048n256_c3_k1: no stream-K at 24 token tiles
+1536:k2048n256_t128x64x4_k0  0.0221 ms    73 TFLOPS  2347 MHz  183 W  5.3 mJ/launch  3.31 pJ/FLOP
+1536:k2048n256_t128x64x4_k1  0.0155 ms   104 TFLOPS  2271 MHz  236 W  4.6 mJ/launch  2.83 pJ/FLOP
+1536:k2048n256_t64x128x3_k0  0.0227 ms    71 TFLOPS  2303 MHz  245 W  5.4 mJ/launch  3.36 pJ/FLOP
+1536:k2048n256_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k2048n256_t64x128x4_k0  0.0221 ms    73 TFLOPS  2344 MHz  202 W  5.3 mJ/launch  3.32 pJ/FLOP
+1536:k2048n256_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k2048n256_t64x64x4_k0   0.0152 ms   106 TFLOPS  2308 MHz  226 W  4.6 mJ/launch  2.84 pJ/FLOP
+1536:k2048n256_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k512n2048_c0_k0         0.0211 ms   152 TFLOPS  2293 MHz  259 W  6.1 mJ/launch  1.89 pJ/FLOP
+1536:k512n2048_c0_k1         0.0269 ms   120 TFLOPS  2201 MHz  253 W  10.1 mJ/launch  3.14 pJ/FLOP
+1536:k512n2048_c1_k0         0.0250 ms   129 TFLOPS  2310 MHz  286 W  7.2 mJ/launch  2.24 pJ/FLOP
+1536:k512n2048_c1_k1         0.0222 ms   145 TFLOPS  2148 MHz  277 W  8.0 mJ/launch  2.49 pJ/FLOP
+1536:k512n2048_c3_k0         0.0239 ms   135 TFLOPS  2043 MHz  256 W  6.9 mJ/launch  2.14 pJ/FLOP
+1536:k512n2048_c3_k1: no stream-K at 24 token tiles
+1536:k512n2048_t128x64x4_k0  0.0234 ms   138 TFLOPS  2340 MHz  255 W  6.5 mJ/launch  2.03 pJ/FLOP
+1536:k512n2048_t128x64x4_k1  0.0230 ms   140 TFLOPS  2098 MHz  285 W  6.3 mJ/launch  1.94 pJ/FLOP
+1536:k512n2048_t64x128x3_k0  0.0233 ms   138 TFLOPS  1923 MHz  260 W  6.4 mJ/launch  1.99 pJ/FLOP
+1536:k512n2048_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k512n2048_t64x128x4_k0  0.0233 ms   139 TFLOPS  2276 MHz  243 W  6.5 mJ/launch  2.01 pJ/FLOP
+1536:k512n2048_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k512n2048_t64x64x4_k0   0.0246 ms   131 TFLOPS  2340 MHz  259 W  8.7 mJ/launch  2.72 pJ/FLOP
+1536:k512n2048_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k5120n6144_c0_k0        0.3982 ms   243 TFLOPS  2257 MHz  265 W  108.1 mJ/launch  1.12 pJ/FLOP
+1536:k5120n6144_c0_k1        0.3741 ms   258 TFLOPS  1751 MHz  272 W  136.9 mJ/launch  1.42 pJ/FLOP
+1536:k5120n6144_c1_k0        0.4588 ms   211 TFLOPS  1693 MHz  260 W  126.2 mJ/launch  1.31 pJ/FLOP
+1536:k5120n6144_c1_k1        0.4289 ms   225 TFLOPS  2182 MHz  272 W  116.6 mJ/launch  1.21 pJ/FLOP
+1536:k5120n6144_c3_k0        0.4855 ms   199 TFLOPS  1923 MHz  283 W  131.6 mJ/launch  1.36 pJ/FLOP
+1536:k5120n6144_c3_k1: no stream-K at 24 token tiles
+1536:k5120n6144_t128x64x4_k0 0.4900 ms   197 TFLOPS  1845 MHz  252 W  181.0 mJ/launch  1.87 pJ/FLOP
+1536:k5120n6144_t128x64x4_k1 0.4881 ms   198 TFLOPS  1743 MHz  254 W  133.0 mJ/launch  1.38 pJ/FLOP
+1536:k5120n6144_t64x128x3_k0 0.5026 ms   192 TFLOPS  2137 MHz  273 W  138.0 mJ/launch  1.43 pJ/FLOP
+1536:k5120n6144_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k5120n6144_t64x128x4_k0 0.4907 ms   197 TFLOPS  2227 MHz  260 W  134.9 mJ/launch  1.40 pJ/FLOP
+1536:k5120n6144_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k5120n6144_t64x64x4_k0  0.5894 ms   164 TFLOPS  2197 MHz  252 W  159.8 mJ/launch  1.65 pJ/FLOP
+1536:k5120n6144_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k6144n5120_c0_k0        0.4373 ms   221 TFLOPS  2242 MHz  253 W  120.3 mJ/launch  1.25 pJ/FLOP
+1536:k6144n5120_c0_k1        0.3673 ms   263 TFLOPS  1733 MHz  267 W  100.1 mJ/launch  1.04 pJ/FLOP
+1536:k6144n5120_c1_k0        0.4326 ms   223 TFLOPS  1777 MHz  264 W  157.9 mJ/launch  1.63 pJ/FLOP
+1536:k6144n5120_c1_k1        0.4264 ms   227 TFLOPS  2182 MHz  279 W  115.9 mJ/launch  1.20 pJ/FLOP
+1536:k6144n5120_c3_k0        0.4814 ms   201 TFLOPS  1818 MHz  277 W  131.3 mJ/launch  1.36 pJ/FLOP
+1536:k6144n5120_c3_k1: no stream-K at 24 token tiles
+1536:k6144n5120_t128x64x4_k0 0.4978 ms   194 TFLOPS  1809 MHz  254 W  136.0 mJ/launch  1.41 pJ/FLOP
+1536:k6144n5120_t128x64x4_k1 0.4851 ms   199 TFLOPS  1847 MHz  255 W  178.1 mJ/launch  1.84 pJ/FLOP
+1536:k6144n5120_t64x128x3_k0 0.5093 ms   190 TFLOPS  2205 MHz  277 W  139.7 mJ/launch  1.45 pJ/FLOP
+1536:k6144n5120_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k6144n5120_t64x128x4_k0 0.4975 ms   194 TFLOPS  2197 MHz  253 W  136.6 mJ/launch  1.41 pJ/FLOP
+1536:k6144n5120_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k6144n5120_t64x64x4_k0  0.5928 ms   163 TFLOPS  2167 MHz  257 W  159.8 mJ/launch  1.65 pJ/FLOP
+1536:k6144n5120_t64x64x4_k1: no stream-K at 24 token tiles
+1536:k5120n1024_c0_k0        0.1489 ms   108 TFLOPS  2347 MHz  233 W  37.2 mJ/launch  2.31 pJ/FLOP
+1536:k5120n1024_c0_k1        0.0754 ms   214 TFLOPS  2167 MHz  243 W  27.1 mJ/launch  1.69 pJ/FLOP
+1536:k5120n1024_c1_k0        0.0984 ms   164 TFLOPS  2035 MHz  265 W  27.1 mJ/launch  1.68 pJ/FLOP
+1536:k5120n1024_c1_k1        0.0770 ms   209 TFLOPS  2188 MHz  251 W  20.6 mJ/launch  1.28 pJ/FLOP
+1536:k5120n1024_c3_k0        0.0935 ms   172 TFLOPS  2280 MHz  278 W  25.2 mJ/launch  1.56 pJ/FLOP
+1536:k5120n1024_c3_k1: no stream-K at 24 token tiles
+1536:k5120n1024_t128x64x4_k0 0.1177 ms   137 TFLOPS  2272 MHz  244 W  46.2 mJ/launch  2.87 pJ/FLOP
+1536:k5120n1024_t128x64x4_k1 0.0875 ms   184 TFLOPS  1892 MHz  260 W  23.6 mJ/launch  1.47 pJ/FLOP
+1536:k5120n1024_t64x128x3_k0 0.1193 ms   135 TFLOPS  1978 MHz  244 W  35.3 mJ/launch  2.19 pJ/FLOP
+1536:k5120n1024_t64x128x3_k1: no stream-K at 24 token tiles
+1536:k5120n1024_t64x128x4_k0 0.1176 ms   137 TFLOPS  2340 MHz  245 W  34.1 mJ/launch  2.11 pJ/FLOP
+1536:k5120n1024_t64x128x4_k1: no stream-K at 24 token tiles
+1536:k5120n1024_t64x64x4_k0  0.1225 ms   131 TFLOPS  2340 MHz  252 W  33.0 mJ/launch  2.05 pJ/FLOP
+1536:k5120n1024_t64x64x4_k1: no stream-K at 24 token tiles
+2048:k2048n8192_c0_k0        0.2767 ms   248 TFLOPS  2317 MHz  263 W  100.0 mJ/launch  1.45 pJ/FLOP
+2048:k2048n8192_c0_k1        0.2864 ms   240 TFLOPS  1841 MHz  276 W  76.7 mJ/launch  1.12 pJ/FLOP
+2048:k2048n8192_c1_k0        0.3183 ms   216 TFLOPS  1620 MHz  262 W  87.1 mJ/launch  1.27 pJ/FLOP
+2048:k2048n8192_c1_k1        0.3252 ms   211 TFLOPS  2160 MHz  281 W  117.5 mJ/launch  1.71 pJ/FLOP
+2048:k2048n8192_c3_k0        0.3108 ms   221 TFLOPS  1883 MHz  278 W  83.3 mJ/launch  1.21 pJ/FLOP
+2048:k2048n8192_c3_k1: no stream-K at 32 token tiles
+2048:k2048n8192_t128x64x4_k0 0.3496 ms   197 TFLOPS  1826 MHz  251 W  92.7 mJ/launch  1.35 pJ/FLOP
+2048:k2048n8192_t128x64x4_k1 0.3719 ms   185 TFLOPS  1591 MHz  262 W  134.7 mJ/launch  1.96 pJ/FLOP
+2048:k2048n8192_t64x128x3_k0 0.3559 ms   193 TFLOPS  2047 MHz  265 W  97.1 mJ/launch  1.41 pJ/FLOP
+2048:k2048n8192_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k2048n8192_t64x128x4_k0 0.3474 ms   198 TFLOPS  2295 MHz  254 W  124.6 mJ/launch  1.81 pJ/FLOP
+2048:k2048n8192_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k2048n8192_t64x64x4_k0  0.4299 ms   160 TFLOPS  2250 MHz  260 W  114.3 mJ/launch  1.66 pJ/FLOP
+2048:k2048n8192_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k2048n4096_c0_k0        0.1597 ms   215 TFLOPS  2280 MHz  253 W  42.2 mJ/launch  1.23 pJ/FLOP
+2048:k2048n4096_c0_k1        0.1457 ms   236 TFLOPS  1780 MHz  274 W  39.4 mJ/launch  1.15 pJ/FLOP
+2048:k2048n4096_c1_k0        0.1546 ms   222 TFLOPS  1792 MHz  262 W  55.8 mJ/launch  1.62 pJ/FLOP
+2048:k2048n4096_c1_k1        0.1607 ms   214 TFLOPS  2160 MHz  281 W  58.5 mJ/launch  1.70 pJ/FLOP
+2048:k2048n4096_c3_k0        0.1554 ms   221 TFLOPS  1658 MHz  276 W  41.6 mJ/launch  1.21 pJ/FLOP
+2048:k2048n4096_c3_k1: no stream-K at 32 token tiles
+2048:k2048n4096_t128x64x4_k0 0.1774 ms   194 TFLOPS  1804 MHz  247 W  48.5 mJ/launch  1.41 pJ/FLOP
+2048:k2048n4096_t128x64x4_k1 0.1812 ms   190 TFLOPS  2092 MHz  278 W  66.4 mJ/launch  1.93 pJ/FLOP
+2048:k2048n4096_t64x128x3_k0 0.1836 ms   187 TFLOPS  1947 MHz  278 W  49.7 mJ/launch  1.45 pJ/FLOP
+2048:k2048n4096_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k2048n4096_t64x128x4_k0 0.1802 ms   191 TFLOPS  1804 MHz  255 W  66.3 mJ/launch  1.93 pJ/FLOP
+2048:k2048n4096_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k2048n4096_t64x64x4_k0  0.2094 ms   164 TFLOPS  1758 MHz  254 W  56.3 mJ/launch  1.64 pJ/FLOP
+2048:k2048n4096_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k4096n2048_c0_k0        0.1546 ms   222 TFLOPS  1888 MHz  247 W  40.3 mJ/launch  1.17 pJ/FLOP
+2048:k4096n2048_c0_k1        0.1373 ms   250 TFLOPS  2040 MHz  273 W  37.1 mJ/launch  1.08 pJ/FLOP
+2048:k4096n2048_c1_k0        0.1786 ms   192 TFLOPS  2205 MHz  288 W  47.5 mJ/launch  1.38 pJ/FLOP
+2048:k4096n2048_c1_k1        0.1541 ms   223 TFLOPS  1854 MHz  269 W  56.1 mJ/launch  1.63 pJ/FLOP
+2048:k4096n2048_c3_k0        0.1819 ms   189 TFLOPS  2115 MHz  263 W  65.0 mJ/launch  1.89 pJ/FLOP
+2048:k4096n2048_c3_k1: no stream-K at 32 token tiles
+2048:k4096n2048_t128x64x4_k0 0.1734 ms   198 TFLOPS  2302 MHz  264 W  47.5 mJ/launch  1.38 pJ/FLOP
+2048:k4096n2048_t128x64x4_k1 0.1777 ms   193 TFLOPS  1841 MHz  274 W  64.9 mJ/launch  1.89 pJ/FLOP
+2048:k4096n2048_t64x128x3_k0 0.1770 ms   194 TFLOPS  1747 MHz  259 W  47.4 mJ/launch  1.38 pJ/FLOP
+2048:k4096n2048_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k4096n2048_t64x128x4_k0 0.1733 ms   198 TFLOPS  2132 MHz  246 W  63.3 mJ/launch  1.84 pJ/FLOP
+2048:k4096n2048_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k4096n2048_t64x64x4_k0  0.2157 ms   159 TFLOPS  2269 MHz  256 W  58.6 mJ/launch  1.71 pJ/FLOP
+2048:k4096n2048_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k2048n512_c0_k0         0.0626 ms    69 TFLOPS  2347 MHz  227 W  13.0 mJ/launch  3.02 pJ/FLOP
+2048:k2048n512_c0_k1         0.0343 ms   125 TFLOPS  2340 MHz  215 W  9.7 mJ/launch  2.27 pJ/FLOP
+2048:k2048n512_c1_k0         0.0382 ms   112 TFLOPS  2317 MHz  268 W  8.1 mJ/launch  1.87 pJ/FLOP
+2048:k2048n512_c1_k1         0.0273 ms   157 TFLOPS  2206 MHz  257 W  7.5 mJ/launch  1.75 pJ/FLOP
+2048:k2048n512_c3_k0         0.0339 ms   127 TFLOPS  2210 MHz  260 W  10.1 mJ/launch  2.35 pJ/FLOP
+2048:k2048n512_c3_k1: no stream-K at 32 token tiles
+2048:k2048n512_t128x64x4_k0  0.0274 ms   157 TFLOPS  2347 MHz  264 W  9.9 mJ/launch  2.31 pJ/FLOP
+2048:k2048n512_t128x64x4_k1  0.0276 ms   155 TFLOPS  2066 MHz  281 W  7.4 mJ/launch  1.73 pJ/FLOP
+2048:k2048n512_t64x128x3_k0  0.0278 ms   155 TFLOPS  1894 MHz  259 W  7.5 mJ/launch  1.74 pJ/FLOP
+2048:k2048n512_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k2048n512_t64x128x4_k0  0.0273 ms   158 TFLOPS  2231 MHz  259 W  9.8 mJ/launch  2.29 pJ/FLOP
+2048:k2048n512_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k2048n512_t64x64x4_k0   0.0337 ms   127 TFLOPS  2347 MHz  261 W  12.4 mJ/launch  2.89 pJ/FLOP
+2048:k2048n512_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k8192n256_c0_k0         0.2347 ms    37 TFLOPS  2341 MHz  225 W  37.6 mJ/launch  4.37 pJ/FLOP
+2048:k8192n256_c0_k1         0.0575 ms   149 TFLOPS  2302 MHz  190 W  21.9 mJ/launch  2.55 pJ/FLOP
+2048:k8192n256_c1_k0         0.1419 ms    61 TFLOPS  2308 MHz  232 W  28.1 mJ/launch  3.27 pJ/FLOP
+2048:k8192n256_c1_k1         0.0475 ms   181 TFLOPS  2208 MHz  200 W  12.8 mJ/launch  1.49 pJ/FLOP
+2048:k8192n256_c3_k0         0.1185 ms    73 TFLOPS  2236 MHz  247 W  27.0 mJ/launch  3.14 pJ/FLOP
+2048:k8192n256_c3_k1: no stream-K at 32 token tiles
+2048:k8192n256_t128x64x4_k0  0.0809 ms   106 TFLOPS  2347 MHz  214 W  24.0 mJ/launch  2.80 pJ/FLOP
+2048:k8192n256_t128x64x4_k1  0.0494 ms   174 TFLOPS  2347 MHz  267 W  13.4 mJ/launch  1.56 pJ/FLOP
+2048:k8192n256_t64x128x3_k0  0.0833 ms   103 TFLOPS  2347 MHz  268 W  24.1 mJ/launch  2.80 pJ/FLOP
+2048:k8192n256_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k8192n256_t64x128x4_k0  0.0809 ms   106 TFLOPS  2341 MHz  242 W  23.8 mJ/launch  2.77 pJ/FLOP
+2048:k8192n256_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k8192n256_t64x64x4_k0   0.0643 ms   134 TFLOPS  2327 MHz  247 W  17.2 mJ/launch  2.00 pJ/FLOP
+2048:k8192n256_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k2048n256_c0_k0         0.0629 ms    34 TFLOPS  2347 MHz  223 W  10.0 mJ/launch  4.67 pJ/FLOP
+2048:k2048n256_c0_k1         0.0280 ms    77 TFLOPS  2338 MHz  176 W  7.2 mJ/launch  3.34 pJ/FLOP
+2048:k2048n256_c1_k0         0.0381 ms    56 TFLOPS  2347 MHz  218 W  7.4 mJ/launch  3.43 pJ/FLOP
+2048:k2048n256_c1_k1         0.0198 ms   108 TFLOPS  2317 MHz  216 W  5.9 mJ/launch  2.76 pJ/FLOP
+2048:k2048n256_c3_k0         0.0326 ms    66 TFLOPS  2355 MHz  248 W  7.3 mJ/launch  3.42 pJ/FLOP
+2048:k2048n256_c3_k1: no stream-K at 32 token tiles
+2048:k2048n256_t128x64x4_k0  0.0221 ms    97 TFLOPS  2340 MHz  208 W  6.4 mJ/launch  3.00 pJ/FLOP
+2048:k2048n256_t128x64x4_k1  0.0173 ms   124 TFLOPS  2268 MHz  266 W  4.9 mJ/launch  2.29 pJ/FLOP
+2048:k2048n256_t64x128x3_k0  0.0227 ms    95 TFLOPS  2222 MHz  255 W  6.4 mJ/launch  2.99 pJ/FLOP
+2048:k2048n256_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k2048n256_t64x128x4_k0  0.0221 ms    97 TFLOPS  2347 MHz  233 W  6.4 mJ/launch  2.98 pJ/FLOP
+2048:k2048n256_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k2048n256_t64x64x4_k0   0.0171 ms   125 TFLOPS  2221 MHz  249 W  4.8 mJ/launch  2.23 pJ/FLOP
+2048:k2048n256_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k512n2048_c0_k0         0.0246 ms   174 TFLOPS  2112 MHz  250 W  9.0 mJ/launch  2.10 pJ/FLOP
+2048:k512n2048_c0_k1         0.0290 ms   148 TFLOPS  2212 MHz  260 W  10.7 mJ/launch  2.49 pJ/FLOP
+2048:k512n2048_c1_k0         0.0279 ms   154 TFLOPS  2156 MHz  280 W  10.6 mJ/launch  2.47 pJ/FLOP
+2048:k512n2048_c1_k1         0.0277 ms   155 TFLOPS  2075 MHz  257 W  10.1 mJ/launch  2.35 pJ/FLOP
+2048:k512n2048_c3_k0         0.0279 ms   154 TFLOPS  2242 MHz  278 W  10.2 mJ/launch  2.38 pJ/FLOP
+2048:k512n2048_c3_k1: no stream-K at 32 token tiles
+2048:k512n2048_t128x64x4_k0  0.0266 ms   161 TFLOPS  2109 MHz  260 W  7.2 mJ/launch  1.67 pJ/FLOP
+2048:k512n2048_t128x64x4_k1  0.0304 ms   141 TFLOPS  1815 MHz  252 W  8.2 mJ/launch  1.91 pJ/FLOP
+2048:k512n2048_t64x128x3_k0  0.0267 ms   161 TFLOPS  2175 MHz  267 W  7.3 mJ/launch  1.70 pJ/FLOP
+2048:k512n2048_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k512n2048_t64x128x4_k0  0.0265 ms   162 TFLOPS  2250 MHz  262 W  7.2 mJ/launch  1.68 pJ/FLOP
+2048:k512n2048_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k512n2048_t64x64x4_k0   0.0306 ms   140 TFLOPS  2152 MHz  256 W  8.1 mJ/launch  1.89 pJ/FLOP
+2048:k512n2048_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k5120n6144_c0_k0        0.5839 ms   221 TFLOPS  1989 MHz  255 W  160.2 mJ/launch  1.24 pJ/FLOP
+2048:k5120n6144_c0_k1        0.5174 ms   249 TFLOPS  1720 MHz  251 W  138.3 mJ/launch  1.07 pJ/FLOP
+2048:k5120n6144_c1_k0        0.6138 ms   210 TFLOPS  2040 MHz  285 W  221.8 mJ/launch  1.72 pJ/FLOP
+2048:k5120n6144_c1_k1        0.5970 ms   216 TFLOPS  1937 MHz  279 W  161.6 mJ/launch  1.25 pJ/FLOP
+2048:k5120n6144_c3_k0        0.6542 ms   197 TFLOPS  1661 MHz  268 W  238.6 mJ/launch  1.85 pJ/FLOP
+2048:k5120n6144_c3_k1: no stream-K at 32 token tiles
+2048:k5120n6144_t128x64x4_k0 0.6678 ms   193 TFLOPS  1838 MHz  252 W  239.7 mJ/launch  1.86 pJ/FLOP
+2048:k5120n6144_t128x64x4_k1 0.6841 ms   188 TFLOPS  2000 MHz  265 W  182.2 mJ/launch  1.41 pJ/FLOP
+2048:k5120n6144_t64x128x3_k0 0.6712 ms   192 TFLOPS  2100 MHz  286 W  244.3 mJ/launch  1.90 pJ/FLOP
+2048:k5120n6144_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k5120n6144_t64x128x4_k0 0.6557 ms   196 TFLOPS  2055 MHz  254 W  237.1 mJ/launch  1.84 pJ/FLOP
+2048:k5120n6144_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k5120n6144_t64x64x4_k0  0.7973 ms   162 TFLOPS  2017 MHz  258 W  289.4 mJ/launch  2.25 pJ/FLOP
+2048:k5120n6144_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k6144n5120_c0_k0        0.5107 ms   252 TFLOPS  1933 MHz  253 W  140.4 mJ/launch  1.09 pJ/FLOP
+2048:k6144n5120_c0_k1        0.5120 ms   252 TFLOPS  1603 MHz  256 W  185.6 mJ/launch  1.44 pJ/FLOP
+2048:k6144n5120_c1_k0        0.5921 ms   218 TFLOPS  1912 MHz  277 W  159.0 mJ/launch  1.23 pJ/FLOP
+2048:k6144n5120_c1_k1        0.5911 ms   218 TFLOPS  2040 MHz  289 W  213.5 mJ/launch  1.66 pJ/FLOP
+2048:k6144n5120_c3_k0        0.6618 ms   195 TFLOPS  1703 MHz  273 W  181.2 mJ/launch  1.41 pJ/FLOP
+2048:k6144n5120_c3_k1: no stream-K at 32 token tiles
+2048:k6144n5120_t128x64x4_k0 0.6368 ms   202 TFLOPS  1786 MHz  247 W  172.6 mJ/launch  1.34 pJ/FLOP
+2048:k6144n5120_t128x64x4_k1 0.6708 ms   192 TFLOPS  1896 MHz  273 W  183.7 mJ/launch  1.43 pJ/FLOP
+2048:k6144n5120_t64x128x3_k0 0.6444 ms   200 TFLOPS  2137 MHz  285 W  173.5 mJ/launch  1.35 pJ/FLOP
+2048:k6144n5120_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k6144n5120_t64x128x4_k0 0.6274 ms   205 TFLOPS  2107 MHz  252 W  170.1 mJ/launch  1.32 pJ/FLOP
+2048:k6144n5120_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k6144n5120_t64x64x4_k0  0.7857 ms   164 TFLOPS  2085 MHz  260 W  284.2 mJ/launch  2.21 pJ/FLOP
+2048:k6144n5120_t64x64x4_k1: no stream-K at 32 token tiles
+2048:k5120n1024_c0_k0        0.1491 ms   144 TFLOPS  2347 MHz  242 W  44.9 mJ/launch  2.09 pJ/FLOP
+2048:k5120n1024_c0_k1        0.0934 ms   230 TFLOPS  2151 MHz  273 W  26.3 mJ/launch  1.23 pJ/FLOP
+2048:k5120n1024_c1_k0        0.1118 ms   192 TFLOPS  1858 MHz  265 W  40.2 mJ/launch  1.87 pJ/FLOP
+2048:k5120n1024_c1_k1        0.1001 ms   214 TFLOPS  2123 MHz  266 W  27.0 mJ/launch  1.26 pJ/FLOP
+2048:k5120n1024_c3_k0        0.1154 ms   186 TFLOPS  2220 MHz  280 W  41.4 mJ/launch  1.93 pJ/FLOP
+2048:k5120n1024_c3_k1: no stream-K at 32 token tiles
+2048:k5120n1024_t128x64x4_k0 0.1305 ms   165 TFLOPS  2242 MHz  254 W  47.1 mJ/launch  2.19 pJ/FLOP
+2048:k5120n1024_t128x64x4_k1 0.1162 ms   185 TFLOPS  1846 MHz  262 W  31.6 mJ/launch  1.47 pJ/FLOP
+2048:k5120n1024_t64x128x3_k0 0.1324 ms   162 TFLOPS  1912 MHz  259 W  48.3 mJ/launch  2.25 pJ/FLOP
+2048:k5120n1024_t64x128x3_k1: no stream-K at 32 token tiles
+2048:k5120n1024_t64x128x4_k0 0.1307 ms   164 TFLOPS  2275 MHz  247 W  47.4 mJ/launch  2.21 pJ/FLOP
+2048:k5120n1024_t64x128x4_k1: no stream-K at 32 token tiles
+2048:k5120n1024_t64x64x4_k0  0.1360 ms   158 TFLOPS  2347 MHz  254 W  36.6 mJ/launch  1.71 pJ/FLOP
+2048:k5120n1024_t64x64x4_k1: no stream-K at 32 token tiles
+4096:k2048n8192_c0_k0        0.5618 ms   245 TFLOPS  2347 MHz  262 W  152.4 mJ/launch  1.11 pJ/FLOP
+4096:k2048n8192_c0_k1: no stream-K at 32 token tiles
+4096:k2048n8192_c1_k0        0.6157 ms   223 TFLOPS  2347 MHz  249 W  164.7 mJ/launch  1.20 pJ/FLOP
+4096:k2048n8192_c1_k1: no stream-K at 32 token tiles
+4096:k2048n8192_c3_k0        0.6079 ms   226 TFLOPS  2340 MHz  256 W  163.0 mJ/launch  1.19 pJ/FLOP
+4096:k2048n8192_c3_k1: no stream-K at 64 token tiles
+4096:k2048n8192_t128x64x4_k0 0.7041 ms   195 TFLOPS  2340 MHz  251 W  188.6 mJ/launch  1.37 pJ/FLOP
+4096:k2048n8192_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k2048n8192_t64x128x3_k0 0.7222 ms   190 TFLOPS  2340 MHz  261 W  193.4 mJ/launch  1.41 pJ/FLOP
+4096:k2048n8192_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k2048n8192_t64x128x4_k0 0.7053 ms   195 TFLOPS  2340 MHz  261 W  189.4 mJ/launch  1.38 pJ/FLOP
+4096:k2048n8192_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k2048n8192_t64x64x4_k0  0.8676 ms   158 TFLOPS  2340 MHz  260 W  237.2 mJ/launch  1.73 pJ/FLOP
+4096:k2048n8192_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k2048n4096_c0_k0        0.2773 ms   248 TFLOPS  2340 MHz  262 W  100.9 mJ/launch  1.47 pJ/FLOP
+4096:k2048n4096_c0_k1: no stream-K at 32 token tiles
+4096:k2048n4096_c1_k0        0.3192 ms   215 TFLOPS  2310 MHz  251 W  114.8 mJ/launch  1.67 pJ/FLOP
+4096:k2048n4096_c1_k1: no stream-K at 32 token tiles
+4096:k2048n4096_c3_k0        0.3110 ms   221 TFLOPS  2197 MHz  263 W  83.0 mJ/launch  1.21 pJ/FLOP
+4096:k2048n4096_c3_k1: no stream-K at 64 token tiles
+4096:k2048n4096_t128x64x4_k0 0.3491 ms   197 TFLOPS  2160 MHz  258 W  94.7 mJ/launch  1.38 pJ/FLOP
+4096:k2048n4096_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k2048n4096_t64x128x3_k0 0.3536 ms   194 TFLOPS  2115 MHz  259 W  97.1 mJ/launch  1.41 pJ/FLOP
+4096:k2048n4096_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k2048n4096_t64x128x4_k0 0.3472 ms   198 TFLOPS  2040 MHz  253 W  124.5 mJ/launch  1.81 pJ/FLOP
+4096:k2048n4096_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k2048n4096_t64x64x4_k0  0.4293 ms   160 TFLOPS  1896 MHz  260 W  114.5 mJ/launch  1.67 pJ/FLOP
+4096:k2048n4096_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k4096n2048_c0_k0        0.3070 ms   224 TFLOPS  1905 MHz  251 W  110.6 mJ/launch  1.61 pJ/FLOP
+4096:k4096n2048_c0_k1: no stream-K at 32 token tiles
+4096:k4096n2048_c1_k0        0.3030 ms   227 TFLOPS  1868 MHz  255 W  83.1 mJ/launch  1.21 pJ/FLOP
+4096:k4096n2048_c1_k1: no stream-K at 32 token tiles
+4096:k4096n2048_c3_k0        0.3010 ms   228 TFLOPS  1724 MHz  248 W  81.0 mJ/launch  1.18 pJ/FLOP
+4096:k4096n2048_c3_k1: no stream-K at 64 token tiles
+4096:k4096n2048_t128x64x4_k0 0.3480 ms   197 TFLOPS  1754 MHz  246 W  96.7 mJ/launch  1.41 pJ/FLOP
+4096:k4096n2048_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k4096n2048_t64x128x3_k0 0.3553 ms   193 TFLOPS  1867 MHz  242 W  128.6 mJ/launch  1.87 pJ/FLOP
+4096:k4096n2048_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k4096n2048_t64x128x4_k0 0.3476 ms   198 TFLOPS  1953 MHz  243 W  95.4 mJ/launch  1.39 pJ/FLOP
+4096:k4096n2048_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k4096n2048_t64x64x4_k0  0.4118 ms   167 TFLOPS  2009 MHz  240 W  112.7 mJ/launch  1.64 pJ/FLOP
+4096:k4096n2048_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k2048n512_c0_k0         0.0630 ms   136 TFLOPS  2302 MHz  227 W  19.0 mJ/launch  2.21 pJ/FLOP
+4096:k2048n512_c0_k1: no stream-K at 32 token tiles
+4096:k2048n512_c1_k0         0.0462 ms   186 TFLOPS  2287 MHz  238 W  16.6 mJ/launch  1.93 pJ/FLOP
+4096:k2048n512_c1_k1: no stream-K at 32 token tiles
+4096:k2048n512_c3_k0         0.0448 ms   192 TFLOPS  2272 MHz  238 W  12.0 mJ/launch  1.40 pJ/FLOP
+4096:k2048n512_c3_k1: no stream-K at 64 token tiles
+4096:k2048n512_t128x64x4_k0  0.0545 ms   158 TFLOPS  2340 MHz  243 W  20.0 mJ/launch  2.33 pJ/FLOP
+4096:k2048n512_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k2048n512_t64x128x3_k0  0.0553 ms   155 TFLOPS  2325 MHz  259 W  14.8 mJ/launch  1.73 pJ/FLOP
+4096:k2048n512_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k2048n512_t64x128x4_k0  0.0545 ms   158 TFLOPS  2242 MHz  260 W  14.3 mJ/launch  1.67 pJ/FLOP
+4096:k2048n512_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k2048n512_t64x64x4_k0   0.0557 ms   154 TFLOPS  2164 MHz  253 W  20.4 mJ/launch  2.37 pJ/FLOP
+4096:k2048n512_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k8192n256_c0_k0         0.2338 ms    73 TFLOPS  2347 MHz  219 W  47.8 mJ/launch  2.78 pJ/FLOP
+4096:k8192n256_c0_k1: no stream-K at 32 token tiles
+4096:k8192n256_c1_k0         0.1425 ms   121 TFLOPS  2342 MHz  196 W  40.0 mJ/launch  2.33 pJ/FLOP
+4096:k8192n256_c1_k1: no stream-K at 32 token tiles
+4096:k8192n256_c3_k0         0.1251 ms   137 TFLOPS  2319 MHz  241 W  35.8 mJ/launch  2.08 pJ/FLOP
+4096:k8192n256_c3_k1: no stream-K at 64 token tiles
+4096:k8192n256_t128x64x4_k0  0.1030 ms   167 TFLOPS  2265 MHz  252 W  36.4 mJ/launch  2.12 pJ/FLOP
+4096:k8192n256_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k8192n256_t64x128x3_k0  0.1046 ms   164 TFLOPS  2266 MHz  249 W  36.9 mJ/launch  2.15 pJ/FLOP
+4096:k8192n256_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k8192n256_t64x128x4_k0  0.1026 ms   167 TFLOPS  2340 MHz  256 W  26.9 mJ/launch  1.57 pJ/FLOP
+4096:k8192n256_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k8192n256_t64x64x4_k0   0.1279 ms   134 TFLOPS  2340 MHz  261 W  34.4 mJ/launch  2.00 pJ/FLOP
+4096:k8192n256_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k2048n256_c0_k0         0.0626 ms    69 TFLOPS  2342 MHz  239 W  12.9 mJ/launch  3.00 pJ/FLOP
+4096:k2048n256_c0_k1: no stream-K at 32 token tiles
+4096:k2048n256_c1_k0         0.0382 ms   112 TFLOPS  2350 MHz  193 W  10.6 mJ/launch  2.48 pJ/FLOP
+4096:k2048n256_c1_k1: no stream-K at 32 token tiles
+4096:k2048n256_c3_k0         0.0338 ms   127 TFLOPS  2340 MHz  240 W  9.9 mJ/launch  2.31 pJ/FLOP
+4096:k2048n256_c3_k1: no stream-K at 64 token tiles
+4096:k2048n256_t128x64x4_k0  0.0272 ms   158 TFLOPS  2217 MHz  254 W  7.4 mJ/launch  1.73 pJ/FLOP
+4096:k2048n256_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k2048n256_t64x128x3_k0  0.0276 ms   156 TFLOPS  2161 MHz  237 W  7.4 mJ/launch  1.71 pJ/FLOP
+4096:k2048n256_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k2048n256_t64x128x4_k0  0.0272 ms   158 TFLOPS  2280 MHz  259 W  7.2 mJ/launch  1.68 pJ/FLOP
+4096:k2048n256_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k2048n256_t64x64x4_k0   0.0334 ms   128 TFLOPS  2340 MHz  258 W  9.4 mJ/launch  2.19 pJ/FLOP
+4096:k2048n256_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k512n2048_c0_k0         0.0486 ms   177 TFLOPS  2325 MHz  264 W  13.3 mJ/launch  1.54 pJ/FLOP
+4096:k512n2048_c0_k1: no stream-K at 32 token tiles
+4096:k512n2048_c1_k0         0.0466 ms   184 TFLOPS  2257 MHz  260 W  12.4 mJ/launch  1.45 pJ/FLOP
+4096:k512n2048_c1_k1: no stream-K at 32 token tiles
+4096:k512n2048_c3_k0         0.0457 ms   188 TFLOPS  2118 MHz  257 W  16.6 mJ/launch  1.93 pJ/FLOP
+4096:k512n2048_c3_k1: no stream-K at 64 token tiles
+4096:k512n2048_t128x64x4_k0  0.0512 ms   168 TFLOPS  2019 MHz  250 W  14.0 mJ/launch  1.63 pJ/FLOP
+4096:k512n2048_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k512n2048_t64x128x3_k0  0.0516 ms   166 TFLOPS  1979 MHz  250 W  13.7 mJ/launch  1.59 pJ/FLOP
+4096:k512n2048_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k512n2048_t64x128x4_k0  0.0511 ms   168 TFLOPS  1888 MHz  250 W  18.7 mJ/launch  2.18 pJ/FLOP
+4096:k512n2048_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k512n2048_t64x64x4_k0   0.0569 ms   151 TFLOPS  1836 MHz  246 W  15.5 mJ/launch  1.80 pJ/FLOP
+4096:k512n2048_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k5120n6144_c0_k0        1.0888 ms   237 TFLOPS  1764 MHz  250 W  296.3 mJ/launch  1.15 pJ/FLOP
+4096:k5120n6144_c0_k1: no stream-K at 32 token tiles
+4096:k5120n6144_c1_k0        1.1948 ms   216 TFLOPS  1718 MHz  251 W  324.9 mJ/launch  1.26 pJ/FLOP
+4096:k5120n6144_c1_k1: no stream-K at 32 token tiles
+4096:k5120n6144_c3_k0        1.2797 ms   201 TFLOPS  1709 MHz  249 W  472.1 mJ/launch  1.83 pJ/FLOP
+4096:k5120n6144_c3_k1: no stream-K at 64 token tiles
+4096:k5120n6144_t128x64x4_k0 1.3405 ms   192 TFLOPS  1666 MHz  253 W  359.7 mJ/launch  1.40 pJ/FLOP
+4096:k5120n6144_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k5120n6144_t64x128x3_k0 1.3198 ms   195 TFLOPS  1744 MHz  254 W  356.2 mJ/launch  1.38 pJ/FLOP
+4096:k5120n6144_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k5120n6144_t64x128x4_k0 1.2888 ms   200 TFLOPS  1781 MHz  256 W  350.4 mJ/launch  1.36 pJ/FLOP
+4096:k5120n6144_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k5120n6144_t64x64x4_k0  1.5800 ms   163 TFLOPS  1899 MHz  256 W  580.8 mJ/launch  2.25 pJ/FLOP
+4096:k5120n6144_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k6144n5120_c0_k0        1.0529 ms   245 TFLOPS  2010 MHz  252 W  381.5 mJ/launch  1.48 pJ/FLOP
+4096:k6144n5120_c0_k1: no stream-K at 32 token tiles
+4096:k6144n5120_c1_k0        1.1447 ms   225 TFLOPS  1995 MHz  254 W  312.9 mJ/launch  1.21 pJ/FLOP
+4096:k6144n5120_c1_k1: no stream-K at 32 token tiles
+4096:k6144n5120_c3_k0        1.2559 ms   205 TFLOPS  2107 MHz  253 W  342.6 mJ/launch  1.33 pJ/FLOP
+4096:k6144n5120_c3_k1: no stream-K at 64 token tiles
+4096:k6144n5120_t128x64x4_k0 1.3255 ms   194 TFLOPS  2122 MHz  254 W  364.4 mJ/launch  1.41 pJ/FLOP
+4096:k6144n5120_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k6144n5120_t64x128x3_k0 1.3092 ms   197 TFLOPS  2167 MHz  256 W  483.4 mJ/launch  1.88 pJ/FLOP
+4096:k6144n5120_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k6144n5120_t64x128x4_k0 1.2767 ms   202 TFLOPS  2257 MHz  258 W  345.7 mJ/launch  1.34 pJ/FLOP
+4096:k6144n5120_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k6144n5120_t64x64x4_k0  1.5817 ms   163 TFLOPS  2310 MHz  253 W  423.4 mJ/launch  1.64 pJ/FLOP
+4096:k6144n5120_t64x64x4_k1: no stream-K at 64 token tiles
+4096:k5120n1024_c0_k0        0.1918 ms   224 TFLOPS  2340 MHz  260 W  50.1 mJ/launch  1.17 pJ/FLOP
+4096:k5120n1024_c0_k1: no stream-K at 32 token tiles
+4096:k5120n1024_c1_k0        0.2213 ms   194 TFLOPS  2325 MHz  266 W  79.0 mJ/launch  1.84 pJ/FLOP
+4096:k5120n1024_c1_k1: no stream-K at 32 token tiles
+4096:k5120n1024_c3_k0        0.2540 ms   169 TFLOPS  2295 MHz  255 W  68.0 mJ/launch  1.58 pJ/FLOP
+4096:k5120n1024_c3_k1: no stream-K at 64 token tiles
+4096:k5120n1024_t128x64x4_k0 0.2169 ms   198 TFLOPS  2160 MHz  261 W  59.9 mJ/launch  1.40 pJ/FLOP
+4096:k5120n1024_t128x64x4_k1: no stream-K at 32 token tiles
+4096:k5120n1024_t64x128x3_k0 0.2196 ms   196 TFLOPS  2056 MHz  252 W  60.1 mJ/launch  1.40 pJ/FLOP
+4096:k5120n1024_t64x128x3_k1: no stream-K at 64 token tiles
+4096:k5120n1024_t64x128x4_k0 0.2160 ms   199 TFLOPS  1924 MHz  256 W  58.8 mJ/launch  1.37 pJ/FLOP
+4096:k5120n1024_t64x128x4_k1: no stream-K at 64 token tiles
+4096:k5120n1024_t64x64x4_k0  0.2695 ms   159 TFLOPS  1863 MHz  248 W  98.1 mJ/launch  2.28 pJ/FLOP
+4096:k5120n1024_t64x64x4_k1: no stream-K at 64 token tiles

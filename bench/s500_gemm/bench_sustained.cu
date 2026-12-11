@@ -18,6 +18,9 @@
 #include <chrono>
 #ifdef CUBLAS
 #include <cublasLt.h>
+#ifndef CUBLAS_OUT
+#define CUBLAS_OUT CUDA_R_16BF
+#endif
 #endif
 #define K GK
 #define N GN
@@ -82,9 +85,34 @@ int main(int argc, char** argv)
     cublasLtMatrixLayoutCreate(&ld, CUBLAS_OUT, N, M, N);
     cublasLtMatmulPreference_t pref; cublasLtMatmulPreferenceCreate(&pref);
     cublasLtMatmulPreferenceSetAttribute(pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &wsSize, sizeof(wsSize));
-    cublasLtMatmulHeuristicResult_t res; int found = 0;
-    if (cublasLtMatmulAlgoGetHeuristic(h, op, la, lb, ld, ld, pref, 1, &res, &found) || !found) { printf("no algo\n"); return 1; }
-    float alpha = 1, beta = 0;
+    // CUBLAS_ALGOS (default 1: the heuristic's first choice): time that many of the heuristic's candidates (20 launches each) and keep
+    // the fastest, a stronger library reference than the first choice alone (#2887).
+    const int algos = getenv("CUBLAS_ALGOS") ? atoi(getenv("CUBLAS_ALGOS")) : 1;
+    std::vector<cublasLtMatmulHeuristicResult_t> cand(std::max(1, algos)); int found = 0;
+    if (cublasLtMatmulAlgoGetHeuristic(h, op, la, lb, ld, ld, pref, (int)cand.size(), cand.data(), &found) || !found) { printf("no algo\n"); return 1; }
+    float alpha = 1, beta = 0; int pick = 0;
+    if (found > 1)
+    {
+        double best = 1e30; cudaEvent_t e0, e1; cudaEventCreate(&e0); cudaEventCreate(&e1);
+        for (int a = 0; a < found; a++)
+        {
+            for (int i = 0; i < 3; i++) { cublasLtMatmul(h, op, &alpha, w, la, x, lb, &beta, y, ld, y, ld, &cand[a].algo, ws, wsSize, 0); }
+            cudaEventRecord(e0);
+            for (int i = 0; i < 20; i++) { cublasLtMatmul(h, op, &alpha, w, la, x, lb, &beta, y, ld, y, ld, &cand[a].algo, ws, wsSize, 0); }
+            cudaEventRecord(e1); cudaEventSynchronize(e1); float ms; cudaEventElapsedTime(&ms, e0, e1);
+            if (cudaGetLastError() == cudaSuccess && ms < best) { best = ms; pick = a; }
+        }
+    }
+    auto res = cand[pick];
+    {
+        int tile = 0, stages = 0, splitk = 0, red = 0, swz = 0; size_t wr;
+        cublasLtMatmulAlgoConfigGetAttribute(&res.algo, CUBLASLT_ALGO_CONFIG_TILE_ID, &tile, sizeof(tile), &wr);
+        cublasLtMatmulAlgoConfigGetAttribute(&res.algo, CUBLASLT_ALGO_CONFIG_STAGES_ID, &stages, sizeof(stages), &wr);
+        cublasLtMatmulAlgoConfigGetAttribute(&res.algo, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &splitk, sizeof(splitk), &wr);
+        cublasLtMatmulAlgoConfigGetAttribute(&res.algo, CUBLASLT_ALGO_CONFIG_REDUCTION_SCHEME, &red, sizeof(red), &wr);
+        cublasLtMatmulAlgoConfigGetAttribute(&res.algo, CUBLASLT_ALGO_CONFIG_CTA_SWIZZLING, &swz, sizeof(swz), &wr);
+        fprintf(stderr, "%s: cuBLASLt algo %d of %d: tile id %d, stages id %d, split-K %d, reduction %d, swizzle %d\n", name, pick, found, tile, stages, splitk, red, swz);
+    }
     auto launch = [&] { cublasLtMatmul(h, op, &alpha, w, la, x, lb, &beta, y, ld, y, ld, &res.algo, ws, wsSize, 0); };
 #else
     HParams p = {};
@@ -107,9 +135,26 @@ int main(int argc, char** argv)
     dim3 grid(tilesX, tilesY);
 #if H_SK
     int sms; cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
-    const int g = GRID ? GRID : std::max(tilesX, sms / tilesX * tilesX);
+    // The lowering's block count (GraphLowerer.StreamK.cs StreamKBlocks, #2887): the most SMs that are a multiple of the token tiles
+    // (2-16 of them), or about sqrt(K steps) blocks per tile where the SMs' blocks would get fewer than 8 shared K steps each.
+    int g = GRID;
+    if (!g)
+    {
+        const long tiles = (long)tilesX * tilesY, ks = K / 64, full = tilesX < 2 || tilesX > 16 ? 0 : sms - sms % tilesX;
+        if (full == 0) { printf("%s: no stream-K at %d token tiles\n", name, tilesX); return 0; }
+        const long whole = tiles >= 2 * full ? (tiles / full - 1) * full : 0;
+        g = (int)full;
+        if ((tiles - whole) * ks < full * 8)
+        {
+            g = (int)std::min(full, std::max((long)std::max(2, tilesX), (long)llround(tiles * sqrt((double)ks) / tilesX) * tilesX));
+        }
+    }
     grid = dim3(g);
     cudaMalloc(&p.part, (size_t)g * H_BM * H_BN * 4); cudaMalloc(&p.flags, (size_t)g * 4); cudaMemset(p.flags, 0, (size_t)g * 4);
+#endif
+#if defined(H_DKS) && H_DKS > 1
+    grid.z = H_DKS;   // the decode form's K split (#2887 harness): a slot per block, a count per tile (reset by the tile's last block)
+    cudaMalloc(&p.part, (size_t)tilesX * tilesY * H_DKS * H_BM * H_BN * 4); cudaMalloc(&p.flags, (size_t)tilesX * tilesY * 4); cudaMemset(p.flags, 0, (size_t)tilesX * tilesY * 4);
 #endif
 #if H_TMA && !H_SK
     int slots; cudaDeviceGetAttribute(&slots, cudaDevAttrMultiProcessorCount, 0);
@@ -147,7 +192,7 @@ int main(int argc, char** argv)
         while (t < seconds) { t += batch(n); c += n; }
         nvmlDeviceGetTotalEnergyConsumption(dev, &e1);
         s_run = false; mon.join();
-        printf("%-28s %.3f ms  %4.0f TFLOPS  %4.0f MHz  %3.0f W  %.1f mJ/launch  %.2f pJ/FLOP\n", name, t / c * 1e3, 2.0 * M * N * K * members / (t / c) / 1e12, s_mhz / s_n, s_watt / s_n, (double)(e1 - e0) / c, (double)(e1 - e0) * 1e9 / (2.0 * M * N * K * members * c));
+        printf("%-28s %.4f ms  %4.0f TFLOPS  %4.0f MHz  %3.0f W  %.1f mJ/launch  %.2f pJ/FLOP\n", name, t / c * 1e3, 2.0 * M * N * K * members / (t / c) / 1e12, s_mhz / s_n, s_watt / s_n, (double)(e1 - e0) / c, (double)(e1 - e0) * 1e9 / (2.0 * M * N * K * members * c));
         fflush(stdout);
     }
 }

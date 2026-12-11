@@ -1,0 +1,14 @@
+toggle: SHARPLIGHT_NATIVE_F16_SMALL_TILE=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 103.3 ms; recorded True replayed False record 58.0 submit 0.0 wait 41.5 gpu 99.6
+[run 2] 0+256x8: 89.7 ms; recorded False replayed True record 0.0 submit 14.7 wait 74.7 gpu 75.0
+[run 3] 0+256x8: 79.9 ms; recorded False replayed True record 0.0 submit 0.1 wait 79.5 gpu 79.5
+[run 4] 0+256x8: 82.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 81.6 gpu 81.6
+| 0 | 2048 (8) | 103.3 | 1930 / 0 | 81.86 / 82.36, 81.73; mean 82.53 ± 0.75 |  |
+clock warm-ups: 1, 0.1 s

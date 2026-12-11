@@ -56,6 +56,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
+- 64 x 128 prompt tile (`H_CFG 4`, #2887, docs/benchmarks/2887.md): 2 x 2 warps of 32 x 64, four stages, tensor copies only and single matrices
+  (not dual / `H_MIX`; `NativeF16ConfigUsable`), relative speed 0.7 in `s_nativeF16TmaSpeed` (`bench/s2887/fit.py` over `bench/s2887/all.sh`:
+  picks 0.5 % off the fastest form on average, was 11 %). It takes narrow / short products whose larger tiles fill few SMs (Qwen4-35B-A3B's
+  [2048 → 512] / [2048 → 256] at 1,000 rows 24 / 21 → 17 / 14 µs). `SHARPLIGHT_NATIVE_F16_SMALL_TILE=0` off, `SHARPLIGHT_NATIVE_F16_SPEED4`.
+  Two things to know before tuning these GEMMs further on the RTX PRO 6000: (1) sustained at the 300 W cap cuBLASLt (best of 16 heuristic
+  candidates, `CUBLAS_ALGOS=16` in `bench/s500_gemm`) gets 250-265 TFLOPS on [2048 → 8192] at 2,048 rows, the same as gemm_f16_native's 128 x 256
+  tile, not the ~330 a one-shot profile suggests; it is 10-40 % faster only on the narrow products (64 x 64 tiles, split-K 5-8 for [8192 → 256]).
+  (2) Prompt steps run at the cap (Qwen4 1,000-row step: 290 W, 1.74 GHz), so step time follows energy: a kernel made faster by hiding latency
+  (low-power phases) moves the step little; compare mJ per launch (`bench_sustained.cu` prints it), not only µs.
 - f16 prompt GEMM without tensor copies (Ada / Ampere, #1706, docs/benchmarks/1706.md): the tile choice (`NativeF16Estimate`) counts K steps at
   K-dependent speeds (`NativeF16WaveSpeed`: 64 x 256 is relatively fast at K ≤ 1,024, 128 x 128 at K ≥ 4,096), the store of a wave's outputs
   (`NativeF16StoreStepsPerByte`; the non-persistent blocks of a wave store together, nothing hides it) and the token tile past the last row at

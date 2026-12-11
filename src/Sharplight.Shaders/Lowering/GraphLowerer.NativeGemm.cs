@@ -1103,34 +1103,42 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The prompt tile configurations of <c>gemm_f16_native.cu</c> (H_CFG; 2 is the decode form, chosen apart): 0 = 128 x 256, 1 = 128 x
-    /// 128, 3 = 64 x 256.
+    /// 128, 3 = 64 x 256, 4 = 64 x 128 (#2887; tensor copies only, <see cref="NativeF16ConfigUsable"/>).
     /// </summary>
-    private static readonly int[] s_nativeF16Configs = [0, 1, 3];
+    private static readonly int[] s_nativeF16Configs = [0, 1, 3, 4];
 
     /// <summary>Threads per block of <c>gemm_f16_native.cu</c> per tile configuration (index: H_CFG).</summary>
-    private static readonly int[] s_nativeF16Threads = [256, 128, 0, 256];
+    private static readonly int[] s_nativeF16Threads = [256, 128, 0, 256, 128];
 
     /// <summary>Token rows per tile of <c>gemm_f16_native.cu</c> per tile configuration.</summary>
-    private static readonly int[] s_nativeF16TileRows = [128, 128, 0, 64];
+    private static readonly int[] s_nativeF16TileRows = [128, 128, 0, 64, 64];
 
     /// <summary>Weight rows per tile of <c>gemm_f16_native.cu</c> per tile configuration.</summary>
-    private static readonly int[] s_nativeF16TileColumns = [256, 128, 0, 256];
+    private static readonly int[] s_nativeF16TileColumns = [256, 128, 0, 256, 128];
 
-    /// <summary>Dynamic shared memory of <c>gemm_f16_native.cu</c> per tile configuration: two stages of 384 rows, three of 256, two of 320.</summary>
-    private static readonly int[] s_nativeF16Shared = [2 * 384 * 128, 3 * 256 * 128, 0, 2 * 320 * 128];
+    /// <summary>Dynamic shared memory of <c>gemm_f16_native.cu</c> per tile configuration: two stages of 384 rows, three of 256, two of 320, four of 192.</summary>
+    private static readonly int[] s_nativeF16Shared = [2 * 384 * 128, 3 * 256 * 128, 0, 2 * 320 * 128, 4 * 192 * 128];
 
     /// <summary>
     /// Relative speed (outputs per time) of the f16 tile configurations at full waves (RTX PRO 4500 Blackwell, Qwen3-8B shapes at 2048
     /// rows: 128 x 256 155-161 TFLOPS, 128 x 128 140-150; 64 x 256 SPEED3 of 128 x 256 on Llama-3.1-8B shapes, benchmarks.md section 102).
     /// </summary>
-    private static readonly double[] s_nativeF16Speed = [1.0, 0.94, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.85];
+    private static readonly double[] s_nativeF16Speed = [1.0, 0.94, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.85, 0];
 
     /// <summary>
     /// <see cref="s_nativeF16Speed"/> of the tensor-copy form (<see cref="NativeF16TensorCopies"/>), fitted with the stream-K costs on a sweep
     /// of the Llama-3.1-8B shapes at 128-2,048 rows (RTX PRO 6000 Blackwell, benchmarks.md section 270: the picks are 0.6 % off the best on average;
     /// 1.0 % on the 82-SM RTX PRO 4500, section 270.6).
     /// </summary>
-    private static readonly double[] s_nativeF16TmaSpeed = [1.0, 0.86, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.78];
+    private static readonly double[] s_nativeF16TmaSpeed = [1.0, 0.86, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.78, DiagnosticSwitches.NativeF16Speed4 ?? NativeF16Speed4];
+
+    /// <summary>
+    /// Relative speed of the 64 x 128 tile (H_CFG 4) in <see cref="s_nativeF16TmaSpeed"/> (#2887): fitted with <c>bench/s2887/fit.py</c> on a sweep of Qwen4-35B-A3B's and
+    /// Qwen3.8-27B-sized dense shapes at 128-4,096 rows (RTX PRO 6000 Blackwell, sustained at 300 W, <c>bench/s2887/all.sh</c>): the picks are 0.5 % off
+    /// the fastest measured form on average (worst 6 %; without the tile 11 %, worst 65 %; docs/benchmarks/2887.md). It wins where the larger tiles
+    /// fill few SMs: narrow products ([2048 → 256 / 512], [8192 → 256]) and short prompts.
+    /// </summary>
+    private const double NativeF16Speed4 = 0.7;
 
     /// <summary>
     /// True when the f16 products of the library GEMM path (bf16 weights stored as f16, the f16 copies of x) run on the hand-written
@@ -1199,7 +1207,8 @@ internal sealed partial class GraphLowerer
                 : SharedSteps(c) / streamKSteps * s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / speeds[c];
         }
 
-        if (DiagnosticSwitches.NativeF16Config is { } forced && s_nativeF16Configs.Contains(forced) && (allowed is null || allowed(forced)))
+        if (DiagnosticSwitches.NativeF16Config is { } forced && s_nativeF16Configs.Contains(forced) && NativeF16ConfigUsable(forced, dual, mix)
+            && (allowed is null || allowed(forced)))
         {
             bool sk = streamKSteps > 0 && UseStreamK(Tiles(forced), Grid.Div(rows, s_nativeF16TileRows[forced]), streamKSteps, s_f16StreamKCost, NativeF16FewerStreamKBlocks);
             return (forced, sk, sk ? StreamKCost(forced) : WholeCost(forced));
@@ -1209,7 +1218,7 @@ internal sealed partial class GraphLowerer
         int whole = -1, shared = -1;
         foreach (int c in s_nativeF16Configs)
         {
-            if (allowed is not null && !allowed(c))
+            if (!NativeF16ConfigUsable(c, dual, mix) || (allowed is not null && !allowed(c)))
             {
                 continue;
             }
@@ -1231,6 +1240,14 @@ internal sealed partial class GraphLowerer
 
         return shared >= 0 && StreamKEnabled && bestShared < bestWhole * (1 - StreamKMinGain) ? (shared, true, bestShared) : (whole, false, bestWhole);
     }
+
+    /// <summary>
+    /// True when tile configuration <paramref name="config"/> may serve a launch: the 64 x 128 tile (H_CFG 4, #2887) only with tensor copies
+    /// (<see cref="NativeF16TensorCopies"/>, where its speed was fitted) and on single matrices (not the dual or the stream-mix form);
+    /// <c>SHARPLIGHT_NATIVE_F16_SMALL_TILE=0</c> leaves it out.
+    /// </summary>
+    private bool NativeF16ConfigUsable(int config, bool dual, int mix)
+        => config != 4 || (NativeF16TensorCopies && !dual && mix == 0 && DiagnosticSwitches.NativeF16SmallTile);
 
     /// <summary>
     /// Waves of <paramref name="full"/> whole tiles and <paramref name="part"/> tiles past the batch's last row, each of those costing
@@ -1264,7 +1281,7 @@ internal sealed partial class GraphLowerer
     private static double[] NativeF16WaveSpeed(long k)
     {
         double t = Math.Clamp(Math.Log2(Math.Max(1, k) / 1024.0) / 2, 0, 1);
-        return [1.0, 0.86 + 0.08 * t, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.92 - 0.07 * t];
+        return [1.0, 0.86 + 0.08 * t, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.92 - 0.07 * t, 0];
     }
 
     /// <summary>
@@ -1272,7 +1289,7 @@ internal sealed partial class GraphLowerer
     /// shrink to the fragments holding rows (<c>H_PARTIAL</c>), its weight tile streams whole. RTX 4090, DINOv2-L at 2,056 and 8,224 rows
     /// (8 and 32 rows past the last whole tile; benchmarks/1706.md).
     /// </summary>
-    private static readonly double[] s_nativeF16PartialCost = [0.75, 0.72, 0, 0.45];
+    private static readonly double[] s_nativeF16PartialCost = [0.75, 0.72, 0, 0.45, 0];
 
     /// <summary>
     /// Store of a tile's outputs, in K steps of a 128 x 256 tile per byte of outputs (<see cref="NativeF16WaveCost"/>): the blocks of a wave
@@ -1436,7 +1453,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static bool NativeF16FewerStreamKBlocks => DiagnosticSwitches.StreamKFewerBlocks;
 
-    /// <summary>Full barriers of the f16 GEMM's tensor-copy form (one per stage, at most three) after its stages.</summary>
+    /// <summary>Full barriers of the f16 GEMM's tensor-copy form (one per stage, at most four; 8 bytes each) after its stages.</summary>
     private const int NativeF16BarrierBytes = 64;
 
     /// <summary>

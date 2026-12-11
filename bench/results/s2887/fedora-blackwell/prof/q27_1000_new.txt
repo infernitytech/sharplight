@@ -1,0 +1,37 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+| 0 | 1000 (1) | 111.9 | 812 / 0 | 101.49 / 102.28, 101.36; mean 102.65 ± 1.20 |  |
+--- profile mixed 0+1000x1 (greedy)
+GPU time 1003.90 ms
+   259.290 ms  25.8%    560x  min    399.9 us  matmul2 [5120→17408]x2 nvfp4p_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=1000,U=1,R=1,empty_runs=0|2,3
+   186.745 ms  18.6%    480x  min    321.2 us  matmul [5120→10240+6144] f8e4m3_b128g fp8 native gemm_fp8_tma T=1000,U=1,R=1,empty_runs=0|2,3
+   131.794 ms  13.1%    560x  min    193.2 us  matmul [17408→5120] nvfp4p_gs fp4 +residual gemm_fp4_native T=1000,U=1,R=1,empty_runs=0|2,3
+    95.884 ms   9.6%    640x  min    125.7 us  matmul [6144→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=1000,U=1,R=1,empty_runs=0|2,3
+    72.754 ms   7.2%     80x  min    793.4 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=1000,U=1,R=1,empty_runs=0|2,3
+    56.206 ms   5.6%    160x  min    297.0 us  matmul [5120→12288+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=1000,U=1,R=1,empty_runs=0|2,3
+    40.605 ms   4.0%   1280x  min     12.3 us  fused[Add]+RmsNorm main T=1000,U=1,R=1,empty_runs=0|2,3
+    34.042 ms   3.4%     80x  min    394.3 us  matmul [17408→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=1000,U=1,R=1,empty_runs=0|2,3
+    32.863 ms   3.3%    480x  min     52.4 us  delta_chunk delta_chunk_rows T=1000,U=1,R=1,empty_runs=0|2,3
+    22.903 ms   2.3%    160x  min    113.6 us  attention ·gate →fp8 attn_prefill_native T=1000,U=1,R=1,empty_runs=0|2,3
+    13.773 ms   1.4%    480x  min     21.1 us  conv1d conv_tokens_native T=1000,U=1,R=1,empty_runs=0|2,3
+    12.990 ms   1.3%    480x  min     19.3 us  delta_chunk delta_chunk_prep_native T=1000,U=1,R=1,empty_runs=0|2,3
+    10.569 ms   1.1%    480x  min     19.9 us  matmul [5120→96] f16 split-k gemm_cm2 T=1000,U=1,R=1,empty_runs=0|2,3
+    10.408 ms   1.0%     10x  min    871.7 us  matmul [5120→248320] f8e4m3_b128g matvec_sk T=1000,U=1,R=1,empty_runs=0|2,3
+     9.356 ms   0.9%    480x  min     15.8 us  RmsNorm+fused[Silu,Mul] main T=1000,U=1,R=1,empty_runs=0|2,3
+     4.239 ms   0.4%    160x  min     24.0 us  rope+qkv+cache_write rope_qkv T=1000,U=1,R=1,empty_runs=0|2,3
+     3.540 ms   0.4%    560x  min      5.6 us  matmul2 [5120→17408]x2 nvfp4p_gs fused[Silu,Mul] fp4 rescale fp4_rescale T=1000,U=1,R=1,empty_runs=0|2,3
+     1.525 ms   0.2%    480x  min      2.1 us  matmul split-k reduce splitk_reduce T=1000,U=1,R=1,empty_runs=0|2,3
+     1.388 ms   0.1%    480x  min      2.1 us  conv1d conv1d_state T=1000,U=1,R=1,empty_runs=0|2,3
+     1.186 ms   0.1%    480x  min      1.7 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=1000,U=1,R=1,empty_runs=0|2,3
+     0.753 ms   0.1%    480x  min      0.9 us  delta_rule delta_rule T=1000,U=1,R=1,empty_runs=0|2,3
+     0.550 ms   0.1%     10x  min     49.3 us  sample sample T=1000,U=1,R=1,empty_runs=0|2,3
+     0.367 ms   0.0%     20x  min      2.2 us  gather gather T=1000,U=1,R=1,empty_runs=0|2,3
+     0.167 ms   0.0%     10x  min     16.5 us  RmsNorm main T=1000,U=1,R=1,empty_runs=0|2,3
+
+profile scale: profiled 100.39 ms GPU per step (mean of 10; min 94.02); unprofiled before 101.36 min / 101.89 median (10 steps), after 100.31 min / 101.67 median (5 steps): profile / unprofiled 0.986 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s
