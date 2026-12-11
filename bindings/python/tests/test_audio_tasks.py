@@ -1,4 +1,4 @@
-"""Audio tasks (#2046): voice activity, spoken-language identification (#2875), audio embeddings, separation, codecs, music and audio generation (see task_models.py)."""
+"""Audio tasks (#2046): voice activity (and its stream, #2878), spoken-language identification (#2875), audio embeddings, separation, codecs, music and audio generation (see task_models.py)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,48 @@ def test_detect_voice(engine: sharplight.Engine, device: str, recording: Path) -
         unpadded = model.detect_voice(audio, speech_pad_ms=0)
         assert unpadded.segments[0].start_ms >= first.start_ms
         assert len(model.detect_voice(sharplight.Audio(array("f", bytes(4 * 16000)), 16000, 1))) == 0
+
+
+_VAD_STREAM = MODELS / "audio-models" / "silero-vad" / "silero-vad-v6.3.gguf"  # artifact refs/silero-vad-issue-2873.tar.gz
+
+
+def test_voice_activity_stream(engine: sharplight.Engine, device: str, recording: Path) -> None:
+    # jfk.wav pushed in uneven pieces gives the whole-buffer detect_voice probabilities (#2878).
+    with engine.load_model(task_model("VAD_STREAM_MODEL", _VAD_STREAM), task="voice-activity", device=device) as model:
+        audio = sharplight.read_wav(recording)
+        assert audio.channels == 1
+        expected = list(model.detect_voice(audio).probabilities)
+        assert len(expected) > 100
+        with model.create_voice_activity_stream(audio.sample_rate) as stream:
+            info = stream.info
+            assert info.sample_rate == info.detector_sample_rate == audio.sample_rate and info.frame_samples > 0
+            assert info.frame_ms == pytest.approx(info.frame_samples * 1000 / info.detector_sample_rate)
+            samples = audio.samples
+            pieces = [1, 300, 777, 4096, 5003]
+            actual: list[float] = []
+            position = i = 0
+            while position < len(samples):
+                count = min(pieces[i % len(pieces)], len(samples) - position)
+                needed = stream.frame_count(count)
+                piece = stream.push(samples[position : position + count])
+                assert len(piece) == needed
+                actual.extend(piece)
+                position, i = position + count, i + 1
+            last = stream.flush()
+            assert len(last) <= 2
+            actual.extend(last)
+            assert actual == pytest.approx(expected, abs=1e-5)
+            # Flush started over; reset() drops what was pushed: the same audio again gives the same probabilities.
+            stream.push(samples[:1000])
+            stream.reset()
+            again = list(stream.push(samples)) + list(stream.flush())
+            assert again == pytest.approx(expected, abs=1e-5)
+            model.unload()
+            with pytest.raises(sharplight.InvalidStateError):
+                stream.push(samples[:512])
+        assert stream.closed
+        with pytest.raises(ValueError):
+            stream.reset()
 
 
 def test_codec_round_trip(engine: sharplight.Engine, device: str, recording: Path) -> None:

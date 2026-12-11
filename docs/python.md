@@ -38,6 +38,7 @@ with sharplight.Engine() as engine:
 | `Model.mesh_generation_info`, `generate_mesh` (images or `MeshView`s, prompt) → `Mesh` (positions, normals, colors, indices, GLB bytes) | `sharplight_model_get_mesh_generation_info`, `_generate_mesh` |
 | `on_progress=` of the generations: `GenerationProgress` (phase, step, fraction, preview images), cancellation | `sharplight_generation_progress`, `sharplight_generation_callback` |
 | `Model.detect_voice`, `embed_audio`, `embed_audio_text`, `classify_audio`, `identify_language` (`LanguageIdentification`), `separate_audio`, `encode_audio` / `decode_audio` (`AudioCodes`), `generate_music` (melody, `on_audio` previews), `generate_audio` (lyrics); `AudioProgress` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_identify_language`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio`, `sharplight_audio_progress` |
+| `Model.create_voice_activity_stream` → `VoiceActivityStream` (`push`, `flush`, `reset`, `frame_count`, `info` → `VoiceActivityStreamInfo`, `close` / `with`) | `sharplight_vad_stream_*` |
 | `Cancellation` | `sharplight_cancellation_*` |
 | `read_wav` / `write_wav` | (Python only: PCM 8 / 16 / 24 / 32-bit and float WAV) |
 

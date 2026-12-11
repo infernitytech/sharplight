@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+import weakref
 from collections.abc import Callable, Iterable, Iterator
-from ctypes import byref, c_float, c_int32, c_void_p, sizeof
+from ctypes import byref, c_float, c_int32, c_size_t, c_void_p, sizeof
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Union
 
@@ -79,6 +80,96 @@ class VoiceActivity:
 
     def __iter__(self) -> Iterator[VoiceSegment]:
         return iter(self.segments)
+
+
+@dataclass(frozen=True)
+class VoiceActivityStreamInfo:
+    """The rates and frame length of a :class:`VoiceActivityStream`."""
+
+    sample_rate: int
+    """The rate of the mono audio the stream takes."""
+    detector_sample_rate: int
+    """The detector's own rate; ``frame_samples`` counts samples at this rate."""
+    frame_samples: int
+    """The detector's samples one probability covers."""
+    frame_ms: float
+    """The duration one probability covers: probability i covers ``[i * frame_ms, (i + 1) * frame_ms)`` from the start."""
+
+
+class VoiceActivityStream:
+    """A streaming voice activity analysis of one audio stream (:meth:`Model.create_voice_activity_stream`): mono audio pushed in pieces of
+    any size as it arrives, the speech probabilities of the frames each piece completed coming back. The state carries over from frame to
+    frame, so the probabilities equal those of :meth:`Model.detect_voice` on the same audio, whatever the piece sizes. One stream must not be
+    used from two threads at once; several streams of one model may. Unloading the model invalidates it (:class:`InvalidStateError`).
+    Release it with :meth:`close`, ``with``, or let the finalizer do it."""
+
+    def __init__(self, model: Any, handle: c_void_p) -> None:
+        self._model = model  # keeps the model (and its engine) alive
+        self._handle = handle
+        self._engine = model.engine
+        # The engine releases what is left when it is destroyed: after Engine.close() the handle is not destroyed again.
+        self._finalizer = weakref.finalize(self, _destroy_vad_stream, handle.value, self._engine)
+
+    def _live(self) -> c_void_p:
+        if not self._finalizer.alive or self._engine.closed:
+            raise ValueError("the voice activity stream is closed")
+        return self._handle
+
+    @property
+    def info(self) -> VoiceActivityStreamInfo:
+        """The stream's rates and frame length."""
+        raw = n.VadStreamInfo()
+        raw.struct_size = sizeof(n.VadStreamInfo)
+        _e._call(n.lib().sharplight_vad_stream_get_info, self._live(), byref(raw))
+        return VoiceActivityStreamInfo(raw.sample_rate, raw.detector_sample_rate, raw.frame_samples, raw.frame_ms)
+
+    def frame_count(self, samples: int) -> int:
+        """How many probabilities pushing ``samples`` more samples returns now."""
+        count = c_size_t()
+        _e._call(n.lib().sharplight_vad_stream_frame_count, self._live(), samples, byref(count))
+        return count.value
+
+    def push(self, samples: Any) -> memoryview:
+        """Analyzes the next piece of audio: mono float samples at the stream's rate (an ``array('f')``, numpy array, memoryview or
+        sequence of numbers; any number, also none). Returns the probabilities of the frames it completed, in time order, as a float
+        memoryview (the samples of an incomplete frame wait for the next call). After a failure call :meth:`reset`."""
+        floats, count = _e._float_buffer(samples)
+        handle = self._live()
+        capacity = self.frame_count(count)
+        out = (c_float * max(capacity, 1))()
+        written = c_size_t()
+        _e._call(n.lib().sharplight_vad_stream_push, handle, floats, count, out, capacity, byref(written))
+        return memoryview(bytearray(out)[: written.value * 4]).cast("f")
+
+    def flush(self) -> memoryview:
+        """Ends the audio: completes the last, partial frame with zeros (as :meth:`Model.detect_voice` does at the end of a recording),
+        returns its probability (none without a partial frame, up to 2 when resampling) and starts the stream over as :meth:`reset` does."""
+        out = (c_float * 2)()
+        written = c_size_t()
+        _e._call(n.lib().sharplight_vad_stream_flush, self._live(), out, 2, byref(written))
+        return memoryview(bytearray(out)[: written.value * 4]).cast("f")
+
+    def reset(self) -> None:
+        """Starts over: clears the detector's state, the context and the buffered samples (the next probability is frame 0 again)."""
+        _e._call(n.lib().sharplight_vad_stream_reset, self._live())
+
+    def close(self) -> None:
+        self._finalizer()
+
+    @property
+    def closed(self) -> bool:
+        return not self._finalizer.alive
+
+    def __enter__(self) -> VoiceActivityStream:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _destroy_vad_stream(handle: int | None, engine: Any) -> None:
+    if not engine.closed:
+        n.lib().sharplight_vad_stream_destroy(handle, None)
 
 
 @dataclass(frozen=True)
@@ -266,6 +357,14 @@ class _AudioTasks:
             return VoiceActivity(tuple(segments), probabilities, r.frame_ms, r.duration_ms, r.total_ms)
         finally:
             _e._free(pointer)
+
+    def create_voice_activity_stream(self, sample_rate: int = 0) -> VoiceActivityStream:
+        """Starts a streaming voice activity analysis on a voice activity model (task ``"voice-activity"``): mono audio at ``sample_rate``
+        Hz (1000..768000; 0 = the detector's own rate; other rates are resampled on the fly) pushed in pieces of any size
+        (:meth:`VoiceActivityStream.push`). The stream keeps this model alive."""
+        handle = c_void_p()
+        _e._call(n.lib().sharplight_vad_stream_create, self._live(), sample_rate, byref(handle))
+        return VoiceActivityStream(self, handle)
 
     def embed_audio(
         self,

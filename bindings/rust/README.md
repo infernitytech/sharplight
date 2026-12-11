@@ -196,6 +196,8 @@ let video = cogvideo.generate_video("a cat", &Default::default())?;            /
 let mesh = triposr.generate_mesh(&[MeshView::from(picture)], &Default::default())?;
 
 let speech_parts = silero.detect_voice(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?.segments;
+let mut live = silero.create_voice_activity_stream(16000)?; // live audio in pieces of any size
+let probabilities = live.push(&piece)?; // the frames the piece completed; live.flush()? at the end
 let stems = demucs.separate_audio(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?.stems;
 let codes = encodec.encode_audio(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?;
 let back = encodec.decode_audio(&codes, &Default::default())?.audio;

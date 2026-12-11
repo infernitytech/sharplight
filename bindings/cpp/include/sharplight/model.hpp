@@ -339,6 +339,13 @@ public:
         return detail::detect_voice(state_->handle, audio, options);
     }
 
+    /// Starts a streaming voice activity analysis on a voice activity model (task "voice-activity"): mono audio at `sample_rate` Hz
+    /// (1000..768000; 0 = the detector's own rate; other rates are resampled on the fly) pushed in pieces of any size. The stream keeps
+    /// this model alive.
+    VoiceActivityStream create_voice_activity_stream(uint32_t sample_rate = 0) const {
+        return detail::VoiceActivityStreamAccess::create(state_->handle, sample_rate, std::shared_ptr<void>(state_));
+    }
+
     /// Embeds a recording on an audio embedding model (task "audio-embedding": CLAP): one embedding, no tokens.
     Embeddings embed_audio(const Audio &audio, const AudioEmbeddingOptions &options = {}) const {
         return detail::embed_audio(state_->handle, audio, options);

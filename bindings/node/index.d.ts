@@ -1181,6 +1181,36 @@ export interface UpscaledImage {
  * An image encoded once by a promptable segmentation model (`model.encodeImage()`), segmented by any number of prompts cheaply. Holds
  * host memory, not the model: unloading the model invalidates it.
  */
+export interface VoiceActivityStreamInfo {
+  /** The rate of the mono audio the stream takes. */
+  sampleRate: number;
+  /** The detector's own rate; `frameSamples` counts samples at this rate. */
+  detectorSampleRate: number;
+  /** The detector's samples one probability covers. */
+  frameSamples: number;
+  /** The duration one probability covers: probability i covers [i * frameMs, (i + 1) * frameMs) from the start. */
+  frameMs: number;
+}
+
+/**
+ * A streaming voice activity analysis of one audio stream (`model.createVoiceActivityStream()`): mono audio pushed in pieces of any size,
+ * the speech probabilities of the frames each piece completed coming back; they equal `detectVoice()`'s on the same audio. Calls run in
+ * the order they were made. Unloading the model invalidates it. `close()` releases it (also `await using`).
+ */
+export class VoiceActivityStream {
+  private constructor();
+  info(): Promise<VoiceActivityStreamInfo>;
+  /** How many probabilities pushing `samples` more samples returns now. */
+  frameCount(samples: number): Promise<number>;
+  /** The probabilities of the frames the piece completed, in time order. */
+  push(samples: Float32Array | ArrayLike<number>): Promise<Float32Array>;
+  /** Completes the last, partial frame with zeros: its probability (0-2 values); then starts over as `reset()`. */
+  flush(): Promise<Float32Array>;
+  reset(): Promise<void>;
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
 export class EncodedImage {
   private constructor();
   /** The encoded image's size in pixels (the prompt's coordinate space). */
@@ -1426,6 +1456,7 @@ export class Model {
   decide(state: unknown, questions: DecisionQuestion[], options?: DecideOptions): Promise<DecisionResult>;
   forecast(series: ArrayLike<number> | Array<ArrayLike<number>>, options?: ForecastOptions): Promise<ForecastResult>;
   detectVoice(audio: AudioInput, options?: VoiceActivityOptions): Promise<VoiceActivity>;
+  createVoiceActivityStream(sampleRate?: number): Promise<VoiceActivityStream>;
   embedAudio(audio: AudioInput, options?: AudioEmbeddingOptions): Promise<EmbeddingResult>;
   embedAudioText(texts: string | string[], options?: Omit<AudioEmbeddingOptions, 'longAudio'>): Promise<EmbeddingResult>;
   classifyAudio(audio: AudioInput, labels: string | string[], options?: AudioClassificationOptions): Promise<AudioClassification>;

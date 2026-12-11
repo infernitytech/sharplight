@@ -77,6 +77,7 @@ Without CMake: put `include/` of this folder and the package's `include/` on the
 | `model.embed`, `rerank`, `classify_text`, `synthesize_speech` | text embeddings, reranking, text classification, speech synthesis |
 | `embed_multi_vector`, `embed_sparse`, `classify_zero_shot`, `classify_tokens`, `extract_entities`, `score_spans`, `decide` | the other text tasks |
 | `forecast` | time series |
+| `create_voice_activity_stream` → `VoiceActivityStream` (move-only: `push`, `flush`, `reset`, `frame_count`, `info`) | streaming voice activity |
 | `detect_voice`, `embed_audio`, `embed_audio_text`, `classify_audio`, `identify_language`, `separate_audio`, `encode_audio` / `decode_audio`, `generate_music`, `generate_audio` | audio tasks |
 | `classify_image`, `embed_images`, `embed_image_texts`, `detect_objects`, `estimate_depth`, `segment_image`, `encode_image` → `EncodedImage`, `segment_semantic`, `recognize_text`, `upscale_image` | vision (`Image`: packed 8-bit RGB / RGBA / BGRA / gray pixels) |
 | `generate_image`, `generate_video`, `enhance_video`, `generate_mesh` and their `*_info()` | image / video / 3D generation and video enhancement, with progress and previews |

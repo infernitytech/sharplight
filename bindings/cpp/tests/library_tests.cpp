@@ -23,7 +23,8 @@
 //
 // Task models: SHARPLIGHT_TEST_<NAME>, else SHARPLIGHT_SMOKE_<NAME>, else the default (no default: skips without the variable):
 //
-//   VAD_MODEL ~/models/python-tests/silero.slm, CODEC_MODEL encodec.slm, AUDIO_GENERATION_MODEL stable-audio.slm,
+//   VAD_MODEL ~/models/python-tests/silero.slm, VAD_STREAM_MODEL ~/models/audio-models/silero-vad/silero-vad-v6.3.gguf (artifact
+//   refs/silero-vad-issue-2873.tar.gz), CODEC_MODEL encodec.slm, AUDIO_GENERATION_MODEL stable-audio.slm,
 //   AUDIO_EMBED_MODEL, SEPARATION_MODEL, MUSIC_MODEL (no default);
 //   LANGUAGE_ID_MODEL ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact models/lang-id-voxlingua107-ecapa.tar.gz, converted
 //   with sharplight-convert convert), SHARPLIGHT_TEST_FRENCH_WAV ~/models/audio/fleurs-fr-1913-cut.wav;
@@ -36,6 +37,7 @@
 // Usage: sharplight_tests [name filter]. Exit code 0 when no test failed; skipped tests are listed.
 #include <sharplight/sharplight.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -939,6 +941,48 @@ TEST(detect_voice) {
     silence.samples.assign(16000, 0.0f);
     silence.sample_rate = 16000;
     CHECK(model.detect_voice(silence).segments.empty());
+}
+
+// The streaming form (#2878): jfk.wav pushed in uneven pieces gives the whole-buffer detect_voice probabilities.
+TEST(voice_activity_stream) {
+    sl::Model model = load_audio_task_model("VAD_STREAM_MODEL", home() / "models/audio-models/silero-vad/silero-vad-v6.3.gguf", "voice-activity");
+    sl::Audio audio = audio_task_recording();
+    CHECK(audio.channels == 1);
+    std::vector<float> expected = model.detect_voice(audio).probabilities;
+    CHECK(expected.size() > 100);
+    sl::VoiceActivityStream stream = model.create_voice_activity_stream(audio.sample_rate);
+    sl::VoiceActivityStreamInfo info = stream.info();
+    CHECK(info.sample_rate == audio.sample_rate && info.detector_sample_rate == audio.sample_rate && info.frame_samples > 0);
+    CHECK(std::fabs(info.frame_ms - info.frame_samples * 1000.0 / info.detector_sample_rate) < 1e-6);
+    const size_t pieces[] = {1, 300, 777, 4096, 5003};
+    std::vector<float> actual;
+    for (size_t position = 0, i = 0; position < audio.samples.size(); ++i) {
+        size_t count = std::min(pieces[i % 5], audio.samples.size() - position);
+        size_t needed = stream.frame_count(count);
+        std::vector<float> piece = stream.push(audio.samples.data() + position, count);
+        CHECK(piece.size() == needed);
+        actual.insert(actual.end(), piece.begin(), piece.end());
+        position += count;
+    }
+    std::vector<float> last = stream.flush();
+    CHECK(last.size() <= 2);
+    actual.insert(actual.end(), last.begin(), last.end());
+    CHECK(actual.size() == expected.size());
+    for (size_t i = 0; i < std::min(actual.size(), expected.size()); ++i) {
+        CHECK(std::fabs(actual[i] - expected[i]) < 1e-5f);
+    }
+    // Flush started over; reset() drops what was pushed: the same audio again gives the same probabilities.
+    stream.push(audio.samples.data(), 1000);
+    stream.reset();
+    std::vector<float> again = stream.push(audio.samples);
+    std::vector<float> tail = stream.flush();
+    again.insert(again.end(), tail.begin(), tail.end());
+    CHECK(again.size() == expected.size() && std::fabs(again.back() - expected.back()) < 1e-5f);
+    sl::VoiceActivityStream moved = std::move(stream);
+    CHECK(moved.handle() != nullptr && stream.handle() == nullptr);
+    CHECK(expect_error([&] { stream.reset(); }).status() == sl::Status::invalid_state);
+    model.unload();
+    CHECK(expect_error([&] { moved.push(audio.samples); }).status() == sl::Status::invalid_state);
 }
 
 TEST(codec_round_trip) {

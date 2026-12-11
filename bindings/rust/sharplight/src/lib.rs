@@ -45,7 +45,7 @@ mod wav;
 pub use audio_tasks::{
     AudioClassification, AudioClassificationOptions, AudioCodecOptions, AudioCodes, AudioEmbeddingOptions, AudioGenerationOptions,
     AudioProgress, GeneratedAudio, LanguageIdOptions, LanguageIdentification, LongAudio, MusicOptions, Separation, SeparationOptions, Stem,
-    VoiceActivity, VoiceActivityOptions, VoiceSegment,
+    VoiceActivity, VoiceActivityOptions, VoiceActivityStream, VoiceActivityStreamInfo, VoiceSegment,
 };
 pub use cancel::Cancellation;
 pub use chat::{ChatRequest, ChatResult, ChatStream, FinishReason, ImageDetail, Message, Part, Tool, ToolCall, ToolChoice};

@@ -10,6 +10,7 @@ the artifact ``models/python-task-models-issue-2046.tar.gz`` (extract into ``~/m
     VIDEO_I2V_MODEL         cogvideo-i2v.slm      tiny-random CogVideoX 1.5 I2V (image-to-video)
     AUDIO_GENERATION_MODEL  stable-audio.slm      tiny-random Stable Audio (audio generation)
     VAD_MODEL               silero.slm            Silero VAD 16 kHz (voice activity)
+    VAD_STREAM_MODEL        (~/models/audio-models/silero-vad/silero-vad-v6.3.gguf, artifact refs/silero-vad-issue-2873.tar.gz) the stream test
     CODEC_MODEL             encodec.slm           facebook/encodec_24khz (audio codec)
 
 Vision defaults are the real small models of ``~/models/vision/slm`` (resnet-18, siglip-base-patch16-224, rtdetr-r18vd,
