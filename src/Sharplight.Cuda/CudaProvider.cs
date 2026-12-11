@@ -120,15 +120,34 @@ public sealed class CudaProvider : IExecutionProvider, IKnownDeviceCatalog, IOff
             return null;
         }
 
-        if (Interop.NvmlApi.MemoryOf(devices[device.Index].Uuid) is not { } memory || memory.Total <= 0)
+        var properties = devices[device.Index];
+        (long Total, long Free)? memory = NvmlApi.MemoryOf(properties.Uuid) is { Total: > 0 } known ? (known.Total, known.Free) : null;
+        long? host = properties.Integrated ? HostMemory.Available() : null;
+        return Queried(properties.TotalMemory, memory, host, UnifiedMemory.Enabled);
+    }
+
+    /// <summary>
+    /// The figures of <see cref="QueryMemory"/>: NVML's free memory against the device's total (NVML's total includes what the driver reserves;
+    /// the opened device reports cuMemGetInfo's, so that one stays when known). With <paramref name="hostAvailable"/> (an integrated device,
+    /// #2869) the host's MemAvailable within the total is <see cref="DeviceMemoryInfo.StableAvailable"/>, as the opened device reports it;
+    /// where NVML has no figure for such a device (GB10's NVML may not report memory), the host's figure stands in for the driver's.
+    /// Null when nothing is known.
+    /// </summary>
+    /// <param name="deviceTotal">The device's total memory as listed (cuDeviceTotalMem); 0 when unknown.</param>
+    /// <param name="nvml">NVML's total and free bytes; null when unknown.</param>
+    /// <param name="hostAvailable">The host's MemAvailable on an integrated device; null otherwise.</param>
+    /// <param name="unifiedEnabled">Whether the host figure counts (<see cref="UnifiedMemory.Enabled"/>).</param>
+    internal static DeviceMemoryInfo? Queried(long deviceTotal, (long Total, long Free)? nvml, long? hostAvailable, bool unifiedEnabled)
+    {
+        long total = deviceTotal > 0 ? deviceTotal : nvml?.Total ?? 0;
+        long? free = nvml?.Free ?? (unifiedEnabled ? hostAvailable : null);
+        if (total <= 0 || free is not { } driverFree)
         {
             return null;
         }
 
-        // NVML's total includes what the driver reserves; the opened device reports cuMemGetInfo's total, so keep that one.
-        long total = devices[device.Index].TotalMemory > 0 ? devices[device.Index].TotalMemory : memory.Total;
-        long usage = Math.Max(0, total - Math.Min(total, memory.Free));
-        return new DeviceMemoryInfo(total, total, usage, 0, true);
+        long usage = Math.Max(0, total - Math.Min(total, driverFree));
+        return UnifiedMemory.Apply(new DeviceMemoryInfo(total, total, usage, 0, true), total, 0, hostAvailable, unifiedEnabled);
     }
 
     /// <inheritdoc />
