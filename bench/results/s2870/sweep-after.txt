@@ -1,0 +1,56 @@
+== vulkan clip 7.18 s interval 32 ms budget 0 ms
+load 1.3 s
+run 0: 36 updates, first word 1.29 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 36 updates, first word 1.31 s, final 0.01 s after the last piece, max lag 0.01 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 7.18 s interval 32 ms budget 250 ms
+load 1.3 s
+run 0: 36 updates, first word 1.29 s, final 0.07 s after the last piece, max lag 0.07 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 36 updates, first word 1.29 s, final 0.02 s after the last piece, max lag 0.02 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 7.18 s interval 320 ms budget 0 ms
+load 1.3 s
+run 0: 27 updates, first word 1.26 s, final 0.05 s after the last piece, max lag 0.04 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 27 updates, first word 1.29 s, final 0.04 s after the last piece, max lag 0.04 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 7.18 s interval 320 ms budget 250 ms
+load 1.3 s
+run 0: 27 updates, first word 1.26 s, final 0.10 s after the last piece, max lag 0.10 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 27 updates, first word 1.29 s, final 0.04 s after the last piece, max lag 0.04 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 7.18 s interval 1000 ms budget 0 ms
+load 1.2 s
+run 0: 13 updates, first word 2.06 s, final 0.06 s after the last piece, max lag 0.06 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 13 updates, first word 2.06 s, final 0.05 s after the last piece, max lag 0.05 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 7.18 s interval 1000 ms budget 250 ms
+load 1.3 s
+run 0: 13 updates, first word 2.06 s, final 0.13 s after the last piece, max lag 0.13 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 13 updates, first word 2.07 s, final 0.04 s after the last piece, max lag 0.04 s, feed ended 7.18 s (audio 7.18 s)
+== cpu clip 7.18 s interval 32 ms
+load 0.6 s
+run 0: 36 updates, first word 1.31 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 7.18 s (audio 7.18 s)
+run 1: 36 updates, first word 1.31 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 7.18 s (audio 7.18 s)
+== vulkan clip 1.7 s interval 32 ms budget 0 ms
+load 1.2 s
+run 0: 5 updates, first word 1.29 s, final 0.01 s after the last piece, max lag 0.01 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 5 updates, first word 1.29 s, final 0.01 s after the last piece, max lag 0.01 s, feed ended 1.70 s (audio 1.70 s)
+== vulkan clip 1.7 s interval 32 ms budget 250 ms
+load 1.3 s
+run 0: 5 updates, first word 1.29 s, final 0.03 s after the last piece, max lag 0.02 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 5 updates, first word 1.29 s, final 0.01 s after the last piece, max lag 0.01 s, feed ended 1.70 s (audio 1.70 s)
+== vulkan clip 1.7 s interval 320 ms budget 0 ms
+load 1.2 s
+run 0: 3 updates, first word 1.26 s, final 0.01 s after the last piece, max lag 0.01 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 3 updates, first word 1.27 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)
+== vulkan clip 1.7 s interval 320 ms budget 250 ms
+load 1.3 s
+run 0: 3 updates, first word 1.26 s, final 0.02 s after the last piece, max lag 0.02 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 3 updates, first word 1.26 s, final 0.03 s after the last piece, max lag 0.02 s, feed ended 1.70 s (audio 1.70 s)
+== vulkan clip 1.7 s interval 1000 ms budget 0 ms
+load 1.2 s
+run 0: 2 updates, first word 1.73 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 2 updates, first word 1.73 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)
+== vulkan clip 1.7 s interval 1000 ms budget 250 ms
+load 1.2 s
+run 0: 2 updates, first word 1.75 s, final 0.05 s after the last piece, max lag 0.05 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 2 updates, first word 1.73 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)
+== cpu clip 1.7 s interval 32 ms
+load 0.6 s
+run 0: 5 updates, first word 1.31 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)
+run 1: 5 updates, first word 1.31 s, final 0.03 s after the last piece, max lag 0.03 s, feed ended 1.70 s (audio 1.70 s)

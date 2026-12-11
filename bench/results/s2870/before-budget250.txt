@@ -1,0 +1,19 @@
+device vulkan: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition
+[load] budget plan : 7 launches measured in 7 submission(s), 23.0 ms wall, 0.09 ms GPU, 1 chunk(s)
+[load] budget plan F=100,floor(F/2)+1=51,floor((floor(F/2)+1)/2)+1=26,floor((floor((floor(F/2)+1)/2)+1)/2)+1=14,2*floor((floor((floor(F/2)+1)/2)+1)/2)+1=27 skip:1595: 2606 launches measured in 2606 submission(s), 1552.5 ms wall, 5.42 ms GPU, 1 chunk(s)
+[load] budget plan : 11 launches measured in 11 submission(s), 7.9 ms wall, 0.04 ms GPU, 1 chunk(s)
+[load] budget plan : 4 launches measured in 4 submission(s), 3.8 ms wall, 0.01 ms GPU, 1 chunk(s)
+load 2.8 s
+clip 7.18 s, pieces of 512, interval 32 ms, language de
+[load] budget plan F=9,floor(F/2)+1=5,floor((floor(F/2)+1)/2)+1=3,floor((floor((floor(F/2)+1)/2)+1)/2)+1=2,stream_rows=2,2*stream_rows+111=115,stream_rows+56=58,stream_rows+8=10 skip:1840: 2679 launches measured in 2679 submission(s), 1567.9 ms wall, 6.71 ms GPU, 1 chunk(s)
+[load] budget plan F=169,floor(F/2)+1=85,floor((floor(F/2)+1)/2)+1=43,floor((floor((floor(F/2)+1)/2)+1)/2)+1=22,stream_rows=20,2*stream_rows+111=151,stream_rows+56=76,stream_rows+8=28 skip:1840: 2679 launches measured in 2679 submission(s), 1591.8 ms wall, 7.99 ms GPU, 1 chunk(s)
+[load] budget plan F=177,floor(F/2)+1=89,floor((floor(F/2)+1)/2)+1=45,floor((floor((floor(F/2)+1)/2)+1)/2)+1=23,stream_rows=20,2*stream_rows+111=151,stream_rows+56=76,stream_rows+8=28 skip:1840: 2679 launches measured in 2679 submission(s), 1591.8 ms wall, 8.03 ms GPU, 1 chunk(s)
+[load] budget plan F=25,floor(F/2)+1=13,floor((floor(F/2)+1)/2)+1=7,floor((floor((floor(F/2)+1)/2)+1)/2)+1=4,stream_rows=1,2*stream_rows+111=113,stream_rows+56=57,stream_rows+8=9 skip:1840: 2679 launches measured in 2679 submission(s), 1591.3 ms wall, 6.61 ms GPU, 1 chunk(s)
+[load] budget plan F=169,floor(F/2)+1=85,floor((floor(F/2)+1)/2)+1=43,floor((floor((floor(F/2)+1)/2)+1)/2)+1=22,stream_rows=19,2*stream_rows+111=149,stream_rows+56=75,stream_rows+8=27 skip:1840: 2679 launches measured in 2679 submission(s), 1587.3 ms wall, 8.09 ms GPU, 1 chunk(s)
+[load] budget plan F=81,floor(F/2)+1=41,floor((floor(F/2)+1)/2)+1=21,floor((floor((floor(F/2)+1)/2)+1)/2)+1=11,stream_rows=8,2*stream_rows+111=127,stream_rows+56=64,stream_rows+8=16 skip:1840: 2679 launches measured in 2679 submission(s), 1591.1 ms wall, 7.16 ms GPU, 1 chunk(s)
+[load] budget plan F=22,floor(F/2)+1=12,floor((floor(F/2)+1)/2)+1=7,floor((floor((floor(F/2)+1)/2)+1)/2)+1=4,stream_rows=1,2*stream_rows+111=113,stream_rows+56=57,stream_rows+8=9 skip:1840: 2679 launches measured in 2679 submission(s), 1595.3 ms wall, 6.59 ms GPU, 1 chunk(s)
+run 0: 11 updates, first word 3.29 s, final 4.16 s after the last piece, max lag 4.15 s, feed ended 7.18 s (audio 7.18 s)
+  text: sollte einmal schenkte sie ihm ein Käppchen von roten Samt. Und weil ihm so
+[load] budget plan F=17,floor(F/2)+1=9,floor((floor(F/2)+1)/2)+1=5,floor((floor((floor(F/2)+1)/2)+1)/2)+1=3,stream_rows=1,2*stream_rows+111=113,stream_rows+56=57,stream_rows+8=9 skip:1840: 2679 launches measured in 2679 submission(s), 1577.4 ms wall, 6.59 ms GPU, 1 chunk(s)
+run 1: 34 updates, first word 1.75 s, final 0.02 s after the last piece, max lag 0.02 s, feed ended 7.18 s (audio 7.18 s)
+  text: sollte einmal schenkte sie ihm ein Käppchen von roten Samt. Und weil ihm so

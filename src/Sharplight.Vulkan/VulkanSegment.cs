@@ -1395,7 +1395,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     private void ExecuteProfiled(Bindings bindings, IReadOnlySet<Value> skipDownloads)
     {
         var names = new string[_program.Launches.Count];
-        var ms = MeasureLaunches(bindings, skipDownloads, _dev.SubmissionBudgetMs > 0 ? CalibrationChunk : MaxLaunchesPerCommandBuffer, (i, l, v) =>
+        var ms = MeasureLaunches(bindings, skipDownloads, _dev.SubmissionBudgetMs > 0 ? CalibrationChunk : MaxLaunchesPerCommandBuffer, onLaunch: (i, l, v) =>
         {
             var parts = l.Name.Split(' ');
             names[i] = DiagnosticSwitches.ProfileDetail
@@ -1419,11 +1419,20 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     /// Runs the whole program (input copies, every launch, output copies) with a GPU timestamp after each dispatch, in submissions
     /// of at most <paramref name="chunk"/> launches, and returns the GPU time of each launch in ms (0 for skipped ones).
     /// </summary>
-    private double[] MeasureLaunches(Bindings bindings, IReadOnlySet<Value> skipDownloads, int chunk, Action<int, KernelLaunch, KernelVariant>? onLaunch = null)
+    /// <param name="bindings">Symbol values.</param>
+    /// <param name="skipDownloads">Outputs not downloaded.</param>
+    /// <param name="chunk">Launches per submission (the first one's with <paramref name="ramp"/>).</param>
+    /// <param name="ramp">
+    /// Calibration of a budgeted execution: each next submission takes twice the launches while the last one ran below <see cref="RampGrow"/> of the
+    /// submission budget, and half of them above <see cref="RampShrink"/> of it (<see cref="NextChunk(int, double, double)"/>).
+    /// </param>
+    /// <param name="onLaunch">Called with each recorded launch.</param>
+    private double[] MeasureLaunches(Bindings bindings, IReadOnlySet<Value> skipDownloads, int chunk, bool ramp = false, Action<int, KernelLaunch, KernelVariant>? onLaunch = null)
     {
+        _lastMeasureSubmissions = 0;
         if (!_dev.Timestamps)
         {
-            return MeasureLaunchesOnHost(bindings, skipDownloads, chunk, onLaunch);
+            return MeasureLaunchesOnHost(bindings, skipDownloads, chunk, ramp, onLaunch);
         }
 
         var api = _dev.Api;
@@ -1431,10 +1440,11 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         var result = new double[launches.Count];
         double tick = _dev.Phys.TimestampPeriod * 1e-6;
         _dev.Immediate(cb => RecordInputCopies(cb, bindings));
-        for (int start = 0; start < launches.Count; start += chunk)
+        for (int start = 0, count; start < launches.Count; start += count)
         {
-            int count = Math.Min(chunk, launches.Count - start);
+            count = Math.Min(chunk, launches.Count - start);
             var slice = launches.Skip(start).Take(count).ToList();
+            _lastMeasureSubmissions++;
             if (DiagnosticSwitches.Trace)
             {
                 Console.Error.WriteLine($"[vk] launches {start}..{start + count - 1}: {string.Join(" | ", slice.Select(l => l.Name))}");
@@ -1471,9 +1481,16 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                     _dev.CheckDevice(api.vkGetQueryPoolResults(pool, 0, n, (nuint)(n * 8), t, 8, VkQueryResultFlags.Bit64 | VkQueryResultFlags.Wait));
                 }
 
+                double chunkMs = 0;
                 for (int i = 0; i < count; i++)
                 {
                     result[start + i] = (ts[i + 1] - ts[i]) * tick;
+                    chunkMs += result[start + i];
+                }
+
+                if (ramp)
+                {
+                    chunk = NextChunk(chunk, chunkMs);
                 }
 
                 if (DiagnosticSwitches.Trace)
@@ -1501,15 +1518,16 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     /// its time spread evenly over its launches (with chunks of one launch, as in calibration, that is the launch's time plus the
     /// submission overhead).
     /// </summary>
-    private double[] MeasureLaunchesOnHost(Bindings bindings, IReadOnlySet<Value> skipDownloads, int chunk, Action<int, KernelLaunch, KernelVariant>? onLaunch)
+    private double[] MeasureLaunchesOnHost(Bindings bindings, IReadOnlySet<Value> skipDownloads, int chunk, bool ramp, Action<int, KernelLaunch, KernelVariant>? onLaunch)
     {
         var launches = _program.Launches;
         var result = new double[launches.Count];
         _dev.Immediate(cb => RecordInputCopies(cb, bindings));
-        for (int start = 0; start < launches.Count; start += chunk)
+        for (int start = 0, count; start < launches.Count; start += count)
         {
-            int count = Math.Min(chunk, launches.Count - start);
+            count = Math.Min(chunk, launches.Count - start);
             var slice = launches.Skip(start).Take(count).ToList();
+            _lastMeasureSubmissions++;
             int s0 = start;
             long t0 = Stopwatch.GetTimestamp();
             _dev.Immediate(cb => Record(cb, slice, bindings, (i, l, v) =>
@@ -1524,6 +1542,11 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             {
                 result[start + i] = ms / count;
             }
+
+            if (ramp)
+            {
+                chunk = NextChunk(chunk, ms);
+            }
         }
 
         _dev.Immediate(cb => RecordOutputCopies(cb, bindings, skipDownloads));
@@ -1531,7 +1554,27 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     }
 
     // ---- budgeted execution (devices where one long submission is unsafe, see DeviceInfo.SubmissionBudgetMs) ----------------
-    private const int CalibrationChunk = 1;   // one launch per measured submission: a single launch is the only unit whose cost is not yet known
+    // The first measured submission of a calibration holds one launch: a single launch is the only unit whose cost is not yet known. Later ones grow
+    // (MeasureLaunches' ramp, #2870): one submission per launch cost Nemotron ASR's 2,679-launch stream encoder ~4 s per new run shape on an RTX PRO 6000
+    // with the integrated-GPU budget, and live transcription on a DGX Spark (GB10) fell 15-24 s behind real time.
+    private const int CalibrationChunk = 1;
+
+    // A calibration chunk doubles while the last one ran below this fraction of the budget, and halves above RampShrink of it.
+    private const double RampGrow = 1.0 / 8;
+    private const double RampShrink = 1.0 / 2;
+
+    // Submissions of the last MeasureLaunches (the budget plan's log line).
+    private int _lastMeasureSubmissions;
+
+    /// <summary>
+    /// The launches of a calibration's next submission after one of <paramref name="chunk"/> launches that ran <paramref name="ms"/>: twice as many
+    /// while it was well within the budget, half as many when it took a large part of it, at most <see cref="MaxLaunchesPerCommandBuffer"/>.
+    /// </summary>
+    internal static int NextChunk(int chunk, double ms, double budgetMs) => ms < RampGrow * budgetMs ? Math.Min(chunk * 2, MaxLaunchesPerCommandBuffer)
+        : ms > RampShrink * budgetMs ? Math.Max(1, chunk / 2)
+        : chunk;
+
+    private int NextChunk(int chunk, double ms) => NextChunk(chunk, ms, _dev.SubmissionBudgetMs);
 
     private sealed class Chunk
     {
@@ -1558,12 +1601,19 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     {
         _program.CheckWithinCompiledBounds(bindings, _options);
 
-        var sw = Stopwatch.StartNew();
         if (!_plans.TryGetValue(key, out var plan))
         {
-            var est = MeasureLaunches(bindings, skipDownloads, CalibrationChunk);
-            _plans[key] = BuildPlan(est, bindings, skipDownloads);
+            long calibrationStart = Stopwatch.GetTimestamp();
+            var est = MeasureLaunches(bindings, skipDownloads, CalibrationChunk, ramp: true);
+            var built = BuildPlan(est, bindings, skipDownloads);
+            _plans[key] = built;
             LastGpuMs = est.Sum();
+            if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
+            {
+                timingLog($"[load] budget plan {key}: {est.Length} launches measured in {_lastMeasureSubmissions} submission(s), "
+                    + $"{Stopwatch.GetElapsedTime(calibrationStart).TotalMilliseconds:F1} ms wall, {LastGpuMs:F2} ms GPU, {built.Chunks.Count} chunk(s)");
+            }
+
             return;
         }
         double total = 0;

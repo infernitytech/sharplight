@@ -304,7 +304,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   File transcription runs the longest (`SpeechEncoder.ChunkRows`, transcribe.cpp's offline setting = transformers at 13), live the chunk nearest
   `UpdateInterval` (`ConformerStreamEncoder.ChooseChunkRows`; default 1 s → 14 rows). At 0.32 s chunks the model loses the last word / period of
   recordings that stop right after the speech (transformers, NeMo, transcribe.cpp streaming alike) — padding silence does not fix it. Tests pin
-  the chunk with `FrameSpeechRecognizer.FileChunkRows` / `LiveChunkRows` when they compare against lookahead-3 references. fedora-ws has
+  the chunk with `FrameSpeechRecognizer.FileChunkRows` / `LiveChunkRows` when they compare against lookahead-3 references. Real-time live latency (first word, lag behind the audio, final delay): `bench/LiveStreamBench` + `sweep.sh` (#2870; fedora-blackwell has the Q8_0 GGUF in `~/models/speech-gguf`). fedora-ws has
   `~/models/speech-gguf/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf`, transcribe.cpp `fcdf11ce` CPU in `~/src/transcribe.cpp/build-cpu/bin`, and the
   cut FLEURS clips `~/models/audio/fleurs-*-cut.wav` (`NemotronAsrEndingTests`; artifact `models/fleurs-cut-endings-issue-2252.tar.gz`).
 

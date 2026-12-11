@@ -16,6 +16,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   that times several cases in one process, only the first is at P0, so compare cases one per process or log
   `nvidia-smi --query-gpu=pstate,pcie.link.gen.current -lms 100`.
 
+- Submission budget (`DeviceInfo.SubmissionBudgetMs`, 250 ms on integrated GPUs such as the DGX Spark GB10, `SHARPLIGHT_SUBMISSION_BUDGET_MS` / `DeviceOptions.SubmissionBudget`):
+  `VulkanSegment.ExecuteBudgeted` measures each new run shape (recording key) before it plans its submissions, and runs synchronously. The
+  measurement starts with one launch per submission and doubles the chunk while the last one ran below 1/8 of the budget (#2870,
+  docs/benchmarks/2870.md): one submission + fence per launch cost Nemotron ASR's 2,679-launch streaming encoder 1.6 s per shape on the
+  RTX PRO 6000 and put live transcription on a GB10 15-24 s behind real time. Reproduce integrated-GPU behaviour on a discrete GPU with
+  `SHARPLIGHT_SUBMISSION_BUDGET_MS=250`; `SHARPLIGHT_LOAD_TIMING=1` prints a `[load] budget plan` line per measured shape (submissions, wall, GPU ms).
+
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
   pipeline and other processes reject them all (`VK_PIPELINE_COMPILE_REQUIRED`). The driver workaround `nvidia-pipeline-binaries-not-portable`
