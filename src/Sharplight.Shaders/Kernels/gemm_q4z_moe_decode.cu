@@ -8,7 +8,15 @@
 // [1 + 3 MAXTILES + o] = item at sorted position o; at most 8 Q4D_NT rows) and the block tiles of the expert's weight rows from blockIdx.x
 // in steps of gridDim.x. A warp owns Q4D_RF fragments of 16 weight rows (DUAL: Q4D_RF / 2 of w and the same rows of w2, so that it
 // holds both results of an output and stores NM_EPI2) over 1 / Q4D_KS of K; the Q4D_KS warps of one row tile add their sums through
-// shared memory in a fixed order (ascending K ranges). A block runs Q4D_RT row tiles.
+// shared memory in a fixed order (ascending K ranges): each warp past the first writes its sums over its own ring, idle by then (#2894;
+// a buffer beside the rings grew with Q4D_NT and halved the blocks per SM at 4 token fragments). A block runs Q4D_RT row tiles.
+//
+// Tile forms (#2894): with Q4D_NT > 2 (routing tiles of more than 16 rows), a block whose tile has at most 16 rows runs the 2-fragment
+// form, the same code, registers and stores as Q4D_NT 2, and only wider tiles the Q4D_NT-fragment one. The x of the first Q4D_XNT token
+// fragments is loaded a stage ahead into registers, that of the others at use (a 32-value block ahead), where only the live ones load.
+// Qwen4-35B-A3B gate / up at 64 rows (bench/s2768_moe, docs/benchmarks/2894.md): 32-row tiles with Q4D_XNT 1 match 16-row ones where
+// tiles hold at most 16 rows and save ~20 % where few experts take many rows (16 experts: 31.6 -> 25.0 us), but lose 2-5 % at serving
+// routing, so the lowering keeps 16-row tiles (Q4D_NT 2).
 //
 // Weights: each warp copies its rows through a ring of Q4D_STAGES stages in its own part of the dynamic shared memory (16-byte
 // cp.async of Q4D_SG whole blocks of each row per stage; no block barrier: each warp waits for its own copies). The lanes then read
@@ -34,7 +42,7 @@
 // generated epilogues over NM_EPI_FIELDS), else the product. Each output sums its K blocks in a fixed order, so an item's row does not
 // depend on the batch or its place in the routing.
 //
-// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_XCG, Q4D_NT (token fragments: 1 or 2),
+// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_XCG, Q4D_NT (token fragments), Q4D_XNT,
 // Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG (blocks per stage: 4, 8 or 16), Q4D_STAGES, NM_EPI2 / NM_EPI1 / NM_EPI_FIELDS. Requires K % 128 == 0,
 // (K / 32 / Q4D_KS) % Q4D_SG == 0 and N % Q4D_TILE_ROWS == 0. Grid: x = column tile groups (at most the block tiles), y = routing tiles
 // (blocks past the tile count return). Dynamic shared memory: Q4D_DYN_BYTES.
@@ -47,6 +55,11 @@
 #ifndef Q4D_NT
 #define Q4D_NT 2
 #endif
+#ifndef Q4D_XNT
+#define Q4D_XNT (Q4D_NT < 2 ? Q4D_NT : 2)
+#endif
+// Register buffers of x per block (at least one; unused without Q4D_XNT).
+#define Q4D_XB (Q4D_XNT > 0 ? Q4D_XNT : 1)
 #ifndef Q4D_XCG
 #define Q4D_XCG 0
 #endif
@@ -107,6 +120,19 @@
 #define Q4D_STAGE_BYTES (Q4D_RF * 16 * Q4D_SRS)
 #define Q4D_WARP_BYTES (Q4D_STAGES * Q4D_STAGE_BYTES)
 #define Q4D_DYN_BYTES (Q4D_RT * Q4D_KS * Q4D_WARP_BYTES)
+// The K split's partial sums: one slot of Q4D_RF * Q4D_NT * 4 accumulators of 32 lanes per warp past the first of a row tile, written
+// over that warp's own ring, idle once its last stage is read (#2894: a static buffer beside the rings grows with Q4D_NT, 16 KB at 8 token
+// fragments, and halved the blocks per SM), or a static buffer where the ring is smaller.
+#define Q4D_RED_BYTES (Q4D_RF * Q4D_NT * 4 * 32 * 4)
+#if Q4D_KS > 1 && Q4D_WARP_BYTES >= Q4D_RED_BYTES
+#define Q4D_RED_RING 1
+#define Q4D_RED_SLOT(rt, q) ((rt) * Q4D_KS + (q))
+#define Q4D_RED_STRIDE (Q4D_WARP_BYTES / 4 / 32)
+#else
+#define Q4D_RED_RING 0
+#define Q4D_RED_SLOT(rt, q) ((rt) * (Q4D_KS - 1) + (q))
+#define Q4D_RED_STRIDE (Q4D_RF * Q4D_NT * 4)
+#endif
 // 16-byte chunks of one row's stage.
 #define Q4D_CH (Q4D_SG * 20 / 16)
 
@@ -217,6 +243,176 @@ static __device__ __forceinline__ void q4d_decode(q4d_u32 dz, q4d_u32 w, q4d_u32
     out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
 }
 
+// One ring stage of a warp with NTL token fragments: per 32-value block b of the stage, the token fragments' B pairs of x (values
+// 4 c + {0, 2} / {1, 3}, then the same + 16; fragments below Q4D_XNT from cur[b], loaded a stage ahead, the others at use from xs: the
+// rows at this stage's first block), each weight fragment's decoded rows g and g + 8 (ring slot buf) and their MMAs into acc for the live
+// token fragments (the first always; dead ones load and multiply nothing).
+template <int NTL>
+static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], const q4d_u8* buf, const uint2 (&cur)[Q4D_SG][Q4D_XB][2],
+    const q4d_u8* const (&xs)[Q4D_NT], q4d_u32 liveFragments, q4d_u32 g, q4d_u32 c)
+{
+    // The at-use fragments' x of block b + 1, loaded while block b computes.
+    uint2 ahead[2][NTL][2];
+    auto atUse = [&](int b) {
+#pragma unroll
+        for (int j = Q4D_XNT; j < NTL; j++)
+        {
+            ahead[b & 1][j][0] = ahead[b & 1][j][1] = make_uint2(0, 0);
+            if (j < liveFragments)
+            {
+                ahead[b & 1][j][0] = q4d_ldx(xs[j] + b * 64);
+                ahead[b & 1][j][1] = q4d_ldx(xs[j] + b * 64 + 32);
+            }
+        }
+    };
+    atUse(0);
+#pragma unroll
+    for (int b = 0; b < Q4D_SG; b++)
+    {
+        if (b + 1 < Q4D_SG)
+        {
+            atUse(b + 1);
+        }
+        q4d_u32 xb[NTL][4];
+#pragma unroll
+        for (int j = 0; j < NTL; j++)
+        {
+            uint2 v0, v1;
+            if (j < Q4D_XNT)
+            {
+                v0 = cur[b][j < Q4D_XNT ? j : 0][0];
+                v1 = cur[b][j < Q4D_XNT ? j : 0][1];
+            }
+            else
+            {
+                v0 = ahead[b & 1][j][0];
+                v1 = ahead[b & 1][j][1];
+            }
+            xb[j][0] = __byte_perm(v0.x, v0.y, 0x5410);
+            xb[j][1] = __byte_perm(v0.x, v0.y, 0x7632);
+            xb[j][2] = __byte_perm(v1.x, v1.y, 0x5410);
+            xb[j][3] = __byte_perm(v1.x, v1.y, 0x7632);
+        }
+#pragma unroll
+        for (int f = 0; f < Q4D_RF; f++)
+        {
+            q4d_u32 lo[4], hi[4];
+            const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + b * 20;
+            const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
+            q4d_decode(*(const q4d_u32*)r0, *(const q4d_u32*)(r0 + 4 + 4 * c), lo);
+            q4d_decode(*(const q4d_u32*)r1, *(const q4d_u32*)(r1 + 4 + 4 * c), hi);
+#pragma unroll
+            for (int j = 0; j < NTL; j++)
+            {
+                if (j > 0 && j >= liveFragments)
+                {
+                    continue;
+                }
+                q4d_mma(acc[f][j], lo[0], hi[0], lo[1], hi[1], xb[j][0], xb[j][1]);
+                q4d_mma(acc[f][j], lo[2], hi[2], lo[3], hi[3], xb[j][2], xb[j][3]);
+            }
+        }
+    }
+}
+
+// The end of a block tile (NTL token fragments): the K split's partial sums of the row tile (rt, ks) through red ((Q4D_KS - 1) slots of 32 lanes' accumulators
+// per row tile), then the row tile's first warp stores its outputs (weight rows n0..) of the routing tile's rows: items[j][u] is the item
+// at tile row 8 j + 2 c + u (rows past the tile: any item; they store nothing).
+template <int NTL>
+static __device__ __forceinline__ void q4d_finish(const Q4dParams& p, float (&acc)[Q4D_RF][NTL][4], float* red, q4d_u32 rt, q4d_u32 ks,
+    q4d_u32 lane, q4d_u32 g, q4d_u32 c, q4d_u32 n0, q4d_u32 expert, q4d_u32 tileRows, const q4d_u32 (&items)[NTL][2])
+{
+#if Q4D_KS > 1
+    // The K split's partial sums, added in ascending K order by the row tile's first warp.
+    if (ks > 0)
+    {
+#pragma unroll
+        for (int f = 0; f < Q4D_RF; f++)
+        {
+#pragma unroll
+            for (int j = 0; j < NTL; j++)
+            {
+#pragma unroll
+                for (int e = 0; e < 4; e++)
+                {
+                    red[(Q4D_RED_SLOT(rt, ks - 1) * Q4D_RED_STRIDE + (f * NTL + j) * 4 + e) * 32 + lane] = acc[f][j][e];
+                }
+            }
+        }
+    }
+    __syncthreads();
+    if (ks == 0)
+    {
+#pragma unroll
+        for (int q = 0; q < Q4D_KS - 1; q++)
+        {
+#pragma unroll
+            for (int f = 0; f < Q4D_RF; f++)
+            {
+#pragma unroll
+                for (int j = 0; j < NTL; j++)
+                {
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        acc[f][j][e] += red[(Q4D_RED_SLOT(rt, q) * Q4D_RED_STRIDE + (f * NTL + j) * 4 + e) * 32 + lane];
+                    }
+                }
+            }
+        }
+    }
+#endif
+
+    // Lane outputs per fragment f, token fragment j: (row g, tokens 2 c, 2 c + 1) and (row g + 8, the same tokens). The tile's rows
+    // store into their items' rows; rows past the tile store nothing (predicated).
+    if (ks == 0)
+    {
+#pragma unroll
+        for (int j = 0; j < NTL; j++)
+        {
+#pragma unroll
+            for (int u = 0; u < 2; u++)
+            {
+                const q4d_u32 t = j * 8 + 2 * c + u;
+                const bool live = t < tileRows;
+                const q4d_u32 item = items[j][u];
+                float* y = p.y + (q4d_u64)item * Y_STRIDE;
+#ifdef X_RS
+                const q4d_u32 scaleWord = __ldcg((const q4d_u32*)(p.x + X_RS) + (X_TOKEN ? item / S : item));
+                const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
+#else
+                const float rowInverse = 1.0f;
+#endif
+#pragma unroll
+                for (int f = 0; f < Q4D_OUT_FRAGS; f++)
+                {
+#pragma unroll
+                    for (int h = 0; h < 2; h++)
+                    {
+                        const q4d_u32 n = n0 + f * 16 + g + h * 8;
+                        const float m0 = acc[f][j][2 * h + u] * rowInverse;
+#if DUAL
+                        const float m1 = acc[f + Q4D_OUT_FRAGS][j][2 * h + u] * rowInverse;
+                        q4d_st1(y + n, NM_EPI2(m0, m1, expert, n), live);
+#elif defined(NM_EPI1)
+                        q4d_st1(y + n, NM_EPI1(m0, expert, n, item / S, item % S), live);
+#else
+                        q4d_st1(y + n, m0, live);
+#endif
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A compile-time token fragment count (the kernel's tile forms).
+template <int W>
+struct q4d_width
+{
+    static constexpr int value = W;
+};
+
 extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4dParams p)
 {
     const q4d_u32 lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
@@ -289,12 +485,12 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
         q4d_cp_commit();
     };
     // The activations of one stage: per block and token fragment, values 4 c.. and 16 + 4 c.. as two 8-byte loads.
-    auto loadX = [&](uint2 (&xs)[Q4D_SG][Q4D_NT][2], q4d_u32 stage) {
+    auto loadX = [&](uint2 (&xs)[Q4D_SG][Q4D_XB][2], q4d_u32 stage) {
 #pragma unroll
         for (int b = 0; b < Q4D_SG; b++)
         {
 #pragma unroll
-            for (int j = 0; j < Q4D_NT; j++)
+            for (int j = 0; j < Q4D_XNT; j++)
             {
                 const q4d_u8* px = xc[j] + (q4d_u64)(b0 + stage * Q4D_SG + b) * 64;
                 xs[b][j][0] = q4d_ldx(px);
@@ -303,177 +499,95 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
         }
     };
 
-#if Q4D_KS > 1
-    __shared__ float red[Q4D_RT][Q4D_KS - 1][Q4D_RF * Q4D_NT * 4][32];
+#if Q4D_RED_RING
+    // Slot (rt, q) is the ring of warp rt * Q4D_KS + q + 1.
+    float* const red = (float*)(q4d_ring + Q4D_WARP_BYTES);
+#elif Q4D_KS > 1
+    __shared__ float red[Q4D_RT * (Q4D_KS - 1) * Q4D_RF * Q4D_NT * 4 * 32];
+#else
+    float* const red = nullptr;
 #endif
-    float acc[Q4D_RF][Q4D_NT][4];
-    uint2 cur[Q4D_SG][Q4D_NT][2], next[Q4D_SG][Q4D_NT][2];
-    for (q4d_u32 tile = blockIdx.x; tile < Q4D_TILES; tile += gridDim.x)
-    {
-        rows(tile);
-#pragma unroll
-        for (int s = 0; s < Q4D_STAGES - 1; s++)
+    // The block's tiles with NTL token fragments: 2 for tiles of up to 16 rows (as with Q4D_NT 2), all Q4D_NT for wider ones, so that the
+    // common single-fragment tiles keep the narrow form's registers, accumulators and stores (#2894: +10 % at 64 rows otherwise).
+    auto run = [&](auto width) {
+        constexpr int NTL = decltype(width)::value;
+        float acc[Q4D_RF][NTL][4];
+        uint2 cur[Q4D_SG][Q4D_XB][2], next[Q4D_SG][Q4D_XB][2];
+        for (q4d_u32 tile = blockIdx.x; tile < Q4D_TILES; tile += gridDim.x)
         {
-            issue(s);
-        }
+            rows(tile);
+#pragma unroll
+            for (int s = 0; s < Q4D_STAGES - 1; s++)
+            {
+                issue(s);
+            }
 
-#pragma unroll
-        for (int f = 0; f < Q4D_RF; f++)
-        {
-#pragma unroll
-            for (int j = 0; j < Q4D_NT; j++)
-            {
-#pragma unroll
-                for (int e = 0; e < 4; e++)
-                {
-                    acc[f][j][e] = 0.0f;
-                }
-            }
-        }
-
-        loadX(cur, 0);
-        for (q4d_u32 s = 0; s < Q4D_NST; s++)
-        {
-            issue(s + Q4D_STAGES - 1);
-            if (s + 1 < Q4D_NST)
-            {
-                loadX(next, s + 1);
-            }
-            q4d_cp_wait<Q4D_STAGES - 1>();
-            __syncwarp();
-            const q4d_u8* buf = ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES;
-#pragma unroll
-            for (int b = 0; b < Q4D_SG; b++)
-            {
-                // The token fragments' B pairs of block b: values 4 c + {0, 2} / {1, 3}, then the same + 16.
-                q4d_u32 xb[Q4D_NT][4];
-#pragma unroll
-                for (int j = 0; j < Q4D_NT; j++)
-                {
-                    xb[j][0] = __byte_perm(cur[b][j][0].x, cur[b][j][0].y, 0x5410);
-                    xb[j][1] = __byte_perm(cur[b][j][0].x, cur[b][j][0].y, 0x7632);
-                    xb[j][2] = __byte_perm(cur[b][j][1].x, cur[b][j][1].y, 0x5410);
-                    xb[j][3] = __byte_perm(cur[b][j][1].x, cur[b][j][1].y, 0x7632);
-                }
-#pragma unroll
-                for (int f = 0; f < Q4D_RF; f++)
-                {
-                    q4d_u32 lo[4], hi[4];
-                    const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + b * 20;
-                    const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
-                    q4d_decode(*(const q4d_u32*)r0, *(const q4d_u32*)(r0 + 4 + 4 * c), lo);
-                    q4d_decode(*(const q4d_u32*)r1, *(const q4d_u32*)(r1 + 4 + 4 * c), hi);
-#pragma unroll
-                    for (int j = 0; j < Q4D_NT; j++)
-                    {
-                        if (j > 0 && j >= liveFragments)
-                        {
-                            continue;
-                        }
-                        q4d_mma(acc[f][j], lo[0], hi[0], lo[1], hi[1], xb[j][0], xb[j][1]);
-                        q4d_mma(acc[f][j], lo[2], hi[2], lo[3], hi[3], xb[j][2], xb[j][3]);
-                    }
-                }
-            }
-            // Every lane has read the slot before the next iteration's copies overwrite it.
-            __syncwarp();
-#pragma unroll
-            for (int b = 0; b < Q4D_SG; b++)
-            {
-#pragma unroll
-                for (int j = 0; j < Q4D_NT; j++)
-                {
-                    cur[b][j][0] = next[b][j][0];
-                    cur[b][j][1] = next[b][j][1];
-                }
-            }
-        }
-#if Q4D_KS > 1
-        // The K split's partial sums, added in ascending K order by the row tile's first warp.
-        if (ks > 0)
-        {
 #pragma unroll
             for (int f = 0; f < Q4D_RF; f++)
             {
 #pragma unroll
-                for (int j = 0; j < Q4D_NT; j++)
+                for (int j = 0; j < NTL; j++)
                 {
 #pragma unroll
                     for (int e = 0; e < 4; e++)
                     {
-                        red[rt][ks - 1][(f * Q4D_NT + j) * 4 + e][lane] = acc[f][j][e];
+                        acc[f][j][e] = 0.0f;
                     }
                 }
             }
-        }
-        __syncthreads();
-        if (ks == 0)
-        {
-#pragma unroll
-            for (int q = 0; q < Q4D_KS - 1; q++)
-            {
-#pragma unroll
-                for (int f = 0; f < Q4D_RF; f++)
-                {
-#pragma unroll
-                    for (int j = 0; j < Q4D_NT; j++)
-                    {
-#pragma unroll
-                        for (int e = 0; e < 4; e++)
-                        {
-                            acc[f][j][e] += red[rt][q][(f * Q4D_NT + j) * 4 + e][lane];
-                        }
-                    }
-                }
-            }
-        }
-#endif
 
-        // Lane outputs per fragment f, token fragment j: (row g, tokens 2 c, 2 c + 1) and (row g + 8, the same tokens). The tile's rows
-        // store into their items' rows; rows past the tile store nothing (predicated).
-        if (ks == 0)
-        {
-            const q4d_u32 n0 = nw;
-#pragma unroll
-            for (int j = 0; j < Q4D_NT; j++)
+            loadX(cur, 0);
+            for (q4d_u32 s = 0; s < Q4D_NST; s++)
             {
-#pragma unroll
-                for (int u = 0; u < 2; u++)
+                issue(s + Q4D_STAGES - 1);
+                if (s + 1 < Q4D_NST)
                 {
-                    const q4d_u32 t = j * 8 + 2 * c + u;
-                    const bool live = t < tileRows;
-                    const q4d_u32 item = itemAt(t);
-                    float* y = p.y + (q4d_u64)item * Y_STRIDE;
-#ifdef X_RS
-                    const q4d_u32 scaleWord = __ldcg((const q4d_u32*)(p.x + X_RS) + xRow(t));
-                    const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
-#else
-                    const float rowInverse = 1.0f;
-#endif
+                    loadX(next, s + 1);
+                }
+                const q4d_u8* xs[Q4D_NT];
 #pragma unroll
-                    for (int f = 0; f < Q4D_OUT_FRAGS; f++)
+                for (int j = 0; j < Q4D_NT; j++)
+                {
+                    xs[j] = xc[j] + (q4d_u64)(b0 + s * Q4D_SG) * 64;
+                }
+                q4d_cp_wait<Q4D_STAGES - 1>();
+                __syncwarp();
+                q4d_stage<NTL>(acc, ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES, cur, xs, liveFragments, g, c);
+                // Every lane has read the slot before the next iteration's copies overwrite it.
+                __syncwarp();
+#pragma unroll
+                for (int b = 0; b < Q4D_SG; b++)
+                {
+#pragma unroll
+                    for (int j = 0; j < Q4D_XNT; j++)
                     {
-#pragma unroll
-                        for (int h = 0; h < 2; h++)
-                        {
-                            const q4d_u32 n = n0 + f * 16 + g + h * 8;
-                            const float m0 = acc[f][j][2 * h + u] * rowInverse;
-#if DUAL
-                            const float m1 = acc[f + Q4D_OUT_FRAGS][j][2 * h + u] * rowInverse;
-                            q4d_st1(y + n, NM_EPI2(m0, m1, expert, n), live);
-#elif defined(NM_EPI1)
-                            q4d_st1(y + n, NM_EPI1(m0, expert, n, item / S, item % S), live);
-#else
-                            q4d_st1(y + n, m0, live);
-#endif
-                        }
+                        cur[b][j][0] = next[b][j][0];
+                        cur[b][j][1] = next[b][j][1];
                     }
                 }
             }
-        }
+            q4d_u32 storeItems[NTL][2];
+#pragma unroll
+            for (int j = 0; j < NTL; j++)
+            {
+                storeItems[j][0] = itemAt(j * 8 + 2 * c);
+                storeItems[j][1] = itemAt(j * 8 + 2 * c + 1);
+            }
+            q4d_finish<NTL>(p, acc, red, rt, ks, lane, g, c, nw, expert, tileRows, storeItems);
 #if Q4D_KS > 1
-        // The next tile's partial sums reuse red.
-        __syncthreads();
+            // The next tile's partial sums reuse red.
+            __syncthreads();
 #endif
+        }
+    };
+#if Q4D_NT > 2
+    if (tileRows > 16)
+    {
+        run(q4d_width<Q4D_NT>());
+    }
+    else
+#endif
+    {
+        run(q4d_width<(Q4D_NT < 2 ? Q4D_NT : 2)>());
     }
 }

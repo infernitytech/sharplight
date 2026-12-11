@@ -11,5 +11,5 @@ for rf in 2 4; do for ks in 1 2 4; do for rt in 1 2 4; do for sg in 4 8 16; do f
 done; done; done; done; done; done
 printf '%s\n' "${specs[@]}" | BUILD_ONLY=1 xargs -P 16 -I{} bash "$HERE/../s2768_moe/run.sh" {} >/dev/null 2>&1
 for s in "${specs[@]}"; do o=$(bash "$HERE/../s2768_moe/run.sh" "$s" 2>&1)
-  r=$(grep -E "^T=" <<< "$o" | sed -E 's/.*(RF=[0-9]+ KS=[0-9]+ RT=[0-9]+ SG=[0-9]+ ST=[0-9]+ smem=[0-9]+ CT=[0-9]+).*back to back ([0-9.]+) us.*/\2 \1/')
+  r=$(grep -E "T= *[0-9]+ items" <<< "$o" | sed -E 's/.*(NT=[0-9]+ RF=[0-9]+ KS=[0-9]+ RT=[0-9]+ SG=[0-9]+ ST=[0-9]+ smem=[0-9]+ CT=[0-9]+).*back to back ([0-9.]+) us.*/\2 \1/')
   grep -qE "MISMATCH|error" <<< "$o" && r="BAD $r"; echo "${r:-FAIL $s}"; done | sort -n

@@ -4,6 +4,9 @@
 // tiles), x as f16 rows per token (X_TOKEN=1, the gate / up form) or per item. Checked against a reference kernel over the same f16
 // weights; timed with events after an L2 flush (min / mean of ITERS), and back to back over COPIES copies of the expert stacks (the
 // layers of a step). GB/s counts the touched experts' weight bytes.
+// #2894: TILE_M (routing tile rows, 16; Q4D_NT follows), DEDUP=1 (one tile per expert: the time of a single pass over each touched
+// expert, wrong results), WARMUP=n (launches before timing), KERNEL_FILE=path (a modified kernel copy, e.g. bench/s2894/ablation.cu), TRACE
+// (with a copy that fills Q4dParams.trace: per block globaltimer stamps into $TRACE_FILE, one launch after an L2 flush, or warm with TRACE_WARM).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=2048 -DN=512 -DDUAL=1 -DX_TOKEN=1 -DTT=64 [-DQ4D_RF=.. -DQ4D_KS=.. -DQ4D_RT=.. -DQ4D_SG=..] bench_moe.cu
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -31,7 +34,12 @@
 #ifndef COPIES
 #define COPIES 4
 #endif
+#ifndef TILE_M
 #define TILE_M 16
+#endif
+#ifndef DEDUP
+#define DEDUP 0
+#endif
 #define ITEMS (TT * S)
 #define MAXTILES (ITEMS / TILE_M + E < ITEMS ? ITEMS / TILE_M + E : ITEMS)
 // The lowering's default shapes (GraphLowerer.Q4zMoeDecodeConfig).
@@ -55,7 +63,7 @@
 #define CT (Q4D_KS == 1 ? 2 : 1)
 #endif
 #ifndef Q4D_NT
-#define Q4D_NT 2
+#define Q4D_NT (TILE_M / 8)
 #endif
 #define Y_STRIDE N
 #define EXPERT_BYTES ((unsigned long long)N * (K / 32) * 20)
@@ -64,7 +72,16 @@
 #else
 #define NM_EPI1(m0, e, n, t, s) ((m0) * (0.25f + 0.0625f * (float)(s)))
 #endif
+#ifdef KERNEL_FILE
+#define Q4H_STR2(x) #x
+#define Q4H_STR(x) Q4H_STR2(x)
+#include Q4H_STR(KERNEL_FILE)
+#else
 #include "../../src/Sharplight.Shaders/Kernels/gemm_q4z_moe_decode.cu"
+#endif
+#ifndef Q4D_XNT
+#define Q4D_XNT Q4D_NT
+#endif
 
 static unsigned hash(unsigned x) { x *= 2654435761u; x ^= x >> 13; x *= 0x5bd1e995u; x ^= x >> 15; return x; }
 
@@ -147,7 +164,7 @@ int main()
         for (int i = 0; i < ITEMS; i++) if (ids[i] == e) mine.push_back(i);
         if (!mine.empty()) touched++;
         for (size_t i = 0; i < mine.size(); i++) scratch[1 + 3 * MAXTILES + off + i] = mine[i];
-        for (size_t b = 0; b < mine.size(); b += TILE_M)
+        for (size_t b = 0; b < (DEDUP ? std::min<size_t>(mine.size(), 1) : mine.size()); b += TILE_M)
         {
             scratch[1 + 3 * tiles] = e; scratch[2 + 3 * tiles] = off + b; scratch[3 + 3 * tiles] = std::min<size_t>(TILE_M, mine.size() - b); tiles++;
         }
@@ -172,6 +189,10 @@ int main()
     p.w2 = cw2[0];
 #endif
     p.scratch = dscratch; p.y = y; p.T = TT;
+#ifdef TRACE
+    unsigned long long* dtrace; size_t ntr = (size_t)8 * (MAXTILES * ((Q4D_TILES + CT - 1) / CT) + 4096);
+    cudaMalloc(&dtrace, ntr * 8); cudaMemset(dtrace, 0, ntr * 8); p.trace = nullptr;
+#endif
     dim3 grid((Q4D_TILES + CT - 1) / CT, MAXTILES);
     cudaFuncSetAttribute(gemm_q4z_moe_decode, cudaFuncAttributeMaxDynamicSharedMemorySize, Q4D_DYN_BYTES);
     gemm_q4z_moe_decode<<<grid, Q4D_THREADS, Q4D_DYN_BYTES>>>(p);
@@ -190,6 +211,10 @@ int main()
         cudaFree(rw); cudaFree(rw2); cudaFree(yr);
     }
     cudaEvent_t e0, e1; cudaEventCreate(&e0); cudaEventCreate(&e1);
+#ifdef WARMUP
+    for (int i = 0; i < WARMUP; i++) gemm_q4z_moe_decode<<<grid, Q4D_THREADS, Q4D_DYN_BYTES>>>(p);
+    cudaDeviceSynchronize();
+#endif
     float best = 1e9, sum = 0; int cnt = 0;
     for (int it = 0; it < ITERS; it++)
     {
@@ -212,7 +237,18 @@ int main()
         cudaEventRecord(e1); cudaEventSynchronize(e1);
         float ms; cudaEventElapsedTime(&ms, e0, e1); if (rep > 0) rot = fmin(rot, ms / COPIES);
     }
+#ifdef TRACE
+    {
+        if (!getenv("TRACE_WARM")) flushRead<<<328, 256>>>((const uint4*)flush, flushBytes / 16, (unsigned*)flush);
+        else { gemm_q4z_moe_decode<<<grid, Q4D_THREADS, Q4D_DYN_BYTES>>>(p); }
+        Q4dParams q = p; q.trace = dtrace; gemm_q4z_moe_decode<<<grid, Q4D_THREADS, Q4D_DYN_BYTES>>>(q); cudaDeviceSynchronize();
+        std::vector<unsigned long long> tr(ntr); cudaMemcpy(tr.data(), dtrace, ntr * 8, cudaMemcpyDeviceToHost);
+        FILE* f = fopen(getenv("TRACE_FILE") ? getenv("TRACE_FILE") : "trace.txt", "w");
+        for (size_t i = 0; i < ntr / 8; i++) if (tr[8 * i]) { fprintf(f, "%zu", i); for (int k = 0; k < 8; k++) fprintf(f, " %llu", tr[8 * i + k]); fprintf(f, "\n"); }
+        fclose(f);
+    }
+#endif
     double wbytes = (double)touched * EXPERT_BYTES * (DUAL ? 2 : 1);
-    printf("T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
-        TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
+    printf("TM=%d XNT=%d T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
+        TILE_M, Q4D_XNT, TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
 }

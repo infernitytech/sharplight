@@ -76,8 +76,11 @@ internal sealed partial class GraphLowerer
     private bool Q4zMoeDecodeFits(long n, long k, bool dual)
     {
         var shape = Q4zMoeDecodeConfig(k, dual);
-        // The K split's static reduction buffer (red: (Q4D_KS - 1) slots of 32 lanes' accumulators per row tile) comes on top of the rings.
-        long reduction = shape.Split > 1 ? (long)shape.RowTiles * (shape.Split - 1) * shape.Fragments * (MoeSkinnyTile / 8) * 4 * 32 * 4 : 0;
+        // The K split's partial sums (one slot of 32 lanes' accumulators per warp past the first of a row tile) go over those warps' rings
+        // (#2894, Q4D_RED_RING); only where a ring is smaller than a slot are they a static buffer on top of the rings.
+        long slot = (long)shape.Fragments * (MoeSkinnyTile / 8) * 4 * 32 * 4;
+        long warpRing = Q4zMoeSharedBytes(shape) / ((long)shape.RowTiles * shape.Split);
+        long reduction = shape.Split > 1 && warpRing < slot ? shape.RowTiles * (shape.Split - 1) * slot : 0;
         return n % Q4zMoeBlockRows(shape, dual) == 0 && Q4zMoeSharedBytes(shape) + reduction <= _opt.MaxSharedMemory;
     }
 
