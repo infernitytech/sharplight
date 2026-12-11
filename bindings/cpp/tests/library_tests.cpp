@@ -23,8 +23,11 @@
 //
 // Task models: SHARPLIGHT_TEST_<NAME>, else SHARPLIGHT_SMOKE_<NAME>, else the default (no default: skips without the variable):
 //
-//   VAD_MODEL ~/models/python-tests/silero.slm, CODEC_MODEL encodec.slm, AUDIO_GENERATION_MODEL stable-audio.slm,
+//   VAD_MODEL ~/models/python-tests/silero.slm, VAD_STREAM_MODEL ~/models/audio-models/silero-vad/silero-vad-v6.3.gguf (artifact
+//   refs/silero-vad-issue-2873.tar.gz), CODEC_MODEL encodec.slm, AUDIO_GENERATION_MODEL stable-audio.slm,
 //   AUDIO_EMBED_MODEL, SEPARATION_MODEL, MUSIC_MODEL (no default);
+//   LANGUAGE_ID_MODEL ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact models/lang-id-voxlingua107-ecapa.tar.gz, converted
+//   with sharplight-convert convert), SHARPLIGHT_TEST_FRENCH_WAV ~/models/audio/fleurs-fr-1913-cut.wav;
 //   IMAGE_MODEL ~/models/python-tests/tiny-flux.slm, VIDEO_MODEL cogvideo.slm, VIDEO_I2V_MODEL cogvideo-i2v.slm, ENHANCE_MODEL, MESH_MODEL
 //   (no default);
 //   in ~/models/vision/slm/: IMAGE_CLASSIFY_MODEL resnet-18.slm, IMAGE_EMBED_MODEL siglip-base-patch16-224.slm, DETECT_MODEL
@@ -34,6 +37,7 @@
 // Usage: sharplight_tests [name filter]. Exit code 0 when no test failed; skipped tests are listed.
 #include <sharplight/sharplight.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -939,6 +943,48 @@ TEST(detect_voice) {
     CHECK(model.detect_voice(silence).segments.empty());
 }
 
+// The streaming form (#2878): jfk.wav pushed in uneven pieces gives the whole-buffer detect_voice probabilities.
+TEST(voice_activity_stream) {
+    sl::Model model = load_audio_task_model("VAD_STREAM_MODEL", home() / "models/audio-models/silero-vad/silero-vad-v6.3.gguf", "voice-activity");
+    sl::Audio audio = audio_task_recording();
+    CHECK(audio.channels == 1);
+    std::vector<float> expected = model.detect_voice(audio).probabilities;
+    CHECK(expected.size() > 100);
+    sl::VoiceActivityStream stream = model.create_voice_activity_stream(audio.sample_rate);
+    sl::VoiceActivityStreamInfo info = stream.info();
+    CHECK(info.sample_rate == audio.sample_rate && info.detector_sample_rate == audio.sample_rate && info.frame_samples > 0);
+    CHECK(std::fabs(info.frame_ms - info.frame_samples * 1000.0 / info.detector_sample_rate) < 1e-6);
+    const size_t pieces[] = {1, 300, 777, 4096, 5003};
+    std::vector<float> actual;
+    for (size_t position = 0, i = 0; position < audio.samples.size(); ++i) {
+        size_t count = std::min(pieces[i % 5], audio.samples.size() - position);
+        size_t needed = stream.frame_count(count);
+        std::vector<float> piece = stream.push(audio.samples.data() + position, count);
+        CHECK(piece.size() == needed);
+        actual.insert(actual.end(), piece.begin(), piece.end());
+        position += count;
+    }
+    std::vector<float> last = stream.flush();
+    CHECK(last.size() <= 2);
+    actual.insert(actual.end(), last.begin(), last.end());
+    CHECK(actual.size() == expected.size());
+    for (size_t i = 0; i < std::min(actual.size(), expected.size()); ++i) {
+        CHECK(std::fabs(actual[i] - expected[i]) < 1e-5f);
+    }
+    // Flush started over; reset() drops what was pushed: the same audio again gives the same probabilities.
+    stream.push(audio.samples.data(), 1000);
+    stream.reset();
+    std::vector<float> again = stream.push(audio.samples);
+    std::vector<float> tail = stream.flush();
+    again.insert(again.end(), tail.begin(), tail.end());
+    CHECK(again.size() == expected.size() && std::fabs(again.back() - expected.back()) < 1e-5f);
+    sl::VoiceActivityStream moved = std::move(stream);
+    CHECK(moved.handle() != nullptr && stream.handle() == nullptr);
+    CHECK(expect_error([&] { stream.reset(); }).status() == sl::Status::invalid_state);
+    model.unload();
+    CHECK(expect_error([&] { moved.push(audio.samples); }).status() == sl::Status::invalid_state);
+}
+
 TEST(codec_round_trip) {
     sl::Model model = load_audio_task_model("CODEC_MODEL", home() / "models/python-tests/encodec.slm", "audio-codec");
     sl::Audio audio = audio_task_recording();
@@ -1000,6 +1046,38 @@ TEST(audio_embeddings) {
     sl::AudioClassification result = model.classify_audio(tone, {"a dog barking", "a beep"}, classify);
     CHECK(result.labels.size() == 2 && result.label() != nullptr);
     CHECK(std::fabs(result.labels[0].score + result.labels[1].score - 1.0f) < 1e-3f);
+}
+
+TEST(identify_language_checks_its_arguments) {
+    // Created, never loaded: the binding refuses these before the native call.
+    sl::Model model = engine().create_model(sl::ModelOptions(
+        audio_task_model("LANGUAGE_ID_MODEL", home() / "models/audio-models/lang-id-voxlingua107-ecapa.slm"), "spoken-language-identification"));
+    sl::LanguageIdOptions options;
+    options.candidates = {std::string("e\0n", 3)};
+    CHECK(expect_error([&] { model.identify_language(audio_task_tone(1.0f, 16000), options); }).status() == sl::Status::invalid_argument);
+}
+
+TEST(identify_language) {
+    sl::Model model = load_audio_task_model("LANGUAGE_ID_MODEL", home() / "models/audio-models/lang-id-voxlingua107-ecapa.slm",
+                                            "spoken-language-identification");
+    sl::Audio audio = audio_task_recording();
+    sl::Audio french = sl::read_wav(need_file("SHARPLIGHT_TEST_FRENCH_WAV", home() / "models/audio/fleurs-fr-1913-cut.wav"));
+    sl::LanguageIdOptions top;
+    top.top_k = 3;
+    sl::LanguageIdentification result = model.identify_language(audio, top);
+    CHECK(result.language() != nullptr && *result.language() == "en");
+    CHECK(result.languages.size() == 3 && result.total_ms > 0);
+    CHECK(result.languages[0].score > 0.5f && result.languages[0].score >= result.languages[1].score);
+    sl::LanguageIdentification everything = model.identify_language(french);
+    CHECK(everything.language() != nullptr && *everything.language() == "fr" && everything.languages.size() > 100);
+    sl::LanguageIdOptions restricted;
+    restricted.candidates = {"de", "en-US"};
+    sl::LanguageIdentification chosen = model.identify_language(audio, restricted);
+    CHECK(chosen.languages.size() == 2 && chosen.languages[0].label == "en-US" && chosen.languages[1].label == "de");
+    CHECK(std::fabs(chosen.languages[0].score + chosen.languages[1].score - 1.0f) < 1e-4f);
+    sl::LanguageIdOptions unknown;
+    unknown.candidates = {"klingon"};
+    CHECK(expect_error([&] { model.identify_language(audio_task_tone(1.0f, 16000), unknown); }).status() == sl::Status::invalid_argument);
 }
 
 TEST(separate_audio) {

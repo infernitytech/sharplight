@@ -874,7 +874,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voices / languages: `sharplight_model_get_task_info` (#1494) |
 | `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | `sharplight_model_classify_image` (also zero-shot with candidates), `sharplight_model_embed_images`, `sharplight_model_embed_image_texts`, `sharplight_model_detect_objects`, `sharplight_model_estimate_depth`, `sharplight_model_segment_image`, `sharplight_model_segment_semantic`, `sharplight_model_recognize_text`, `sharplight_model_upscale_image` ("Vision") | done; encoded-image handle for interactive segmentation (`sharplight_model_encode_image`, `sharplight_segmentation_image_*`, #1499) |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
-| `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
+| `voice-activity`, `spoken-language-identification`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `ISpokenLanguageIdentifier`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_identify_language`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
 | `sparse-embedding` | `ISparseEmbedder` | `sharplight_model_embed_sparse` | done |
 | `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
@@ -1264,7 +1264,8 @@ time, never after the function returned; a callback may cancel.
 
 | Task | Models (as `.slm`) | Functions |
 | --- | --- | --- |
-| `voice-activity` | Silero VAD | `sharplight_model_detect_voice` |
+| `voice-activity` | Silero VAD | `sharplight_model_detect_voice`, `sharplight_vad_stream_*` (streaming) |
+| `spoken-language-identification` | SpeechBrain ECAPA VoxLingua107 | `sharplight_model_identify_language` |
 | `audio-embedding` | CLAP | `sharplight_model_embed_audio`, `sharplight_model_embed_audio_text`, `sharplight_model_classify_audio` |
 | `audio-separation` | Demucs (htdemucs, _ft, _6s) | `sharplight_model_separate_audio` (progress) |
 | `audio-codec` | EnCodec, DAC, Mimi, SNAC | `sharplight_model_encode_audio`, `sharplight_model_decode_audio` |
@@ -1303,7 +1304,25 @@ sharplight_model_generate_music(musicgen, "calm lo-fi piano", &music, &audio, &e
   `negative_threshold`, `min_speech_ms` 250, `max_speech_ms` unlimited, `min_silence_ms` 100, `speech_pad_ms` 30; 0 = default,
   `SHARPLIGHT_VAD_NO_PAD` for no padding, `SHARPLIGHT_VAD_SPLIT_AT_LAST`). Segments carry `start_ms` / `end_ms`, `start_frame` /
   `end_frame` in frames of the input and the mean `probability` of their frames; the result also holds every frame's probability
-  (`frame_ms` apart). The model analyzes the recording once. There is no streaming form yet (the .NET client has none).
+  (`frame_ms` apart). The model analyzes the recording once. For audio that arrives in pieces (#2873) create a `sharplight_vad_stream`
+  (`sharplight_vad_stream_create(model, sample_rate, &stream, &error)`; mono audio, `sample_rate` 0 = the detector's, other rates are
+  resampled on the fly): each `sharplight_vad_stream_push(stream, samples, count, probabilities, capacity, &written, &error)` runs on the
+  calling thread and writes the probabilities of the frames it completed (size the buffer with `sharplight_vad_stream_frame_count`;
+  a smaller `capacity` is `INVALID_ARGUMENT` and changes nothing), `sharplight_vad_stream_flush` completes the last partial frame with zeros
+  (at most 2 probabilities: `capacity` 2 always suffices) and restarts the stream, `sharplight_vad_stream_reset` restarts it at once,
+  `sharplight_vad_stream_get_info` gives `frame_ms` / `frame_samples` / the rates, `sharplight_vad_stream_destroy` releases it. The
+  probabilities equal those of `sharplight_model_detect_voice` on the same audio whatever the piece sizes. A stream holds no lease on
+  the model (an unload invalidates it: `INVALID_STATE`); calls on one stream wait for each other, several streams may run in parallel.
+  The host segments the probabilities itself (thresholds, minimum lengths) as it needs.
+  The library opens transcribe.cpp's Silero GGUF (`silero-vad-v6.2-F32.gguf`) directly; Silero's ONNX exports and whisper.cpp's
+  `ggml-silero-v*.bin` load as `.slm` packages converted with `Sharplight.Convert` (the native library registers the GGUF and `.slm` importers only).
+- **Spoken-language identification** (`ISpokenLanguageIdentifier`, #2872): `sharplight_model_identify_language` returns a
+  `sharplight_audio_classification_result`, best first: `label` the language (an ISO 639 code of the model, listed in
+  `sharplight_task_info.languages`), `score` its probability, `index` its position in that list, `logit` the raw output.
+  `sharplight_language_id_options.candidates` restricts the answer to some languages (codes, locales such as `en-US` or English names,
+  e.g. a speech recognizer's `languages`): the probabilities are renormalized over them and the labels keep the candidates' spelling, so
+  the best one can go straight into `sharplight_transcription_options.language`; none of them known is `INVALID_ARGUMENT`. `top_k`
+  0 returns every language. Up to the recording's first 30 s are analyzed.
 - **Audio embeddings** (`IAudioEmbedder`): `sharplight_model_embed_audio` returns a `sharplight_embedding_result` with one row (no
   tokens); `sharplight_model_embed_audio_text` embeds captions into the same space (one row per text), so cosine similarity compares them.
   `long_audio` picks what happens beyond the model's clip (`SHARPLIGHT_LONG_AUDIO_FIRST` / `_AVERAGE` / `_FUSION`);

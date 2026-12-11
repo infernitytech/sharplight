@@ -49,6 +49,7 @@ internal static class ModelKindCatalog
         new("audio", "Audio", "IconWave", [ModelTask.Audio], Runnable: false),
         new(ModelKinds.AudioCodec, "Audio codec", "IconWave", [], Runnable: true),
         new(ModelKinds.VoiceActivity, "Voice activity", "IconWave", [], Runnable: true),
+        new(ModelKinds.SpokenLanguageIdentification, "Language identification", "IconWave", [], Runnable: false),
         new(ModelKinds.AudioGeneration, "Audio generation", "IconWave", [], Runnable: true),
         new(ModelKinds.MusicGeneration, "Music generation", "IconWave", [], Runnable: true),
         new(ModelKinds.AudioSeparation, "Audio separation", "IconWave", [], Runnable: true),

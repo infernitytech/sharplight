@@ -4,12 +4,13 @@ using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Embeddings;
 using Sharplight.Models;
+using Sharplight.Speech;
 
 namespace Sharplight.Native;
 
 /// <summary>
-/// The audio task functions of <c>include/sharplight.h</c> (#1489): voice activity, audio embeddings and zero-shot classification, source separation,
-/// neural codecs, music and audio generation.
+/// The audio task functions of <c>include/sharplight.h</c> (#1489): voice activity, spoken-language identification (#2872), audio embeddings and zero-shot
+/// classification, source separation, neural codecs, music and audio generation.
 /// </summary>
 internal static unsafe partial class Exports
 {
@@ -85,6 +86,39 @@ internal static unsafe partial class Exports
             SpeechPad = (read.Flags & VadNoPad) != 0 ? TimeSpan.Zero : read.SpeechPadMs > 0 ? TimeSpan.FromMilliseconds(read.SpeechPadMs) : defaults.SpeechPad,
             UseLongestSilenceAtMaxSpeech = (read.Flags & VadSplitAtLast) == 0,
         };
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_identify_language", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelIdentifyLanguage(nint model, float* samples, nuint frames, uint sampleRate, uint channels, void* options, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var started = Stopwatch.GetTimestamp();
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to identify");
+            var audio = recording.Audio;
+            var read = options == null ? default : ReadSized<NativeLanguageIdOptions>(options, *(uint*)options, "sharplight_language_id_options");
+            if (read.Flags != 0 || read.Reserved != 0)
+            {
+                throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} or options.reserved {read.Reserved} is not 0.");
+            }
+
+            if (read.TopK < 0)
+            {
+                throw NativeApiException.InvalidArgument($"options.top_k {read.TopK} is negative.");
+            }
+
+            var identification = new SpokenLanguageIdentificationOptions
+            {
+                TopK = read.TopK,
+                Candidates = read.CandidateCount == 0 ? null : ReadTexts(read.Candidates, read.CandidateCount, "options.candidates"),
+            };
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) => *result = e.OnTask<ISpokenLanguageIdentifier, nint>(m, ModelKinds.SpokenLanguageIdentification, cancellation, (identifier, token) =>
+            {
+                var identified = identifier.IdentifyAsync(audio, identification, token).GetAwaiter().GetResult();
+                return (nint)NativeAudioResults.Classification(identified.Languages, Stopwatch.GetElapsedTime(started));
+            }));
+        });
     }
 
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_embed_audio", CallConvs = [typeof(CallConvCdecl)])]

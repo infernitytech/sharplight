@@ -261,6 +261,8 @@ Audio arguments are `{ samples, sampleRate, channels? }` (`readWav` gives one); 
 const vad = await engine.loadModel({ path: 'silero.slm', task: 'voice-activity' });
 const speech = await vad.detectVoice(await readWav('talk.wav'), { speechPadMs: 0 });
 for (const { startMs, endMs, probability } of speech.segments) console.log(startMs, endMs, probability);
+await using live = await vad.createVoiceActivityStream(16000); // live audio in pieces of any size
+const probabilities = await live.push(piece); // the frames the piece completed; live.flush() at the end
 
 const codec = await engine.loadModel({ path: 'encodec.slm', task: 'audio-codec' });
 const codes = await codec.encodeAudio(await readWav('talk.wav'), { codebooks: 4 }); // { codes: Int32Array, codebooks, frames, scales, ... }
@@ -277,7 +279,8 @@ const music = await generator.generateAudio('rain on a roof', {
 await writeWav('rain.wav', music);
 ```
 
-`embedAudio` / `embedAudioText` (CLAP) and `classifyAudio(audio, labels)` (zero-shot tagging), `separateAudio` (Demucs stems) and
+`embedAudio` / `embedAudioText` (CLAP) and `classifyAudio(audio, labels)` (zero-shot tagging), `identifyLanguage(audio, { candidates, topK })`
+(spoken language: `.language`, ranked `.languages`), `separateAudio` (Demucs stems) and
 `generateMusic` (MusicGen, with `melody` and preview `onAudio`) work the same way.
 
 ### Output buffers

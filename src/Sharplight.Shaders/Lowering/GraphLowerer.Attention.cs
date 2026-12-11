@@ -927,7 +927,7 @@ internal sealed partial class GraphLowerer
     /// keeps the copies.
     /// </summary>
     private bool StridedFlashTiles(AttentionPlan plan)
-        => StridedKvFlash && plan.Full && !Frag8Flash(plan) && !CausalFlash(plan);
+        => StridedKvFlash && plan.Full && (!Frag8Flash(plan) || Frag8FullFlash(plan)) && !CausalFlash(plan);
 
     /// <summary>True when bidirectional attention's <c>fa</c> may read strided K / V rows (<see cref="StridedFlashTiles"/>; the device and switches only).</summary>
     private bool StridedKvFlash => DiagnosticSwitches.AttentionFlashStridedKv && DiagnosticSwitches.AttentionStridedKv && SmallFragments;
@@ -1203,7 +1203,7 @@ internal sealed partial class GraphLowerer
     private bool Frag8Flash(AttentionPlan plan, bool lookahead = false)
     {
         var a = plan.Node.Attributes;
-        bool plain = !plan.Full && (plan.Seq is null || plan.Runs is not null) && plan.Spans is null && plan.Sinks is not { Rank: 2 }
+        bool plain = Frag8FullFlash(plan) || !plan.Full && (plan.Seq is null || plan.Runs is not null) && plan.Spans is null && plan.Sinks is not { Rank: 2 }
                      && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.PositionBias is null && plan.Mask is null
                      && plan.Disentangled is null && (lookahead || (plan.Lookahead is null && !plan.Macros.ContainsKey("LOOKAHEAD"))) && a.Get("causal", true)
                      && a.Get("chunk", 0) == 0 && a.Get("softcap", 0f) <= 0 && a.Get<float[]?>("alibi_slopes", null) is null
@@ -1215,6 +1215,24 @@ internal sealed partial class GraphLowerer
         return DiagnosticSwitches.AttentionFrag8Flash && SmallFragments && _opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.Float16)
                && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && plain && typeAllowed && plan.D % 8 == 0 && plan.DV % 8 == 0
                && paddedD <= 512 && paddedDV <= 512 && plan.HQ % plan.HKV == 0 && Frag8FlashKeys(plan) > 0;
+    }
+
+    /// <summary>
+    /// Whether bidirectional attention takes <c>fm</c>'s FULL_ATTN form (#1440) instead of <c>fa</c> FA_FRAG8: plain self-attention of one sequence
+    /// (no mask, window, spans, sinks, score biases, soft cap, batched or cross form; K / V dense or strided) on devices with 8x8 fragments and
+    /// no Metal 4 tensor operations (M1-M4, whose <c>fa</c> stages scores, probabilities and outputs through ~24 KiB of threadgroup memory and
+    /// five barriers per key tile; <c>fm</c> keeps them in fragments in ~7 KiB at head size 64), unless <c>SHARPLIGHT_ATTN_FM_FULL=0</c>.
+    /// The tensor-op devices keep <c>fa</c> FA_TM. The rest of <see cref="Frag8Flash"/>'s conditions (types, head sizes) apply.
+    /// Apple M6 on the M1-M4 kernels, Whisper large-v3 shape: see docs/benchmarks/1440.md.
+    /// </summary>
+    private bool Frag8FullFlash(AttentionPlan plan)
+    {
+        var a = plan.Node.Attributes;
+        return DiagnosticSwitches.AttentionFrag8FullFlash && plan.Full && !_opt.Has(DeviceFeatures.MatrixTensorOps) && !plan.Cross
+               && plan.Spans is null && plan.SequenceRows == 0 && plan.Seq is null && plan.Runs is null && plan.Sinks is null && plan.Mask is null
+               && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.PositionBias is null && plan.Disentangled is null
+               && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0 && a.Get<float[]?>("alibi_slopes", null) is null
+               && a.Get<float[]?>("position_bias", null) is null;
     }
 
     /// <summary>Subgroups of <c>fm</c> sharing a row group (<c>FM_DS</c>): 2 above padded head size 256 (each with half the head dimensions), else 1.</summary>
@@ -1954,7 +1972,7 @@ internal sealed partial class GraphLowerer
         }
 
         if (!plan.Full || plan.Spans is not null || plan.Sinks is not null || a.Get("window", 0) > 0 || a.Get("causal", false)
-            || !DiagnosticSwitches.AttentionFlashKeySplit)
+            || !DiagnosticSwitches.AttentionFlashKeySplit || Frag8Flash(plan))
         {
             return 1;
         }

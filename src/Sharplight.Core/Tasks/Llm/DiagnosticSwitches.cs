@@ -15,6 +15,9 @@ namespace Sharplight.Llm;
 /// inside a prompt chunk cuts the chunk (<see cref="Serving.IBatchDecoder.SnapshotsInsideSteps"/> is false; for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_DEVICE_RESERVE_MIB=&lt;n&gt;</c>: device memory kept free on every device by a placement that
 /// <see cref="Tasks.TaskLoadOptions.DeviceReserveBytes"/> leaves at its default (for measurements).</item>
+/// <item><c>SHARPLIGHT_UNIFIED_MEMAVAILABLE=0</c> (#2869): integrated GPUs on Linux (CUDA, Vulkan; DGX Spark GB10, Jetson) count only the driver's free memory
+/// instead of the host's MemAvailable (<see cref="DeviceMemoryInfo.StableAvailable"/>), so page cache counts as used again. A refused load
+/// still names both figures. Read at the first memory query of an integrated device (Runtime.UnifiedMemory).</item>
 /// <item><c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: the block-scaled FP8 mode on (where the device has it) or off for every load of the
 /// process, overriding <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/> for <see cref="DeviceFeatures.BlockScaledFp8"/>.</item>
 /// <item><c>SHARPLIGHT_PRUNE_ROWS=0</c>: token decode graphs compute every row in all layers, also in the last layers that write no state

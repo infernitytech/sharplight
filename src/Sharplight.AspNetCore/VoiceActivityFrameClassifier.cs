@@ -5,68 +5,105 @@ namespace Sharplight.AspNetCore;
 /// <summary>
 /// Speech / non-speech of the 10 ms frames of <see cref="SpeechTurnDetector"/> from a voice activity detector's probabilities (Silero; #1780): a frame is speech when a
 /// detector frame overlapping it reaches <see cref="RealtimeTurnDetection.Threshold"/> (the probability threshold, as OpenAI defines <c>server_vad</c>'s).
-/// The detector analyzes <see cref="ChunkSamples"/> at a time behind <see cref="Lookback"/> of the previous audio, because
-/// <see cref="IVoiceActivityDetector.GetProbabilitiesAsync"/> starts every call from a fresh state.
+/// The audio runs through one <see cref="IVoiceActivityStream"/> (#2873), which keeps the detector's state from frame to frame, so every sample is analyzed once and a
+/// frame can be classified as soon as the detector frames covering it are complete (Silero: 32 ms, plus about 1 ms of resampling at other rates).
+/// Positions count the stream's samples since the classifier started or was <see cref="Reset"/>.
 /// </summary>
-internal sealed class VoiceActivityFrameClassifier
+internal sealed class VoiceActivityFrameClassifier : IDisposable
 {
-    /// <summary>The audio analyzed at once; turn decisions lag the input by up to this much.</summary>
-    public static readonly TimeSpan Chunk = TimeSpan.FromMilliseconds(100);
-
-    /// <summary>The previous audio analyzed again before each chunk, so the detector's state has settled when it reaches the chunk.</summary>
-    public static readonly TimeSpan Lookback = TimeSpan.FromMilliseconds(500);
-
-    private readonly IVoiceActivityDetector _detector;
-    private readonly int _sampleRate;
+    private readonly IVoiceActivityStream _stream;
     private readonly float _threshold;
-    private readonly int _lookback;
-    private float[] _history = [];
+    // One detector frame in samples of the stream.
+    private readonly double _frameLength;
+    private readonly List<float> _probabilities = [];
+    // The detector frame index of _probabilities[0].
+    private long _firstFrame;
+    private long _frames;
+    private bool _flushed;
 
     /// <summary>Creates the classifier of one stream.</summary>
-    /// <param name="detector">The detector (shared: the built-in one serializes its calls).</param>
+    /// <param name="detector">The detector (shared: its streams serialize their frames).</param>
     /// <param name="sampleRate">The stream's sample rate.</param>
     /// <param name="threshold">The speech probability a frame needs.</param>
     public VoiceActivityFrameClassifier(IVoiceActivityDetector detector, int sampleRate, float threshold)
     {
-        _detector = detector;
-        _sampleRate = sampleRate;
+        _stream = detector.CreateStream(sampleRate);
         _threshold = threshold;
-        _lookback = (int)(Lookback.TotalSeconds * sampleRate);
-        ChunkSamples = Math.Max(1, (int)(Chunk.TotalSeconds * sampleRate));
+        _frameLength = detector.FrameSamples * (double)sampleRate / detector.SampleRate;
     }
 
-    /// <summary>The samples the turn detector collects before it asks (a multiple of its 10 ms frame at the usual rates; the last call of a stream may be shorter).</summary>
-    public int ChunkSamples { get; }
+    /// <summary>The samples taken since the start or the last <see cref="Reset"/>.</summary>
+    public long Received { get; private set; }
 
-    /// <summary>Forgets the previous audio (the client cleared its buffer).</summary>
-    public void Reset() => _history = [];
+    /// <summary>The samples the completed detector frames cover (all of <see cref="Received"/> after <see cref="FlushAsync"/>).</summary>
+    public long Covered => _flushed ? Received : Math.Min(Received, (long)Math.Floor(_frames * _frameLength));
 
-    /// <summary>Classifies the frames of <paramref name="frame"/> samples of the next audio (the last one may be shorter): <see langword="true"/> for speech.</summary>
-    public async Task<bool[]> ClassifyAsync(ReadOnlyMemory<float> samples, int frame, CancellationToken cancellationToken)
+    /// <summary>Analyzes the next samples of the stream.</summary>
+    public async Task AppendAsync(ReadOnlyMemory<float> samples, CancellationToken cancellationToken)
     {
-        var window = new float[_history.Length + samples.Length];
-        _history.CopyTo(window, 0);
-        samples.Span.CopyTo(window.AsSpan(_history.Length));
-        int offset = _history.Length;
-        _history = window[Math.Max(0, window.Length - _lookback)..];
+        using var probabilities = await _stream.ProcessAsync(samples, cancellationToken);
+        Add(probabilities.Span);
+        Received += samples.Length;
+    }
 
-        using var probabilities = await _detector.GetProbabilitiesAsync(new AudioBuffer(window, _sampleRate, 1), cancellationToken);
-        var p = probabilities.Span;
-        // One detector frame in samples of the stream.
-        double length = _detector.FrameSamples * (double)_sampleRate / _detector.SampleRate;
-        var speech = new bool[(samples.Length + frame - 1) / frame];
-        for (int i = 0; i < speech.Length; i++)
+    /// <summary>Completes the last detector frame (the input ended or the client committed), so that every sample taken is covered; <see cref="Reset"/> follows.</summary>
+    public Task FlushAsync(CancellationToken cancellationToken)
+    {
+        using var probabilities = _stream.Flush(cancellationToken);
+        Add(probabilities.Span);
+        _flushed = true;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Whether the samples <c>[start, end)</c> (within <see cref="Covered"/>) contain speech; forgets the detector frames that end at or before <paramref name="start"/>.</summary>
+    public bool IsSpeech(long start, long end)
+    {
+        long first = (long)(start / _frameLength);
+        Discard(first);
+        long last = Math.Min(_frames - 1, (long)Math.Ceiling(end / _frameLength) - 1);
+        for (long j = Math.Max(first, _firstFrame); j <= last; j++)
         {
-            int start = offset + (i * frame);
-            int end = Math.Min(window.Length, start + frame);
-            int first = Math.Min(p.Length - 1, (int)(start / length));
-            int last = Math.Min(p.Length - 1, (int)Math.Ceiling(end / length) - 1);
-            for (int j = Math.Max(0, first); j <= last && !speech[i]; j++)
+            if (_probabilities[(int)(j - _firstFrame)] >= _threshold)
             {
-                speech[i] = p[j] >= _threshold;
+                return true;
             }
         }
 
-        return speech;
+        return false;
+    }
+
+    /// <summary>Starts over (the client cleared its buffer, or after <see cref="FlushAsync"/>): the detector's state, the buffered audio and the positions.</summary>
+    public void Reset()
+    {
+        _stream.Reset();
+        _probabilities.Clear();
+        _firstFrame = 0;
+        _frames = 0;
+        _flushed = false;
+        Received = 0;
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+        => _stream.Dispose();
+
+    private void Add(ReadOnlySpan<float> probabilities)
+    {
+        foreach (float p in probabilities)
+        {
+            _probabilities.Add(p);
+        }
+
+        _frames += probabilities.Length;
+    }
+
+    private void Discard(long frame)
+    {
+        int drop = (int)Math.Clamp(frame - _firstFrame, 0, _probabilities.Count);
+        if (drop > 0)
+        {
+            _probabilities.RemoveRange(0, drop);
+            _firstFrame += drop;
+        }
     }
 }

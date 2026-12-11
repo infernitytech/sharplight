@@ -902,6 +902,17 @@ class VadResult(_Struct):
     ]
 
 
+class VadStreamInfo(_Struct):
+    _c_name_ = "sharplight_vad_stream_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("sample_rate", c_uint32),
+        ("detector_sample_rate", c_uint32),
+        ("frame_samples", c_uint32),
+        ("frame_ms", c_double),
+    ]
+
+
 class AudioEmbeddingOptions(_Struct):
     _c_name_ = "sharplight_audio_embedding_options"
     _fields_ = [
@@ -933,6 +944,19 @@ class AudioClassificationResult(_Struct):
         ("label_count", c_size_t),
         ("labels", c_void_p),
         ("total_ms", c_double),
+    ]
+
+
+class LanguageIdOptions(_Struct):
+    _c_name_ = "sharplight_language_id_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("candidates", c_char_pp),
+        ("candidate_count", c_size_t),
+        ("top_k", c_int32),
+        ("reserved", c_uint32),
     ]
 
 
@@ -1717,12 +1741,20 @@ _FUNCTIONS.update(
             [_P, POINTER(MeshView), c_size_t, POINTER(MeshGenerationOptions), POINTER(_P), _E],
         ),
         "sharplight_model_detect_voice": (c_status, [_P, *_AUDIO_IN, POINTER(VadOptions), POINTER(_P), _E]),
+        "sharplight_vad_stream_create": (c_status, [_P, c_uint32, POINTER(_P), _E]),
+        "sharplight_vad_stream_get_info": (c_status, [_P, POINTER(VadStreamInfo), _E]),
+        "sharplight_vad_stream_frame_count": (c_status, [_P, c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_push": (c_status, [_P, POINTER(c_float), c_size_t, POINTER(c_float), c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_flush": (c_status, [_P, POINTER(c_float), c_size_t, POINTER(c_size_t), _E]),
+        "sharplight_vad_stream_reset": (c_status, [_P, _E]),
+        "sharplight_vad_stream_destroy": (c_status, [_P, _E]),
         "sharplight_model_embed_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
         "sharplight_model_embed_audio_text": (c_status, [_P, c_char_pp, c_size_t, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
         "sharplight_model_classify_audio": (
             c_status,
             [_P, *_AUDIO_IN, c_char_pp, c_size_t, POINTER(AudioClassificationOptions), POINTER(_P), _E],
         ),
+        "sharplight_model_identify_language": (c_status, [_P, *_AUDIO_IN, POINTER(LanguageIdOptions), POINTER(_P), _E]),
         "sharplight_model_separate_audio": (c_status, [_P, *_AUDIO_IN, POINTER(SeparationOptions), POINTER(_P), _E]),
         "sharplight_model_encode_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioCodecOptions), POINTER(_P), _E]),
         "sharplight_model_decode_audio": (c_status, [_P, POINTER(AudioCodes), POINTER(AudioCodecOptions), POINTER(_P), _E]),

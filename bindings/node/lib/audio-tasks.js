@@ -1,8 +1,9 @@
-// Audio tasks (docs/c-api.md, "Audio tasks"): voice activity, audio embeddings and zero-shot tagging, source separation, neural codecs,
+// Audio tasks (docs/c-api.md, "Audio tasks"): voice activity (also streaming), audio embeddings and zero-shot tagging, source separation, neural codecs,
 // music and audio generation.
 import * as native from './native.js';
 import { audioArgs } from './audio.js';
 import { audioCallback } from './chat.js';
+import { SharplightError } from './errors.js';
 import { embeddingResult, invalid, labelScores, run, seedValue, textList } from './call.js';
 
 const LONG_AUDIO = { first: 0, average: 1, fusion: 2 };
@@ -53,6 +54,137 @@ function audioResult(pointer, output) {
     totalMs: raw.total_ms,
     seed: seedValue(raw.seed ?? 0n),
   };
+}
+
+/** Creates a `sharplight_vad_stream` on a voice activity model: its handle. */
+export async function createVoiceActivityStream(handle, sampleRate) {
+  if (!Number.isInteger(sampleRate) || sampleRate < 0) {
+    throw new SharplightError('invalid_argument', 'sampleRate must be 0 (the detector\'s rate) or a rate in Hz');
+  }
+  const [stream] = await native.callAsync('sharplight_vad_stream_create', [handle, sampleRate], 1);
+  return stream;
+}
+
+/**
+ * A streaming voice activity analysis of one audio stream (`model.createVoiceActivityStream()`): mono audio pushed in pieces of any size
+ * as it arrives, the speech probabilities of the frames each piece completed coming back. The state carries over from frame to frame,
+ * so the probabilities equal those of `model.detectVoice()` on the same audio, whatever the piece sizes. Calls run in the order they
+ * were made (each waits for the one before). Unloading the model invalidates it (`invalid_state`). `close()` releases it (also
+ * `await using`); closing the engine releases what is left.
+ */
+export class VoiceActivityStream {
+  #model;
+  #handle;
+  #queue = Promise.resolve();
+
+  /** @hideconstructor */
+  constructor(model, handle) {
+    this.#model = model;
+    this.#handle = handle;
+  }
+
+  #live() {
+    if (this.#handle === null) {
+      throw new SharplightError('invalid_state', 'the voice activity stream is closed');
+    }
+    this.#model.engine.handle; // throws once the engine is closed (it released the stream)
+    return this.#handle;
+  }
+
+  /** Runs `call` after the calls made before it (one stream must not run two calls at once; the order matters). */
+  #serial(call) {
+    const result = this.#queue.then(call);
+    this.#queue = result.catch(() => {});
+    return result;
+  }
+
+  /** `{ sampleRate, detectorSampleRate, frameSamples, frameMs }`: the stream's rates and frame length. */
+  async info() {
+    return this.#serial(async () => {
+      const arena = new native.Arena();
+      try {
+        const pointer = arena.struct(native.VadStreamInfo, { struct_size: native.VadStreamInfo.size });
+        await native.callAsync('sharplight_vad_stream_get_info', [this.#live(), pointer]);
+        const raw = native.read(pointer, native.VadStreamInfo);
+        return {
+          sampleRate: raw.sample_rate,
+          detectorSampleRate: raw.detector_sample_rate,
+          frameSamples: raw.frame_samples,
+          frameMs: raw.frame_ms,
+        };
+      } finally {
+        arena.release();
+      }
+    });
+  }
+
+  /** How many probabilities pushing `samples` more samples returns now. */
+  async frameCount(samples) {
+    return this.#serial(() => this.#frameCount(samples));
+  }
+
+  async #frameCount(samples) {
+    const [count] = await native.callAsync('sharplight_vad_stream_frame_count', [this.#live(), samples], 1);
+    return native.num(count);
+  }
+
+  /**
+   * Analyzes the next piece of audio: mono samples at the stream's rate (a Float32Array or numbers; any number, also none). Resolves to
+   * the probabilities of the frames it completed, in time order (the samples of an incomplete frame wait for the next call). After a
+   * failure call `reset()`.
+   */
+  async push(samples) {
+    const input = samples instanceof Float32Array ? samples : Float32Array.from(samples ?? []);
+    const copy = new Float32Array(input); // the caller may change its array while the call waits
+    return this.#serial(async () => {
+      const capacity = await this.#frameCount(copy.length);
+      const out = new Float32Array(capacity);
+      const [written] = await native.callAsync(
+        'sharplight_vad_stream_push',
+        [this.#live(), copy.length ? copy : null, copy.length, capacity ? out : null, capacity],
+        1,
+      );
+      return out.slice(0, native.num(written));
+    });
+  }
+
+  /**
+   * Ends the audio: completes the last, partial frame with zeros (as `detectVoice()` does at the end of a recording), resolves to its
+   * probability (none without a partial frame, up to 2 when resampling) and starts the stream over as `reset()` does.
+   */
+  async flush() {
+    return this.#serial(async () => {
+      const out = new Float32Array(2);
+      const [written] = await native.callAsync('sharplight_vad_stream_flush', [this.#live(), out, out.length], 1);
+      return out.slice(0, native.num(written));
+    });
+  }
+
+  /** Starts over: clears the detector's state, the context and the buffered samples (the next probability is frame 0 again). */
+  async reset() {
+    return this.#serial(() => native.callAsync('sharplight_vad_stream_reset', [this.#live()]).then(() => undefined));
+  }
+
+  /** Releases the stream once the calls made before have finished. Closing again is a no-op. */
+  async close() {
+    return this.#serial(async () => {
+      const handle = this.#handle;
+      if (handle === null) {
+        return;
+      }
+      this.#handle = null;
+      try {
+        this.#model.engine.handle;
+      } catch {
+        return; // the engine's destruction released it
+      }
+      await native.callAsync('sharplight_vad_stream_destroy', [handle]);
+    });
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.close();
+  }
 }
 
 /**
@@ -170,6 +302,34 @@ export function classifyAudio(handle, audio, labels, options) {
     (pointer) => {
       const raw = native.read(pointer, native.AudioClassificationResult);
       return { labels: labelScores(raw.labels, raw.label_size, raw.label_count), totalMs: raw.total_ms };
+    },
+  );
+}
+
+/**
+ * Identifies the spoken language of a recording (task "spoken-language-identification"): languages best first with probabilities. Options:
+ * candidates (restrict the answer, reported in their spelling and renormalized; none or empty = every language), topK, signal.
+ */
+export function identifyLanguage(handle, audio, options) {
+  const candidates = typeof options.candidates === 'string' ? [options.candidates] : Array.from(options.candidates ?? []);
+  return run(
+    'sharplight_model_identify_language',
+    options,
+    (arena, cancellation) => [
+      handle,
+      ...audioArgs(arena, audio),
+      arena.struct(native.LanguageIdOptions, {
+        struct_size: native.LanguageIdOptions.size,
+        cancellation,
+        candidates: arena.strs(candidates, 'a candidate'),
+        candidate_count: candidates.length,
+        top_k: options.topK ?? 0,
+      }),
+    ],
+    (pointer) => {
+      const raw = native.read(pointer, native.AudioClassificationResult);
+      const languages = labelScores(raw.labels, raw.label_size, raw.label_count);
+      return { languages, language: languages[0]?.label ?? null, totalMs: raw.total_ms };
     },
   );
 }

@@ -54,6 +54,7 @@
               "image-upscaling",
               "audio-codec",
               "voice-activity",
+              "spoken-language-identification",
               "audio-separation",
               "audio-embedding",
               "music-generation",

@@ -22,15 +22,34 @@ public static class CatalogHostFeatures
     /// </summary>
     public const string Files = "files";
 
+    /// <summary>
+    /// Entries of kind <c>spoken-language-identification</c> (#2872, SpeechBrain's ECAPA VoxLingua107): hosts before it have no converter for
+    /// them, so their variants require this feature and those hosts list them as needing a newer version instead of failing the conversion (#2882).
+    /// </summary>
+    public const string SpokenLanguageIdentification = "spoken-language-identification";
+
     /// <summary>The features this host implements.</summary>
-    public static IReadOnlyList<string> Supported { get; } = [Join, Tokenizer, Files];
+    public static IReadOnlyList<string> Supported { get; } = [Join, Tokenizer, Files, SpokenLanguageIdentification];
+
+    /// <summary>
+    /// Entry kinds hosts could not install before a given engine version, each with the feature its variants require (#2882): a model kind new
+    /// to the engine ships with a feature named like the kind, so hosts on an older engine (a server's package pin, an older Studio) show
+    /// its variants as needing a newer version instead of downloading them and failing the conversion.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> KindFeatures { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["spoken-language-identification"] = SpokenLanguageIdentification,
+    };
 
     /// <summary>The features of <paramref name="required"/> this host does not implement, in their order.</summary>
     /// <param name="required">Feature names, e.g. <see cref="CatalogVariant.Requires"/>.</param>
     public static IReadOnlyList<string> Missing(IEnumerable<string>? required)
         => [.. (required ?? []).Where(feature => !Supported.Contains(feature, StringComparer.Ordinal))];
 
-    /// <summary>The features <paramref name="variant"/> of <paramref name="entry"/> uses (its own file set and its companions'), which its <see cref="CatalogVariant.Requires"/> must list.</summary>
+    /// <summary>
+    /// The features <paramref name="variant"/> of <paramref name="entry"/> uses (its own file set and its companions', and the entry's kind when it is one of
+    /// <see cref="KindFeatures"/>), which its <see cref="CatalogVariant.Requires"/> must list.
+    /// </summary>
     /// <param name="entry">The entry.</param>
     /// <param name="variant">One of its variants.</param>
     public static IReadOnlyList<string> UsedBy(CatalogEntry entry, CatalogVariant variant)
@@ -53,6 +72,11 @@ public static class CatalogHostFeatures
         if (sets.OfType<CatalogCompanion>().Any(companion => companion.AllRoles.Contains(CatalogCompanion.FilesRole, StringComparer.Ordinal)))
         {
             used.Add(Files);
+        }
+
+        if (entry.Kind is { } kind && KindFeatures.TryGetValue(kind, out var kindFeature))
+        {
+            used.Add(kindFeature);
         }
 
         return used;

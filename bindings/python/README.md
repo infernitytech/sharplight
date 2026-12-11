@@ -217,10 +217,16 @@ Audio arguments take an `Audio`, a WAV path, or float samples with `sample_rate`
 ```python
 vad = engine.load_model("silero-vad.slm", task="voice-activity")
 [(s.start_ms, s.end_ms) for s in vad.detect_voice("meeting.wav")]
+with vad.create_voice_activity_stream(16000) as stream:            # live audio in pieces of any size
+    probabilities = stream.push(piece)                             # the frames the piece completed; .flush() at the end
 
 clap = engine.load_model("clap-htsat-unfused.slm", task="audio-embedding")
 clap.embed_audio("dog.wav"), clap.embed_audio_text(["a dog barking"])
 clap.classify_audio("dog.wav", ["a dog barking", "a car horn", "rain"]).label
+
+lid = engine.load_model("lang-id-voxlingua107-ecapa.slm", task="spoken-language-identification")
+lid.identify_language("speech.wav").language                       # "en"; .languages: ranked LabelScore (label, score = probability)
+lid.identify_language("speech.wav", candidates=["de-DE", "en-US"])  # restricted, reported in the candidates' spelling
 
 stems = engine.load_model("htdemucs.slm", task="audio-separation").separate_audio("song.wav")
 sharplight.write_wav("vocals.wav", stems["vocals"].audio)

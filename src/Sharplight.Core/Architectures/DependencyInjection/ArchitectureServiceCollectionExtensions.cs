@@ -67,6 +67,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<Qwen3TtsCodecAdapter>()
                 .AddModelAdapter<HiggsAudioCodecAdapter>()
                 .AddModelAdapter<SileroVadAdapter>()
+                .AddModelAdapter<EcapaLanguageIdentifierAdapter>()
                 .AddModelAdapter<ClapAdapter>()
                 .AddModelAdapter<MusicGenAdapter>()
                 .AddModelAdapter<AceStepAdapter>()

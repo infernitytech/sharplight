@@ -72,7 +72,13 @@ export async function usage(): Promise<void> {
   (await model.embedAudio({ samples: new Float32Array(16000), sampleRate: 16000 }, { longAudio: 'average' })).embeddings[0] satisfies
     Float32Array | undefined;
   (await model.embedAudioText(['a dog barking'])).dimensions satisfies number;
+  const vadStream = await model.createVoiceActivityStream(16000);
+  (await vadStream.info()).frameMs satisfies number;
+  (await vadStream.push(new Float32Array(512))) satisfies Float32Array;
+  (await vadStream.flush()) satisfies Float32Array;
+  await vadStream.close();
   (await model.classifyAudio(await readWav('a.wav'), ['a dog barking'], { topK: 1 })).labels[0]?.score satisfies number | undefined;
+  (await model.identifyLanguage(await readWav('a.wav'), { candidates: ['en', 'de'], topK: 1 })).language satisfies string | null;
   (await model.separateAudio(await readWav('a.wav'), { overlap: 0.25, onProgress: (p) => p.fraction })).stems[0]?.name satisfies
     string | undefined;
   const codes = await model.encodeAudio(await readWav('a.wav'), { codebooks: 4 });

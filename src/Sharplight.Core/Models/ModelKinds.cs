@@ -95,6 +95,9 @@ public static class ModelKinds
     /// <summary>Audio in, speech segments out (<c>Sharplight.Audio.IVoiceActivityDetector</c>).</summary>
     public const string VoiceActivity = "voice-activity";
 
+    /// <summary>Speech in, the spoken language out, ranked with probabilities (<c>Sharplight.Speech.ISpokenLanguageIdentifier</c>: SpeechBrain's ECAPA VoxLingua107).</summary>
+    public const string SpokenLanguageIdentification = "spoken-language-identification";
+
     /// <summary>A mixture in, its sources (stems) out (<c>Sharplight.Audio.IAudioSeparator</c>).</summary>
     public const string AudioSeparation = "audio-separation";
 
