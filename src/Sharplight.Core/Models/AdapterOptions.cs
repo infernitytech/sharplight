@@ -64,10 +64,21 @@ public sealed class AdapterOptions
     /// key / value, output and CCA convolutions and the block-residual decoder's key / value (static and per-token taps) and output
     /// windows (Inkling 2). The RWKV token shift (a one-row copy of the layer input, not a convolution over rounded taps), StripedHyena's
     /// short-filter and FIR windows and modal-scan state (Evo 1 / Evo 2: DNA likelihoods lose more than a decode step gains,
-    /// docs/benchmarks/2455.md) and all other states stay f32. Loads set it from
+    /// docs/benchmarks/2455.md) and all other states stay f32. <see cref="ConvWindowType"/> sets the windows' type apart (#2415). Loads set it from
     /// <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/>.
     /// </summary>
     public Tensors.DataType RecurrentStateType { get; init; } = Tensors.DataType.F32;
+
+    /// <summary>
+    /// Element type of the causal-convolution windows that <see cref="RecurrentStateType"/> lists (f32, bf16 or f16), when it differs from the
+    /// recurrent state's; null (default) = <see cref="RecurrentStateType"/>. Loads set it from <see cref="Runtime.PerformanceOptions.Bf16ConvWindows"/>
+    /// (#2415, owner decision Q104): bf16 windows beside an f32 delta-rule / scan state, as vLLM keeps them, at every precision. A 16-bit window
+    /// holds its inputs rounded to the type, which equals a convolution over rounded inputs (no error builds up over the steps).
+    /// </summary>
+    public Tensors.DataType? ConvWindowType { get; init; }
+
+    /// <summary>The element type of this build's causal-convolution windows: <see cref="ConvWindowType"/>, else <see cref="RecurrentStateType"/>.</summary>
+    internal Tensors.DataType WindowType => ConvWindowType ?? RecurrentStateType;
 
     /// <summary>
     /// Fixed sizes for graphs whose spatial shapes depend on the input (e.g. <c>height</c> and <c>width</c> in pixels of an image
@@ -90,21 +101,25 @@ public sealed class AdapterOptions
         => requested.BlockSize > 1 && rowLength % requested.BlockSize != 0 ? Tensors.DataType.F16 : requested;
 
     /// <summary>Returns a copy of these options with another <see cref="ContextLength"/>.</summary>
-    public AdapterOptions WithContext(int contextLength) => Copy(KvCacheType, RequireKvCacheType, contextLength, RecurrentStateType, Dimensions);
+    public AdapterOptions WithContext(int contextLength) => Copy(KvCacheType, RequireKvCacheType, contextLength, RecurrentStateType, ConvWindowType, Dimensions);
 
     /// <summary>Returns a copy of these options with other <see cref="Dimensions"/>.</summary>
     /// <param name="dimensions">The sizes by name.</param>
-    public AdapterOptions WithDimensions(IReadOnlyDictionary<string, long> dimensions) => Copy(KvCacheType, RequireKvCacheType, ContextLength, RecurrentStateType, dimensions);
+    public AdapterOptions WithDimensions(IReadOnlyDictionary<string, long> dimensions) => Copy(KvCacheType, RequireKvCacheType, ContextLength, RecurrentStateType, ConvWindowType, dimensions);
 
-    /// <summary>The copy a load passes to the adapter: these options with the load's KV cache type, context length and recurrent state type.</summary>
-    internal AdapterOptions ForLoad(Tensors.DataType kvCacheType, bool requireKvCacheType, int contextLength, Tensors.DataType recurrentStateType)
-        => Copy(kvCacheType, requireKvCacheType, contextLength, recurrentStateType, Dimensions);
+    /// <summary>
+    /// The copy a load passes to the adapter: these options with the load's KV cache type, context length, recurrent state type and
+    /// convolution window type.
+    /// </summary>
+    internal AdapterOptions ForLoad(Tensors.DataType kvCacheType, bool requireKvCacheType, int contextLength, Tensors.DataType recurrentStateType,
+        Tensors.DataType? convWindowType)
+        => Copy(kvCacheType, requireKvCacheType, contextLength, recurrentStateType, convWindowType, Dimensions);
 
     private AdapterOptions Copy(Tensors.DataType kvCacheType, bool requireKvCacheType, int contextLength, Tensors.DataType recurrentStateType,
-        IReadOnlyDictionary<string, long> dimensions) => new()
+        Tensors.DataType? convWindowType, IReadOnlyDictionary<string, long> dimensions) => new()
     {
         KvCacheType = kvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = contextLength,
         EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs, DisabledGraphPasses = DisabledGraphPasses,
-        RecurrentStateType = recurrentStateType, Dimensions = dimensions, RequireKvCacheType = requireKvCacheType, PackageGraphs = PackageGraphs,
+        RecurrentStateType = recurrentStateType, ConvWindowType = convWindowType == recurrentStateType ? null : convWindowType, Dimensions = dimensions, RequireKvCacheType = requireKvCacheType, PackageGraphs = PackageGraphs,
     };
 }

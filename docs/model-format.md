@@ -200,14 +200,15 @@ not needed for it.
 | hyper-parameters, tokenizer, chat template (canonical metadata) | DEFN source metadata (primary source); BILD for auxiliary sources (an `mmproj`, a drafter), whose metadata DEFN does not keep |
 | canonical weights | WIDX / WDAT (in their stored, possibly re-quantized types); BILD maps each source's weight names to the definition's (a drafter's weights live under a prefix) and lists source weights the definition does not keep |
 | attachments | ATCH, mapped per source in BILD |
-| build options (KV cache type, context length, recurrent state type, auxiliary graphs, embedding pooling / normalization, adapter dimensions) | BILD |
+| build options (KV cache type, context length, recurrent state type, convolution window type when it differs (#2415), auxiliary graphs, embedding pooling / normalization, adapter dimensions) | BILD |
 | quantization | the stored weight types themselves (adapters accept any type); WLAY / WACT / WCBK facts travel with the weights |
 | builder | BILD: engine version (informational) and **builder revision** (`ModelBuildRecord.CurrentBuilderRevision`) |
 
 `ModelLoader.Build` records this (`ModelDefinition.BuildRecord`) for every definition an adapter or composite adapter builds;
 `ModelPackage.Save` writes it as the BILD section (`BuildRecordCodec`, layout 1: engine version, revision, not-rebuildable reason,
 options, then per source role, format, architecture, metadata unless it is the definition's own, weight / attachment name maps with
-an empty target for unchanged names, missing weight names). A weight counts as the source's when the definition holds the same
+an empty target for unchanged names, missing weight names; layout 2, #2415, appends the convolution window type and is written only for
+definitions whose windows differ from the recurrent state type, so every other package stays readable by older engines). A weight counts as the source's when the definition holds the same
 `WeightInfo` object (adapters that derive a weight, e.g. a fused projection, store the derived one; its inputs are listed as missing,
 and a rebuild that needs them fails cleanly). Definitions built from format-specific data that packages do not store (an ONNX
 graph, `ModelSource.FormatData`) get a record with `NotRebuildableReason` instead of sources. Packages written before #654 have no

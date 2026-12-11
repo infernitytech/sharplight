@@ -31,15 +31,16 @@ internal sealed class Plamo2Layer
     public static bool Is(ModelSource src, string p) => src.Weight(p + "ssm.bcdt.weight") is not null;
 
     /// <summary>
-    /// Declares the per-layer recurrent states for the layer weights found under <paramref name="p"/>; the convolution window and the scan state have element type
-    /// <paramref name="stateType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>; a 16-bit window holds its inputs rounded, #2407).
+    /// Declares the per-layer recurrent states for the layer weights found under <paramref name="p"/>: the convolution window of element type
+    /// <paramref name="windowType"/> (f32, or bf16 / f16: <see cref="AdapterOptions.ConvWindowType"/>; a 16-bit window holds its inputs rounded, #2407)
+    /// and the scan state of element type <paramref name="stateType"/> (<see cref="AdapterOptions.RecurrentStateType"/>).
     /// </summary>
-    public (StateDefinition Conv, StateDefinition Scan) DefineStates(ModelSource src, string group, string p, DataType stateType)
+    public (StateDefinition Conv, StateDefinition Scan) DefineStates(ModelSource src, string group, string p, DataType stateType, DataType windowType)
     {
         int heads = (int)src.Weight(p + "ssm.a")!.Shape[0].Fixed;
         int inner = (int)src.Weight(p + "ssm.conv1d.weight")!.Shape[0].Fixed;
         int stateSize = (int)src.Weight(p + "ssm.b_norm.weight")!.Shape[0].Fixed;
-        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, inner, stateType);
+        var conv = RecurrentStates.ConvWindow(group, _convKernel - 1, inner, windowType);
         var scan = RecurrentStates.Scan(group, heads, inner / heads, stateSize, stateType);
         return (conv, scan);
     }

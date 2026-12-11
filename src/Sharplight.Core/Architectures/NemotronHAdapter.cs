@@ -76,7 +76,7 @@ internal sealed class NemotronHAdapter : IModelAdapter
             switch (kinds[il])
             {
                 case "ssm":
-                    (convState[il], ssmState[il]) = mamba.DefineStates(g, options.RecurrentStateType);
+                    (convState[il], ssmState[il]) = mamba.DefineStates(g, options.RecurrentStateType, options.WindowType);
                     states.Add(convState[il]);
                     states.Add(ssmState[il]);
                     break;

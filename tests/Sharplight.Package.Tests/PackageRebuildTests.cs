@@ -318,9 +318,27 @@ public class PackageRebuildTests
         Assert.Equal("v", read.Sources[1].Metadata!["s"]);
         Assert.Equal("u/t", read.Sources[1].Attachments["t"]);
 
+        Assert.Null(read.ConvWindowType);
+        Assert.Equal(BuildRecordCodec.Layout, BitConverter.ToInt32(stream.GetBuffer(), 0));
+
+        // A convolution window type of its own (#2415) is written as layout 2 and read back.
+        var windowed = new MemoryStream();
+        using (var w = new BinaryWriter(windowed, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            BuildRecordCodec.Write(w, new ModelBuildRecord { RecurrentStateType = DataType.F32, ConvWindowType = DataType.BF16, Sources = record.Sources });
+        }
+
+        Assert.Equal(BuildRecordCodec.WindowLayout, BitConverter.ToInt32(windowed.GetBuffer(), 0));
+        windowed.Position = 0;
+        var readWindow = BuildRecordCodec.Read(new BinaryReader(windowed))!;
+        Assert.Equal(DataType.F32, readWindow.RecurrentStateType);
+        Assert.Equal(DataType.BF16, readWindow.ConvWindowType);
+        Assert.Equal("x.b", readWindow.Sources[0].Weights["b"]);
+        Assert.Equal(DataType.BF16, readWindow.ToAdapterOptions().ConvWindowType);
+
         // A newer layout is ignored, not misread.
         var newer = new MemoryStream();
-        new BinaryWriter(newer).Write(BuildRecordCodec.Layout + 1);
+        new BinaryWriter(newer).Write(BuildRecordCodec.WindowLayout + 1);
         newer.Position = 0;
         Assert.Null(BuildRecordCodec.Read(new BinaryReader(newer)));
     }

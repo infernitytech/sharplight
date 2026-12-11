@@ -310,6 +310,17 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
             </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="Bf16 conv windows" VerticalAlignment="Center" ToolTip.Tip="Keep the convolution windows of recurrent layers (Qwen3.5 / 3.8 gated delta rule, Mamba, ...) in bf16 beside an f32 recurrent state (default: bf16 only under Reduced precision)." />
+              <ComboBox x:Name="Bf16ConvWindowsPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding Bf16ConvWindows}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Keep the convolution windows of recurrent layers (Qwen3.5 / 3.8 gated delta rule, Mamba, ...) in bf16 beside an f32 recurrent state (default: bf16 only under Reduced precision).">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
           </StackPanel>
         </Expander>
         <StackPanel Spacing="2">

@@ -105,13 +105,57 @@ public class ConvWindowStateTypeTests(ITestOutputHelper output)
         Assert.All(windows, s => Assert.Equal(DataType.F32, s.Type));
     }
 
+    /// <summary>
+    /// <see cref="PerformanceOptions.Bf16ConvWindows"/> (#2415, owner decision Q104): true gives bf16 windows beside f32 scan / delta-rule states at
+    /// Strict, false f32 windows beside a bf16 state; the logits stay near the all-f32 load's and one pass equals token by token.
+    /// </summary>
+    [Theory]
+    [InlineData("hf/Qwen3.5-0.8B", false)]
+    [InlineData("hf/Qwen3.5-0.8B", true)]
+    [InlineData("hf/tiny-random-granite-4.0-h", false)]
+    [InlineData("hf/granite-4.0-h-350m", true)]
+    public void Bf16ConvWindows_SetsTheWindowsApartFromTheState(string checkpoint, bool gpu)
+    {
+        Assert.SkipWhen(FeatureToggles.Peek("SHARPLIGHT_RECURRENT_STATE") is { Length: > 0 } || FeatureToggles.Peek("SHARPLIGHT_CONV_WINDOW_BF16") is { Length: > 0 },
+            "a process-wide toggle overrides the state / window types");
+        string path = Path.Combine(Home, "models", checkpoint);
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path), $"{path} not present");
+        using var device = TestDevices.OpenDevice(gpu);
+        using var reference = Load(path, device, DataType.F32);
+        using var windows16 = Load(path, device, DataType.F32, bf16ConvWindows: true);
+        using var state16 = Load(path, device, DataType.BF16, bf16ConvWindows: false);
+
+        Assert.NotEmpty(windows16.Definition.States.Where(IsConvWindow));
+        Assert.All(windows16.Definition.States.Where(IsConvWindow), s => Assert.Equal(DataType.BF16, s.Type));
+        Assert.All(windows16.Definition.States.Where(IsScanState), s => Assert.Equal(DataType.F32, s.Type));
+        Assert.All(state16.Definition.States.Where(IsConvWindow), s => Assert.Equal(DataType.F32, s.Type));
+        Assert.NotEmpty(state16.Definition.States.Where(IsScanState));
+        Assert.All(state16.Definition.States.Where(IsScanState), s => Assert.Equal(DataType.BF16, s.Type));
+
+        var rng = new Random(5);
+        int vocab = Math.Min(1000, windows16.Tokenizer.VocabSize);
+        int[] prompt = [.. Enumerable.Range(0, 40).Select(_ => rng.Next(1, vocab))];
+        float[] expected = Whole(reference, prompt);
+        double spread = expected.Max() - expected.Where(v => v > MaskedLogit).Min();
+        float[] whole = Whole(windows16, prompt);
+        double split = MaxDifference(whole, Stepped(windows16, prompt)) / spread;
+        double fromF32 = MaxDifference(expected, whole) / spread;
+        output.WriteLine($"{checkpoint} on {device.Info.Name}: bf16 windows, f32 state: one pass vs token by token {split:E2}, vs f32 {fromF32:E2} of the logit spread");
+        Assert.True(split <= SplitTolerance, $"one pass and token by token differ by {split:E2} of the logit spread");
+        Assert.True(fromF32 <= ReducedTolerance, $"bf16 windows differ from f32 by {fromF32:E2} of the logit spread");
+    }
+
     private static bool IsConvWindow(StateDefinition state)
         => state.Kind == StateKind.Recurrent && state.Name.EndsWith("conv_state", StringComparison.Ordinal);
 
-    private static LlmModel Load(string path, IComputeDevice device, DataType stateType) => new(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+    private static bool IsScanState(StateDefinition state)
+        => state.Kind == StateKind.Recurrent && state.Name.EndsWith("ssm_state", StringComparison.Ordinal);
+
+    private static LlmModel Load(string path, IComputeDevice device, DataType stateType, bool? bf16ConvWindows = null) => new(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
     {
         ModelPath = path,
         Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 64, RecurrentStateType = stateType,
+        Performance = new PerformanceOptions { Bf16ConvWindows = bf16ConvWindows },
     }));
 
     private static float[] Whole(LlmModel model, int[] prompt)

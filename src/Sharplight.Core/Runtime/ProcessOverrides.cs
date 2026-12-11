@@ -19,6 +19,12 @@ internal static class ProcessOverrides
         _ => null,
     };
 
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_WINDOW_BF16=0|1</c>: whether the causal-convolution windows of recurrent layers are bf16 (1) or f32 (0) whatever the
+    /// recurrent state type, over <see cref="PerformanceOptions.Bf16ConvWindows"/> (#2415; A/B runs of tools without a typed option, e.g. BatchBench).
+    /// </summary>
+    public static bool? Bf16ConvWindows => FeatureToggles.ReadBool("SHARPLIGHT_CONV_WINDOW_BF16");
+
     /// <summary><c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>: whether multi-sequence steps compute every sequence as a step of it alone would (#1453).</summary>
     public static bool? BatchInvariant => FeatureToggles.ReadBool("SHARPLIGHT_BATCH_INVARIANT");
 

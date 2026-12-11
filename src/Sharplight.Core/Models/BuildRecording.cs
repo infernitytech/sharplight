@@ -79,6 +79,7 @@ internal static class BuildRecording
             KvCacheType = record.KvCacheType,
             ContextLength = record.ContextLength,
             RecurrentStateType = record.RecurrentStateType,
+            ConvWindowType = record.ConvWindowType,
             IncludeAuxiliaryGraphs = record.IncludeAuxiliaryGraphs,
             EmbeddingPooling = record.EmbeddingPooling,
             EmbeddingNormalize = record.EmbeddingNormalize,

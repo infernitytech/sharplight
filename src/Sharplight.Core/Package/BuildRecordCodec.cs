@@ -7,16 +7,21 @@ namespace Sharplight.Package;
 /// The BILD section (<see cref="ModelBuildRecord"/>): <c>i32 layout</c> (1), engine version, builder revision, not-rebuildable reason,
 /// the adapter options (KV cache type, context length, recurrent state type, auxiliary graphs, embedding pooling / normalization,
 /// dimensions) and per source its role, format, architecture, metadata (or none = the definition's), weight and attachment name maps
-/// and missing weight names. Readers of a newer layout ignore the section (the package then loads with its stored graphs only).
+/// and missing weight names. Layout 2 (#2415) appends the convolution window type (<see cref="ModelBuildRecord.ConvWindowType"/>); it is
+/// written only for definitions that have one, so every other record stays layout 1 and readable by older engines. Readers of a newer
+/// layout ignore the section (the package then loads with its stored graphs only).
 /// </summary>
 internal static class BuildRecordCodec
 {
-    /// <summary>The layout written by <see cref="Write"/>.</summary>
+    /// <summary>The layout <see cref="Write"/> writes for records without a <see cref="ModelBuildRecord.ConvWindowType"/>.</summary>
     public const int Layout = 1;
+
+    /// <summary>The layout <see cref="Write"/> writes for records with a <see cref="ModelBuildRecord.ConvWindowType"/>: layout 1 and that type.</summary>
+    public const int WindowLayout = 2;
 
     public static void Write(BinaryWriter w, ModelBuildRecord record)
     {
-        w.Write(Layout);
+        w.Write(record.ConvWindowType is null ? Layout : WindowLayout);
         MetadataCodec.WriteString(w, record.EngineVersion);
         w.Write(record.BuilderRevision);
         WriteOptional(w, record.NotRebuildableReason);
@@ -54,12 +59,18 @@ internal static class BuildRecordCodec
                 MetadataCodec.WriteString(w, name);
             }
         }
+
+        if (record.ConvWindowType is { } window)
+        {
+            MetadataCodec.WriteString(w, window.Name);
+        }
     }
 
     /// <summary>Reads a record, or returns <see langword="null"/> for a layout this version does not know.</summary>
     public static ModelBuildRecord? Read(BinaryReader r)
     {
-        if (r.ReadInt32() != Layout)
+        int layout = r.ReadInt32();
+        if (layout is not (Layout or WindowLayout))
         {
             return null;
         }
@@ -110,6 +121,7 @@ internal static class BuildRecordCodec
             });
         }
 
+        var convWindowType = layout == WindowLayout ? DataType.Get(MetadataCodec.ReadString(r)) : null;
         return new ModelBuildRecord
         {
             EngineVersion = engineVersion,
@@ -118,6 +130,7 @@ internal static class BuildRecordCodec
             KvCacheType = kvCacheType,
             ContextLength = contextLength,
             RecurrentStateType = recurrentStateType,
+            ConvWindowType = convWindowType,
             IncludeAuxiliaryGraphs = auxiliaryGraphs,
             EmbeddingPooling = pooling,
             EmbeddingNormalize = normalize == 0 ? null : normalize == 2,

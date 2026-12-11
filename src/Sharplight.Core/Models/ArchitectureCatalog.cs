@@ -168,19 +168,19 @@ public sealed class ArchitectureCatalog
         {
             log?.Invoke($"KV cache: {DataType.F8E4M3} (the checkpoint declares an FP8 KV cache with unit k / v scales: E4M3 codes of the values, as vLLM "
                 + "stores them). Set the KV cache type (e.g. --kv-type f8e4m3_b32 or f16) to override.");
-            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
+            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType, options.ConvWindowType);
         }
 
         if (source.Metadata.ContainsKey(CanonicalKeys.KvCacheKeyScales) || source.Metadata.ContainsKey(CanonicalKeys.KvCacheValueScales))
         {
             log?.Invoke($"KV cache: {DataType.F8E4M3} (the checkpoint declares an FP8 KV cache with calibrated per-tensor k / v scales: E4M3 codes of "
                 + "the values divided by them, as vLLM stores them). Set the KV cache type (e.g. --kv-type f8e4m3_b32 or f16) to override.");
-            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
+            return options.ForLoad(DataType.F8E4M3, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType, options.ConvWindowType);
         }
 
         log?.Invoke($"KV cache: {DataType.F8E4M3_B32} (the checkpoint declares an FP8 KV cache whose k / v scales are not per-tensor, or a package "
             + "built before #1975 that did not record them; the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.");
-        return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType);
+        return options.ForLoad(DataType.F8E4M3_B32, requireKvCacheType: false, options.ContextLength, options.RecurrentStateType, options.ConvWindowType);
     }
 
     /// <summary>
@@ -340,12 +340,14 @@ public sealed class ArchitectureCatalog
         {
             KvCacheType = StoredKvCacheType(stored) ?? DataType.F16,
             RecurrentStateType = options.RecurrentStateType,
+            ConvWindowType = options.ConvWindowType,
         };
         return new AdapterOptions
         {
             KvCacheType = options.RequireKvCacheType ? options.KvCacheType : recorded.KvCacheType,
             ContextLength = options.ContextLength > 0 ? options.ContextLength : recorded.ContextLength,
             RecurrentStateType = recorded.RecurrentStateType,
+            ConvWindowType = recorded.ConvWindowType,
             IncludeAuxiliaryGraphs = recorded.IncludeAuxiliaryGraphs,
             EmbeddingPooling = options.EmbeddingPooling ?? recorded.EmbeddingPooling,
             EmbeddingNormalize = options.EmbeddingNormalize ?? recorded.EmbeddingNormalize,

@@ -55,11 +55,39 @@ public class LoadOptionsTests
     }
 
     [Fact]
+    public void Bf16ConvWindows_SetsTheWindowTypeApartFromTheRecurrentState()
+    {
+        Assert.SkipWhen(FeatureToggles.Peek("SHARPLIGHT_RECURRENT_STATE") is { Length: > 0 }, "SHARPLIGHT_RECURRENT_STATE overrides the recurrent state type");
+        Assert.SkipWhen(FeatureToggles.Peek("SHARPLIGHT_CONV_WINDOW_BF16") is { Length: > 0 }, "SHARPLIGHT_CONV_WINDOW_BF16 overrides the option");
+        Assert.SkipWhen(FeatureToggles.Peek("SHARPLIGHT_MATRIX_PRECISION") is { Length: > 0 }, "SHARPLIGHT_MATRIX_PRECISION overrides the precision");
+        static AdapterOptions Adapter(bool? windows, MatrixPrecision precision = MatrixPrecision.Strict, DataType? state = null)
+            => new TaskLoadOptions { MatrixPrecision = precision, RecurrentStateType = state, Performance = new PerformanceOptions { Bf16ConvWindows = windows } }.LoadAdapter();
+
+        // Null (Q104 option A): the windows take the recurrent state type.
+        Assert.Null(Adapter(null).ConvWindowType);
+        Assert.Equal(DataType.F32, Adapter(null).WindowType);
+        Assert.Equal(DataType.BF16, Adapter(null, MatrixPrecision.Reduced).WindowType);
+        // True (option B): bf16 windows at Strict beside the f32 state; a 16-bit state keeps its own type for both.
+        var strict = Adapter(true);
+        Assert.Equal(DataType.F32, strict.RecurrentStateType);
+        Assert.Equal(DataType.BF16, strict.ConvWindowType);
+        Assert.Equal(DataType.BF16, strict.WithContext(512).WindowType);
+        Assert.Null(Adapter(true, MatrixPrecision.Reduced).ConvWindowType);
+        Assert.Equal(DataType.F16, Adapter(true, state: DataType.F16).WindowType);
+        // False: f32 windows beside a 16-bit state.
+        var reduced = Adapter(false, MatrixPrecision.Reduced);
+        Assert.Equal(DataType.BF16, reduced.RecurrentStateType);
+        Assert.Equal(DataType.F32, reduced.WindowType);
+        Assert.Null(Adapter(false).ConvWindowType);
+    }
+
+    [Fact]
     public void LoadAdapter_RejectsTheLoadSettingsOnTheAdapter()
     {
         Assert.Throws<ArgumentException>(() => new TaskLoadOptions { Adapter = new AdapterOptions { ContextLength = 4096 } }.LoadAdapter());
         Assert.Throws<ArgumentException>(() => new TaskLoadOptions { Adapter = new AdapterOptions { KvCacheType = DataType.Q4_0 } }.LoadAdapter());
         Assert.Throws<ArgumentException>(() => new TaskLoadOptions { Adapter = new AdapterOptions { RecurrentStateType = DataType.BF16 } }.LoadAdapter());
+        Assert.Throws<ArgumentException>(() => new TaskLoadOptions { Adapter = new AdapterOptions { ConvWindowType = DataType.BF16 } }.LoadAdapter());
     }
 
     [Fact]

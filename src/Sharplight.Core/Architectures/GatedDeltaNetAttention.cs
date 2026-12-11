@@ -60,9 +60,12 @@ internal sealed class GatedDeltaNetAttention
     public static bool IsPresent(Func<string, WeightInfo?> weight, string prefix)
         => weight(prefix + "linear_attention.qkv.weight") is not null && weight(prefix + "linear_attention.alpha.weight") is not null;
 
-    /// <summary>Declares the convolution window and recurrent state of one layer.</summary>
+    /// <summary>
+    /// Declares the convolution window (element type <paramref name="windowType"/>: <see cref="AdapterOptions.ConvWindowType"/>) and the recurrent
+    /// state (<paramref name="stateType"/>: <see cref="AdapterOptions.RecurrentStateType"/>) of one layer.
+    /// </summary>
     /// <exception cref="InvalidDataException">The head counts or sizes are missing or inconsistent.</exception>
-    public (StateDefinition Conv, StateDefinition State) DefineStates(string group, DataType? stateType)
+    public (StateDefinition Conv, StateDefinition State) DefineStates(string group, DataType stateType, DataType windowType)
     {
         if (_keyHeads <= 0 || _keyDim <= 0 || _valueHeads <= 0 || _valueDim <= 0 || _valueHeads % _keyHeads != 0)
         {
@@ -70,7 +73,7 @@ internal sealed class GatedDeltaNetAttention
                 "Gated DeltaNet layers need linear_attention.{key,value}_head_{count,dim}, with value heads a multiple of the key heads.");
         }
 
-        return (RecurrentStates.ConvWindow(group, _kernel - 1, ConvChannels, stateType),
+        return (RecurrentStates.ConvWindow(group, _kernel - 1, ConvChannels, windowType),
             RecurrentStates.Scan(group, _valueHeads, _valueDim, _keyDim, stateType));
     }
 

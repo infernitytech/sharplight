@@ -42,6 +42,12 @@ public sealed class ModelBuildRecord
     /// <summary>The recurrent state type the definition was built with (<see cref="AdapterOptions.RecurrentStateType"/>).</summary>
     public DataType RecurrentStateType { get; init; } = DataType.F32;
 
+    /// <summary>
+    /// The convolution window type the definition was built with when it differs from <see cref="RecurrentStateType"/>
+    /// (<see cref="AdapterOptions.ConvWindowType"/>), or <see langword="null"/>.
+    /// </summary>
+    public DataType? ConvWindowType { get; init; }
+
     /// <summary>Whether auxiliary graphs were built (<see cref="AdapterOptions.IncludeAuxiliaryGraphs"/>).</summary>
     public bool IncludeAuxiliaryGraphs { get; init; } = true;
 
@@ -67,6 +73,7 @@ public sealed class ModelBuildRecord
         KvCacheType = KvCacheType,
         ContextLength = ContextLength,
         RecurrentStateType = RecurrentStateType,
+        ConvWindowType = ConvWindowType,
         IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs,
         EmbeddingPooling = EmbeddingPooling,
         EmbeddingNormalize = EmbeddingNormalize,

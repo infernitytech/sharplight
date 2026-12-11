@@ -109,9 +109,9 @@ internal sealed class BlockResidualDecoderAdapter : IModelAdapter
                 string names = pass == 0 ? "" : $"pass{pass}.";
                 IReadOnlyList<StateDefinition> layer =
                 [
-                    .. attention.DefineStates(src, group, pass, il, options.KvCacheType, options.RecurrentStateType),
-                    OutputConvState(src, group, names + "mixer_conv_state", $"layers.{il}.post_mixer_conv.weight", options.RecurrentStateType),
-                    OutputConvState(src, group, names + "ffn_conv_state", $"layers.{il}.mlp.out_conv.weight", options.RecurrentStateType),
+                    .. attention.DefineStates(src, group, pass, il, options.KvCacheType, options.WindowType),
+                    OutputConvState(src, group, names + "mixer_conv_state", $"layers.{il}.post_mixer_conv.weight", options.WindowType),
+                    OutputConvState(src, group, names + "ffn_conv_state", $"layers.{il}.mlp.out_conv.weight", options.WindowType),
                 ];
                 layerStates[il, pass] = layer;
                 states.AddRange(layer);

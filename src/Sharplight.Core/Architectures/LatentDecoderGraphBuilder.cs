@@ -102,8 +102,8 @@ internal sealed partial class LatentDecoderGraphBuilder
         Efforts = Enumerable.Range(0, _hp.LayerCount).Any(il => _src.Weight($"layers.{il}.mlp.steering") is not null) ? ReadEfforts(_src) : null;
         _gatedDelta = new GatedDeltaNetAttention(_src);
         _gatedDeltaLayers = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => GatedDeltaNetAttention.IsPresent(_src.Weight, $"layers.{il}."))];
-        _deltaStates = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => _gatedDeltaLayers[il] ? _gatedDelta.DefineStates($"layers.{il}", options.RecurrentStateType)
-            : ChannelDeltaAttention.IsPresent(_src.Weight, $"layers.{il}.") ? _delta.DefineStates($"layers.{il}", options.RecurrentStateType) : ((StateDefinition, StateDefinition)?)null)];
+        _deltaStates = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => _gatedDeltaLayers[il] ? _gatedDelta.DefineStates($"layers.{il}", options.RecurrentStateType, options.WindowType)
+            : ChannelDeltaAttention.IsPresent(_src.Weight, $"layers.{il}.") ? _delta.DefineStates($"layers.{il}", options.WindowType) : ((StateDefinition, StateDefinition)?)null)];
         _caches = new StateDefinition?[_hp.LayerCount];
         _engram = _hp.HyperConnections is null ? null : EngramOptions.Read(_src);
         _engramWindow = _engram is null ? null : EngramMemory.WindowState(_engram);

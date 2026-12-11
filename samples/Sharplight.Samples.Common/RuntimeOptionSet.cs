@@ -11,7 +11,7 @@ namespace Sharplight.Samples;
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>,
 /// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
 /// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--reproducible-decode</c>, <c>--bf16-residual</c>, <c>--bf16-gated-activations</c>, <c>--bf16-projection-outputs</c>,
-/// <c>--fused-attention-gate</c>, <c>--f16-reranker-attention</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
+/// <c>--fused-attention-gate</c>, <c>--f16-reranker-attention</c>, <c>--bf16-conv-windows</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
 /// <c>--fragmentation-check</c>, <c>--audio-features</c>, <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
@@ -156,6 +156,11 @@ public sealed class RuntimeOptionSet
     public Option<string> F16RerankerAttention { get; } = CreateChoice("--f16-reranker-attention", "on|off",
         "Compute a reranker's attention in single f16 products. on|off; default: on except under --precision full (#2059).", "on", "off");
 
+    /// <summary><c>--bf16-conv-windows</c>.</summary>
+    public Option<string> Bf16ConvWindows { get; } = CreateChoice("--bf16-conv-windows", "on|off",
+        "Keep the causal-convolution windows of recurrent layers (Qwen3.5 / 3.8 gated delta rule, Mamba, ...) in bf16 beside an f32 recurrent state. "
+        + "on|off; default: the windows take the recurrent state type, bf16 only under --precision reduced (#2415).", "on", "off");
+
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
         "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
@@ -218,6 +223,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(Bf16ProjectionOutputs);
         command.Options.Add(FusedAttentionGate);
         command.Options.Add(F16RerankerAttention);
+        command.Options.Add(Bf16ConvWindows);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
@@ -293,7 +299,8 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(Bf16GatedActivations)),
             OnOff(parseResult.GetValue(Bf16ProjectionOutputs)),
             OnOff(parseResult.GetValue(FusedAttentionGate)),
-            OnOff(parseResult.GetValue(F16RerankerAttention)));
+            OnOff(parseResult.GetValue(F16RerankerAttention)),
+            OnOff(parseResult.GetValue(Bf16ConvWindows)));
     }
 
     private static bool? OnOff(string? value)

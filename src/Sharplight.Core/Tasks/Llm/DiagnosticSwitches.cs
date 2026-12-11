@@ -11,6 +11,8 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_RECURRENT_STATE=f32|bf16|f16</c>: element type of 16-bit-capable recurrent states, overriding
 /// <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/> and the bf16 default of <see cref="Runtime.MatrixPrecision.Reduced"/>
 /// (e.g. f32 isolates the other reduced-precision paths, bf16 without reduced precision isolates the state).</item>
+/// <item><c>SHARPLIGHT_CONV_WINDOW_BF16=0|1</c>: bf16 (1) or f32 (0) causal-convolution windows whatever the recurrent state type, overriding
+/// <see cref="Runtime.PerformanceOptions.Bf16ConvWindows"/> (#2415; read by <c>Runtime.ProcessOverrides</c>).</item>
 /// <item><c>SHARPLIGHT_STEP_SNAPSHOTS=0</c>: recurrent-state snapshots for prefix caching are only copied after a step, so a snapshot
 /// inside a prompt chunk cuts the chunk (<see cref="Serving.IBatchDecoder.SnapshotsInsideSteps"/> is false; for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_DEVICE_RESERVE_MIB=&lt;n&gt;</c>: device memory kept free on every device by a placement that

@@ -118,6 +118,9 @@ internal static class ModelSpecParser
                 case "f16-reranker-attention":
                     (model.Performance ??= new HostedPerformanceOptions()).F16RerankerAttention = ParseOnOff(value);
                     break;
+                case "bf16-conv-windows":
+                    (model.Performance ??= new HostedPerformanceOptions()).Bf16ConvWindows = ParseOnOff(value);
+                    break;
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;

@@ -99,7 +99,8 @@ public class TaskLoadOptions
     /// Element type of 16-bit-capable recurrent states (the state matrices of the gated delta rule, the selective scan and the RWKV
     /// recurrences, and the causal-convolution windows of gated delta rule, Mamba-1 / Mamba-2 / PLaMo-2, short-convolution and block-residual decoder layers, which then
     /// hold their inputs rounded to the type; <see cref="AdapterOptions.RecurrentStateType"/> has the list): f32, bf16 or f16. Null (default): bf16 when <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Reduced"/>,
-    /// otherwise f32. The environment variable <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides it. A package keeps the type it was
+    /// otherwise f32; <see cref="Runtime.PerformanceOptions.Bf16ConvWindows"/> sets the windows' type apart (#2415). The environment variable
+    /// <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides it. A package keeps the type it was
     /// built with unless its graphs are rebuilt (<see cref="AdapterOptions.PackageGraphs"/> = <see cref="PackageGraphs.Rebuild"/> uses the
     /// recorded type; <c>sharplight-convert rebuild</c>). The only home of the setting: loads pass it to the architecture adapter
     /// (<see cref="AdapterOptions.RecurrentStateType"/>).
@@ -223,6 +224,18 @@ public class TaskLoadOptions
         => Llm.DiagnosticSwitches.RecurrentState ?? RecurrentStateType ?? (ReducedPrecision ? DataType.BF16 : DataType.F32);
 
     /// <summary>
+    /// The convolution window type of this load (<see cref="AdapterOptions.ConvWindowType"/>) beside the recurrent state type <paramref name="stateType"/>:
+    /// null (the windows take <paramref name="stateType"/>) unless <see cref="Runtime.PerformanceOptions.Bf16ConvWindows"/> or
+    /// <c>SHARPLIGHT_CONV_WINDOW_BF16</c> sets it — true: <paramref name="stateType"/> when it is 16-bit, else bf16; false: f32.
+    /// </summary>
+    internal DataType? EffectiveConvWindowType(DataType stateType) => (Runtime.ProcessOverrides.Bf16ConvWindows ?? Performance.Bf16ConvWindows) switch
+    {
+        null => null,
+        true => stateType == DataType.BF16 || stateType == DataType.F16 ? stateType : DataType.BF16,
+        false => DataType.F32,
+    };
+
+    /// <summary>
     /// The adapter settings of this load: <see cref="Adapter"/> with the context length, KV cache type and recurrent state type of these options.
     /// </summary>
     /// <param name="contextLength">The context length to build for (by default <see cref="ContextLength"/>).</param>
@@ -231,13 +244,14 @@ public class TaskLoadOptions
     {
         var defaults = new AdapterOptions();
         if (Adapter.ContextLength != defaults.ContextLength || Adapter.KvCacheType != defaults.KvCacheType || Adapter.RecurrentStateType != defaults.RecurrentStateType
-            || Adapter.RequireKvCacheType)
+            || Adapter.ConvWindowType is not null || Adapter.RequireKvCacheType)
         {
-            throw new ArgumentException("Set the context length, KV cache type and recurrent state type of a load on TaskLoadOptions "
-                + "(ContextLength, KvCacheType, RecurrentStateType), not on TaskLoadOptions.Adapter.", nameof(Adapter));
+            throw new ArgumentException("Set the context length, KV cache type, recurrent state type and convolution window type of a load on TaskLoadOptions "
+                + "(ContextLength, KvCacheType, RecurrentStateType, Performance.Bf16ConvWindows), not on TaskLoadOptions.Adapter.", nameof(Adapter));
         }
 
-        return Adapter.ForLoad(KvCacheType ?? DataType.F16, KvCacheType is not null, contextLength ?? ContextLength, EffectiveRecurrentStateType());
+        var stateType = EffectiveRecurrentStateType();
+        return Adapter.ForLoad(KvCacheType ?? DataType.F16, KvCacheType is not null, contextLength ?? ContextLength, stateType, EffectiveConvWindowType(stateType));
     }
 
     /// <summary>

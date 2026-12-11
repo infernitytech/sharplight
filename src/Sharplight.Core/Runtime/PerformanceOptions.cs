@@ -63,4 +63,18 @@ public sealed record PerformanceOptions
     /// Null (default): on under every precision but <see cref="MatrixPrecision.Full"/>. True: on under every precision; false: the precision's rule.
     /// </summary>
     public bool? F16RerankerAttention { get; init; }
+
+    /// <summary>
+    /// Whether the causal-convolution windows of recurrent layers (the windows <see cref="Models.AdapterOptions.RecurrentStateType"/> lists: gated
+    /// delta rule layers of Qwen3.5 / 3.6 / 3.8 and Gated DeltaNet, Mamba-1 / Mamba-2 / PLaMo-2, short-convolution, ...) are kept in bf16 beside an f32
+    /// recurrent state (#2313, #2415; owner decision Q104). A 16-bit window holds every input tap rounded to bf16 once — the same as bf16 conv inputs,
+    /// with no error that builds up over the steps — and halves the window's bytes per decode step (Qwen3.8-27B's 64-row conv on the RTX PRO 6000:
+    /// 9.6 → 7.1 µs per launch from memory; in the step held at the 300 W cap ~13 → ~12 µs, below the step's noise, docs/benchmarks/2313.md
+    /// §2313.5, so not the default). Null (default): the windows take the recurrent state type
+    /// (<see cref="Tasks.TaskLoadOptions.RecurrentStateType"/>: bf16 under <see cref="MatrixPrecision.Reduced"/>, f32 otherwise). True: bf16 under
+    /// every precision (f16 when the recurrent state type is f16), the delta rule / scan states keep their type; false: f32 windows also beside a
+    /// 16-bit state. It shapes the model's states, so a package keeps the windows it was built with (like the recurrent state type); its build
+    /// record holds the type for rebuilds. <c>SHARPLIGHT_CONV_WINDOW_BF16=0|1</c> overrides it process-wide.
+    /// </summary>
+    public bool? Bf16ConvWindows { get; init; }
 }

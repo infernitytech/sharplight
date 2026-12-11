@@ -53,18 +53,18 @@ internal sealed class ChannelDeltaAttention
            && weight(prefix + "linear_attention.dt_bias") is not null;
 
     /// <summary>
-    /// Declares the convolution window and recurrent state of one layer; the window has element type <paramref name="stateType"/> (f32, or
-    /// bf16 / f16: <see cref="AdapterOptions.RecurrentStateType"/>), the per-channel-decay state stays f32.
+    /// Declares the convolution window and recurrent state of one layer; the window has element type <paramref name="windowType"/> (f32, or
+    /// bf16 / f16: <see cref="AdapterOptions.ConvWindowType"/>), the per-channel-decay state stays f32.
     /// </summary>
     /// <exception cref="InvalidDataException">The head count or size is missing.</exception>
-    public (StateDefinition Conv, StateDefinition State) DefineStates(string group, DataType stateType)
+    public (StateDefinition Conv, StateDefinition State) DefineStates(string group, DataType windowType)
     {
         if (_heads <= 0 || _headDim <= 0)
         {
             throw new InvalidDataException("linear_attention.head_count and linear_attention.head_dim are required by delta-attention layers.");
         }
 
-        return (RecurrentStates.ConvWindow(group, _kernel - 1, 3 * _heads * _headDim, stateType), RecurrentStates.Scan(group, _heads, _headDim, _headDim));
+        return (RecurrentStates.ConvWindow(group, _kernel - 1, 3 * _heads * _headDim, windowType), RecurrentStates.Scan(group, _heads, _headDim, _headDim));
     }
 
     /// <summary>Emits the mixer of one layer on the normalized input <paramref name="h"/> [T, hidden]; returns [T, hidden].</summary>

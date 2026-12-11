@@ -1,0 +1,10 @@
+[0mBENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, f32 window: conv1d conv1d T=64,U=64|: min 6.07 us, mean 9.62 us (24000 launches)
+BENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, bf16 window: conv1d conv1d T=64,U=64|: min 6.18 us, mean 7.13 us (24000 launches)
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 3.689s
+[0mBENCH conv1d decode 64 rows, 10240 x 4 silu, 1 layers, f32 window: conv1d conv1d T=64,U=64|: min 4.94 us, mean 6.41 us (500 launches)
+BENCH conv1d decode 64 rows, 10240 x 4 silu, 1 layers, bf16 window: conv1d conv1d T=64,U=64|: min 5.73 us, mean 6.24 us (500 launches)
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 0.697s
+[0mBENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, f32 window: conv1d conv1d T=64,U=64|: min 5.91 us, mean 9.62 us (24000 launches)
+BENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, bf16 window: conv1d conv1d T=64,U=64|: min 5.76 us, mean 7.09 us (24000 launches)
+[0mBENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, f32 window: conv1d conv1d T=64,U=64|: min 6.32 us, mean 9.64 us (24000 launches)
+BENCH conv1d decode 64 rows, 10240 x 4 silu, 48 layers, bf16 window: conv1d conv1d T=64,U=64|: min 6.15 us, mean 7.13 us (24000 launches)
