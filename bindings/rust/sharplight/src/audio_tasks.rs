@@ -215,6 +215,35 @@ impl AudioClassification {
     }
 }
 
+// ---- Spoken-language identification ---------------------------------------------------------------------------------------------------
+
+/// Options of [`Model::identify_language`].
+#[derive(Debug, Clone, Default)]
+pub struct LanguageIdOptions {
+    /// The languages the answer may be (ISO 639 codes, BCP-47 locales such as "en-US" or English names), reported in this spelling with
+    /// the probabilities renormalized over them; unknown ones are left out. Empty = every language of the model.
+    pub candidates: Vec<String>,
+    /// The best k languages; 0 = every language.
+    pub top_k: i32,
+    pub cancellation: Option<Cancellation>,
+}
+
+/// The result of [`Model::identify_language`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LanguageIdentification {
+    /// Best first: `label` the language (an ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its
+    /// position in the model's languages, `logit` the model's raw output.
+    pub languages: Vec<LabelScore>,
+    pub total_ms: f64,
+}
+
+impl LanguageIdentification {
+    /// The most likely language.
+    pub fn language(&self) -> Option<&str> {
+        self.languages.first().map(|l| l.label.as_str())
+    }
+}
+
 // ---- Separation ----------------------------------------------------------------------------------------------------------------------
 
 /// Options of [`Model::separate_audio`].
@@ -475,6 +504,42 @@ impl Model {
         type T = sys::sharplight_audio_classification_result;
         Ok(AudioClassification {
             labels: read_labels(field!(p, T, labels, ptr::null()), field!(p, T, label_size), field!(p, T, label_count)),
+            total_ms: field!(p, T, total_ms),
+        })
+    }
+
+    /// Identifies the spoken language of a recording (any rate and channel count; up to the model's first 30 s are analyzed) on a
+    /// spoken-language identification model (task "spoken-language-identification"): the languages best first with their probabilities.
+    /// Fails with [`Status::InvalidArgument`](crate::Status::InvalidArgument) when no candidate is one of the model's languages.
+    pub fn identify_language(
+        &self,
+        samples: &[f32],
+        sample_rate: u32,
+        channels: u32,
+        options: &LanguageIdOptions,
+    ) -> Result<LanguageIdentification> {
+        let lib = self.lib();
+        let frames = frames_of(samples, channels)?;
+        let mut arena = Arena::default();
+        let candidates = arena.strs(&options.candidates)?;
+        let raw = sys::sharplight_language_id_options {
+            struct_size: std::mem::size_of::<sys::sharplight_language_id_options>() as u32,
+            flags: 0,
+            cancellation: cancel_ptr(&options.cancellation),
+            candidates,
+            candidate_count: options.candidates.len(),
+            top_k: options.top_k,
+            reserved: 0,
+        };
+        let mut result = ptr::null_mut();
+        check(lib, |e| unsafe {
+            lib.sharplight_model_identify_language(self.ptr(), samples.as_ptr(), frames, sample_rate, channels, &raw, &mut result, e)
+        })?;
+        let r = Owned::new(lib, result)?;
+        let p = r.ptr as *const sys::sharplight_audio_classification_result;
+        type T = sys::sharplight_audio_classification_result;
+        Ok(LanguageIdentification {
+            languages: read_labels(field!(p, T, labels, ptr::null()), field!(p, T, label_size), field!(p, T, label_count)),
             total_ms: field!(p, T, total_ms),
         })
     }

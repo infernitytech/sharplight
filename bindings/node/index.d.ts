@@ -898,6 +898,25 @@ export interface AudioClassification {
   totalMs: number;
 }
 
+export interface LanguageIdOptions {
+  /**
+   * The languages the answer may be (ISO 639 codes, BCP-47 locales such as "en-US" or English names), reported in this spelling with the
+   * probabilities renormalized over them; unknown ones are left out. Unset or empty = every language of the model.
+   */
+  candidates?: string | string[];
+  /** The best k languages; 0 = all. */
+  topK?: number;
+  signal?: AbortSignal;
+}
+
+export interface LanguageIdentification {
+  /** Best first: `label` the language (ISO 639 code, or the candidate's spelling), `score` its probability, `index` its position in the model's languages. */
+  languages: LabelScore[];
+  /** The most likely language; null when there is none. */
+  language: string | null;
+  totalMs: number;
+}
+
 export interface SeparationOptions {
   /** The fraction of a segment shared with the next, 0..<1 (default 0.25). */
   overlap?: number;
@@ -1410,6 +1429,7 @@ export class Model {
   embedAudio(audio: AudioInput, options?: AudioEmbeddingOptions): Promise<EmbeddingResult>;
   embedAudioText(texts: string | string[], options?: Omit<AudioEmbeddingOptions, 'longAudio'>): Promise<EmbeddingResult>;
   classifyAudio(audio: AudioInput, labels: string | string[], options?: AudioClassificationOptions): Promise<AudioClassification>;
+  identifyLanguage(audio: AudioInput, options?: LanguageIdOptions): Promise<LanguageIdentification>;
   separateAudio(audio: AudioInput, options?: SeparationOptions): Promise<Separation>;
   encodeAudio(audio: AudioInput, options?: EncodeAudioOptions): Promise<EncodedAudio>;
   decodeAudio(codes: AudioCodes, options?: DecodeAudioOptions): Promise<AudioResult>;

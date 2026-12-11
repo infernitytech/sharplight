@@ -2793,6 +2793,34 @@ const _: () = {
     ["Offset of field: sharplight_audio_classification_result::total_ms"]
         [::std::mem::offset_of!(sharplight_audio_classification_result, total_ms) - 24usize];
 };
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct sharplight_language_id_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub cancellation: *mut sharplight_cancellation,
+    pub candidates: *const *const ::std::os::raw::c_char,
+    pub candidate_count: usize,
+    pub top_k: i32,
+    pub reserved: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of sharplight_language_id_options"][::std::mem::size_of::<sharplight_language_id_options>() - 40usize];
+    ["Alignment of sharplight_language_id_options"][::std::mem::align_of::<sharplight_language_id_options>() - 8usize];
+    ["Offset of field: sharplight_language_id_options::struct_size"]
+        [::std::mem::offset_of!(sharplight_language_id_options, struct_size) - 0usize];
+    ["Offset of field: sharplight_language_id_options::flags"][::std::mem::offset_of!(sharplight_language_id_options, flags) - 4usize];
+    ["Offset of field: sharplight_language_id_options::cancellation"]
+        [::std::mem::offset_of!(sharplight_language_id_options, cancellation) - 8usize];
+    ["Offset of field: sharplight_language_id_options::candidates"]
+        [::std::mem::offset_of!(sharplight_language_id_options, candidates) - 16usize];
+    ["Offset of field: sharplight_language_id_options::candidate_count"]
+        [::std::mem::offset_of!(sharplight_language_id_options, candidate_count) - 24usize];
+    ["Offset of field: sharplight_language_id_options::top_k"][::std::mem::offset_of!(sharplight_language_id_options, top_k) - 32usize];
+    ["Offset of field: sharplight_language_id_options::reserved"]
+        [::std::mem::offset_of!(sharplight_language_id_options, reserved) - 36usize];
+};
 pub const SHARPLIGHT_SEPARATION_OVERLAP: _bindgen_ty_43 = 1;
 pub type _bindgen_ty_43 = ::std::os::raw::c_uint;
 #[repr(C)]
@@ -3851,6 +3879,19 @@ pub struct SharplightLibrary {
         ) -> sharplight_status,
         ::libloading::Error,
     >,
+    pub sharplight_model_identify_language: Result<
+        unsafe extern "C" fn(
+            model: *mut sharplight_model,
+            samples: *const f32,
+            frames: usize,
+            sample_rate: u32,
+            channels: u32,
+            options: *const sharplight_language_id_options,
+            result: *mut *mut sharplight_audio_classification_result,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
     pub sharplight_model_separate_audio: Result<
         unsafe extern "C" fn(
             model: *mut sharplight_model,
@@ -4104,6 +4145,7 @@ impl SharplightLibrary {
         let sharplight_model_embed_audio = __library.get(b"sharplight_model_embed_audio\0").map(|sym| *sym);
         let sharplight_model_embed_audio_text = __library.get(b"sharplight_model_embed_audio_text\0").map(|sym| *sym);
         let sharplight_model_classify_audio = __library.get(b"sharplight_model_classify_audio\0").map(|sym| *sym);
+        let sharplight_model_identify_language = __library.get(b"sharplight_model_identify_language\0").map(|sym| *sym);
         let sharplight_model_separate_audio = __library.get(b"sharplight_model_separate_audio\0").map(|sym| *sym);
         let sharplight_model_encode_audio = __library.get(b"sharplight_model_encode_audio\0").map(|sym| *sym);
         let sharplight_model_decode_audio = __library.get(b"sharplight_model_decode_audio\0").map(|sym| *sym);
@@ -4178,6 +4220,7 @@ impl SharplightLibrary {
             sharplight_model_embed_audio,
             sharplight_model_embed_audio_text,
             sharplight_model_classify_audio,
+            sharplight_model_identify_language,
             sharplight_model_separate_audio,
             sharplight_model_encode_audio,
             sharplight_model_decode_audio,
@@ -4799,6 +4842,28 @@ impl SharplightLibrary {
             error,
         )
     }
+    pub unsafe fn sharplight_model_identify_language(
+        &self,
+        model: *mut sharplight_model,
+        samples: *const f32,
+        frames: usize,
+        sample_rate: u32,
+        channels: u32,
+        options: *const sharplight_language_id_options,
+        result: *mut *mut sharplight_audio_classification_result,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_model_identify_language.as_ref().expect("Expected function, got error."))(
+            model,
+            samples,
+            frames,
+            sample_rate,
+            channels,
+            options,
+            result,
+            error,
+        )
+    }
     pub unsafe fn sharplight_model_separate_audio(
         &self,
         model: *mut sharplight_model,
@@ -5105,6 +5170,7 @@ pub const STRUCT_SIZES: &[(&str, usize)] = &[
     ("sharplight_audio_embedding_options", ::std::mem::size_of::<sharplight_audio_embedding_options>()),
     ("sharplight_audio_classification_options", ::std::mem::size_of::<sharplight_audio_classification_options>()),
     ("sharplight_audio_classification_result", ::std::mem::size_of::<sharplight_audio_classification_result>()),
+    ("sharplight_language_id_options", ::std::mem::size_of::<sharplight_language_id_options>()),
     ("sharplight_separation_options", ::std::mem::size_of::<sharplight_separation_options>()),
     ("sharplight_audio_stem", ::std::mem::size_of::<sharplight_audio_stem>()),
     ("sharplight_separation_result", ::std::mem::size_of::<sharplight_separation_result>()),

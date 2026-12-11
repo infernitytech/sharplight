@@ -4,12 +4,15 @@
 //!   VAD_MODEL               ~/models/python-tests/silero.slm     CODEC_MODEL  ~/models/python-tests/encodec.slm
 //!   AUDIO_GENERATION_MODEL  ~/models/python-tests/stable-audio.slm
 //!   AUDIO_EMBED_MODEL, SEPARATION_MODEL, MUSIC_MODEL: only through the variables
+//!   LANGUAGE_ID_MODEL       ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact models/lang-id-voxlingua107-ecapa.tar.gz,
+//!                           converted with `sharplight-convert convert <folder> <out.slm>`)
+//!   SHARPLIGHT_TEST_FRENCH_WAV  a French recording (default ~/models/audio/fleurs-fr-1913-cut.wav)
 //!   SHARPLIGHT_TEST_SPEECH_WAV  the recording (default ~/models/audio/jfk.wav)
 //!
 //! Each from `SHARPLIGHT_TEST_<NAME>`, else `SHARPLIGHT_SMOKE_<NAME>`, else the default; SHARPLIGHT_TEST_DEVICE (default cpu).
 use sharplight::{
-    Audio, AudioClassificationOptions, AudioCodecOptions, AudioCodes, AudioEmbeddingOptions, AudioGenerationOptions, LongAudio, Model,
-    ModelOptions, MusicOptions, Status, VoiceActivityOptions,
+    Audio, AudioClassificationOptions, AudioCodecOptions, AudioCodes, AudioEmbeddingOptions, AudioGenerationOptions, LanguageIdOptions,
+    LongAudio, Model, ModelOptions, MusicOptions, Status, VoiceActivityOptions,
 };
 
 mod common;
@@ -100,6 +103,46 @@ fn audio_embeddings() {
     let options = AudioClassificationOptions { top_k: 2, ..Default::default() };
     let result = model.classify_audio(&tone.samples, tone.sample_rate, 1, &["a dog barking", "a beep"], &options).unwrap();
     assert!(result.labels.len() == 2 && (result.labels.iter().map(|l| l.score).sum::<f32>() - 1.0).abs() < 1e-3);
+}
+
+fn language_id_model() -> Option<std::path::PathBuf> {
+    task_model("LANGUAGE_ID_MODEL", Some(home().join("models/audio-models/lang-id-voxlingua107-ecapa.slm")))
+}
+
+#[test]
+fn identify_language_checks_its_arguments() {
+    // Created, never loaded: the binding refuses these before the native call.
+    let engine = need!(engine());
+    let path = need!(language_id_model());
+    let model = engine.create_model(&ModelOptions::new(path).task("spoken-language-identification")).unwrap();
+    let tone = tone(1.0, 16000);
+    let no_channels = model.identify_language(&tone.samples, tone.sample_rate, 0, &Default::default()).unwrap_err();
+    assert_eq!(no_channels.status(), Status::InvalidArgument);
+    let options = LanguageIdOptions { candidates: vec!["e\0n".into()], ..Default::default() };
+    let nul = model.identify_language(&tone.samples, tone.sample_rate, 1, &options).unwrap_err();
+    assert_eq!(nul.status(), Status::InvalidArgument);
+}
+
+#[test]
+fn identify_language() {
+    let model = need!(load("LANGUAGE_ID_MODEL", language_id_model(), "spoken-language-identification"));
+    let audio = need!(recording());
+    let french_path = need!(model_path("SHARPLIGHT_TEST_FRENCH_WAV", Some(home().join("models/audio/fleurs-fr-1913-cut.wav"))));
+    let french = sharplight::read_wav(french_path).unwrap();
+    let top = LanguageIdOptions { top_k: 3, ..Default::default() };
+    let result = model.identify_language(&audio.samples, audio.sample_rate, audio.channels, &top).unwrap();
+    assert_eq!(result.language(), Some("en"));
+    assert!(result.languages.len() == 3 && result.total_ms > 0.0);
+    assert!(result.languages[0].score > 0.5 && result.languages[0].score >= result.languages[1].score);
+    let everything = model.identify_language(&french.samples, french.sample_rate, french.channels, &Default::default()).unwrap();
+    assert!(everything.language() == Some("fr") && everything.languages.len() > 100);
+    let restricted = LanguageIdOptions { candidates: vec!["de".into(), "en-US".into()], ..Default::default() };
+    let result = model.identify_language(&audio.samples, audio.sample_rate, audio.channels, &restricted).unwrap();
+    assert_eq!(result.languages.iter().map(|l| l.label.as_str()).collect::<Vec<_>>(), ["en-US", "de"]);
+    assert!((result.languages.iter().map(|l| l.score).sum::<f32>() - 1.0).abs() < 1e-4);
+    let unknown = LanguageIdOptions { candidates: vec!["klingon".into()], ..Default::default() };
+    let tone = tone(1.0, 16000);
+    assert_eq!(model.identify_language(&tone.samples, 16000, 1, &unknown).unwrap_err().status(), Status::InvalidArgument);
 }
 
 #[test]

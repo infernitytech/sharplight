@@ -1,4 +1,4 @@
-"""Audio tasks (#2046): voice activity, audio embeddings, separation, codecs, music and audio generation (see task_models.py)."""
+"""Audio tasks (#2046): voice activity, spoken-language identification (#2875), audio embeddings, separation, codecs, music and audio generation (see task_models.py)."""
 
 from __future__ import annotations
 
@@ -75,6 +75,34 @@ def test_audio_embeddings(engine: sharplight.Engine, device: str) -> None:
         assert len(audio) == 1 and len(texts) == 2 and audio.dimensions == texts.dimensions
         result = model.classify_audio(tone, ["a dog barking", "a beep"], top_k=2)
         assert len(result.labels) == 2 and abs(sum(label.score for label in result.labels) - 1) < 1e-3
+
+
+_LANGUAGE_ID = MODELS / "audio-models" / "lang-id-voxlingua107-ecapa.slm"
+
+
+def test_identify_language_checks_its_arguments(engine: sharplight.Engine) -> None:
+    # Created, never loaded: the binding refuses these before the native call.
+    model = engine.create_model(task_model("LANGUAGE_ID_MODEL", _LANGUAGE_ID), task="spoken-language-identification")
+    with pytest.raises(TypeError):
+        model.identify_language(_tone(), candidates=[42])  # type: ignore[list-item]
+    with pytest.raises(ValueError):
+        model.identify_language([0.0] * 16)
+
+
+def test_identify_language(engine: sharplight.Engine, device: str, recording: Path) -> None:
+    path = task_model("LANGUAGE_ID_MODEL", _LANGUAGE_ID)
+    french = model_path("SHARPLIGHT_TEST_FRENCH_WAV", MODELS / "audio" / "fleurs-fr-1913-cut.wav")
+    with engine.load_model(path, task="spoken-language-identification", device=device) as model:
+        result = model.identify_language(recording, top_k=3)
+        assert result.language == "en" and len(result) == 3 and result.total_ms > 0
+        assert result.languages[0].score > 0.5 and result.languages[0].score >= result.languages[1].score
+        everything = model.identify_language(french)
+        assert everything.language == "fr" and len(everything) > 100
+        restricted = model.identify_language(recording, candidates=["de", "en-US"])
+        assert [language.label for language in restricted] == ["en-US", "de"]
+        assert sum(language.score for language in restricted) == pytest.approx(1, abs=1e-4)
+        with pytest.raises(sharplight.InvalidArgumentError):
+            model.identify_language(_tone(), candidates=["klingon"])
 
 
 def test_separate_audio(engine: sharplight.Engine, device: str) -> None:

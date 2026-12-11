@@ -25,6 +25,8 @@
 //
 //   VAD_MODEL ~/models/python-tests/silero.slm, CODEC_MODEL encodec.slm, AUDIO_GENERATION_MODEL stable-audio.slm,
 //   AUDIO_EMBED_MODEL, SEPARATION_MODEL, MUSIC_MODEL (no default);
+//   LANGUAGE_ID_MODEL ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact models/lang-id-voxlingua107-ecapa.tar.gz, converted
+//   with sharplight-convert convert), SHARPLIGHT_TEST_FRENCH_WAV ~/models/audio/fleurs-fr-1913-cut.wav;
 //   IMAGE_MODEL ~/models/python-tests/tiny-flux.slm, VIDEO_MODEL cogvideo.slm, VIDEO_I2V_MODEL cogvideo-i2v.slm, ENHANCE_MODEL, MESH_MODEL
 //   (no default);
 //   in ~/models/vision/slm/: IMAGE_CLASSIFY_MODEL resnet-18.slm, IMAGE_EMBED_MODEL siglip-base-patch16-224.slm, DETECT_MODEL
@@ -1000,6 +1002,38 @@ TEST(audio_embeddings) {
     sl::AudioClassification result = model.classify_audio(tone, {"a dog barking", "a beep"}, classify);
     CHECK(result.labels.size() == 2 && result.label() != nullptr);
     CHECK(std::fabs(result.labels[0].score + result.labels[1].score - 1.0f) < 1e-3f);
+}
+
+TEST(identify_language_checks_its_arguments) {
+    // Created, never loaded: the binding refuses these before the native call.
+    sl::Model model = engine().create_model(sl::ModelOptions(
+        audio_task_model("LANGUAGE_ID_MODEL", home() / "models/audio-models/lang-id-voxlingua107-ecapa.slm"), "spoken-language-identification"));
+    sl::LanguageIdOptions options;
+    options.candidates = {std::string("e\0n", 3)};
+    CHECK(expect_error([&] { model.identify_language(audio_task_tone(1.0f, 16000), options); }).status() == sl::Status::invalid_argument);
+}
+
+TEST(identify_language) {
+    sl::Model model = load_audio_task_model("LANGUAGE_ID_MODEL", home() / "models/audio-models/lang-id-voxlingua107-ecapa.slm",
+                                            "spoken-language-identification");
+    sl::Audio audio = audio_task_recording();
+    sl::Audio french = sl::read_wav(need_file("SHARPLIGHT_TEST_FRENCH_WAV", home() / "models/audio/fleurs-fr-1913-cut.wav"));
+    sl::LanguageIdOptions top;
+    top.top_k = 3;
+    sl::LanguageIdentification result = model.identify_language(audio, top);
+    CHECK(result.language() != nullptr && *result.language() == "en");
+    CHECK(result.languages.size() == 3 && result.total_ms > 0);
+    CHECK(result.languages[0].score > 0.5f && result.languages[0].score >= result.languages[1].score);
+    sl::LanguageIdentification everything = model.identify_language(french);
+    CHECK(everything.language() != nullptr && *everything.language() == "fr" && everything.languages.size() > 100);
+    sl::LanguageIdOptions restricted;
+    restricted.candidates = {"de", "en-US"};
+    sl::LanguageIdentification chosen = model.identify_language(audio, restricted);
+    CHECK(chosen.languages.size() == 2 && chosen.languages[0].label == "en-US" && chosen.languages[1].label == "de");
+    CHECK(std::fabs(chosen.languages[0].score + chosen.languages[1].score - 1.0f) < 1e-4f);
+    sl::LanguageIdOptions unknown;
+    unknown.candidates = {"klingon"};
+    CHECK(expect_error([&] { model.identify_language(audio_task_tone(1.0f, 16000), unknown); }).status() == sl::Status::invalid_argument);
 }
 
 TEST(separate_audio) {

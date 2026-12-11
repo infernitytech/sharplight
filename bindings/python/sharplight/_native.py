@@ -936,6 +936,19 @@ class AudioClassificationResult(_Struct):
     ]
 
 
+class LanguageIdOptions(_Struct):
+    _c_name_ = "sharplight_language_id_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("candidates", c_char_pp),
+        ("candidate_count", c_size_t),
+        ("top_k", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
 class SeparationOptions(_Struct):
     _c_name_ = "sharplight_separation_options"
     _fields_ = [
@@ -1723,6 +1736,7 @@ _FUNCTIONS.update(
             c_status,
             [_P, *_AUDIO_IN, c_char_pp, c_size_t, POINTER(AudioClassificationOptions), POINTER(_P), _E],
         ),
+        "sharplight_model_identify_language": (c_status, [_P, *_AUDIO_IN, POINTER(LanguageIdOptions), POINTER(_P), _E]),
         "sharplight_model_separate_audio": (c_status, [_P, *_AUDIO_IN, POINTER(SeparationOptions), POINTER(_P), _E]),
         "sharplight_model_encode_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioCodecOptions), POINTER(_P), _E]),
         "sharplight_model_decode_audio": (c_status, [_P, POINTER(AudioCodes), POINTER(AudioCodecOptions), POINTER(_P), _E]),
