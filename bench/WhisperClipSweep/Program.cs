@@ -51,7 +51,10 @@ foreach (string file in files)
             segments = result.Segments.Select(s => new { s = s.Start.TotalSeconds, e = s.End.TotalSeconds, t = s.Text, lp = s.AverageLogProbability, ns = s.NoSpeechProbability }),
         });
         output.WriteLine(line);
-        if (config == configs[0]) { nextPrevious = result.Text; }
+        if (config == configs[0])
+        {
+            nextPrevious = result.Text;
+        }
         output.Flush();
         Console.Out.Flush();
         Console.WriteLine($"{Path.GetFileName(file)} {config} {sw.Elapsed.TotalSeconds:F1}s chars={result.Text.Length} :: {result.Text}");
