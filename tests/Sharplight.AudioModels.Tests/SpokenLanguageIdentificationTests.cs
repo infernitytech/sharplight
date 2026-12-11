@@ -1,9 +1,11 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Speech;
+using Sharplight.Tasks;
 
 namespace Sharplight.AudioModels.Tests;
 
@@ -94,6 +96,37 @@ public class SpokenLanguageIdentificationTests
         }
     }
 
+    [Theory]
+    [InlineData("jfk", "en")]
+    [InlineData("fleurs-fr-1913-cut", "fr")]
+    [InlineData("fleurs-pl-1768-cut", "pl")]
+    public async Task A_live_transcription_gets_its_language_from_the_first_second_of_speech(string clip, string language)
+    {
+        // #2876: a recognizer that needs a language (Canary-like language list), the clip streamed in 32 ms pieces; the identifier hears 1 s after the onset.
+        var (model, identifier, audio, _) = Open(false, clip);
+        using var __ = model;
+        using var _ = identifier;
+        var inner = new LiveLanguageProbe(["en", "de", "fr", "es", "it", "pl", "cs", "nl", "pt"]);
+        using var recognizer = inner.WithLanguageIdentifier(identifier);
+        await foreach (var update in recognizer.TranscribeLiveAsync(Pieces(audio), cancellationToken: TestContext.Current.CancellationToken))
+        {
+            Assert.Equal(language, update.Language);
+        }
+
+        Assert.Equal(language, inner.Language);
+        Assert.Equal(audio.FrameCount, inner.Frames);
+    }
+
+    private static async IAsyncEnumerable<AudioBuffer> Pieces(AudioBuffer audio)
+    {
+        using var mono = audio.ConvertTo(16000, 1);
+        foreach (float[] piece in mono.Samples.ToArray().Chunk(512))
+        {
+            await Task.Yield();
+            yield return new AudioBuffer(piece, 16000);
+        }
+    }
+
     private static (Tasks.TaskModel Model, ISpokenLanguageIdentifier Identifier, AudioBuffer Audio, float[] Expected) Open(bool gpu, string clip)
     {
         string wav = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "audio", clip + ".wav");
@@ -102,5 +135,44 @@ public class SpokenLanguageIdentificationTests
         var identifier = AudioModels.Client<ISpokenLanguageIdentifier>(model);
         var expected = JsonSerializer.Deserialize<Dictionary<string, float[]>>(File.ReadAllText(AudioModels.Reference(Reference)))![clip];
         return (model, identifier, WavFile.Read(wav), expected);
+    }
+
+    // A live recognizer that needs a language: records the request's language and the samples it got, yields one final update at the end.
+    private sealed class LiveLanguageProbe(IReadOnlyList<string> languages) : ISpeechRecognizer
+    {
+        public string? Language { get; private set; }
+
+        public long Frames { get; private set; }
+
+        public TaskClientMetadata Metadata { get; } = new(ModelKinds.SpeechRecognition, "probe", "fake");
+
+        public int SampleRate => 16000;
+
+        public IReadOnlyList<string> SupportedLanguages => languages;
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Language = options?.Language;
+            await foreach (var piece in audio.WithCancellation(cancellationToken))
+            {
+                Frames += piece.FrameCount;
+            }
+
+            yield return new SpeechRecognitionUpdate { Kind = SpeechRecognitionUpdateKind.Final, Text = "", Language = Language };
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

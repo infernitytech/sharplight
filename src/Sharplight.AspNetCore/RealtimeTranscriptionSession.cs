@@ -198,6 +198,8 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
         }
         finally
         {
+            _detector?.Dispose();
+            _detector = null;
             if (_turn is { } open)
             {
                 await open.Cancellation.CancelAsync();
@@ -240,6 +242,7 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
             {
                 // Audio the detector still held belongs before this buffer.
                 await FlushDetectorAsync(previous, cancellationToken);
+                previous.Dispose();
                 _detector = null;
             }
 

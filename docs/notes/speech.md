@@ -18,7 +18,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (venv with speechbrain 1.1.2, torch / torchaudio CPU, soundfile; note `EncoderClassifier.from_hparams(savedir=<model dir>)` drops a
   `label_encoder.ckpt` copy into the folder). `EcapaTdnnGraph` is shared with the Qwen3-TTS / Qwen2.5-Omni speaker encoders: SpeechBrain's batch
   norms (TDNN `<layer>.norm.*`, `asp_bn.*`) are applied only when the weights have running statistics, so those encoders build unchanged.
-  A recognizer gets an automatic language with `WithLanguageIdentifier` (`LanguageIdentifyingRecognizer`); live transcription is passed through.
+  A recognizer gets an automatic language with `WithLanguageIdentifier` (`LanguageIdentifyingRecognizer`); live transcription without a language goes
+  through `LiveLanguageIdentification` (#2876: hold back until `LanguageIdentificationWindow` of speech after an energy onset, identify, replay; leading
+  audio beyond 10 s dropped and update times shifted). The ASP.NET endpoints attach the server's identifier in `SpokenLanguageModels.AttachAsync`
+  (`SharplightServerOptions.LanguageIdentificationModel`); never dispose the wrapper it returns (it disposes the recognizer). 1 s of speech was enough
+  for en / fr / pl on the test clips (`A_live_transcription_gets_its_language_from_the_first_second_of_speech`).
   Whisper path (#2877): `EncoderDecoderSpeechRecognizer.GetService` hands out an `EncoderDecoderLanguageIdentifier` when `CanDetectLanguage`
   (shares the network and gate; `LanguageLogitsAsync` = the first window's `LanguageLogits`, the same step as `DetectLanguage`). Both identifiers
   rank through `SpokenLanguageRanking` (candidates, softmax). Test: Speech.Tests `WhisperLanguageIdentifierTests` against
@@ -26,7 +30,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
-  the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
+  the silero-vad 6.3 wheel (the file the docs long called "v5" is 6.3's); #2873 added `silero-vad/v5.1.2/silero_vad.onnx` and `v6.3/silero_vad.onnx` (wheels),
+  whisper.cpp's `ggml-silero-v5.1.2.bin` / `v6.2.0.bin` (huggingface.co/ggml-org/whisper-vad), transcribe.cpp's `silero-vad-v6.2-F32.gguf`
+  (handy-computer/silero-vad-v6.2-gguf) and `silero-vad-v6.3.gguf` (`tools/audio-reference/silero_vad_gguf.py` from the op15 export), with streaming
+  references from `reference_silero_stream.py` (artifact `refs/silero-vad-issue-2873.tar.gz`, extract into `~/models/audio-models`); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
   silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
   `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
   Demucs Hub layout (#863, `DemucsImporter`): `htdemucs_ft` / `htdemucs_6s` = adefossez/HTDemucs-ft / -6s as downloaded (bag yaml + `<sig>.safetensors`); a bag's

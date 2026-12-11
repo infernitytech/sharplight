@@ -73,6 +73,7 @@ export async function usage(): Promise<void> {
     Float32Array | undefined;
   (await model.embedAudioText(['a dog barking'])).dimensions satisfies number;
   (await model.classifyAudio(await readWav('a.wav'), ['a dog barking'], { topK: 1 })).labels[0]?.score satisfies number | undefined;
+  (await model.identifyLanguage(await readWav('a.wav'), { candidates: ['en', 'de'], topK: 1 })).language satisfies string | null;
   (await model.separateAudio(await readWav('a.wav'), { overlap: 0.25, onProgress: (p) => p.fraction })).stems[0]?.name satisfies
     string | undefined;
   const codes = await model.encodeAudio(await readWav('a.wav'), { codebooks: 4 });

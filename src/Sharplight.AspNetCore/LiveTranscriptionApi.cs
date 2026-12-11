@@ -56,7 +56,9 @@ internal static class LiveTranscriptionApi
         using (lease)
         using (slot)
         {
-            var recognizer = slot.Client;
+            // A recognizer that needs a language gets the server's spoken-language identifier for streams without one (#2876).
+            var (recognizer, languageLease) = await SpokenLanguageModels.AttachAsync(http, slot.Client);
+            using var _ = languageLease;
             int rate = inputRate ?? recognizer.SampleRate;
             SharplightRequestFeature.Of(http)?.MarkStreaming();
             string? protocol = http.WebSockets.WebSocketRequestedProtocols.Contains(AudioConversationApi.Subprotocol) ? AudioConversationApi.Subprotocol : null;

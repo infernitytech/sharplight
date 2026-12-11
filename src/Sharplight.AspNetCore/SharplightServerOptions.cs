@@ -90,4 +90,14 @@ public sealed class SharplightServerOptions
     /// container's unkeyed detector, else the energy rule). The request context's <see cref="SharplightRequestContext.VoiceActivityModel"/> overrides it.
     /// </summary>
     public string? VoiceActivityModel { get; set; }
+
+    /// <summary>
+    /// The spoken-language identification model that names the language of transcription requests without one (no <c>language</c>, or <c>auto</c>) to recognizers
+    /// that need one (#2876: <see cref="Speech.ISpeechRecognizer.RequiresLanguage"/>, e.g. Canary, Nemotron, Cohere Transcribe) on <c>/v1/audio/transcriptions</c>
+    /// (upload and live WebSocket) and <c>/v1/realtime</c>: a <c>spoken-language-identification</c> model of the host (with <see cref="ServeHostModels"/>, e.g.
+    /// SpeechBrain's ECAPA VoxLingua107) or an <see cref="Speech.ISpokenLanguageIdentifier"/> registered under that key. <see langword="null"/> (default) = the
+    /// container's unkeyed identifier, if any; a name this server does not serve is skipped (such requests then fail as before). The request context's
+    /// <see cref="SharplightRequestContext.LanguageIdentificationModel"/> overrides it.
+    /// </summary>
+    public string? LanguageIdentificationModel { get; set; }
 }

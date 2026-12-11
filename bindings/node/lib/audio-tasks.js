@@ -174,6 +174,34 @@ export function classifyAudio(handle, audio, labels, options) {
   );
 }
 
+/**
+ * Identifies the spoken language of a recording (task "spoken-language-identification"): languages best first with probabilities. Options:
+ * candidates (restrict the answer, reported in their spelling and renormalized; none or empty = every language), topK, signal.
+ */
+export function identifyLanguage(handle, audio, options) {
+  const candidates = typeof options.candidates === 'string' ? [options.candidates] : Array.from(options.candidates ?? []);
+  return run(
+    'sharplight_model_identify_language',
+    options,
+    (arena, cancellation) => [
+      handle,
+      ...audioArgs(arena, audio),
+      arena.struct(native.LanguageIdOptions, {
+        struct_size: native.LanguageIdOptions.size,
+        cancellation,
+        candidates: arena.strs(candidates, 'a candidate'),
+        candidate_count: candidates.length,
+        top_k: options.topK ?? 0,
+      }),
+    ],
+    (pointer) => {
+      const raw = native.read(pointer, native.AudioClassificationResult);
+      const languages = labelScores(raw.labels, raw.label_size, raw.label_count);
+      return { languages, language: languages[0]?.label ?? null, totalMs: raw.total_ms };
+    },
+  );
+}
+
 /** Separates a mixture into stems (task "audio-separation": Demucs). Options: overlap, onProgress, output, signal. */
 export function separateAudio(handle, audio, options) {
   return run(

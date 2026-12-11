@@ -210,7 +210,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `ocr` | `ITextRecognizer` | `RecognizeAsync(RgbImage)` | - | `TextRecognitionOptions` (max tokens, `Mode`, `Input`) | `TextRecognitionResult` (text, `TextRegion`s with optional boxes); `Modes` lists a prompted model's modes; also implemented by decoder-only vision-language recognizers (GLM-OCR: modes `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(RgbImage)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `RgbImage` at `Scale` times the size |
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
-| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `GetProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
+| `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `GetProbabilitiesAsync`, `CreateStream` → `IVoiceActivityStream` (live audio, frame by frame) | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `spoken-language-identification` | `ISpokenLanguageIdentifier` | `IdentifyAsync(AudioBuffer)` | - | `SpokenLanguageIdentificationOptions` (candidate languages, top k) | `SpokenLanguageIdentification` (`Language`, `Probability`, ranked `LabelScore`s) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(RgbImage)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentationResult` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
 | `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `AudioEmbeddingResult` (`Embedding`), `AudioClassification` |
@@ -450,9 +450,14 @@ CodecCodes codes = await codec.EncodeAsync(decoder.Decode("talk.wav"), new Audio
 AudioBuffer again = await codec.DecodeAsync(codes);
 ```
 
-`voice-activity` models (Silero VAD v5, imported from its 16 kHz ONNX export by `Sharplight.Import.SileroVad`) have one component whose stateful graph `vad_step` runs once
-per 512-sample frame (the frame with the 64 samples before it, and the recurrent state in and out). `IVoiceActivityDetector.GetProbabilitiesAsync` returns the frame
-probabilities, `DetectAsync` the segments (`SpeechSegmentation.FromProbabilities` is the reference implementation's hysteresis, minimum durations, padding and splitting
+`voice-activity` models (Silero VAD 5.x and 6.x: every ONNX export of the silero-vad package and whisper.cpp's `ggml-silero-v*.bin` through `Sharplight.Import.SileroVad`,
+transcribe.cpp's GGUF (`silero-vad-v6.2-F32.gguf`) through the GGUF importer) have one component whose stateful graph `vad_step` runs once
+per 512-sample frame (the frame with the 64 samples before it, and the recurrent state in and out). `IVoiceActivityDetector.CreateStream(sampleRate)` (#2873) starts a
+stateful frame-by-frame analysis of live audio: push mono samples in pieces of any size (`Push(span)` on the caller's thread, `Push(span, probabilities)` without
+allocating, `ProcessAsync` off it) and get the probabilities of the frames each piece completed; the LSTM state and the context samples carry over, so the
+probabilities do not depend on the piece sizes. Audio at another rate is resampled on the fly; `Flush` completes the last frame with zeros at the end of an audio,
+`Reset` starts over. Several streams of one detector may run at once (their frames are serialized). `IVoiceActivityDetector.GetProbabilitiesAsync` returns the frame
+probabilities of a whole buffer (one stream over it, flushed), `DetectAsync` the segments (`SpeechSegmentation.FromProbabilities` is the reference implementation's hysteresis, minimum durations, padding and splitting
 of overlong segments, usable with any detector). Long-form speech recognition can use a detector as pre-segmentation:
 `new SpeechRecognitionOptions { VoiceActivity = new() }` (a non-null `VoiceActivityDetectionOptions` turns it on; the detector is the container's, see "Registration" below, or one attached with `recognizer.WithVoiceActivityDetector(detector)`) transcribes only the speech, in windows of at most 30 s that start
 at speech, with segment and word times on the recording's timeline.
@@ -465,7 +470,15 @@ first 30 s) and returns the languages, best first, as `LabelScore`s (`Label` an 
 `SpokenLanguageIdentificationOptions.Candidates` (codes, locales or English names, e.g. a recognizer's `SupportedLanguages`) only those count, renormalized and
 reported in the candidates' spelling. `recognizer.WithLanguageIdentifier(identifier)` gives a recognizer that needs a language (`RequiresLanguage`: Canary,
 Nemotron, Cohere Transcribe) an automatic one: a request without `Language` (or "auto") runs with the identified language; requests with a language,
-translations, recognizers that detect the language themselves and live transcription are passed through. On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
+translations and recognizers that detect the language themselves are passed through. A live transcription (`TranscribeLiveAsync`) without a language holds
+its audio back until `LiveTranscriptionOptions.LanguageIdentificationWindow` (default 1 s) of speech arrived after the onset (the first 20 ms frame above
+-40 dBFS; the identifier also hears the 250 ms before it), then starts the recognizer's live transcription in the identified language and replays the held-back
+audio first, so nothing is lost and the first update comes that much later (#2876); the language then holds for the stream. Leading audio before the onset beyond
+10 s is dropped, with the update times still counted from the stream's start. Over HTTP, `SharplightServerOptions.LanguageIdentificationModel` (per request
+`SharplightRequestContext.LanguageIdentificationModel`) names the identifier that `/v1/audio/transcriptions` (upload and live WebSocket) and `/v1/realtime` attach
+to recognizers that need a language: a `spoken-language-identification` model of the host (leased with the request, no second admission) or an identifier
+registered under that key; without a name, the container's unkeyed `ISpokenLanguageIdentifier`. A name the server does not serve is skipped (such requests then
+fail as before). On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
 A multilingual Whisper recognizer (`CanDetectLanguage`) is a spoken-language identifier too (#2877): `recognizer.GetService(typeof(ISpokenLanguageIdentifier))`
 returns one over the recognizer's own network (owned by the recognizer; null on English-only models) — the encoder over the first 30 s and one decoder step from
 the start token, the softmax over the language tokens (the step the recognizer's own detection takes the argmax of; it matches transformers' `detect_language`
@@ -1369,9 +1382,10 @@ another `intent` is 400, another session type an `error` event (spoken conversat
   `SharplightRequestContext.VoiceActivityModel`, same lookup) when this server serves it — a default it does not serve (another node of a
   cluster holds it) is skipped silently; the container's `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero).
   `session.*` events echo the client's name as `turn_detection.model`. With a detector a frame is speech when a detector frame overlapping it reaches `threshold`
-  (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
-  behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
-  the input classifies what is held back first. Without a detector the energy rule above applies.
+  (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The audio runs through one `IVoiceActivityStream` of the
+  detector (#2873), which keeps its state, so a 10 ms frame is classified as soon as the detector frames covering it are complete: turn events lag the
+  input by about one detector frame (Silero: 32 ms); a commit or the end of the input classifies what is held back first (the last detector frame
+  completed with zeros), after which the detector's analysis starts over. Without a detector the energy rule above applies.
 - **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
   `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
   deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`

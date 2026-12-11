@@ -277,7 +277,8 @@ const music = await generator.generateAudio('rain on a roof', {
 await writeWav('rain.wav', music);
 ```
 
-`embedAudio` / `embedAudioText` (CLAP) and `classifyAudio(audio, labels)` (zero-shot tagging), `separateAudio` (Demucs stems) and
+`embedAudio` / `embedAudioText` (CLAP) and `classifyAudio(audio, labels)` (zero-shot tagging), `identifyLanguage(audio, { candidates, topK })`
+(spoken language: `.language`, ranked `.languages`), `separateAudio` (Demucs stems) and
 `generateMusic` (MusicGen, with `melody` and preview `onAudio`) work the same way.
 
 ### Output buffers

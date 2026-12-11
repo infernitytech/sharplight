@@ -361,6 +361,13 @@ public:
         return detail::classify_audio(state_->handle, audio, labels, options);
     }
 
+    /// Identifies the spoken language of a recording (any rate and channel count; up to the model's first 30 s are analyzed) on a
+    /// spoken-language identification model (task "spoken-language-identification"): the languages best first with their probabilities.
+    /// Throws Status::invalid_argument when no candidate is one of the model's languages.
+    LanguageIdentification identify_language(const Audio &audio, const LanguageIdOptions &options = {}) const {
+        return detail::identify_language(state_->handle, audio, options);
+    }
+
     /// Separates a mixture into its stems on a separation model (task "audio-separation": Demucs), at the model's rate and channels.
     /// `on_progress` (may be empty) runs on this thread after every segment.
     Separation separate_audio(const Audio &audio, const SeparationOptions &options = {},

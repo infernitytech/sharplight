@@ -2,11 +2,14 @@
 // SHARPLIGHT_TEST_* model variables) audio embeddings, separation and music generation. Each test skips without what it needs.
 //   SHARPLIGHT_TEST_VAD_MODEL, _CODEC_MODEL, _AUDIO_GENERATION_MODEL   default ~/models/python-tests/{silero,encodec,stable-audio}.slm
 //   SHARPLIGHT_TEST_AUDIO_EMBED_MODEL, _SEPARATION_MODEL, _MUSIC_MODEL no default
+//   SHARPLIGHT_TEST_LANGUAGE_ID_MODEL   default ~/models/audio-models/lang-id-voxlingua107-ecapa.slm (artifact
+//                                      models/lang-id-voxlingua107-ecapa.tar.gz, converted with sharplight-convert convert)
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { readWav } from '../index.js';
+import { identifyLanguage } from '../lib/audio-tasks.js';
 import { createEngine, loadModel, models, modelPath, rejectsWith, skipWithout, tone } from './helpers.js';
 
 const pythonTests = path.join(models, 'python-tests');
@@ -17,6 +20,8 @@ const generationPath = modelPath('AUDIO_GENERATION_MODEL', path.join(pythonTests
 const embedPath = modelPath('AUDIO_EMBED_MODEL', null);
 const separationPath = modelPath('SEPARATION_MODEL', null);
 const musicPath = modelPath('MUSIC_MODEL', null);
+const languageIdPath = modelPath('LANGUAGE_ID_MODEL', path.join(models, 'audio-models', 'lang-id-voxlingua107-ecapa.slm'));
+const frenchPath = modelPath('FRENCH_WAV', path.join(models, 'audio', 'fleurs-fr-1913-cut.wav'));
 
 describe('audio tasks', { skip: skipWithout() }, () => {
   let engine;
@@ -87,6 +92,29 @@ describe('audio tasks', { skip: skipWithout() }, () => {
     await assert.rejects(model.detectVoice(tone(1)), (error) => error.name === 'SharplightError' && error.status !== undefined);
     await model.close();
     await rejectsWith(model.encodeAudio(tone(1)), 'invalid_state');
+  });
+
+  test('identifyLanguage checks its arguments', async () => {
+    await rejectsWith(identifyLanguage(null, tone(1), {}), 'invalid_argument');
+    await rejectsWith(identifyLanguage(null, tone(1), { candidates: [42] }), 'invalid_argument');
+  });
+
+  test('identifyLanguage ranks the spoken languages', { skip: skipWithout(languageIdPath, recordingPath, frenchPath) }, async () => {
+    const model = await loadModel(engine, languageIdPath, 'spoken-language-identification');
+    const result = await model.identifyLanguage(await readWav(recordingPath), { topK: 3 });
+    assert.equal(result.language, 'en');
+    assert.equal(result.languages.length, 3);
+    assert.ok(result.languages[0].score > 0.5 && result.languages[0].score >= result.languages[1].score && result.totalMs > 0);
+    const french = await model.identifyLanguage(await readWav(frenchPath));
+    assert.equal(french.language, 'fr');
+    assert.ok(french.languages.length > 100);
+    const restricted = await model.identifyLanguage(await readWav(recordingPath), { candidates: ['de', 'en-US'] });
+    assert.deepEqual(
+      restricted.languages.map((l) => l.label),
+      ['en-US', 'de'],
+    );
+    assert.ok(Math.abs(restricted.languages[0].score + restricted.languages[1].score - 1) < 1e-4);
+    await rejectsWith(model.identifyLanguage(tone(1), { candidates: ['klingon'] }), 'invalid_argument');
   });
 
   test('generateAudio is reproducible and reports progress', { skip: skipWithout(generationPath) }, async () => {

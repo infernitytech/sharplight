@@ -2712,6 +2712,32 @@ const _: () = {
     ["Offset of field: sharplight_vad_result::duration_ms"][::std::mem::offset_of!(sharplight_vad_result, duration_ms) - 48usize];
     ["Offset of field: sharplight_vad_result::total_ms"][::std::mem::offset_of!(sharplight_vad_result, total_ms) - 56usize];
 };
+#[repr(C)]
+#[derive(Debug)]
+pub struct sharplight_vad_stream {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct sharplight_vad_stream_info {
+    pub struct_size: u32,
+    pub sample_rate: u32,
+    pub detector_sample_rate: u32,
+    pub frame_samples: u32,
+    pub frame_ms: f64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of sharplight_vad_stream_info"][::std::mem::size_of::<sharplight_vad_stream_info>() - 24usize];
+    ["Alignment of sharplight_vad_stream_info"][::std::mem::align_of::<sharplight_vad_stream_info>() - 8usize];
+    ["Offset of field: sharplight_vad_stream_info::struct_size"][::std::mem::offset_of!(sharplight_vad_stream_info, struct_size) - 0usize];
+    ["Offset of field: sharplight_vad_stream_info::sample_rate"][::std::mem::offset_of!(sharplight_vad_stream_info, sample_rate) - 4usize];
+    ["Offset of field: sharplight_vad_stream_info::detector_sample_rate"]
+        [::std::mem::offset_of!(sharplight_vad_stream_info, detector_sample_rate) - 8usize];
+    ["Offset of field: sharplight_vad_stream_info::frame_samples"]
+        [::std::mem::offset_of!(sharplight_vad_stream_info, frame_samples) - 12usize];
+    ["Offset of field: sharplight_vad_stream_info::frame_ms"][::std::mem::offset_of!(sharplight_vad_stream_info, frame_ms) - 16usize];
+};
 pub const SHARPLIGHT_LONG_AUDIO_FIRST: _bindgen_ty_41 = 0;
 pub const SHARPLIGHT_LONG_AUDIO_AVERAGE: _bindgen_ty_41 = 1;
 pub const SHARPLIGHT_LONG_AUDIO_FUSION: _bindgen_ty_41 = 2;
@@ -2792,6 +2818,34 @@ const _: () = {
         [::std::mem::offset_of!(sharplight_audio_classification_result, labels) - 16usize];
     ["Offset of field: sharplight_audio_classification_result::total_ms"]
         [::std::mem::offset_of!(sharplight_audio_classification_result, total_ms) - 24usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct sharplight_language_id_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub cancellation: *mut sharplight_cancellation,
+    pub candidates: *const *const ::std::os::raw::c_char,
+    pub candidate_count: usize,
+    pub top_k: i32,
+    pub reserved: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of sharplight_language_id_options"][::std::mem::size_of::<sharplight_language_id_options>() - 40usize];
+    ["Alignment of sharplight_language_id_options"][::std::mem::align_of::<sharplight_language_id_options>() - 8usize];
+    ["Offset of field: sharplight_language_id_options::struct_size"]
+        [::std::mem::offset_of!(sharplight_language_id_options, struct_size) - 0usize];
+    ["Offset of field: sharplight_language_id_options::flags"][::std::mem::offset_of!(sharplight_language_id_options, flags) - 4usize];
+    ["Offset of field: sharplight_language_id_options::cancellation"]
+        [::std::mem::offset_of!(sharplight_language_id_options, cancellation) - 8usize];
+    ["Offset of field: sharplight_language_id_options::candidates"]
+        [::std::mem::offset_of!(sharplight_language_id_options, candidates) - 16usize];
+    ["Offset of field: sharplight_language_id_options::candidate_count"]
+        [::std::mem::offset_of!(sharplight_language_id_options, candidate_count) - 24usize];
+    ["Offset of field: sharplight_language_id_options::top_k"][::std::mem::offset_of!(sharplight_language_id_options, top_k) - 32usize];
+    ["Offset of field: sharplight_language_id_options::reserved"]
+        [::std::mem::offset_of!(sharplight_language_id_options, reserved) - 36usize];
 };
 pub const SHARPLIGHT_SEPARATION_OVERLAP: _bindgen_ty_43 = 1;
 pub type _bindgen_ty_43 = ::std::os::raw::c_uint;
@@ -3812,6 +3866,62 @@ pub struct SharplightLibrary {
         ) -> sharplight_status,
         ::libloading::Error,
     >,
+    pub sharplight_vad_stream_create: Result<
+        unsafe extern "C" fn(
+            model: *mut sharplight_model,
+            sample_rate: u32,
+            stream: *mut *mut sharplight_vad_stream,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_get_info: Result<
+        unsafe extern "C" fn(
+            stream: *mut sharplight_vad_stream,
+            info: *mut sharplight_vad_stream_info,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_frame_count: Result<
+        unsafe extern "C" fn(
+            stream: *mut sharplight_vad_stream,
+            samples: usize,
+            count: *mut usize,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_push: Result<
+        unsafe extern "C" fn(
+            stream: *mut sharplight_vad_stream,
+            samples: *const f32,
+            count: usize,
+            probabilities: *mut f32,
+            capacity: usize,
+            written: *mut usize,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_flush: Result<
+        unsafe extern "C" fn(
+            stream: *mut sharplight_vad_stream,
+            probabilities: *mut f32,
+            capacity: usize,
+            written: *mut usize,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_reset: Result<
+        unsafe extern "C" fn(stream: *mut sharplight_vad_stream, error: *mut *mut ::std::os::raw::c_char) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_vad_stream_destroy: Result<
+        unsafe extern "C" fn(stream: *mut sharplight_vad_stream, error: *mut *mut ::std::os::raw::c_char) -> sharplight_status,
+        ::libloading::Error,
+    >,
     pub sharplight_model_embed_audio: Result<
         unsafe extern "C" fn(
             model: *mut sharplight_model,
@@ -3846,6 +3956,19 @@ pub struct SharplightLibrary {
             labels: *const *const ::std::os::raw::c_char,
             label_count: usize,
             options: *const sharplight_audio_classification_options,
+            result: *mut *mut sharplight_audio_classification_result,
+            error: *mut *mut ::std::os::raw::c_char,
+        ) -> sharplight_status,
+        ::libloading::Error,
+    >,
+    pub sharplight_model_identify_language: Result<
+        unsafe extern "C" fn(
+            model: *mut sharplight_model,
+            samples: *const f32,
+            frames: usize,
+            sample_rate: u32,
+            channels: u32,
+            options: *const sharplight_language_id_options,
             result: *mut *mut sharplight_audio_classification_result,
             error: *mut *mut ::std::os::raw::c_char,
         ) -> sharplight_status,
@@ -4101,9 +4224,17 @@ impl SharplightLibrary {
         let sharplight_model_decide = __library.get(b"sharplight_model_decide\0").map(|sym| *sym);
         let sharplight_model_forecast = __library.get(b"sharplight_model_forecast\0").map(|sym| *sym);
         let sharplight_model_detect_voice = __library.get(b"sharplight_model_detect_voice\0").map(|sym| *sym);
+        let sharplight_vad_stream_create = __library.get(b"sharplight_vad_stream_create\0").map(|sym| *sym);
+        let sharplight_vad_stream_get_info = __library.get(b"sharplight_vad_stream_get_info\0").map(|sym| *sym);
+        let sharplight_vad_stream_frame_count = __library.get(b"sharplight_vad_stream_frame_count\0").map(|sym| *sym);
+        let sharplight_vad_stream_push = __library.get(b"sharplight_vad_stream_push\0").map(|sym| *sym);
+        let sharplight_vad_stream_flush = __library.get(b"sharplight_vad_stream_flush\0").map(|sym| *sym);
+        let sharplight_vad_stream_reset = __library.get(b"sharplight_vad_stream_reset\0").map(|sym| *sym);
+        let sharplight_vad_stream_destroy = __library.get(b"sharplight_vad_stream_destroy\0").map(|sym| *sym);
         let sharplight_model_embed_audio = __library.get(b"sharplight_model_embed_audio\0").map(|sym| *sym);
         let sharplight_model_embed_audio_text = __library.get(b"sharplight_model_embed_audio_text\0").map(|sym| *sym);
         let sharplight_model_classify_audio = __library.get(b"sharplight_model_classify_audio\0").map(|sym| *sym);
+        let sharplight_model_identify_language = __library.get(b"sharplight_model_identify_language\0").map(|sym| *sym);
         let sharplight_model_separate_audio = __library.get(b"sharplight_model_separate_audio\0").map(|sym| *sym);
         let sharplight_model_encode_audio = __library.get(b"sharplight_model_encode_audio\0").map(|sym| *sym);
         let sharplight_model_decode_audio = __library.get(b"sharplight_model_decode_audio\0").map(|sym| *sym);
@@ -4175,9 +4306,17 @@ impl SharplightLibrary {
             sharplight_model_decide,
             sharplight_model_forecast,
             sharplight_model_detect_voice,
+            sharplight_vad_stream_create,
+            sharplight_vad_stream_get_info,
+            sharplight_vad_stream_frame_count,
+            sharplight_vad_stream_push,
+            sharplight_vad_stream_flush,
+            sharplight_vad_stream_reset,
+            sharplight_vad_stream_destroy,
             sharplight_model_embed_audio,
             sharplight_model_embed_audio_text,
             sharplight_model_classify_audio,
+            sharplight_model_identify_language,
             sharplight_model_separate_audio,
             sharplight_model_encode_audio,
             sharplight_model_decode_audio,
@@ -4738,6 +4877,76 @@ impl SharplightLibrary {
             error,
         )
     }
+    pub unsafe fn sharplight_vad_stream_create(
+        &self,
+        model: *mut sharplight_model,
+        sample_rate: u32,
+        stream: *mut *mut sharplight_vad_stream,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_create.as_ref().expect("Expected function, got error."))(model, sample_rate, stream, error)
+    }
+    pub unsafe fn sharplight_vad_stream_get_info(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        info: *mut sharplight_vad_stream_info,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_get_info.as_ref().expect("Expected function, got error."))(stream, info, error)
+    }
+    pub unsafe fn sharplight_vad_stream_frame_count(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        samples: usize,
+        count: *mut usize,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_frame_count.as_ref().expect("Expected function, got error."))(stream, samples, count, error)
+    }
+    pub unsafe fn sharplight_vad_stream_push(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        samples: *const f32,
+        count: usize,
+        probabilities: *mut f32,
+        capacity: usize,
+        written: *mut usize,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_push.as_ref().expect("Expected function, got error."))(
+            stream,
+            samples,
+            count,
+            probabilities,
+            capacity,
+            written,
+            error,
+        )
+    }
+    pub unsafe fn sharplight_vad_stream_flush(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        probabilities: *mut f32,
+        capacity: usize,
+        written: *mut usize,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_flush.as_ref().expect("Expected function, got error."))(stream, probabilities, capacity, written, error)
+    }
+    pub unsafe fn sharplight_vad_stream_reset(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_reset.as_ref().expect("Expected function, got error."))(stream, error)
+    }
+    pub unsafe fn sharplight_vad_stream_destroy(
+        &self,
+        stream: *mut sharplight_vad_stream,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_vad_stream_destroy.as_ref().expect("Expected function, got error."))(stream, error)
+    }
     pub unsafe fn sharplight_model_embed_audio(
         &self,
         model: *mut sharplight_model,
@@ -4794,6 +5003,28 @@ impl SharplightLibrary {
             channels,
             labels,
             label_count,
+            options,
+            result,
+            error,
+        )
+    }
+    pub unsafe fn sharplight_model_identify_language(
+        &self,
+        model: *mut sharplight_model,
+        samples: *const f32,
+        frames: usize,
+        sample_rate: u32,
+        channels: u32,
+        options: *const sharplight_language_id_options,
+        result: *mut *mut sharplight_audio_classification_result,
+        error: *mut *mut ::std::os::raw::c_char,
+    ) -> sharplight_status {
+        (self.sharplight_model_identify_language.as_ref().expect("Expected function, got error."))(
+            model,
+            samples,
+            frames,
+            sample_rate,
+            channels,
             options,
             result,
             error,
@@ -5102,9 +5333,11 @@ pub const STRUCT_SIZES: &[(&str, usize)] = &[
     ("sharplight_vad_options", ::std::mem::size_of::<sharplight_vad_options>()),
     ("sharplight_voice_segment", ::std::mem::size_of::<sharplight_voice_segment>()),
     ("sharplight_vad_result", ::std::mem::size_of::<sharplight_vad_result>()),
+    ("sharplight_vad_stream_info", ::std::mem::size_of::<sharplight_vad_stream_info>()),
     ("sharplight_audio_embedding_options", ::std::mem::size_of::<sharplight_audio_embedding_options>()),
     ("sharplight_audio_classification_options", ::std::mem::size_of::<sharplight_audio_classification_options>()),
     ("sharplight_audio_classification_result", ::std::mem::size_of::<sharplight_audio_classification_result>()),
+    ("sharplight_language_id_options", ::std::mem::size_of::<sharplight_language_id_options>()),
     ("sharplight_separation_options", ::std::mem::size_of::<sharplight_separation_options>()),
     ("sharplight_audio_stem", ::std::mem::size_of::<sharplight_audio_stem>()),
     ("sharplight_separation_result", ::std::mem::size_of::<sharplight_separation_result>()),

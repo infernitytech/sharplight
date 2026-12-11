@@ -123,6 +123,27 @@ struct AudioClassification {
     const std::string *label() const noexcept { return labels.empty() ? nullptr : &labels.front().label; }
 };
 
+/// Options of Model::identify_language (sharplight_language_id_options).
+struct LanguageIdOptions {
+    /// The languages the answer may be (ISO 639 codes, BCP-47 locales such as "en-US" or English names), reported in this spelling with
+    /// the probabilities renormalized over them; unknown ones are left out. Empty = every language of the model.
+    std::vector<std::string> candidates;
+    /// The best k languages; 0 = every language.
+    int32_t top_k = 0;
+    std::optional<Cancellation> cancellation;
+};
+
+/// The result of Model::identify_language (a sharplight_audio_classification_result).
+struct LanguageIdentification {
+    /// Best first: `label` the language (an ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its
+    /// position in the model's languages (TaskInfo::languages), `logit` the model's raw output.
+    std::vector<LabelScore> languages;
+    double total_ms = 0;
+
+    /// The most likely language, or nullptr when there is none.
+    const std::string *language() const noexcept { return languages.empty() ? nullptr : &languages.front().label; }
+};
+
 // ---- Separation ----------------------------------------------------------------------------------------------------------------------
 
 /// Options of Model::separate_audio (sharplight_separation_options).
@@ -369,6 +390,19 @@ inline Embeddings embed_audio_text(sharplight_model *model, const std::vector<st
     return audio_embeddings(r, buffers, nullptr);
 }
 
+inline std::vector<LabelScore> audio_labels(const sharplight_audio_classification_result *r) {
+    std::vector<LabelScore> out;
+    const sharplight_label_score *scores = field(r, &sharplight_audio_classification_result::labels);
+    uint32_t stride = field(r, &sharplight_audio_classification_result::label_size);
+    size_t count = scores != nullptr ? field(r, &sharplight_audio_classification_result::label_count) : 0;
+    for (size_t i = 0; i < count; ++i) {
+        const sharplight_label_score *l = at(scores, stride, i);
+        out.push_back({field(l, &sharplight_label_score::index), field(l, &sharplight_label_score::score),
+                       field(l, &sharplight_label_score::logit), str(field(l, &sharplight_label_score::label))});
+    }
+    return out;
+}
+
 inline AudioClassification classify_audio(sharplight_model *model, const Audio &audio, const std::vector<std::string> &labels,
                                           const AudioClassificationOptions &options) {
     std::vector<const char *> items = args(labels, "label");
@@ -383,14 +417,26 @@ inline AudioClassification classify_audio(sharplight_model *model, const Audio &
     });
     Owned<sharplight_audio_classification_result> owned(r);
     AudioClassification out;
-    const sharplight_label_score *scores = field(r, &sharplight_audio_classification_result::labels);
-    uint32_t stride = field(r, &sharplight_audio_classification_result::label_size);
-    size_t count = scores != nullptr ? field(r, &sharplight_audio_classification_result::label_count) : 0;
-    for (size_t i = 0; i < count; ++i) {
-        const sharplight_label_score *l = at(scores, stride, i);
-        out.labels.push_back({field(l, &sharplight_label_score::index), field(l, &sharplight_label_score::score),
-                              field(l, &sharplight_label_score::logit), str(field(l, &sharplight_label_score::label))});
-    }
+    out.labels = audio_labels(r);
+    out.total_ms = field(r, &sharplight_audio_classification_result::total_ms);
+    return out;
+}
+
+inline LanguageIdentification identify_language(sharplight_model *model, const Audio &audio, const LanguageIdOptions &options) {
+    std::vector<const char *> items = args(options.candidates, "candidate");
+    sharplight_language_id_options raw = SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT;
+    raw.cancellation = handle(options.cancellation);
+    raw.candidates = data_or_null(items);
+    raw.candidate_count = items.size();
+    raw.top_k = options.top_k;
+    sharplight_audio_classification_result *r = nullptr;
+    check([&](char **e) {
+        return sharplight_model_identify_language(model, data_or_null(audio.samples), audio.frames(), audio.sample_rate, audio.channels,
+                                                  &raw, &r, e);
+    });
+    Owned<sharplight_audio_classification_result> owned(r);
+    LanguageIdentification out;
+    out.languages = audio_labels(r);
     out.total_ms = field(r, &sharplight_audio_classification_result::total_ms);
     return out;
 }
