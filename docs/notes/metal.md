@@ -260,6 +260,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `conv_cm` on tensor operations (#1139, `CONV_TM`, benchmarks/1139.md, `SHARPLIGHT_CONV_TM=0`): `CONV_FRAG8`'s tiles (64 x 64 / 64 x 128 on 4
   SIMD-groups, 128-row tiles on 8), coordinates of each accumulator element from `conv_tm_at` (row * TBN + column). The split form's
   128-pixel tiles fit once the store needs no staging but ran 2-3x slower (registers). Scaled channels-last stores (`YS`) keep the simdgroup form.
+  Bidirectional attention without tensor operations (M1-M4, #1440, benchmarks/1440.md, `SHARPLIGHT_ATTN_FM_FULL=0`): plain single-sequence
+  self-attention runs `fm`'s simdgroup form with `FULL_ATTN` (scores, P and outputs in fragments, ~9 KiB of threadgroup memory at head size 64)
+  instead of `fa` `FA_FRAG8` (~24 KiB, five barriers per key tile); masks, windows, spans, batched / cross forms and strict f32 stay on `fa`.
+  `fm` reads `KV_STRIDED` K / V through `fa_kv_elem` and scales P by `FM_PH` = 2^14 in this form (as `fa`'s FA_PH, #1813).
   `fa` on tensor operations (#1140, `FA_TM`, benchmarks/1140.md, `SHARPLIGHT_ATTN_FA_TM=0`): the 32 x 32 tiles of `FA_FRAG8` on 4 SIMD-groups,
   output accumulators carried (capacity BQ * roundup(N, 64) / 128 for 4 SIMD-groups, measured as capacity.swift); its V tile is staged
   FA_KVD wide because the product spans KS - 8 columns. Prelude sizes from 1-D array types (`array<T, 32 * KS>`). Without the `faO` staging
