@@ -93,10 +93,42 @@
 #if Q4D_FMT != 61 && Q4D_FMT != 161
 #error "gemm_q4z_moe_decode: Q4D_FMT must be 61 (Q4Z_G32) or 161 (Q4Z_G32C)"
 #endif
+// Warp specialization (#2904): Q4D_WS 1 adds a producer warp that copies every consumer warp's stages into its ring (mbarrier completion),
+// so that the copies never wait for decode / MMA; Q4D_WSB 1: one bulk copy per row and stage (cp.async.bulk, complete_tx), else 16-byte
+// cp.async with cp.async.mbarrier.arrive; Q4D_WSP 1: a persistent grid walking (routing tile, block tile) items with gridDim.x stride.
+#ifndef Q4D_WS
+#define Q4D_WS 0
+#endif
+#ifndef Q4D_WSB
+#define Q4D_WSB 1
+#endif
+#ifndef Q4D_WSP
+#define Q4D_WSP 0
+#endif
+// Q4D_KSV (Q4D_WS): K ranges a consumer warp sums apart and then adds in ascending order, so that a warp over the whole K (Q4D_KS 1,
+// Q4D_KSV 2) gives the same bits as the K split over Q4D_KSV warps (Q4D_KS 2) of the other form.
+#ifndef Q4D_KSV
+#define Q4D_KSV 1
+#endif
+// Q4D_WSF (Q4D_WS, Q4D_KS 1, Q4D_RF 2): two consumer warps per ring, one per weight fragment (DUAL: the rows of w and of w2, the pair's
+// sums meet in shared memory for the store), so that twice the warps decode with the same rings.
+#ifndef Q4D_WSF
+#define Q4D_WSF 0
+#endif
+// Q4D_WSN (Q4D_WS): producer warps; producer i serves rings i, i + Q4D_WSN, .. (each waits for its own rings' slots only).
+#ifndef Q4D_WSN
+#define Q4D_WSN 1
+#endif
+#if Q4D_WSF && (!Q4D_WS || Q4D_KS != 1 || Q4D_RF != 2)
+#error "gemm_q4z_moe_decode: Q4D_WSF needs Q4D_WS, Q4D_KS 1 and Q4D_RF 2"
+#endif
+#if Q4D_KSV > 1 && (!Q4D_WS || (K / 32 / Q4D_KS / Q4D_SG) % Q4D_KSV != 0)
+#error "gemm_q4z_moe_decode: Q4D_KSV needs Q4D_WS and whole stages per range"
+#endif
 // Compact rows: the chunk two stages share (a stage's start inside a chunk) copied once (Q4D_CSHARE 1, see the loop), so a row's stages
-// copy its RB / 16 chunks (+ one per tile and K range), not 10 per 148 bytes.
+// copy its RB / 16 chunks (+ one per tile and K range), not 10 per 148 bytes. Not with Q4D_WS (the slot it would copy into is the producer's).
 #ifndef Q4D_CSHARE
-#define Q4D_CSHARE (Q4D_C && Q4D_STAGES >= 2)
+#define Q4D_CSHARE (Q4D_C && Q4D_STAGES >= 2 && !Q4D_WS)
 #endif
 #if Q4D_CSHARE && (!Q4D_C || Q4D_STAGES < 2)
 #error "gemm_q4z_moe_decode: Q4D_CSHARE needs compact experts and at least 2 stages"
@@ -116,7 +148,7 @@
 #if K % 128 != 0 || (K / 32 / Q4D_KS) % Q4D_SG != 0
 #error "gemm_q4z_moe_decode: K must split into Q4D_KS ranges of whole Q4D_SG-block stages"
 #endif
-#define Q4D_THREADS (Q4D_RT * Q4D_KS * 32)
+#define Q4D_THREADS ((Q4D_RT * Q4D_KS * (1 + Q4D_WSF) + Q4D_WS * Q4D_WSN) * 32)
 // Bytes of a weight row, of a row's stage, the byte offset of 32-value block b in a row (b a multiple of Q4D_SG), 32-value blocks of a
 // warp's K range and its stages.
 #if Q4D_C
@@ -159,7 +191,7 @@
 // over that warp's own ring, idle once its last stage is read (#2894: a static buffer beside the rings grows with Q4D_NT, 16 KB at 8 token
 // fragments, and halved the blocks per SM), or a static buffer where the ring is smaller.
 #define Q4D_RED_BYTES (Q4D_RF * Q4D_NT * 4 * 32 * 4)
-#if Q4D_KS > 1 && Q4D_WARP_BYTES >= Q4D_RED_BYTES
+#if Q4D_KS > 1 && Q4D_WARP_BYTES >= Q4D_RED_BYTES && !Q4D_WS
 #define Q4D_RED_RING 1
 #define Q4D_RED_SLOT(rt, q) ((rt) * Q4D_KS + (q))
 #define Q4D_RED_STRIDE (Q4D_WARP_BYTES / 4 / 32)
@@ -250,6 +282,16 @@ static __device__ __forceinline__ void q4d_cp_wait()
     asm volatile("cp.async.wait_group %0;\n" :: "n"(Pending) : "memory");
 }
 
+#ifndef Q4D_HI16
+#define Q4D_HI16 1
+#endif
+static __device__ __forceinline__ q4d_u32 q4d_fma2(q4d_u32 a, q4d_u32 b, q4d_u32 c)
+{
+    q4d_u32 r;
+    asm("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(r) : "r"(a), "r"(b), "r"(c));
+    return r;
+}
+
 // (1024 + codes) - bias as f16 pairs (codes: nibbles at bits 0 and 16), gemm_kq_native.cu's kq_codes.
 static __device__ __forceinline__ q4d_u32 q4d_codes(q4d_u32 v, q4d_u32 bias)
 {
@@ -273,6 +315,37 @@ static __device__ __forceinline__ q4d_u32 q4d_splat(float f)
     return r;
 }
 
+// The weight pairs of code word w (values 4 c + {0, 2}, 4 c + {1, 3}, then the same + 16) as (q - z) * d: z2 = 1024 + z in both halves,
+// d2 = d in both. q - z is exact in f16 ((1024 + q) - (1024 + z)), so each pair is rounded once, at * d. Q4D_HI16 (#2904): the high
+// nibbles stay in place as 1024 + 16 q (Marlin's form) and fma(1024 + 16 q, 1 / 16, -(64 + z)) = q - z, exact as well (every term and the
+// result are integers below 2^11), so the products are the same bits with one shift per word instead of three.
+// A nibble mask as a value ptxas cannot fold (plus %dynamic_smem_size >> 31, which is 0), so that it stays in a register: as a constant
+// ptxas rematerializes it with a MOV before every LOP3 that also takes 0x64006400 (172 MOVs in a stage of 1,135 instructions, #2904).
+static __device__ __forceinline__ q4d_u32 q4d_mask(q4d_u32 m)
+{
+    q4d_u32 d;
+    asm("mov.u32 %0, %%dynamic_smem_size;\n" : "=r"(d));
+    return m + (d >> 31);
+}
+
+static __device__ __forceinline__ void q4d_pairs(q4d_u32 w, q4d_u32 z2, q4d_u32 d2, q4d_u32* out)
+{
+    const q4d_u32 loMask = q4d_mask(0x000F000Fu), hiMask = q4d_mask(0x00F000F0u);
+    const q4d_u32 w8 = w >> 8;
+    out[0] = q4d_mul2(q4d_codes(w & loMask, z2), d2);
+    out[1] = q4d_mul2(q4d_codes(w8 & loMask, z2), d2);
+#if Q4D_HI16
+    // -(64 + z) = 960 - (1024 + z), exact.
+    q4d_u32 nz;
+    asm("sub.rn.f16x2 %0, %1, %2;\n" : "=r"(nz) : "r"(0x63806380u), "r"(z2));
+    out[2] = q4d_mul2(q4d_fma2((w & hiMask) | 0x64006400u, 0x2C002C00u, nz), d2);
+    out[3] = q4d_mul2(q4d_fma2((w8 & hiMask) | 0x64006400u, 0x2C002C00u, nz), d2);
+#else
+    out[2] = q4d_mul2(q4d_codes((w >> 4) & 0x000F000Fu, z2), d2);
+    out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
+#endif
+}
+
 // The decoded weight pairs of one block row from its d / z word and code word: [0] values 4 c + {0, 2}, [1] 4 c + {1, 3}, [2] and [3]
 // the same + 16.
 static __device__ __forceinline__ void q4d_decode(q4d_u32 dz, q4d_u32 w, q4d_u32* out)
@@ -281,10 +354,7 @@ static __device__ __forceinline__ void q4d_decode(q4d_u32 dz, q4d_u32 w, q4d_u32
     float z;
     asm("cvt.f32.f16 %0, %1;\n" : "=f"(z) : "h"((unsigned short)(dz >> 16)));
     const q4d_u32 z2 = q4d_splat(z + 1024.0f);
-    out[0] = q4d_mul2(q4d_codes(w & 0x000F000Fu, z2), d2);
-    out[1] = q4d_mul2(q4d_codes((w >> 8) & 0x000F000Fu, z2), d2);
-    out[2] = q4d_mul2(q4d_codes((w >> 4) & 0x000F000Fu, z2), d2);
-    out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
+    q4d_pairs(w, z2, d2, out);
 }
 
 // The same from a compact block row (Q4D_C): dw the row's four words of f16 scales d[8] (bytes 64..79 of its 148-byte block), zw its word
@@ -295,19 +365,55 @@ static __device__ __forceinline__ void q4d_decode_c(const q4d_u32 (&dw)[4], q4d_
     const q4d_u32 d2 = __byte_perm(dw[gi / 2], 0, (gi & 1) ? 0x3232 : 0x1010);
     const q4d_u32 z = (zw >> (4 * gi)) & 0xFu;
     const q4d_u32 z2 = 0x64006400u | (z * 0x00010001u);
-    out[0] = q4d_mul2(q4d_codes(w & 0x000F000Fu, z2), d2);
-    out[1] = q4d_mul2(q4d_codes((w >> 8) & 0x000F000Fu, z2), d2);
-    out[2] = q4d_mul2(q4d_codes((w >> 4) & 0x000F000Fu, z2), d2);
-    out[3] = q4d_mul2(q4d_codes((w >> 12) & 0x000F000Fu, z2), d2);
+    q4d_pairs(w, z2, d2, out);
 }
 
 // One ring stage of a warp with NTL token fragments: per 32-value block b of the stage, the token fragments' B pairs of x (values
 // 4 c + {0, 2} / {1, 3}, then the same + 16; fragments below Q4D_XNT from cur[b], loaded a stage ahead, the others at use from xs: the
 // rows at this stage's first block), each weight fragment's decoded rows g and g + 8 (ring slot buf; compact: the stage at byte off[f] of
 // the fragment's rows) and their MMAs into acc for the live token fragments (the first always; dead ones load and multiply nothing).
-template <int NTL>
-static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], const q4d_u8* buf, const uint2 (&cur)[Q4D_SG][Q4D_XB][2],
-    const q4d_u8* const (&xs)[Q4D_NT], q4d_u32 liveFragments, q4d_u32 g, q4d_u32 c, const q4d_u32 (&off)[Q4D_RF])
+// The words a lane reads of a ring stage slot (h 0: row g, 1: row g + 8 of fragment f; stage block b).
+struct q4d_slot_words
+{
+    const q4d_u8* buf;
+    const q4d_u32 (&off)[Q4D_RF];
+    q4d_u32 g, c;
+
+    __device__ __forceinline__ const q4d_u8* row(int f, int h) const
+    {
+        return buf + (f * 16 + g + 8 * h) * Q4D_SRS + off[f];
+    }
+#if Q4D_C
+    // Block b's code word, the scale words (i 0..3) and the zero-point word of 256-value block a.
+    __device__ __forceinline__ q4d_u32 code(int f, int b, int h) const
+    {
+        const int gi = b % 8;
+        return *(const q4d_u32*)(row(f, h) + b / 8 * 148 + 16 * gi + (gi >= 4 ? 20 : 0) + 4 * c);
+    }
+    __device__ __forceinline__ q4d_u32 scale(int f, int a, int h, int i) const
+    {
+        return *(const q4d_u32*)(row(f, h) + a * 148 + 64 + 4 * i);
+    }
+    __device__ __forceinline__ q4d_u32 zero(int f, int a, int h) const
+    {
+        return *(const q4d_u32*)(row(f, h) + a * 148 + 80);
+    }
+#else
+    // Block b's code word and d / z word.
+    __device__ __forceinline__ q4d_u32 code(int f, int b, int h) const
+    {
+        return *(const q4d_u32*)(row(f, h) + b * 20 + 4 + 4 * c);
+    }
+    __device__ __forceinline__ q4d_u32 dz(int f, int b, int h) const
+    {
+        return *(const q4d_u32*)(row(f, h) + b * 20);
+    }
+#endif
+};
+
+template <int NTL, typename Words, int FR = Q4D_RF>
+static __device__ __forceinline__ void q4d_stage(float (&acc)[FR][NTL][4], const Words& words, const uint2 (&cur)[Q4D_SG][Q4D_XB][2],
+    const q4d_u8* const (&xs)[Q4D_NT], q4d_u32 liveFragments)
 {
     // The at-use fragments' x of block b + 1, loaded while block b computes.
     uint2 ahead[2][NTL][2];
@@ -316,16 +422,20 @@ static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], c
         for (int j = Q4D_XNT; j < NTL; j++)
         {
             ahead[b & 1][j][0] = ahead[b & 1][j][1] = make_uint2(0, 0);
+#ifndef Q4D_ABL_NOX
             if (j < liveFragments)
             {
                 ahead[b & 1][j][0] = q4d_ldx(xs[j] + b * 64);
                 ahead[b & 1][j][1] = q4d_ldx(xs[j] + b * 64 + 32);
             }
+#else
+            ahead[b & 1][j][0] = make_uint2((q4d_u32)(size_t)xs[j], b);
+#endif
         }
     };
     atUse(0);
 #if Q4D_C
-    q4d_u32 dlo[Q4D_RF][4], dhi[Q4D_RF][4], zlo[Q4D_RF], zhi[Q4D_RF];
+    q4d_u32 dlo[FR][4], dhi[FR][4], zlo[FR], zhi[FR];
 #endif
 #pragma unroll
     for (int b = 0; b < Q4D_SG; b++)
@@ -355,33 +465,28 @@ static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], c
             xb[j][3] = __byte_perm(v1.x, v1.y, 0x7632);
         }
 #pragma unroll
-        for (int f = 0; f < Q4D_RF; f++)
+        for (int f = 0; f < FR; f++)
         {
             q4d_u32 lo[4], hi[4];
 #if Q4D_C
             const int gi = b % 8;
-            const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + off[f] + b / 8 * 148;
-            const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
             if (gi == 0)
             {
                 // The scales and zero points of the 256-value block, once for its 8 groups.
 #pragma unroll
                 for (int i = 0; i < 4; i++)
                 {
-                    dlo[f][i] = *(const q4d_u32*)(r0 + 64 + 4 * i);
-                    dhi[f][i] = *(const q4d_u32*)(r1 + 64 + 4 * i);
+                    dlo[f][i] = words.scale(f, b / 8, 0, i);
+                    dhi[f][i] = words.scale(f, b / 8, 1, i);
                 }
-                zlo[f] = *(const q4d_u32*)(r0 + 80);
-                zhi[f] = *(const q4d_u32*)(r1 + 80);
+                zlo[f] = words.zero(f, b / 8, 0);
+                zhi[f] = words.zero(f, b / 8, 1);
             }
-            const int codes = 16 * gi + (gi >= 4 ? 20 : 0) + 4 * c;
-            q4d_decode_c(dlo[f], zlo[f], gi, *(const q4d_u32*)(r0 + codes), lo);
-            q4d_decode_c(dhi[f], zhi[f], gi, *(const q4d_u32*)(r1 + codes), hi);
+            q4d_decode_c(dlo[f], zlo[f], gi, words.code(f, b, 0), lo);
+            q4d_decode_c(dhi[f], zhi[f], gi, words.code(f, b, 1), hi);
 #else
-            const q4d_u8* r0 = buf + (f * 16 + g) * Q4D_SRS + b * 20;
-            const q4d_u8* r1 = r0 + 8 * Q4D_SRS;
-            q4d_decode(*(const q4d_u32*)r0, *(const q4d_u32*)(r0 + 4 + 4 * c), lo);
-            q4d_decode(*(const q4d_u32*)r1, *(const q4d_u32*)(r1 + 4 + 4 * c), hi);
+            q4d_decode(words.dz(f, b, 0), words.code(f, b, 0), lo);
+            q4d_decode(words.dz(f, b, 1), words.code(f, b, 1), hi);
 #endif
 #pragma unroll
             for (int j = 0; j < NTL; j++)
@@ -395,6 +500,32 @@ static __device__ __forceinline__ void q4d_stage(float (&acc)[Q4D_RF][NTL][4], c
             }
         }
     }
+}
+
+// Synchronizes the Q4D_KS warps of row tile rt (the K split's partial sums): the whole block, or with Q4D_WS (where the producer warp
+// does not take part) named barrier 1 + rt of the row tile's warps.
+// Named barrier 1 + rt of Threads threads, as an immediate id (a register id makes ptxas reserve all 16 barriers, which caps the blocks
+// per SM at one).
+template <int Threads, int I = 0>
+static __device__ __forceinline__ void q4d_named_sync(q4d_u32 rt)
+{
+    if (rt == I)
+    {
+        asm volatile("bar.sync %0, %1;\n" :: "n"(1 + I), "n"(Threads) : "memory");
+    }
+    if constexpr (I + 1 < Q4D_RT)
+    {
+        q4d_named_sync<Threads, I + 1>(rt);
+    }
+}
+
+static __device__ __forceinline__ void q4d_split_sync(q4d_u32 rt)
+{
+#if Q4D_WS
+    q4d_named_sync<Q4D_KS * 32>(rt);
+#else
+    __syncthreads();
+#endif
 }
 
 // The end of a block tile (NTL token fragments): the K split's partial sums of the row tile (rt, ks) through red ((Q4D_KS - 1) slots of 32 lanes' accumulators
@@ -422,7 +553,7 @@ static __device__ __forceinline__ void q4d_finish(const Q4dParams& p, float (&ac
             }
         }
     }
-    __syncthreads();
+    q4d_split_sync(rt);
     if (ks == 0)
     {
 #pragma unroll
@@ -495,6 +626,7 @@ struct q4d_width
     static constexpr int value = W;
 };
 
+#if !Q4D_WS
 extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4dParams p)
 {
     const q4d_u32 lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
@@ -671,7 +803,7 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
                     }
                 }
 #endif
-                q4d_stage<NTL>(acc, ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES, cur, xs, liveFragments, g, c, off);
+                q4d_stage<NTL>(acc, q4d_slot_words{ring + (s % Q4D_STAGES) * Q4D_STAGE_BYTES, off, g, c}, cur, xs, liveFragments);
                 // Every lane has read the slot before the next iteration's copies overwrite it.
                 __syncwarp();
 #pragma unroll
@@ -684,7 +816,42 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
                         cur[b][j][1] = next[b][j][1];
                     }
                 }
+#if Q4D_KSV > 1
+                if ((s + 1) % (Q4D_NST / Q4D_KSV) == 0)
+                {
+                    // The end of a K range: its sums onto those of the ranges before, in ascending order, as the K split adds them.
+#pragma unroll
+                    for (int f = 0; f < Q4D_RF; f++)
+                    {
+#pragma unroll
+                        for (int j = 0; j < NTL; j++)
+                        {
+#pragma unroll
+                            for (int e = 0; e < 4; e++)
+                            {
+                                sum[f][j][e] = s + 1 == Q4D_NST / Q4D_KSV ? acc[f][j][e] : sum[f][j][e] + acc[f][j][e];
+                                acc[f][j][e] = 0.0f;
+                            }
+                        }
+                    }
+                }
+#endif
             }
+#if Q4D_KSV > 1
+#pragma unroll
+            for (int f = 0; f < Q4D_RF; f++)
+            {
+#pragma unroll
+                for (int j = 0; j < NTL; j++)
+                {
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        acc[f][j][e] = sum[f][j][e];
+                    }
+                }
+            }
+#endif
             q4d_u32 storeItems[NTL][2];
 #pragma unroll
             for (int j = 0; j < NTL; j++)
@@ -710,3 +877,392 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
         run(q4d_width<(Q4D_NT < 2 ? Q4D_NT : 2)>());
     }
 }
+#else
+// Q4D_WS (#2904): the warp-specialized form. Warps 0 .. Q4D_RT * Q4D_KS - 1 are the consumers (the rows, K ranges, decode, MMAs, sums
+// and stores of the form above, unchanged), the last warp the producer: for each of the block's items (routing tile, block tile) it copies
+// stage s of every consumer warp into that warp's ring slot as soon as the warp has released it (empty barrier), in stage order across the
+// warps, and the copies complete the slot's full barrier. So the copies of the next stages, and of the block's next item, are in flight
+// while the consumers decode, multiply, add their K split and store, and only the producer waits for them. Each ring slot holds a stage's
+// 16-byte chunks as the form above does (compact rows: the chunks around the stage, no chunk shared between stages).
+static __device__ __forceinline__ void q4d_bar_init(q4d_u32 bar, q4d_u32 count)
+{
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(bar), "r"(count) : "memory");
+}
+
+static __device__ __forceinline__ void q4d_bar_wait(q4d_u32 bar, q4d_u32 parity)
+{
+    asm volatile("{\n .reg .pred p;\n Q4D_WAIT_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra Q4D_WAIT_%=;\n}\n"
+                 :: "r"(bar), "r"(parity) : "memory");
+}
+
+static __device__ __forceinline__ void q4d_bar_arrive(q4d_u32 bar)
+{
+    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(bar) : "memory");
+}
+
+#if __CUDACC_VER_MAJOR__ > 12 || (__CUDACC_VER_MAJOR__ == 12 && __CUDACC_VER_MINOR__ >= 8)
+#define Q4D_DST "shared::cta"
+#else
+#define Q4D_DST "shared::cluster"
+#endif
+
+#if Q4D_WSF
+// The store of a Q4D_WSF warp (NTL token fragments): fragment half fh of row tile rt (DUAL: fh 0 the rows of w, 1 those of w2, whose sums
+// reach the w warp through pair; else rows n0 + 16 fh ..), the same outputs and epilogue as q4d_finish.
+template <int NTL>
+static __device__ __forceinline__ void q4d_finish_half(const Q4dParams& p, float (&acc)[NTL][4], float* pair, q4d_u32 rt, q4d_u32 fh,
+    q4d_u32 lane, q4d_u32 g, q4d_u32 c, q4d_u32 n0, q4d_u32 expert, q4d_u32 tileRows, const q4d_u32 (&items)[NTL][2])
+{
+#if DUAL
+    if (fh == 1)
+    {
+#pragma unroll
+        for (int j = 0; j < NTL; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                pair[((rt * Q4D_NT + j) * 4 + e) * 32 + lane] = acc[j][e];
+            }
+        }
+    }
+    q4d_named_sync<64>(rt);
+    if (fh == 0)
+#endif
+    {
+#pragma unroll
+        for (int j = 0; j < NTL; j++)
+        {
+#pragma unroll
+            for (int u = 0; u < 2; u++)
+            {
+                const q4d_u32 t = j * 8 + 2 * c + u;
+                const bool live = t < tileRows;
+                const q4d_u32 item = items[j][u];
+                float* y = p.y + (q4d_u64)item * Y_STRIDE;
+#ifdef X_RS
+                const q4d_u32 scaleWord = __ldcg((const q4d_u32*)(p.x + X_RS) + (X_TOKEN ? item / S : item));
+                const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
+#else
+                const float rowInverse = 1.0f;
+#endif
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    const float m0 = acc[j][2 * h + u] * rowInverse;
+#if DUAL
+                    const q4d_u32 n = n0 + g + h * 8;
+                    const float m1 = pair[((rt * Q4D_NT + j) * 4 + 2 * h + u) * 32 + lane] * rowInverse;
+                    q4d_st1(y + n, NM_EPI2(m0, m1, expert, n), live);
+#elif defined(NM_EPI1)
+                    const q4d_u32 n = n0 + fh * 16 + g + h * 8;
+                    q4d_st1(y + n, NM_EPI1(m0, expert, n, item / S, item % S), live);
+#else
+                    const q4d_u32 n = n0 + fh * 16 + g + h * 8;
+                    q4d_st1(y + n, m0, live);
+#endif
+                }
+            }
+        }
+    }
+#if DUAL
+    // The pair's slot is free for the next item.
+    q4d_named_sync<64>(rt);
+#endif
+}
+#endif
+
+#ifndef Q4D_MINB
+#define Q4D_MINB 1
+#endif
+extern "C" __global__ void __launch_bounds__(Q4D_THREADS, Q4D_MINB) gemm_q4z_moe_decode(Q4dParams p)
+{
+    // Rings (one per row tile and K range) and consumer warps (Q4D_WSF: two per ring).
+    constexpr q4d_u32 consumers = Q4D_RT * Q4D_KS;
+    const q4d_u32 lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    extern __shared__ __align__(16) q4d_u8 q4d_ring[];
+    // Per consumer warp and ring slot: full (the producer's copies landed) and empty (the warp has read the slot).
+    __shared__ __align__(8) unsigned long long q4d_bars[2 * consumers * Q4D_STAGES];
+    const q4d_u32 bars = (q4d_u32)__cvta_generic_to_shared(q4d_bars);
+    auto full = [&](q4d_u32 w, q4d_u32 slot) { return bars + 8 * (w * Q4D_STAGES + slot); };
+    auto empty = [&](q4d_u32 w, q4d_u32 slot) { return bars + 8 * ((consumers + w) * Q4D_STAGES + slot); };
+    if (threadIdx.x < consumers * Q4D_STAGES)
+    {
+        q4d_bar_init(full(threadIdx.x / Q4D_STAGES, threadIdx.x % Q4D_STAGES), Q4D_WSB ? 1 : 32);
+        q4d_bar_init(empty(threadIdx.x / Q4D_STAGES, threadIdx.x % Q4D_STAGES), 1 + Q4D_WSF);
+    }
+    asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
+    __syncthreads();
+
+    q4d_wait_previous();
+    const q4d_u32 tileCount = __ldcg(p.scratch);
+    // The block's items: (routing tile, block tile) pairs, blockIdx.y's tile and block tiles blockIdx.x + i gridDim.x, or (Q4D_WSP) the
+    // items blockIdx.x + i gridDim.x of all tiles' block tiles in order.
+#if Q4D_WSP
+    const q4d_u32 itemCount = tileCount * Q4D_TILES;
+    auto itemTile = [&](q4d_u32 i) { return i / Q4D_TILES; };
+    auto itemColumn = [&](q4d_u32 i) { return i % Q4D_TILES; };
+    const q4d_u32 firstItem = blockIdx.x;
+#else
+    if (blockIdx.y >= tileCount)
+    {
+        return;
+    }
+    const q4d_u32 itemCount = Q4D_TILES;
+    auto itemTile = [&](q4d_u32) { return (q4d_u32)blockIdx.y; };
+    auto itemColumn = [&](q4d_u32 i) { return i; };
+    const q4d_u32 firstItem = blockIdx.x;
+#endif
+
+    if (warp >= consumers * (1 + Q4D_WSF))
+    {
+        // A producer.
+        const q4d_u32 producer = warp - consumers * (1 + Q4D_WSF);
+#ifdef Q4D_WS_ABL3
+        return;
+#endif
+        q4d_u32 q = 0;
+        for (q4d_u32 item = firstItem; item < itemCount; item += gridDim.x)
+        {
+            const q4d_u32 expert = __ldcg(p.scratch + 1 + 3 * itemTile(item));
+            const q4d_u32 column = itemColumn(item);
+            const q4d_u8* const wExpert = p.w + (q4d_u64)expert * EXPERT_BYTES;
+#if DUAL
+            const q4d_u8* const w2Expert = p.w2 + (q4d_u64)expert * EXPERT_BYTES;
+#endif
+            for (q4d_u32 s = 0; s < Q4D_NST; s++, q++)
+            {
+                const q4d_u32 slot = q % Q4D_STAGES, emptyParity = ((q / Q4D_STAGES) & 1) ^ 1;
+#pragma unroll 1
+                for (q4d_u32 cw = producer; cw < consumers; cw += Q4D_WSN)
+                {
+                    const q4d_u32 crt = cw / Q4D_KS, cks = cw % Q4D_KS;
+                    const q4d_u32 n0 = (column * Q4D_RT + crt) * Q4D_ROWS;
+                    q4d_bar_wait(empty(cw, slot), emptyParity);
+                    q4d_u8* const buf = q4d_ring + cw * Q4D_WARP_BYTES + slot * Q4D_STAGE_BYTES;
+                    // The stage's offset in its first chunk (the same in every row: rows are whole 16-byte chunks) and the chunks that
+                    // hold it, none past the stage's last byte (so none past the stack's end).
+                    const q4d_u32 o = (q4d_u32)(Q4D_BOFF(cks * Q4D_NB) + (q4d_u64)s * Q4D_STB) & 15u;
+                    const q4d_u32 bytes = (o + Q4D_STB + 15) & ~15u;
+#if Q4D_WSB
+                    if (lane == 0)
+                    {
+                        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n"
+                                     :: "r"(full(cw, slot)), "r"(Q4D_RF * 16 * bytes) : "memory");
+                    }
+                    __syncwarp();
+#endif
+#pragma unroll
+                    for (q4d_u32 i = lane; i < Q4D_RF * 16 * (Q4D_WSB ? 1 : Q4D_CH); i += 32)
+                    {
+                        const q4d_u32 r = Q4D_WSB ? i : i / Q4D_CH, ch = Q4D_WSB ? 0 : i % Q4D_CH, f = r / 16;
+#if DUAL
+                        const q4d_u8* w = f < Q4D_OUT_FRAGS ? wExpert : w2Expert;
+                        const q4d_u32 n = n0 + (f % Q4D_OUT_FRAGS) * 16 + r % 16;
+#else
+                        const q4d_u8* w = wExpert;
+                        const q4d_u32 n = n0 + f * 16 + r % 16;
+#endif
+                        const q4d_u8* src = w + (q4d_u64)n * Q4D_RB + Q4D_BOFF(cks * Q4D_NB) + (q4d_u64)s * Q4D_STB;
+                        src -= o;
+#if Q4D_WSB
+                        asm volatile("{\n .reg .u64 g;\n cvta.to.global.u64 g, %1;\n cp.async.bulk." Q4D_DST
+                                     ".global.mbarrier::complete_tx::bytes [%0], [g], %2, [%3];\n}\n"
+                                     :: "r"((q4d_u32)__cvta_generic_to_shared(buf + r * Q4D_SRS)), "l"(src), "r"(bytes),
+                                        "r"(full(cw, slot)) : "memory");
+#else
+#if defined(Q4D_WS_ABL2)
+                        if (ch * 16 < bytes && false)
+#else
+                        if (ch * 16 < bytes)
+#endif
+                        {
+                            q4d_cp16(buf + r * Q4D_SRS + ch * 16, src + ch * 16);
+                        }
+#endif
+                    }
+#if !Q4D_WSB
+                    asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(full(cw, slot)) : "memory");
+#endif
+                }
+            }
+        }
+#if !Q4D_WSB
+        q4d_cp_wait<0>();
+#endif
+        return;
+    }
+
+    // The consumers: warp (ring rw, fragment half fh with Q4D_WSF).
+    const q4d_u32 rw = warp / (1 + Q4D_WSF), fh = Q4D_WSF ? warp % 2 : 0;
+    const q4d_u32 rt = rw / Q4D_KS, ks = rw % Q4D_KS;
+    const q4d_u32 g = lane >> 2, c = lane & 3;
+    const q4d_u32 b0 = ks * Q4D_NB;
+    q4d_u8* const ring = q4d_ring + rw * Q4D_WARP_BYTES;
+    // The warp's fragments.
+    constexpr int FR = Q4D_WSF ? 1 : Q4D_RF;
+#if Q4D_KS > 1
+    __shared__ float red[Q4D_RT * (Q4D_KS - 1) * Q4D_RF * Q4D_NT * 4 * 32];
+#else
+    float* const red = nullptr;
+#endif
+#if Q4D_WSF && DUAL
+    // The w2 warp's sums for its pair's store.
+    __shared__ float pair[Q4D_RT * Q4D_NT * 4 * 32];
+#endif
+    q4d_u32 q = 0;
+    for (q4d_u32 item = firstItem; item < itemCount; item += gridDim.x)
+    {
+        const q4d_u32 tile = itemTile(item);
+        const q4d_u32 expert = __ldcg(p.scratch + 1 + 3 * tile), tileRows = __ldcg(p.scratch + 3 + 3 * tile);
+        const q4d_u32* const tileItems = p.scratch + 1 + 3 * MAXTILES + __ldcg(p.scratch + 2 + 3 * tile);
+        auto itemAt = [&](q4d_u32 t) { return __ldcg(tileItems + min(t, tileRows - 1)); };
+        auto xRow = [&](q4d_u32 t) { return X_TOKEN ? itemAt(t) / S : itemAt(t); };
+        const q4d_u32 liveFragments = (tileRows + 7) / 8;
+        const q4d_u8* xc[Q4D_NT];
+#pragma unroll
+        for (int j = 0; j < Q4D_NT; j++)
+        {
+            xc[j] = p.x + (q4d_u64)xRow(g + j * 8) * (2ull * K) + c * 8;
+        }
+        const q4d_u32 n0 = (itemColumn(item) * Q4D_RT + rt) * Q4D_ROWS;
+        // Row g of each of the warp's fragments in global memory (compact rows: the stages' offsets in their first chunks, as the producer
+        // copies them).
+        q4d_u64 rowStart[FR];
+#pragma unroll
+        for (int fl = 0; fl < FR; fl++)
+        {
+            const q4d_u32 f = Q4D_WSF ? fh : fl;
+#if DUAL
+            const q4d_u8* w = f < Q4D_OUT_FRAGS ? p.w : p.w2;
+            const q4d_u32 n = n0 + (f % Q4D_OUT_FRAGS) * 16 + g;
+#else
+            const q4d_u8* w = p.w;
+            const q4d_u32 n = n0 + f * 16 + g;
+#endif
+            rowStart[fl] = (q4d_u64)(size_t)(w + (q4d_u64)expert * EXPERT_BYTES + (q4d_u64)n * Q4D_RB + Q4D_BOFF(b0));
+        }
+        auto loadX = [&](uint2 (&xs)[Q4D_SG][Q4D_XB][2], q4d_u32 stage) {
+#pragma unroll
+            for (int b = 0; b < Q4D_SG; b++)
+            {
+#pragma unroll
+                for (int j = 0; j < Q4D_XNT; j++)
+                {
+                    const q4d_u8* px = xc[j] + (q4d_u64)(b0 + stage * Q4D_SG + b) * 64;
+                    xs[b][j][0] = q4d_ldx(px);
+                    xs[b][j][1] = q4d_ldx(px + 32);
+                }
+            }
+        };
+        auto run = [&](auto width) {
+            constexpr int NTL = decltype(width)::value;
+            float acc[FR][NTL][4];
+#if Q4D_KSV > 1
+            float sum[FR][NTL][4];
+#endif
+            auto each = [&](auto&& fn) {
+#pragma unroll
+                for (int f = 0; f < FR; f++)
+                {
+#pragma unroll
+                    for (int j = 0; j < NTL; j++)
+                    {
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            fn(f, j, e);
+                        }
+                    }
+                }
+            };
+            uint2 cur[Q4D_SG][Q4D_XB][2], next[Q4D_SG][Q4D_XB][2];
+            each([&](int f, int j, int e) { acc[f][j][e] = 0.0f; });
+            loadX(cur, 0);
+            for (q4d_u32 s = 0; s < Q4D_NST; s++, q++)
+            {
+                if (s + 1 < Q4D_NST)
+                {
+                    loadX(next, s + 1);
+                }
+                const q4d_u8* xs[Q4D_NT];
+#pragma unroll
+                for (int j = 0; j < Q4D_NT; j++)
+                {
+                    xs[j] = xc[j] + (q4d_u64)(b0 + s * Q4D_SG) * 64;
+                }
+                q4d_u32 off[Q4D_RF];
+#pragma unroll
+                for (int f = 0; f < Q4D_RF; f++)
+                {
+                    off[f] = Q4D_C && f < FR ? (q4d_u32)(rowStart[f < FR ? f : 0] + (q4d_u64)s * Q4D_STB) & 15u : 0u;
+                }
+                const q4d_u32 slot = q % Q4D_STAGES;
+#ifndef Q4D_WS_ABL3
+                q4d_bar_wait(full(rw, slot), (q / Q4D_STAGES) & 1);
+#endif
+#ifndef Q4D_WS_ABL
+                q4d_stage<NTL, q4d_slot_words, FR>(acc, q4d_slot_words{ring + slot * Q4D_STAGE_BYTES + fh * 16 * Q4D_SRS, off, g, c}, cur, xs,
+                    liveFragments);
+#endif
+                // Every lane has read the slot: hand it back to the producer.
+                __syncwarp();
+                if (lane == 0)
+                {
+                    q4d_bar_arrive(empty(rw, slot));
+                }
+#pragma unroll
+                for (int b = 0; b < Q4D_SG; b++)
+                {
+#pragma unroll
+                    for (int j = 0; j < Q4D_XNT; j++)
+                    {
+                        cur[b][j][0] = next[b][j][0];
+                        cur[b][j][1] = next[b][j][1];
+                    }
+                }
+#if Q4D_KSV > 1
+                if ((s + 1) % (Q4D_NST / Q4D_KSV) == 0)
+                {
+                    // The end of a K range: its sums onto those of the ranges before, in ascending order, as the K split adds them.
+                    const bool first = s + 1 == Q4D_NST / Q4D_KSV;
+                    each([&](int f, int j, int e) {
+                        sum[f][j][e] = first ? acc[f][j][e] : sum[f][j][e] + acc[f][j][e];
+                        acc[f][j][e] = 0.0f;
+                    });
+                }
+#endif
+            }
+#if Q4D_KSV > 1
+            each([&](int f, int j, int e) { acc[f][j][e] = sum[f][j][e]; });
+#endif
+            q4d_u32 storeItems[NTL][2];
+#pragma unroll
+            for (int j = 0; j < NTL; j++)
+            {
+                storeItems[j][0] = itemAt(j * 8 + 2 * c);
+                storeItems[j][1] = itemAt(j * 8 + 2 * c + 1);
+            }
+#if Q4D_WSF
+            q4d_finish_half<NTL>(p, acc[0], pair, rt, fh, lane, g, c, n0, expert, tileRows, storeItems);
+#else
+            q4d_finish<NTL>(p, acc, red, rt, ks, lane, g, c, n0, expert, tileRows, storeItems);
+#if Q4D_KS > 1
+            // The next item's partial sums reuse red.
+            q4d_split_sync(rt);
+#endif
+#endif
+        };
+#if Q4D_NT > 2
+        if (tileRows > 16)
+        {
+            run(q4d_width<Q4D_NT>());
+        }
+        else
+#endif
+        {
+            run(q4d_width<(Q4D_NT < 2 ? Q4D_NT : 2)>());
+        }
+    }
+}
+#endif

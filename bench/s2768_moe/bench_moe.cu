@@ -221,6 +221,20 @@ int main()
 #endif
     dim3 grid((Q4D_TILES + CT - 1) / CT, MAXTILES);
     cudaFuncSetAttribute(gemm_q4z_moe_decode, cudaFuncAttributeMaxDynamicSharedMemorySize, Q4D_DYN_BYTES);
+#if defined(Q4D_WSP) && Q4D_WSP
+    {
+        // #2904: the persistent warp-specialized form runs the resident blocks (WSP_BLOCKS: per SM, else the occupancy).
+        int perSm = 0, sms = 0;
+        cudaFuncSetAttribute(gemm_q4z_moe_decode, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&perSm, gemm_q4z_moe_decode, Q4D_THREADS, Q4D_DYN_BYTES);
+        cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
+#ifdef WSP_BLOCKS
+        perSm = WSP_BLOCKS;
+#endif
+        grid = dim3(perSm * sms, 1);
+        printf("  persistent grid %d (%d per SM)\n", perSm * sms, perSm);
+    }
+#endif
     gemm_q4z_moe_decode<<<grid, Q4D_THREADS, Q4D_DYN_BYTES>>>(p);
     cudaError_t err = cudaDeviceSynchronize();
     if (err) { printf("error %s\n", cudaGetErrorString(err)); return 1; }
@@ -280,6 +294,6 @@ int main()
 #ifndef Q4D_FMT
 #define Q4D_FMT 61
 #endif
-    printf("FMT=%d TM=%d XNT=%d T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
-        Q4D_FMT, TILE_M, Q4D_XNT, TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
+    printf("WS=%d FMT=%d TM=%d XNT=%d T=%3d items=%d tiles=%u touched=%u K=%d N=%d dual=%d NT=%d RF=%d KS=%d RT=%d SG=%d ST=%d smem=%d CT=%d: flushed min %.1f mean %.1f us, back to back %.1f us = %.0f GB/s\n",
+        Q4D_WS * (1 + Q4D_WSP * 2 + (1 - Q4D_WSB) * 4), Q4D_FMT, TILE_M, Q4D_XNT, TT, ITEMS, tiles, touched, K, N, DUAL, Q4D_NT, Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG, Q4D_STAGES, Q4D_DYN_BYTES, CT, best * 1e3, sum / cnt * 1e3, rot * 1e3, wbytes / rot / 1e6);
 }
