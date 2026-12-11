@@ -223,7 +223,8 @@ public class PrunedRowsTests
         var writer = new GgufWriter();
         foreach (var (key, value) in file.Metadata)
         {
-            if (key is not ("gguf.alignment" or "general.alignment"))
+            // Fixtures converted since late 2026 carry the key (= 0, #2923): replaced, not written twice.
+            if (key is not ("gguf.alignment" or "general.alignment" or "gemma4.attention.shared_kv_layers"))
             {
                 writer.AddMetadata(key, value);
             }
