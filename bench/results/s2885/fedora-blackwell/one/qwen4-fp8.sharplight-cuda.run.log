@@ -1,0 +1,5 @@
+ready=1 after 30 s
+== closed c1
+{"concurrency": 1, "requests": 6, "errors": 0, "wall_s": 8.431885690020863, "agg_tok_s": 182.16565741846526, "out_tokens": 1536, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 189.56037015197293, "ttft_p50_ms": 57.68373352475464, "ttft_p95_ms": 82.7
+done qwen4-fp8.sharplight-cuda
+rc=0
