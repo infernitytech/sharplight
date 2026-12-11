@@ -113,7 +113,12 @@ variant lists `"requires": ["join"]` (also when only a companion joins), so host
 
 ### Host features
 
-A variant's `requires` (#1902) names catalog features a host must implement to install it (`CatalogHostFeatures`: `join`, `tokenizer` (#1907), `files` (#1930)).
+A variant's `requires` (#1902) names catalog features a host must implement to install it (`CatalogHostFeatures`: `join`, `tokenizer` (#1907), `files` (#1930),
+`spoken-language-identification` (#2882)).
+A model kind new to the engine is such a feature too (#2882, `CatalogHostFeatures.KindFeatures`): hosts on an older engine (a Sharplight Server
+whose engine package pin predates the kind, an older Studio) have no converter for it and would fail the install after the download, so the kind
+gets a feature named like it, `UsedBy` detects it from the entry's `kind` and every variant of such an entry lists it
+(`voxlingua107-ecapa`: `"requires": ["spoken-language-identification"]`, #2872). Adding a kind the engine could not convert before: add it to `KindFeatures`.
 Hosts that know `requires` but not one of its features keep the variant listed and refuse to install it: Studio shows it as *Needs a
 newer version of Studio* (an entry whose variants all need one carries an *Update Studio* badge), `ModelPuller` throws, and
 `CatalogInstallPlan.MissingFeatures` names the features. Unknown feature names are therefore not a validation error — a catalog naming a
