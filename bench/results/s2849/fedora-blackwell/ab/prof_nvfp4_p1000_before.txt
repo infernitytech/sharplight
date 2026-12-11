@@ -1,0 +1,62 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+1000x1: 78.3 ms; recorded True replayed False record 47.8 submit 0.0 wait 27.1 gpu 75.0
+[run 2] 0+1000x1: 66.6 ms; recorded False replayed True record 0.0 submit 14.9 wait 51.5 gpu 51.9
+[run 3] 0+1000x1: 51.7 ms; recorded False replayed True record 0.0 submit 0.0 wait 51.4 gpu 51.4
+[run 4] 0+1000x1: 52.1 ms; recorded False replayed True record 0.0 submit 0.0 wait 51.9 gpu 51.9
+| 0 | 1000 (1) | 78.3 | 2062 / 0 | 54.64 / 54.95, 54.58; mean 54.95 ± 0.18 |  |
+--- profile mixed 0+1000x1 (greedy)
+GPU time 553.36 ms
+    56.144 ms  10.1%    400x  min    113.9 us  matmul-id [256x2048→512] nvfp4p_gs fp4 bf16 gemm_fp4_native T=1000,U=1,R=1|2,3
+    52.522 ms   9.5%    100x  min    522.1 us  attention fsel T=1000,U=1,R=1|2,3
+    41.620 ms   7.5%   1200x  min     10.3 us  fused[Mul,Add] main T=1000,U=1,R=1|2,3
+    40.956 ms   7.4%    810x  min     46.6 us  matmul [256→8192] f16 fused[Sigmoid] gemm_cm2 T=1000,U=1,R=1|2,3
+    38.474 ms   7.0%    400x  min     81.3 us  matmul-id [256x512→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=1000,U=1,R=1|2,3
+    38.359 ms   6.9%    300x  min    119.6 us  matmul [2048→8192] f16 native stream-k gemm_f16_native T=1000,U=1,R=1|2,3
+    30.506 ms   5.5%    400x  min     74.2 us  matmul [4096→2048] f16 native stream-k gemm_f16_native T=1000,U=1,R=1|2,3
+    25.473 ms   4.6%    810x  min     27.5 us  matmul [8192→256] f16 split-k gemm_cm2 T=1000,U=1,R=1|2,3
+    24.333 ms   4.4%    300x  min     78.7 us  matmul [2048→4096] f16 native gemm_f16_native T=1000,U=1,R=1|2,3
+    22.663 ms   4.1%    900x  min     23.3 us  matmul [2048→512] f16 native stream-k gemm_f16_native T=1000,U=1,R=1|2,3
+    14.175 ms   2.6%    100x  min    137.7 us  matmul [2048→8192+512+512] f16 native stream-k gemm_f16_native T=1000,U=1,R=1|2,3
+    14.151 ms   2.6%    300x  min     44.5 us  delta_chunk delta_chunk_rows T=1000,U=1,R=1|2,3
+    12.211 ms   2.2%    800x  min     13.3 us  matmul [8192→4] bf16 split-k gemm_cm2 T=1000,U=1,R=1|2,3
+    11.265 ms   2.0%    820x  min     11.7 us  RmsNorm+fused[Mul] main T=1000,U=1,R=1|2,3
+    10.595 ms   1.9%    810x  min     11.2 us  fused[Mul,Mul,Add,Mul,Add,Mul,Add,Scale] main T=1000,U=1,R=1|2,3
+     8.714 ms   1.6%    400x  min     21.0 us  matmul [2048→256] f16 native stream-k gemm_f16_native T=1000,U=1,R=1|2,3
+     8.075 ms   1.5%    810x  min      8.6 us  matmul [8192→256] f16 x→ranged f16 to_f16_ranged T=1000,U=1,R=1|2,3
+     6.217 ms   1.1%    400x  min     15.0 us  matmul [512→2048] f16 native gemm_f16_native T=1000,U=1,R=1|2,3
+     5.826 ms   1.1%    300x  min     18.6 us  conv1d conv_tokens_native T=1000,U=1,R=1|2,3
+     5.165 ms   0.9%    400x  min     12.4 us  ReduceSum rowreduce_narrow T=1000,U=1,R=1|2,3
+     4.816 ms   0.9%    300x  min     15.4 us  delta_chunk delta_chunk_prep_native T=1000,U=1,R=1|2,3
+     4.384 ms   0.8%    300x  min     13.9 us  matmul [2048→64] f16 native narrow gemm_f16_native T=1000,U=1,R=1|2,3
+     4.235 ms   0.8%    400x  min      9.7 us  matmul-id [256x2048→512] nvfp4p_gs y→fp4 quantize_fp4 T=1000,U=1,R=1|2,3
+     3.632 ms   0.7%    810x  min      3.8 us  matmul split-k reduce fused[Scale,Silu] f16 copy splitk_reduce T=1000,U=1,R=1|2,3
+     3.492 ms   0.6%    400x  min      8.1 us  moe-route [256 experts] moe_route T=1000,U=1,R=1|2,3
+     3.422 ms   0.6%     10x  min    341.8 us  matmul [2048→248320] q8_0r matvec_sk T=1000,U=1,R=1|2,3
+     3.418 ms   0.6%    400x  min      8.1 us  matmul [2048→1] bf16 split-k gemm_cm2 T=1000,U=1,R=1|2,3
+     3.226 ms   0.6%    300x  min     10.0 us  RmsNorm+fused[Sigmoid,Mul] main T=1000,U=1,R=1|2,3
+     2.752 ms   0.5%     10x  min    274.8 us  indexer keys layers.7.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.752 ms   0.5%     10x  min    274.8 us  indexer keys layers.3.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.751 ms   0.5%     10x  min    274.6 us  indexer keys layers.35.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.751 ms   0.5%     10x  min    274.7 us  indexer keys layers.19.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.751 ms   0.5%     10x  min    274.6 us  indexer keys layers.11.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.751 ms   0.5%     10x  min    274.8 us  indexer keys layers.39.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.751 ms   0.5%     10x  min    274.7 us  indexer keys layers.27.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.750 ms   0.5%     10x  min    274.7 us  indexer keys layers.23.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.749 ms   0.5%     10x  min    274.5 us  indexer keys layers.15.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     2.749 ms   0.5%     10x  min    274.6 us  indexer keys layers.31.indexer_topk index_block_keys T=1000,U=1,R=1|2,3
+     1.674 ms   0.3%    400x  min      3.7 us  matmul-id [256x2048→512] nvfp4p_gs x→fp4 quantize_fp4 T=1000,U=1,R=1|2,3
+     1.626 ms   0.3%     10x  min    159.2 us  matmul [2048→8192+2048] f16 native gemm_f16_native T=1000,U=1,R=1|2,3
+     1.603 ms   0.3%    810x  min      1.5 us  matmul split-k reduce fused[Scale,Silu] f16 range f16_range_fixup T=1000,U=1,R=1|2,3
+     1.559 ms   0.3%    800x  min      1.5 us  matmul split-k reduce fused[Scale,Sigmoid,Scale] splitk_reduce T=1000,U=1,R=1|2,3
+     1.452 ms   0.3%    100x  min     14.0 us  matmul [2048→128] f16 native narrow gemm_f16_native T=1000,U=1,R=1|2,3
+     1.409 ms   0.3%    100x  min     13.1 us  rope+qkv+cache_write rope_qkv T=1000,U=1,R=1|2,3
+     1.294 ms   0.2%     20x  min      4.6 us  conv1d conv1d_tokens T=1000,U=1,R=1|2,3
+
+profile scale: profiled 55.34 ms GPU per step (mean of 10; min 54.77); unprofiled before 54.58 min / 54.91 median (10 steps), after 52.26 min / 54.55 median (5 steps): profile / unprofiled 1.010 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s
