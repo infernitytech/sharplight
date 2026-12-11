@@ -720,17 +720,134 @@ internal sealed partial class GraphLowerer
             sb.AppendLine("};");
             sb.AppendLine("[shader(\"compute\")] [numthreads(256, 1, 1)]");
             sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
-            sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
-            ElementwiseCodegen.AppendCoordinates(sb, "  ", shape, pitches);
-            sb.Append(body);
+            var vector = loads is null || loads.Count == 0 ? VectorElementwiseBody(shape, pitches, inputs, outputs, stmts) : null;
+            if (vector is not null)
+            {
+                sb.Append(vector);
+            }
+            else
+            {
+                sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
+                ElementwiseCodegen.AppendCoordinates(sb, "  ", shape, pitches);
+                sb.Append(body);
+            }
+
             sb.AppendLine("}");
 
             var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             KernelArg count = symbol is null ? new UIntArg((uint)ElementwiseCodegen.ElementCount(shape)) : new SymbolArg(symbol, inner);
+            int perThread = vector is null ? 256 : 256 * VectorWidth;
             Emit(name, nodeList,
-                [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape.Length == 0 ? 1 : shape[0]) * inner, 256)))],
+                [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape.Length == 0 ? 1 : shape[0]) * inner, perThread)))],
                 [.. inputs.Select(r => (KernelArg)Pointer(r)), .. outRefs.Select(o => (KernelArg)Pointer(o)), count],
                 inputs, outRefs);
         }
+    }
+
+    /// <summary>Elements per thread of the vectorized elementwise kernels (<see cref="VectorElementwiseBody"/>).</summary>
+    private const int VectorWidth = 4;
+
+    /// <summary>
+    /// The body of a generated elementwise kernel in which each thread computes <see cref="VectorWidth"/> consecutive elements of the last axis
+    /// (#2818), or null where it does not apply. Inputs and outputs dense along the last axis at 16-byte aligned element offsets (f32 values of
+    /// the activation arena, every other axis' stride a multiple of 4) move as one <c>float4</c>; inputs broadcast along it are loaded once; the
+    /// others element by element. Qwen4-35B-A3B's hyper-connection injection x + y · inject ([T, 4, 2048] f32, 2,048 rows) took ~103 µs
+    /// at ~1.3 TB/s with one element and its index divisions per thread. CUDA only (the other targets keep one element per thread);
+    /// <c>SHARPLIGHT_ELEMENTWISE_VEC4=0</c> disables it.
+    /// </summary>
+    private string? VectorElementwiseBody(long[] shape, long[] pitches, List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts)
+    {
+        if (!DiagnosticSwitches.ElementwiseVector || !_compiler.CompilesCuda(_opt.Target) || shape.Length == 0 || shape[^1] % VectorWidth != 0)
+        {
+            return null;
+        }
+
+        int last = shape.Length - 1;
+        // 0: element by element, 1: float4, 2: broadcast along the last axis.
+        int Mode(TensorRef r)
+        {
+            if (r.Rank == 0 || r.Shape[^1] == 1 || r.Strides[^1] == 0)
+            {
+                return 2;
+            }
+
+            bool aligned = r.Type == DataType.F32 && r.Buffer == _arena && r.Strides[^1] == 1 && r.Shape[^1] == shape[^1] && r.ByteOffset % 16 == 0
+                && r.Strides.Take(r.Rank - 1).All(st => st % VectorWidth == 0);
+            return aligned ? 1 : 0;
+        }
+
+        var inModes = inputs.Select(Mode).ToArray();
+        var outModes = outputs.Select(o => Mode(o.Ref) == 1 ? 1 : 0).ToArray();
+        if (!inModes.Contains(1) && !outModes.Contains(1))
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"  uint ib = dtid.x * {VectorWidth}u; if (ib >= p.n) return;");
+        for (int axis = 0; axis < last; axis++)
+        {
+            sb.AppendLine(axis == 0 ? $"  uint d0 = ib / {pitches[0]}u;" : $"  uint d{axis} = (ib / {pitches[axis]}u) % {shape[axis]}u;");
+        }
+
+        sb.AppendLine(last == 0 ? "  uint db = ib;" : $"  uint db = ib % {shape[last]}u;");
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            bool isInt = IsIntLocal(inputs[i].Type);
+            if (inModes[i] == 1)
+            {
+                sb.AppendLine($"  float4 va{i} = *((float4*)(p.in{i} + ({ElementwiseCodegen.Offset(inputs[i], shape, "db")})));");
+            }
+            else if (inModes[i] == 2)
+            {
+                string load = isInt ? $"p.in{i}[{ElementwiseCodegen.Offset(inputs[i], shape, "db")}]" : ElementwiseCodegen.Load(inputs[i], i, shape, "db");
+                sb.AppendLine($"  {(isInt ? "int" : "float")} sa{i} = {load};");
+            }
+        }
+
+        for (int o = 0; o < outputs.Count; o++)
+        {
+            if (outModes[o] == 1)
+            {
+                sb.AppendLine($"  float4 vo{o};");
+            }
+        }
+
+        sb.AppendLine($"  [ForceUnroll] for (uint e = 0; e < {VectorWidth}u; e++) {{");
+        sb.AppendLine($"    uint d{last} = db + e; uint idx = ib + e;");
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            bool isInt = IsIntLocal(inputs[i].Type);
+            string value = inModes[i] switch
+            {
+                1 => $"va{i}[e]",
+                2 => $"sa{i}",
+                _ => isInt ? $"p.in{i}[{ElementwiseCodegen.Offset(inputs[i], shape)}]" : ElementwiseCodegen.Load(inputs[i], i, shape),
+            };
+            sb.AppendLine($"    {(isInt ? "int" : "float")} a{i} = {value};");
+        }
+
+        foreach (var statement in stmts)
+        {
+            sb.AppendLine("    " + statement);
+        }
+
+        for (int o = 0; o < outputs.Count; o++)
+        {
+            sb.AppendLine(outModes[o] == 1
+                ? $"    vo{o}[e] = {outputs[o].Expr};"
+                : $"    p.out{o}[{ElementwiseCodegen.Offset(outputs[o].Ref, shape)}] = {ElementwiseCodegen.Store(outputs[o].Ref.Type, outputs[o].Expr)};");
+        }
+
+        sb.AppendLine("  }");
+        for (int o = 0; o < outputs.Count; o++)
+        {
+            if (outModes[o] == 1)
+            {
+                sb.AppendLine($"  *((float4*)(p.out{o} + ({ElementwiseCodegen.Offset(outputs[o].Ref, shape, "db")}))) = vo{o};");
+            }
+        }
+
+        return sb.ToString();
     }
 }

@@ -12,6 +12,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Generic parameter names in common.slang must not collide with kernel macros (`N`, `T`, `K`, ... are macros: `SlWT` / `SlWN`). Where it
   shows: MoE router `topk_softmax` -0.6-1.2 µs per launch (benchmarks/2441.md); most other decode hot kernels are native CUDA. Row norms with an E4M3 copy take one thread per quad where 256 threads leave a partial round (2560-value rows: 640,
   `GraphLowerer.RowNormFp8Threads`). Registers instead of the shared row lost: one butterfly per value is 4x the shuffles (benchmarks/2436.md §2436.6).
+- Generated elementwise kernels (#2818, docs/benchmarks/2818.md): launches of their own (not launch-batch parts) take four elements of the
+  last axis per thread (`VectorElementwiseBody`): `float4` only for f32 tensors of the activation arena (256-byte aligned allocations) that are
+  dense along the last axis at 16-byte aligned offsets; weights, segment inputs / outputs, shared arenas and misaligned views go element by
+  element, since their buffers' alignment is not known at lowering. CUDA only so far (#2889). On the HC mixers of Qwen4-35B-A3B, fusing the
+  injection with the next stream norm or writing the norm's f16 copy beside its f32 rows lost to L2 effects (the GEMM's conversion then reads
+  xn from DRAM) — measure whole steps, not single kernels.
 - GDN prompt rows have CUDA kernels of their own (#2312, benchmarks/2312.md). The first is `conv_tokens_native.cu`, the QK-planes form of
   conv1d_tokens (`GraphLowerer.ConvTokensNative`). A lane computes 4 channels × `CTN_TOK` rows. It loads x before the run lookup, and the
   lookup itself is warp-cooperative (ballot, then shuffles). Warps whose taps never reach before their run's first row skip the carried-state

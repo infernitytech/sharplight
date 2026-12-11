@@ -37,8 +37,9 @@ internal static class ElementwiseCodegen
     /// <summary>
     /// Slang expression for the element offset of <paramref name="r"/> given coordinates <c>d0 .. dN</c> of the broadcast
     /// <paramref name="shape"/> (size-1 axes of <paramref name="r"/> broadcast; leading axes may be missing).
+    /// <para>With <paramref name="lastAxis"/>, that variable holds the last axis' coordinate instead of <c>dN</c>.</para>
     /// </summary>
-    public static string Offset(TensorRef r, long[] shape)
+    public static string Offset(TensorRef r, long[] shape, string? lastAxis = null)
     {
         int rank = shape.Length;
         var terms = new List<string>();
@@ -56,16 +57,17 @@ internal static class ElementwiseCodegen
                 continue;
             }
 
-            terms.Add(stride == 1 ? $"d{axis}" : $"d{axis} * {stride}u");
+            string d = lastAxis is not null && axis == rank - 1 ? lastAxis : $"d{axis}";
+            terms.Add(stride == 1 ? d : $"{d} * {stride}u");
         }
 
         return terms.Count == 0 ? "0" : string.Join(" + ", terms);
     }
 
-    /// <summary>Slang expression loading element <c>in{index}</c> of <paramref name="r"/> as f32.</summary>
-    public static string Load(TensorRef r, int index, long[] shape)
+    /// <summary>Slang expression loading element <c>in{index}</c> of <paramref name="r"/> as f32 (<paramref name="lastAxis"/>: see <see cref="Offset"/>).</summary>
+    public static string Load(TensorRef r, int index, long[] shape, string? lastAxis = null)
     {
-        string element = $"p.in{index}[{Offset(r, shape)}]";
+        string element = $"p.in{index}[{Offset(r, shape, lastAxis)}]";
         if (r.Type == DataType.F32)
         {
             return element;

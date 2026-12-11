@@ -1228,6 +1228,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NormHeadAndTail { get; } = IsNotZero("SHARPLIGHT_NORM_HEAD_TAIL");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ELEMENTWISE_VEC4=0</c>: generated elementwise kernels compute one element per thread instead of four consecutive ones of
+    /// the last axis with <c>float4</c> loads and stores (CUDA, #2818).
+    /// </summary>
+    public static bool ElementwiseVector { get; } = IsNotZero("SHARPLIGHT_ELEMENTWISE_VEC4");
+
     /// <summary>Extra macros for the hand-written int8 MMA GEMM (<c>SHARPLIGHT_NATIVE_MMQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> NativeMmqExtraMacros { get; } = (Read("SHARPLIGHT_NATIVE_MMQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
