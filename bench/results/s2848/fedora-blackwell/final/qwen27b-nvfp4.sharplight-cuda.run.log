@@ -1,0 +1,5 @@
+ready=1 after 20 s
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 43.455369472038, "agg_tok_s": 1131.0915221104628, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 19.709749833757396, "ttft_p50_ms": 640.8053939812817, "tt
+done qwen27b-nvfp4.sharplight-cuda
+rc=0
