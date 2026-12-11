@@ -254,6 +254,8 @@ public class TaskClientWarmUpTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
+        public IVoiceActivityStream CreateStream(int? sampleRate = null) => throw new NotSupportedException();
+
         public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
         {
             Requests.Add(audio);

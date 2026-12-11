@@ -1,5 +1,5 @@
-"""Audio tasks of :class:`~sharplight.Model` (docs/c-api.md, "Audio tasks"): voice activity, audio embeddings and zero-shot tagging, source
-separation, neural codecs, music and audio generation."""
+"""Audio tasks of :class:`~sharplight.Model` (docs/c-api.md, "Audio tasks"): voice activity, audio embeddings and zero-shot tagging,
+spoken-language identification, source separation, neural codecs, music and audio generation."""
 
 from __future__ import annotations
 
@@ -90,6 +90,27 @@ class AudioClassification:
     @property
     def label(self) -> str | None:
         return self.labels[0].label if self.labels else None
+
+
+@dataclass(frozen=True)
+class LanguageIdentification:
+    """The result of :meth:`identify_language`."""
+
+    languages: tuple[LabelScore, ...]
+    """Best first: ``label`` the language (an ISO 639 code such as ``"en"``, or the candidate's spelling), ``score`` its probability,
+    ``index`` its position in the model's languages, ``logit`` the model's raw output."""
+    total_ms: float
+
+    @property
+    def language(self) -> str | None:
+        """The most likely language; None when there is none."""
+        return self.languages[0].label if self.languages else None
+
+    def __len__(self) -> int:
+        return len(self.languages)
+
+    def __iter__(self) -> Iterator[LabelScore]:
+        return iter(self.languages)
 
 
 @dataclass(frozen=True)
@@ -328,6 +349,39 @@ class _AudioTasks:
         try:
             r = _e._result(pointer, n.AudioClassificationResult)
             return AudioClassification(_labels(r.labels, r.label_size, r.label_count), r.total_ms)
+        finally:
+            _e._free(pointer)
+
+    def identify_language(
+        self,
+        audio: AudioInput,
+        sample_rate: int | None = None,
+        channels: int = 1,
+        *,
+        candidates: Iterable[str] | None = None,
+        top_k: int = 0,
+        cancellation: Cancellation | None = None,
+    ) -> LanguageIdentification:
+        """Identifies the spoken language of a recording on a spoken-language identification model (task
+        ``"spoken-language-identification"``; up to the model's first 30 s are analyzed): the languages best first with their probabilities.
+        ``candidates`` restricts the answer (ISO 639 codes, BCP-47 locales such as ``"en-US"`` or English names), reported in their
+        spelling with the probabilities renormalized over them; unknown ones are left out, and none known is an
+        :class:`InvalidArgumentError`. None or empty = every language of the model. ``top_k``: the best k (0 = all)."""
+        floats, frames, rate, ch = _audio_in(audio, sample_rate, channels)
+        items = [candidates] if isinstance(candidates, str) else list(candidates or ())
+        names = n.string_array(items)
+        options = n.LanguageIdOptions()
+        options.struct_size = sizeof(n.LanguageIdOptions)
+        options.cancellation = _e._cancellation_handle(cancellation)
+        if items:
+            options.candidates = ctypes.cast(names, n.c_char_pp)
+        options.candidate_count = len(items)
+        options.top_k = top_k
+        pointer = c_void_p()
+        _e._call(n.lib().sharplight_model_identify_language, self._live(), floats, frames, rate, ch, byref(options), byref(pointer))
+        try:
+            r = _e._result(pointer, n.AudioClassificationResult)
+            return LanguageIdentification(_labels(r.labels, r.label_size, r.label_count), r.total_ms)
         finally:
             _e._free(pointer)
 

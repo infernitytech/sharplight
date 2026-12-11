@@ -222,6 +222,10 @@ clap = engine.load_model("clap-htsat-unfused.slm", task="audio-embedding")
 clap.embed_audio("dog.wav"), clap.embed_audio_text(["a dog barking"])
 clap.classify_audio("dog.wav", ["a dog barking", "a car horn", "rain"]).label
 
+lid = engine.load_model("lang-id-voxlingua107-ecapa.slm", task="spoken-language-identification")
+lid.identify_language("speech.wav").language                       # "en"; .languages: ranked LabelScore (label, score = probability)
+lid.identify_language("speech.wav", candidates=["de-DE", "en-US"])  # restricted, reported in the candidates' spelling
+
 stems = engine.load_model("htdemucs.slm", task="audio-separation").separate_audio("song.wav")
 sharplight.write_wav("vocals.wav", stems["vocals"].audio)
 

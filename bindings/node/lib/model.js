@@ -378,6 +378,11 @@ export class Model {
     return audioTasks.classifyAudio(this.handle, audio, labels, options);
   }
 
+  /** Identifies the spoken language of a recording (task "spoken-language-identification"). */
+  async identifyLanguage(audio, options = {}) {
+    return audioTasks.identifyLanguage(this.handle, audio, options);
+  }
+
   /** Separates a mixture into stems (task "audio-separation"). */
   async separateAudio(audio, options = {}) {
     return audioTasks.separateAudio(this.handle, audio, options);

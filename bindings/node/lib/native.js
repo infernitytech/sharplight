@@ -1043,6 +1043,16 @@ export const AudioClassificationResult = koffi.struct('sharplight_audio_classifi
   total_ms: 'double',
 });
 
+export const LanguageIdOptions = koffi.struct('sharplight_language_id_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  candidates: 'void *',
+  candidate_count: 'size_t',
+  top_k: 'int32_t',
+  reserved: 'uint32_t',
+});
+
 export const SeparationOptions = koffi.struct('sharplight_separation_options', {
   struct_size: 'uint32_t',
   flags: 'uint32_t',
@@ -1355,6 +1365,7 @@ export const STRUCTS = {
   sharplight_audio_embedding_options: AudioEmbeddingOptions,
   sharplight_audio_classification_options: AudioClassificationOptions,
   sharplight_audio_classification_result: AudioClassificationResult,
+  sharplight_language_id_options: LanguageIdOptions,
   sharplight_separation_options: SeparationOptions,
   sharplight_audio_stem: AudioStem,
   sharplight_separation_result: SeparationResult,
@@ -1467,6 +1478,8 @@ const PROTOTYPES = {
     'int32_t sharplight_model_embed_audio_text(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_classify_audio:
     'int32_t sharplight_model_classify_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *labels, size_t label_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_identify_language:
+    'int32_t sharplight_model_identify_language(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_separate_audio:
     'int32_t sharplight_model_separate_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_encode_audio:
