@@ -466,6 +466,10 @@ first 30 s) and returns the languages, best first, as `LabelScore`s (`Label` an 
 reported in the candidates' spelling. `recognizer.WithLanguageIdentifier(identifier)` gives a recognizer that needs a language (`RequiresLanguage`: Canary,
 Nemotron, Cohere Transcribe) an automatic one: a request without `Language` (or "auto") runs with the identified language; requests with a language,
 translations, recognizers that detect the language themselves and live transcription are passed through. On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
+A multilingual Whisper recognizer (`CanDetectLanguage`) is a spoken-language identifier too (#2877): `recognizer.GetService(typeof(ISpokenLanguageIdentifier))`
+returns one over the recognizer's own network (owned by the recognizer; null on English-only models) — the encoder over the first 30 s and one decoder step from
+the start token, the softmax over the language tokens (the step the recognizer's own detection takes the argmax of; it matches transformers' `detect_language`
+step within 2e-5 for whisper-tiny / base on the CPU). `Candidates` and `TopK` work as above.
 
 ```csharp
 using var identifier = provider.GetRequiredService<TaskClientProvider>().Create<ISpokenLanguageIdentifier>(languageModel);

@@ -19,6 +19,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `label_encoder.ckpt` copy into the folder). `EcapaTdnnGraph` is shared with the Qwen3-TTS / Qwen2.5-Omni speaker encoders: SpeechBrain's batch
   norms (TDNN `<layer>.norm.*`, `asp_bn.*`) are applied only when the weights have running statistics, so those encoders build unchanged.
   A recognizer gets an automatic language with `WithLanguageIdentifier` (`LanguageIdentifyingRecognizer`); live transcription is passed through.
+  Whisper path (#2877): `EncoderDecoderSpeechRecognizer.GetService` hands out an `EncoderDecoderLanguageIdentifier` when `CanDetectLanguage`
+  (shares the network and gate; `LanguageLogitsAsync` = the first window's `LanguageLogits`, the same step as `DetectLanguage`). Both identifiers
+  rank through `SpokenLanguageRanking` (candidates, softmax). Test: Speech.Tests `WhisperLanguageIdentifierTests` against
+  `Fixtures/language.whisper-{tiny,base}.json` (`tools/make_whisper_language_fixtures.py`; fedora-ws venv `~/venvs/hfcanary`, transformers 5.25).
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from

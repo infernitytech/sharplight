@@ -59,45 +59,18 @@ internal sealed class SpokenLanguageIdentifierClient : ISpokenLanguageIdentifier
         ObjectDisposedException.ThrowIf(_disposed, this);
         options ??= new SpokenLanguageIdentificationOptions();
         ArgumentOutOfRangeException.ThrowIfNegative(options.TopK, nameof(options));
-        var candidates = Candidates(options.Candidates);
+        var candidates = SpokenLanguageRanking.Candidates(options.Candidates, _languages);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
             var logits = Logits(mono.Samples.Span);
-            return new SpokenLanguageIdentification(Rank(logits, candidates, options.TopK));
+            return new SpokenLanguageIdentification(SpokenLanguageRanking.Rank(logits, _languages, candidates, options.TopK));
         }, cancellationToken);
     }
 
     public void Dispose()
         => ClientDisposal.Dispose(ref _disposed, _compiled, _gate);
-
-    // The model's languages each candidate names (the first candidate of a language wins), with the candidate's own spelling; null for every language.
-    private List<(int Index, string Label)>? Candidates(IReadOnlyCollection<string>? candidates)
-    {
-        if (candidates is null)
-        {
-            return null;
-        }
-
-        var matched = new List<(int Index, string Label)>();
-        foreach (string candidate in candidates)
-        {
-            ArgumentNullException.ThrowIfNull(candidate, nameof(candidates));
-            if (SpeechLanguages.TryMatch(candidate, _languages, out string? code))
-            {
-                int index = Array.IndexOf(_languages, code);
-                if (!matched.Exists(m => m.Index == index))
-                {
-                    matched.Add((index, candidate));
-                }
-            }
-        }
-
-        return matched.Count > 0
-            ? matched
-            : throw new ArgumentException($"None of the candidate languages ({string.Join(", ", candidates)}) is one of the model's {_languages.Length} languages.", nameof(candidates));
-    }
 
     // One run over the features of the recording's first MaxDuration, padded with silence to the model's shortest input.
     private float[] Logits(ReadOnlySpan<float> samples)
@@ -124,18 +97,5 @@ internal sealed class SpokenLanguageIdentifierClient : ISpokenLanguageIdentifier
         var logits = new float[_languages.Length];
         _compiled.GetOutput<float>(SpokenLanguageGraphs.LogitsOutput, logits);
         return logits;
-    }
-
-    // The softmax over all languages or the candidates, best first, cut to topK (0: all).
-    private List<LabelScore> Rank(float[] logits, List<(int Index, string Label)>? candidates, int topK)
-    {
-        var entries = candidates ?? [.. _languages.Select((code, i) => (i, code))];
-        double peak = entries.Max(e => (double)logits[e.Index]);
-        double total = entries.Sum(e => Math.Exp(logits[e.Index] - peak));
-        var ranked = entries
-            .Select(e => new LabelScore(e.Index, e.Label, (float)(Math.Exp(logits[e.Index] - peak) / total), logits[e.Index]))
-            .OrderByDescending(s => s.Score)
-            .ThenBy(s => s.Index);
-        return [.. topK > 0 ? ranked.Take(topK) : ranked];
     }
 }
