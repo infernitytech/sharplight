@@ -1,0 +1,13 @@
+[sched]   92.10 ms rows   976 decode   0 active   1 P1@0+976/1000 snap-in snap
+[sched]   27.34 ms rows    24 decode   0 active   1 P1@976+24/1000
+[sched]   70.98 ms rows   976 decode   0 active   1 P2@0+976/1000 snap-in snap
+[sched]   23.88 ms rows    24 decode   0 active   1 P2@976+24/1000
+[sched]   59.75 ms rows   976 decode   0 active   1 P3@0+976/1000 snap-in snap
+[sched]    9.56 ms rows    24 decode   0 active   1 P3@976+24/1000
+[sched]   59.80 ms rows   976 decode   0 active   1 P4@0+976/1000 snap-in snap
+[sched]    9.49 ms rows    24 decode   0 active   1 P4@976+24/1000
+[sched]   60.04 ms rows   976 decode   0 active   1 P5@0+976/1000 snap-in snap
+[sched]    9.54 ms rows    24 decode   0 active   1 P5@976+24/1000
+[sched]   59.92 ms rows   976 decode   0 active   1 P6@0+976/1000 snap-in snap
+[sched]    9.52 ms rows    24 decode   0 active   1 P6@976+24/1000
+[sched]   74.48 ms rows  1000 decode   0 active   1 P7@0+1000/1000 snap-in

@@ -155,6 +155,17 @@ public static class WellKnown
     public const string ShortRunsStepSymbol = "short_runs";
 
     /// <summary>
+    /// Symbol of whether every row of a multi-sequence step sees at most <see cref="ShortContextRows"/> positions of its sequence (its cache
+    /// rows before the step plus the step's rows up to itself, #2849): 1 for such a prompt-bearing step, 0 otherwise. A sparse attention
+    /// whose selection then holds every visible position (an IndexerTopK budget of at least that many positions) runs as dense causal
+    /// attention at 1 (flash kernels sharing each key tile among query rows) and on its selection kernel at 0. Unbound, it counts as 0.
+    /// </summary>
+    public const string ShortContextStepSymbol = "short_context";
+
+    /// <summary>Positions per row up to which a step counts as short (<see cref="ShortContextStepSymbol"/>).</summary>
+    public const int ShortContextRows = 2048;
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's

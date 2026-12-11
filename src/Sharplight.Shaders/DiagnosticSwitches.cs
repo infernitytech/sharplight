@@ -1673,6 +1673,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionSparseFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_SPARSE_FLASH");
 
     /// <summary>
+    /// True (default) when sparse attention whose selection holds every visible position of short rows runs as dense causal attention in
+    /// steps bound <c>short_context</c> 1 (#2849, <c>GraphLowerer.ShortContextDensePlan</c>); <c>SHARPLIGHT_ATTN_SHORT_DENSE=0</c> keeps the
+    /// selection kernels for every step.
+    /// </summary>
+    public static bool AttentionShortContextDense { get; } = IsNotZero("SHARPLIGHT_ATTN_SHORT_DENSE");
+
+    /// <summary>
     /// True when <c>fsel</c> runs one pass over the selection with the online maximum (rescaling its accumulators' rows in registers) on CUDA
     /// and on Vulkan devices with <c>DeviceFeatures.MatrixMmaLayout</c>; <c>SHARPLIGHT_ATTN_FSEL_ONEPASS=0</c> keeps the two passes (maximum
     /// and sum first, then the products) that other devices run.

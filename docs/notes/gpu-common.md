@@ -648,3 +648,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   clock64: ~2-4K cycles per pass and for the listing, not bin contention; 512 threads equal, 256 slower). Keep the score loads
   unconditional (clamped index): loads behind `s < count` ternaries were issued one after another. `SHARPLIGHT_INDEXER_SELECT_SG=0` =
   the portable form.
+
+Per-step symbols and launch conditions (#2849): a symbol that no tensor has but launches read (`_stepSymbols`, e.g. `empty_runs`,
+`short_runs`, `short_context`) keys the recorded steps like a dimension; give it a default for unbound use in `Bindings` and a bound in
+`CompileOptions.Bound`. `_launchCondition` ANDs a condition into every launch emitted while set; lowering one node twice under opposite
+conditions is how a step picks between two whole lowerings (fusions that would change other launches' buffers — attention gate / FP4 /
+f16 outputs, prefill copies — step aside while it is set). `short_context` = 1 (bound by sharplight-server's MultiSequenceDecoder for
+prompt-bearing steps whose rows all see ≤ `WellKnown.ShortContextRows` positions) runs a sparse attention over an IndexerTopK selection of
+at least that budget as dense causal attention and skips the indexer (`GraphLowerer.ShortContextDense`; `SHARPLIGHT_ATTN_SHORT_DENSE=0`).

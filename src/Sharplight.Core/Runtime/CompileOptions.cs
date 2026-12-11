@@ -227,6 +227,7 @@ public sealed record CompileOptions
         Models.WellKnown.RowInvariantStepSymbol => 1,
         Models.WellKnown.EmptyRunsStepSymbol => 1,
         Models.WellKnown.ShortRunsStepSymbol => 1,
+        Models.WellKnown.ShortContextStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
@@ -235,7 +236,7 @@ public sealed record CompileOptions
     public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol or Models.WellKnown.PrunedSymbol
                                                  or Models.WellKnown.PrunedLookaheadSymbol
                                                  or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol
-                                                 or Models.WellKnown.ShortRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
+                                                 or Models.WellKnown.ShortRunsStepSymbol or Models.WellKnown.ShortContextStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

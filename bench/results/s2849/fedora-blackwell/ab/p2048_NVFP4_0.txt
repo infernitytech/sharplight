@@ -1,0 +1,82 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 109.9 ms; recorded True replayed False record 62.9 submit 0.0 wait 43.7 gpu 106.6
+[run 2] 0+256x8: 93.4 ms; recorded False replayed True record 0.0 submit 10.1 wait 83.0 gpu 83.0
+[run 3] 0+256x8: 87.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 87.3 gpu 87.3
+[run 4] 0+256x8: 88.9 ms; recorded False replayed True record 0.0 submit 0.0 wait 88.6 gpu 88.6
+| 0 | 2048 (8) | 109.9 | 1981 / 0 | 88.82 / 89.37, 88.70; mean 89.30 ± 0.22 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 909.57 ms
+    85.990 ms   9.5%   1200x  min     25.8 us  fused[Mul,Add] main T=2048,U=8,R=8|2,3
+    79.172 ms   8.7%    300x  min    242.9 us  matmul [2048→8192] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+    78.231 ms   8.6%    400x  min    139.9 us  matmul-id [256x2048→512] nvfp4p_gs fp4 bf16 gemm_fp4_native T=2048,U=8,R=8|2,3
+    78.051 ms   8.6%    400x  min    149.8 us  matmul-id [256x512→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=2048,U=8,R=8|2,3
+    57.973 ms   6.4%    810x  min     60.7 us  matmul [8192→256] f16 native fused[Scale,Silu] f16 copy stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    55.179 ms   6.1%    810x  min     60.9 us  matmul [256→8192] f16 native fused[Sigmoid] gemm_f16_native T=2048,U=8,R=8|2,3
+    52.845 ms   5.8%    400x  min    117.9 us  matmul [4096→2048] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    47.630 ms   5.2%    300x  min    148.9 us  matmul [2048→4096] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+    43.424 ms   4.8%    810x  min     49.9 us  fused[Mul,Mul,Add,Mul,Add,Mul,Add,Scale] main T=2048,U=8,R=8|2,3
+    29.853 ms   3.3%    100x  min    280.1 us  matmul [2048→8192+512+512] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    29.297 ms   3.2%    100x  min    287.9 us  attention fsel T=2048,U=8,R=8|2,3
+    27.500 ms   3.0%    900x  min     25.4 us  matmul [2048→512] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    25.966 ms   2.9%    820x  min     23.8 us  RmsNorm+fused[Mul] main T=2048,U=8,R=8|2,3
+    21.131 ms   2.3%    800x  min     22.5 us  matmul [8192→4] bf16 split-k gemm_cm2 T=2048,U=8,R=8|2,3
+    19.650 ms   2.2%    300x  min     55.6 us  delta_chunk delta_chunk_rows T=2048,U=8,R=8|2,3
+    16.814 ms   1.8%    810x  min     16.5 us  matmul [8192→256] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+    14.574 ms   1.6%    300x  min     45.7 us  conv1d conv_tokens_native T=2048,U=8,R=8|2,3
+    13.520 ms   1.5%    400x  min     31.7 us  ReduceSum rowreduce_narrow T=2048,U=8,R=8|2,3
+    10.407 ms   1.1%    400x  min     22.1 us  matmul [2048→256] f16 native stream-k gemm_f16_native T=2048,U=8,R=8|2,3
+    10.006 ms   1.1%    400x  min     23.8 us  matmul [512→2048] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+     9.361 ms   1.0%    300x  min     27.7 us  RmsNorm+fused[Sigmoid,Mul] main T=2048,U=8,R=8|2,3
+     9.145 ms   1.0%    400x  min     21.1 us  matmul-id [256x2048→512] nvfp4p_gs y→fp4 quantize_fp4 T=2048,U=8,R=8|2,3
+     8.020 ms   0.9%    400x  min     18.3 us  moe-route [256 experts] moe_route T=2048,U=8,R=8|2,3
+     7.991 ms   0.9%    300x  min     20.4 us  delta_chunk delta_chunk_prep_native T=2048,U=8,R=8|2,3
+     4.180 ms   0.5%    300x  min     12.8 us  matmul [2048→64] f16 native narrow gemm_f16_native T=2048,U=8,R=8|2,3
+     3.822 ms   0.4%    400x  min      8.4 us  matmul [2048→1] bf16 split-k gemm_cm2 T=2048,U=8,R=8|2,3
+     3.561 ms   0.4%     10x  min    346.9 us  matmul [2048→248320] q8_0r skinny gemm_sk T=2048,U=8,R=8|2,3
+     3.536 ms   0.4%     10x  min    333.6 us  matmul [2048→8192+2048] f16 native gemm_f16_native T=2048,U=8,R=8|2,3
+     3.177 ms   0.3%    100x  min     30.3 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8|2,3
+     2.831 ms   0.3%     20x  min      5.8 us  conv1d conv1d_tokens T=2048,U=8,R=8|2,3
+     2.828 ms   0.3%    400x  min      5.7 us  matmul-id [256x2048→512] nvfp4p_gs x→fp4 quantize_fp4 T=2048,U=8,R=8|2,3
+     2.566 ms   0.3%    400x  min      5.6 us  matmul [2048→256] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.558 ms   0.3%    810x  min      2.6 us  matmul [8192→256] f16 native fused[Scale,Silu] f16 range f16_range_fixup T=2048,U=8,R=8|2,3
+     2.417 ms   0.3%    400x  min      4.7 us  matmul2 [2048→512]x2 f16 fused[Silu,Mul] x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.399 ms   0.3%    400x  min      5.3 us  fused[Silu,Mul] main T=2048,U=8,R=8|2,3
+     2.352 ms   0.3%    100x  min     23.0 us  fused[Sigmoid,Mul] main T=2048,U=8,R=8|2,3
+     2.257 ms   0.2%    400x  min      4.2 us  matmul [2048→512] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     2.124 ms   0.2%    400x  min      4.3 us  matmul [2048→1] bf16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     1.519 ms   0.2%     10x  min    146.7 us  indexer keys layers.23.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.519 ms   0.2%     10x  min    146.6 us  indexer keys layers.27.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.519 ms   0.2%     10x  min    147.4 us  indexer keys layers.11.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.518 ms   0.2%     10x  min    146.4 us  indexer keys layers.39.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.518 ms   0.2%     10x  min    148.7 us  indexer keys layers.7.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.518 ms   0.2%     10x  min    147.0 us  indexer keys layers.19.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.517 ms   0.2%     10x  min    148.3 us  indexer keys layers.3.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.517 ms   0.2%     10x  min    147.3 us  indexer keys layers.15.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.517 ms   0.2%     10x  min    146.4 us  indexer keys layers.35.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.517 ms   0.2%     10x  min    146.1 us  indexer keys layers.31.indexer_topk index_block_keys T=2048,U=8,R=8|2,3
+     1.433 ms   0.2%    100x  min     13.2 us  matmul [2048→128] f16 native narrow gemm_f16_native T=2048,U=8,R=8|2,3
+     1.408 ms   0.2%    400x  min      2.9 us  matmul [512→2048] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8|2,3
+     1.333 ms   0.1%    800x  min      1.2 us  matmul split-k reduce fused[Scale,Sigmoid,Scale] splitk_reduce T=2048,U=8,R=8|2,3
+     1.284 ms   0.1%     10x  min    125.1 us  fused[Add,Add] main T=2048,U=8,R=8|2,3
+     1.192 ms   0.1%    300x  min      2.3 us  RmsNorm+fused[Sigmoid,Mul] range f16_range_fixup T=2048,U=8,R=8|2,3
+     1.106 ms   0.1%    300x  min      3.0 us  delta_rule delta_rule T=2048,U=8,R=8|2,3
+     1.097 ms   0.1%    100x  min     10.2 us  rope+norm rope_row T=2048,U=8,R=8|2,3
+     1.036 ms   0.1%     10x  min    100.5 us  fused[Mul,Mul,Mul] main T=2048,U=8,R=8|2,3
+     0.977 ms   0.1%    310x  min      1.8 us  conv1d conv1d_state T=2048,U=8,R=8|2,3
+     0.974 ms   0.1%    300x  min      1.6 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=8,R=8|2,3
+     0.966 ms   0.1%     20x  min     28.3 us  RmsNorm main T=2048,U=8,R=8|2,3
+     0.838 ms   0.1%     10x  min     79.8 us  copy main T=2048,U=8,R=8|2,3
+
+profile scale: profiled 90.96 ms GPU per step (mean of 10; min 87.91); unprofiled before 88.70 min / 89.30 median (10 steps), after 88.11 min / 89.19 median (5 steps): profile / unprofiled 1.019 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+Unhandled exception. System.InvalidOperationException: Context of slot 63 full (0 + 1000 > 512).
+   at Sharplight.Server.Engine.MultiSequenceDecoder.PackInputs(IReadOnlyList`1 inputs) in ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/src/Sharplight.Server.Engine/Decoding/MultiSequenceDecoder.cs:line 1158
+   at Sharplight.Server.Engine.MultiSequenceDecoder.Step(IReadOnlyList`1 inputs, IReadOnlyList`1 sampling, Span`1 tokens, Span`1 logprobs) in ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/src/Sharplight.Server.Engine/Decoding/MultiSequenceDecoder.cs:line 847
+   at Program.<>c__DisplayClass0_0.<<Main>$>g__Step|19(String mode, List`1 inputs) in ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/bench/BatchBench/Program.cs:line 328
+   at Program.<Main>$(String[] args) in ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight-server/bench/BatchBench/Program.cs:line 535
+   at Program.<Main>(String[] args)
