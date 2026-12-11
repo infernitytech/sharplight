@@ -470,7 +470,15 @@ first 30 s) and returns the languages, best first, as `LabelScore`s (`Label` an 
 `SpokenLanguageIdentificationOptions.Candidates` (codes, locales or English names, e.g. a recognizer's `SupportedLanguages`) only those count, renormalized and
 reported in the candidates' spelling. `recognizer.WithLanguageIdentifier(identifier)` gives a recognizer that needs a language (`RequiresLanguage`: Canary,
 Nemotron, Cohere Transcribe) an automatic one: a request without `Language` (or "auto") runs with the identified language; requests with a language,
-translations, recognizers that detect the language themselves and live transcription are passed through. On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
+translations and recognizers that detect the language themselves are passed through. A live transcription (`TranscribeLiveAsync`) without a language holds
+its audio back until `LiveTranscriptionOptions.LanguageIdentificationWindow` (default 1 s) of speech arrived after the onset (the first 20 ms frame above
+-40 dBFS; the identifier also hears the 250 ms before it), then starts the recognizer's live transcription in the identified language and replays the held-back
+audio first, so nothing is lost and the first update comes that much later (#2876); the language then holds for the stream. Leading audio before the onset beyond
+10 s is dropped, with the update times still counted from the stream's start. Over HTTP, `SharplightServerOptions.LanguageIdentificationModel` (per request
+`SharplightRequestContext.LanguageIdentificationModel`) names the identifier that `/v1/audio/transcriptions` (upload and live WebSocket) and `/v1/realtime` attach
+to recognizers that need a language: a `spoken-language-identification` model of the host (leased with the request, no second admission) or an identifier
+registered under that key; without a name, the container's unkeyed `ISpokenLanguageIdentifier`. A name the server does not serve is skipped (such requests then
+fail as before). On the CPU one request over an 11 s clip takes ~90 ms (Ryzen 9 9950X).
 
 ```csharp
 using var identifier = provider.GetRequiredService<TaskClientProvider>().Create<ISpokenLanguageIdentifier>(languageModel);

@@ -26,6 +26,14 @@ public sealed record LiveTranscriptionOptions
     /// </summary>
     public int AgreementPasses { get; init; } = 2;
 
+    /// <summary>
+    /// Recognizers with a spoken-language identifier attached (<see cref="SpeechRecognizerExtensions.WithLanguageIdentifier"/>) that need a language, in a request
+    /// without one: how much speech, counted from its onset (the first 20 ms above -40 dBFS), the identifier hears before the transcription starts in the identified
+    /// language (1 s by default; the language then holds for the whole stream). Shorter windows give the first word sooner and a less certain language; the
+    /// held-back audio is transcribed right after, so nothing is lost. Ignored when the request names a language or the recognizer detects it itself.
+    /// </summary>
+    public TimeSpan LanguageIdentificationWindow { get; init; } = TimeSpan.FromSeconds(1);
+
     /// <summary>Whether to yield <see cref="SpeechRecognitionUpdateKind.Partial"/> updates (on by default); off, only confirmed text is yielded.</summary>
     public bool PartialResults { get; init; } = true;
 }

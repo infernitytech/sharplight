@@ -24,9 +24,11 @@ public static class SpeechRecognizerExtensions
         /// unset or <c>auto</c>) on a model that needs one (<see cref="ISpeechRecognizer.RequiresLanguage"/>: Canary, Nemotron, Cohere Transcribe, ...): the
         /// identifier picks the most probable of the recognizer's <see cref="ISpeechRecognizer.SupportedLanguages"/> from the recording's start and the request
         /// runs with it, so the result reports the identified language. The result reports <see cref="ISpeechRecognizer.CanDetectLanguage"/> and so no longer
-        /// requires a language. Requests with a language, translations and models that detect the language themselves go to the recognizer unchanged; so does
-        /// live transcription (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>), whose audio is not there yet when it starts. Disposing the result disposes
-        /// the recognizer; the caller keeps owning the identifier.
+        /// requires a language. Requests with a language, translations and models that detect the language themselves go to the recognizer unchanged. A live
+        /// transcription (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>) without a language holds its audio back until
+        /// <see cref="LiveTranscriptionOptions.LanguageIdentificationWindow"/> of speech arrived (1 s by default), identifies the language from it and then
+        /// transcribes the whole stream in that language, so its first update comes about that much later (#2876). Disposing the result disposes the
+        /// recognizer; the caller keeps owning the identifier.
         /// </summary>
         /// <param name="identifier">The identifier (a client of kind <c>spoken-language-identification</c>, e.g. SpeechBrain's ECAPA VoxLingua107).</param>
         public ISpeechRecognizer WithLanguageIdentifier(ISpokenLanguageIdentifier identifier)

@@ -55,9 +55,18 @@ internal sealed class LanguageIdentifyingRecognizer(ISpeechRecognizer inner, ISp
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Without a language the audio is held back until <see cref="LiveTranscriptionOptions.LanguageIdentificationWindow"/> of speech arrived; the identified
+    /// language then holds for the whole stream (#2876).
+    /// </remarks>
     public IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
         CancellationToken cancellationToken = default)
-        => inner.TranscribeLiveAsync(audio, options, cancellationToken);
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        return NeedsLanguage(options)
+            ? LiveLanguageIdentification.TranscribeAsync(inner, identifier, audio, options, cancellationToken)
+            : inner.TranscribeLiveAsync(audio, options, cancellationToken);
+    }
 
     /// <inheritdoc />
     /// <remarks>Prepares the inner recognizer, then the identifier.</remarks>
@@ -70,11 +79,15 @@ internal sealed class LanguageIdentifyingRecognizer(ISpeechRecognizer inner, ISp
     /// <inheritdoc />
     public void Dispose() => inner.Dispose();
 
-    // The request with the identified language when it names none, does not translate and the inner recognizer cannot detect the language itself
-    // (unless the identifier knows none of its languages: the inner recognizer then fails the request as before).
+    // Whether the request names no language, does not translate and the inner recognizer cannot detect the language itself (unless the identifier knows none
+    // of its languages: the inner recognizer then fails the request as before).
+    private bool NeedsLanguage(SpeechRecognitionOptions? options)
+        => SpeechLanguages.Normalize(options?.Language) is null && options?.Translate != true && inner.RequiresLanguage && CanDetectLanguage;
+
+    // The request with the identified language when it needs one (NeedsLanguage).
     private async Task<SpeechRecognitionOptions?> WithLanguageAsync(AudioBuffer audio, SpeechRecognitionOptions? options, CancellationToken cancellationToken)
     {
-        if (SpeechLanguages.Normalize(options?.Language) is not null || options?.Translate == true || !inner.RequiresLanguage || !CanDetectLanguage)
+        if (!NeedsLanguage(options))
         {
             return options;
         }
