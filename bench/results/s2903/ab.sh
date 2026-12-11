@@ -8,7 +8,7 @@ for i in $(seq $P); do for v in on off; do
   t=(); [ $v = off ] && t=(--toggle SHARPLIGHT_Q4Z_MOE_COMPACT=0)
   for r in ${*:-64}; do
     $BB "$M" --provider cuda --slots 64 --ctx 512 --depth 256 --sizes $r --modes greedy --reps 20 --text --profile $r --profile-mode greedy \
-      --profile-top 60 "${t[@]}" > $O/decode${r}_${v}$i.txt 2>&1
+      --profile-top 60 --dump-tokens $O/tokens${r}_${v}$i.jsonl "${t[@]}" > $O/decode${r}_${v}$i.txt 2>&1
   done
   $BB "$M" --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 60 \
     "${t[@]}" > $O/prompt2048_${v}$i.txt 2>&1

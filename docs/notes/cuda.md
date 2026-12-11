@@ -181,6 +181,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   tiles hold at most 16 rows: they save 15-21 % at 16-24 experts but lose 2-6 % (gate / up) around serving routing (skew 1.5-3), so the lowering
   keeps 16-row tiles. Wider tiles than 32 rows lose (wave quantization and at-use loads of x). The FP8 form (`bench/s2767_moe`) behaves alike:
   1.59 TB/s at uniform routing, 1.47 at 64 experts, 1.30 at skew 2.
+  #2903 (docs/benchmarks/2903.md): routed Q4Z_G32 experts with integer zero points are compact too (`Q4Z_G32C`, `CompactQ4zReaders` accepts
+  [E, N, K] stacks whose every reader is a MatMulId's weight, from K >= `Q4zMoeCompactMinK` = 1,024 (`SHARPLIGHT_Q4Z_MOE_COMPACT_MIN_K`); `SHARPLIGHT_Q4Z_MOE_COMPACT=0` off,
+  `GraphLowerer.Q4zMoeCompactOverride` for tests). Qwen4-35B-A3B's down stacks (K = 512: 296-byte rows, two stages per block tile) lost
+  2-4 % in the decode GEMM and ~3 % in the int8 MMA GEMM in the model's steps although the harness shows them 4 % faster, so they stay
+  stored; its gate / up stacks gain (int-dot dual matvec at 16 rows -11 %) or hold. The kernel's `Q4D_FMT` 161 form stages whole 256-value blocks (`Q4D_SG` 8 / 16): a row's 148-byte stage is only 4-byte aligned,
+  so it copies the 16-byte chunks around it into the same 44-word rows and reads at the start's offset in the first chunk. Without more,
+  that is 10 chunks per stage as for the stored blocks (the shared chunk fetched twice) and the time did not move; `Q4D_CSHARE` copies a
+  chunk two stages share once (the lanes move it from the last slot in shared memory), so a row costs RB / 16 chunks. Copies alone then
+  take 4-6 % less, but the kernel is only partly bound by them: harness at E = 256, uniform routing (DRAM-bound) -4-6 %, at skew 2 (few,
+  L2-warm experts) level to +3 % (small back-to-back cases up to +11 %) — the decode + MMA + x on top of the copies (#2904) is the same.
 - Expert-grouped FP8 prompt GEMM for routed experts (#2772, docs/benchmarks/2772.md, `bench/s2772_moe`): above the FP8 decode GEMM's range
   (`MoeSkinnyItems` ends at `Fp8MoeDecodeItemsPerExpert` = 4 items per expert for these experts) every batch over block-scaled E4M3 experts in
   the split row layout runs `gemm_fp8_native.cu` with `F8N_MOE` (`GraphLowerer.Fp8Moe.cs` `EmitFp8MoePrompt`) instead of the grouped `gemm_cm2`

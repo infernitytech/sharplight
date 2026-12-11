@@ -174,6 +174,8 @@
 #else
 #define Q4D_CH (Q4D_STB / 16)
 #endif
+// Every one of the Q4D_CH chunks holds bytes of the stage whatever its offset (Q4D_SG 8: 148 bytes from offset 0 reach chunk 9).
+#define Q4D_CFULL (Q4D_C && (Q4D_CH - 1) * 16 < Q4D_STB)
 #if Q4D_CH * 16 > Q4D_SRS
 #error "gemm_q4z_moe_decode: a row's stage does not fit its shared row"
 #endif
@@ -564,7 +566,7 @@ extern "C" __global__ void __launch_bounds__(Q4D_THREADS) gemm_q4z_moe_decode(Q4
                 // The chunks holding the stage's bytes, from the one its start lies in (Q4D_CSHARE: from the next one where the start lies
                 // inside a chunk, which the previous stage holds and the warp copies over in shared memory).
                 const q4d_u32 o = (q4d_u32)(size_t)src & 15u;
-                if (ch * 16 < o + Q4D_STB && (!Q4D_CSHARE || ch > 0 || stage == 0 || o == 0))
+                if ((Q4D_CFULL || ch * 16 < o + Q4D_STB) && (!Q4D_CSHARE || ch > 0 || stage == 0 || o == 0))
                 {
                     q4d_cp16(buf + r * Q4D_SRS + ch * 16, src - o + ch * 16);
                 }

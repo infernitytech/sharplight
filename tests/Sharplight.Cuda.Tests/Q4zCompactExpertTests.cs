@@ -19,15 +19,18 @@ namespace Sharplight.Cuda.Tests;
 public sealed class Q4zCompactExpertTests
 {
     private const int Hidden = 1024;
-    private const int Inner = 512;
+    private const int Inner = 1024;
     private const int Experts = 16;
     private const int Slots = 4;
 
-    /// <summary>The expert stacks' resident size follows the lowering: compact where only MatMulIds read them, the stored size with another reader.</summary>
+    /// <summary>
+    /// The expert stacks' resident size follows the lowering: compact where only MatMulIds read them, the stored size with another reader
+    /// or rows shorter than <see cref="GraphLowerer.Q4zMoeCompactMinK"/>.
+    /// </summary>
     [Fact]
     public void ResidentBytesOfExpertStacksFollowTheLoweringsRepack()
     {
-        var graph = BuildGraph(out var weights, extraReader: true);
+        var graph = BuildGraph(out var weights, extraReader: true, inner: 512);
         var compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 };
         long Resident(string name)
         {
@@ -36,8 +39,8 @@ public sealed class Q4zCompactExpertTests
             return GraphLowerer.ResidentWeightBytes(weight, readers, new HashSet<string>(), 100 * 1024, true, compile);
         }
 
-        Assert.Equal(Experts * Inner * (Hidden / 256) * 148L, Resident("up"));
-        Assert.Equal(Experts * Hidden * (Inner / 256) * 148L, Resident("down"));
+        Assert.Equal(Experts * 512 * (Hidden / 256) * 148L, Resident("up"));
+        Assert.Equal(weights["down"].ByteSize, Resident("down"));
         Assert.Equal(weights["gate"].ByteSize, Resident("gate"));
     }
 
@@ -110,9 +113,10 @@ public sealed class Q4zCompactExpertTests
 
     /// <summary>
     /// One MoE layer over Q4Z_G32 expert stacks with integer zero points: a router, gate / up (SiLU-gated), down and the weighted slot sum.
-    /// With <paramref name="extraReader"/> the gate stack is also gathered from (another reader, which keeps its stored blocks).
+    /// With <paramref name="extraReader"/> the gate stack is also gathered from (another reader, which keeps its stored blocks);
+    /// <paramref name="inner"/>: the experts' hidden size.
     /// </summary>
-    private static ComputeGraph BuildGraph(out Dictionary<string, WeightInfo> weights, bool extraReader = false)
+    private static ComputeGraph BuildGraph(out Dictionary<string, WeightInfo> weights, bool extraReader = false, int inner = Inner)
     {
         var tg = new TG("cuda-q4z-compact-experts");
         Value W(string name, long n, long k, int seed)
@@ -129,11 +133,11 @@ public sealed class Q4zCompactExpertTests
         var logits = tg.B.MatMul(x, tg.WF("router", Rnd.F(Experts * Hidden, 7, 0.5f), Experts, Hidden));
         var top = tg.B.Emit("TopK", [logits], Attributes.From(("k", (long)Slots)));
         var slotWeights = tg.B.Reshape(tg.B.Emit1("Softmax", [top[0]]), 0, Slots, 1);
-        var gateStack = W("gate", Inner, Hidden, 81);
+        var gateStack = W("gate", inner, Hidden, 81);
         var gate = tg.B.Emit1("MatMulId", [x, gateStack, top[1]]);
-        var up = tg.B.Emit1("MatMulId", [x, W("up", Inner, Hidden, 82), top[1]]);
+        var up = tg.B.Emit1("MatMulId", [x, W("up", inner, Hidden, 82), top[1]]);
         var act = tg.B.Mul(tg.B.Emit1("Silu", [gate]), up);
-        var down = tg.B.Emit1("MatMulId", [act, W("down", Hidden, Inner, 83), top[1]]);
+        var down = tg.B.Emit1("MatMulId", [act, W("down", Hidden, inner, 83), top[1]]);
         var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, slotWeights), 0, 2, 1)]);
         tg.B.Output("y", tg.B.Reshape(summed, 0, Hidden));
         if (extraReader)

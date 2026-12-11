@@ -2735,10 +2735,16 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_Q4Z_MOE_COMPACT=0</c> keeps routed Q4Z_G32 expert stacks (the weights of MatMulId) in their stored 20-byte blocks on the
-    /// CUDA provider (default: the compact blocks of <c>WeightRepack.Q4zG32Compact</c> as for dense matrices, #2903: 7.5 % fewer bytes for the
-    /// expert-grouped int4 decode GEMM, which streams them; the same results bit for bit). <c>SHARPLIGHT_Q4Z_COMPACT=0</c> turns off both.
+    /// CUDA provider (default: the compact blocks of <c>WeightRepack.Q4zG32Compact</c> as for dense matrices for rows of at least 1,024 values,
+    /// GraphLowerer.Q4zMoeCompactMinK, #2903: 7.5 % less memory and fewer bytes for the expert kernels to stream; the same results bit for bit). <c>SHARPLIGHT_Q4Z_COMPACT=0</c> turns off both.
     /// </summary>
     public static bool Q4zMoeCompact { get; } = IsNotZero("SHARPLIGHT_Q4Z_MOE_COMPACT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_Q4Z_MOE_COMPACT_MIN_K=n</c> (#2903): the shortest expert rows (values) whose Q4Z_G32 stacks take the compact blocks, or null
+    /// for the default (GraphLowerer.Q4zMoeCompactMinK).
+    /// </summary>
+    public static long? Q4zMoeCompactMinK { get; } = ReadLong("SHARPLIGHT_Q4Z_MOE_COMPACT_MIN_K");
 
     /// <summary>
     /// <c>SHARPLIGHT_NORM_FP4_COPY=0</c>: row norms whose every reader is the FP4 GEMM keep writing f32 rows that <c>quantize_fp4</c> converts,
