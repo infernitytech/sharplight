@@ -33,6 +33,21 @@ public sealed class CatalogHostFeatureTests
     }
 
     [Fact]
+    public void AKindNewToTheEngineIsRequiredOnItsVariants_AndLeftOutOfTheLegacyCopy()
+    {
+        // #2882: hosts on an engine before #2872 cannot convert a spoken-language identifier, so its variants require the kind's feature.
+        var variant = CatalogSamples.Variant() with { Requires = [CatalogHostFeatures.SpokenLanguageIdentification] };
+        var entry = CatalogSamples.Entry("language-id", variant) with { Kind = "spoken-language-identification" };
+
+        Assert.Equal([CatalogHostFeatures.SpokenLanguageIdentification], CatalogHostFeatures.UsedBy(entry, entry.Variants[0]));
+        Assert.Empty(CatalogHostFeatures.Missing(variant.Requires));
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Variants = [variant with { Requires = null }] })),
+            problem => problem.Contains("'spoken-language-identification' but does not list it", StringComparison.Ordinal));
+        Assert.DoesNotContain(CatalogSamples.Catalog(entry).ForLegacyHosts().Entries, legacy => legacy.Variants.Count > 0);
+    }
+
+    [Fact]
     public void ACompanionsJoinIsRequiredOnTheVariant()
     {
         var companion = new CatalogCompanion

@@ -30606,6 +30606,9 @@
           "recommended": true,
           "memoryBytes": 500675630,
           "companions": [],
+          "requires": [
+            "spoken-language-identification"
+          ],
           "repository": "speechbrain/lang-id-voxlingua107-ecapa",
           "revision": "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9",
           "include": [
