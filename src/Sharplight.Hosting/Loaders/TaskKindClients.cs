@@ -39,6 +39,7 @@ public static class TaskKindClients
         [ModelKinds.ImageUpscaling] = typeof(IImageUpscaler),
         [ModelKinds.AudioCodec] = typeof(IAudioCodec),
         [ModelKinds.VoiceActivity] = typeof(IVoiceActivityDetector),
+        [ModelKinds.SpokenLanguageIdentification] = typeof(ISpokenLanguageIdentifier),
         [ModelKinds.AudioEmbedding] = typeof(IAudioEmbedder),
         [ModelKinds.MusicGeneration] = typeof(IMusicGenerator),
         [ModelKinds.AudioGeneration] = typeof(IAudioGenerator),

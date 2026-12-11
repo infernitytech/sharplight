@@ -12,6 +12,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SpeechLanguages.ResolveFor` (BCP-47 / names → the model's own code via `TryMatch`; models with `CanDetectLanguage` false and several
   `SupportedLanguages` throw without one — `SpeechKeys.DefaultLanguage` now only marks "cannot detect" and is never prompted silently). A new
   recognizer implements `SupportedLanguages` / `CanDetectLanguage` and calls `ResolveFor`; encoder language prompts go through `SpeechLanguagePrompt`.
+- Spoken-language identification (#2872, `ISpokenLanguageIdentifier`, `Tasks/Speech/SpokenLanguage*`, `EcapaLanguageIdentifierAdapter`): the model is
+  `~/models/audio-models/lang-id-voxlingua107-ecapa` (the four files of `speechbrain/lang-id-voxlingua107-ecapa`; artifact
+  `models/lang-id-voxlingua107-ecapa.tar.gz`), the reference `refs/voxlingua107_reference.json` from `tools/audio-reference/reference_voxlingua107.py`
+  (venv with speechbrain 1.1.2, torch / torchaudio CPU, soundfile; note `EncoderClassifier.from_hparams(savedir=<model dir>)` drops a
+  `label_encoder.ckpt` copy into the folder). `EcapaTdnnGraph` is shared with the Qwen3-TTS / Qwen2.5-Omni speaker encoders: SpeechBrain's batch
+  norms (TDNN `<layer>.norm.*`, `asp_bn.*`) are applied only when the weights have running statistics, so those encoders build unchanged.
+  A recognizer gets an automatic language with `WithLanguageIdentifier` (`LanguageIdentifyingRecognizer`); live transcription is passed through.
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
