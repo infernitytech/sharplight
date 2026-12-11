@@ -2572,6 +2572,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int[]? Q4zMoeDecodeConfig { get; } = ParseInts(Read("SHARPLIGHT_Q4Z_MOE_DECODE_CONFIG"), 6);
 
+    /// <summary>
+    /// <c>SHARPLIGHT_Q4Z_MOE_DECODE_X_L1=0</c> (#2850): the expert-grouped int4 decode GEMM reads its f16 rows of x through L2 only
+    /// (<c>ld.global.cg</c>, <c>Q4D_XCG</c> 1) instead of through L1, where the warps of a routing tile's blocks share them.
+    /// </summary>
+    public static bool Q4zMoeDecodeXL1 { get; } = IsNotZero("SHARPLIGHT_Q4Z_MOE_DECODE_X_L1");
+
     /// <summary>The <paramref name="count"/> comma-separated positive integers of <paramref name="text"/>, or null when it holds anything else.</summary>
     private static int[]? ParseInts(string? text, int count)
     {

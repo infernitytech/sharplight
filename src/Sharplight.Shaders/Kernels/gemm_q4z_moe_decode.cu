@@ -24,16 +24,18 @@
 // byte permutations of the lane's 8-byte loads of x.
 //
 // Activations x: f16 rows of K values (ActivationCode.F16), one per token (X_TOKEN 1: the gate / up form, row item / S) or per item,
-// read through L2 only (ld.global.cg: launched as a programmatic dependent, an L1 line cached before the producer finished would be
-// stale, gemm_fp8_decode.cu's f8d_ldx). X_RS: x is a row-ranged f16 copy whose scale words start at byte X_RS (common.slang,
-// f16_range_scale); the store multiplies each row's sums by its inverse scale.
+// read through L1 (ld.global.ca, #2850): every warp of every block of a routing tile reads the tile's rows, so most loads hit the SM's
+// L1 instead of L2 (Qwen4-35B-A3B at 64 rows, ~65 touched experts: gate / up 77.7 -> 69.7 us, down 44.1 -> 33.5 us). x is only read
+// after the wait for the previous launch (griddepcontrol.wait makes its writes visible to this grid) and no line of x enters L1 before
+// it. Q4D_XCG 1: through L2 only (ld.global.cg), as before #2850. X_RS: x is a row-ranged f16 copy whose scale words start at byte X_RS
+// (common.slang, f16_range_scale); the store multiplies each row's sums by its inverse scale.
 //
 // Store: item rows of y (Y_STRIDE apart) through NM_EPI2(m0, m1, e, n) (DUAL) or NM_EPI1(m0, e, n, t, s) when defined (gemm_moe_native.cu's
 // generated epilogues over NM_EPI_FIELDS), else the product. Each output sums its K blocks in a fixed order, so an item's row does not
 // depend on the batch or its place in the routing.
 //
-// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_NT (token fragments: 1 or 2), Q4D_RF,
-// Q4D_KS, Q4D_RT, Q4D_SG (blocks per stage: 4, 8 or 16), Q4D_STAGES, NM_EPI2 / NM_EPI1 / NM_EPI_FIELDS. Requires K % 128 == 0,
+// Specialization macros: K, N, Y_STRIDE, DUAL, EXPERT_BYTES, S, MAXTILES, X_TOKEN, X_RS, Q4D_XCG, Q4D_NT (token fragments: 1 or 2),
+// Q4D_RF, Q4D_KS, Q4D_RT, Q4D_SG (blocks per stage: 4, 8 or 16), Q4D_STAGES, NM_EPI2 / NM_EPI1 / NM_EPI_FIELDS. Requires K % 128 == 0,
 // (K / 32 / Q4D_KS) % Q4D_SG == 0 and N % Q4D_TILE_ROWS == 0. Grid: x = column tile groups (at most the block tiles), y = routing tiles
 // (blocks past the tile count return). Dynamic shared memory: Q4D_DYN_BYTES.
 #ifndef DUAL
@@ -44,6 +46,9 @@
 #endif
 #ifndef Q4D_NT
 #define Q4D_NT 2
+#endif
+#ifndef Q4D_XCG
+#define Q4D_XCG 0
 #endif
 #ifndef Q4D_RF
 #define Q4D_RF 2
@@ -131,12 +136,14 @@ static __device__ __forceinline__ void q4d_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((q4d_u32)live) : "memory");
 }
 
-// An activation load (8 bytes: 4 f16 values), through L2 only (see the header).
+// An activation load (8 bytes: 4 f16 values), through L1 (Q4D_XCG: L2 only; see the header).
 static __device__ __forceinline__ uint2 q4d_ldx(const q4d_u8* p)
 {
-    uint2 v;
-    asm volatile("ld.global.cg.v2.u32 {%0,%1}, [%2];\n" : "=r"(v.x), "=r"(v.y) : "l"(p) : "memory");
-    return v;
+#if Q4D_XCG
+    return __ldcg((const uint2*)p);
+#else
+    return __ldca((const uint2*)p);
+#endif
 }
 
 static __device__ __forceinline__ void q4d_mma(float* c, q4d_u32 a0, q4d_u32 a1, q4d_u32 a2, q4d_u32 a3, q4d_u32 b0, q4d_u32 b1)

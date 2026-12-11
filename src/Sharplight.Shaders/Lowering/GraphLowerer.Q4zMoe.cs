@@ -103,7 +103,8 @@ internal sealed partial class GraphLowerer
         var shape = Q4zMoeDecodeConfig(k, dual);
         var macros = WithRangeScales(Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("Q4D_NT", MoeSkinnyTile / 8), ("Q4D_RF", shape.Fragments),
             ("Q4D_KS", shape.Split), ("Q4D_RT", shape.RowTiles), ("Q4D_SG", shape.StageBlocks), ("Q4D_STAGES", shape.Stages),
-            ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1)), halves);
+            ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1),
+            ("Q4D_XCG", DiagnosticSwitches.Q4zMoeDecodeXL1 ? 0 : 1)), halves);
         var kernel = _compiler.CompileCuda("gemm_q4z_moe_decode.cu", epilogue, "gemm_q4z_moe_decode", 32 * shape.Split * shape.RowTiles, Q4zMoeSharedBytes(shape),
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         long blockTiles = n / Q4zMoeBlockRows(shape, dual);

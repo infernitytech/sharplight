@@ -150,6 +150,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   **Findings:** 2 ring stages of 8 blocks beat deeper / smaller rings (more resident warps); 4-block stages lost ~10 %. The K-split reduction
   buffer (`red`) is static shared memory on top of the rings — RF 4 with K split 4 does not fit 99 KB (`Q4zMoeDecodeFits`). Gate / up reads
   ~1.49 TB/s, down ~1.41 TB/s at 64 rows (harness), against ~1.6 TB/s of a plain copy (#2767).
+  #2850 (docs/benchmarks/2850.md): the f16 rows of x are read through L1 (`__ldca`; `SHARPLIGHT_Q4Z_MOE_DECODE_X_L1=0` / `Q4D_XCG` 1 goes
+  back to `ld.global.cg`): every warp of a routing tile's blocks reads the same 16 rows, so from L2 they cost more than the weights at
+  serving routing (~55-65 experts per layer at 64 rows). In the model gate / up 69.7 → 59.6 µs, down 46.5 → 36.9 µs per layer. Loads of a
+  previous launch's output through L1 are safe once they all come after `griddepcontrol.wait` (no line of x enters L1 before it); the FP8
+  form (`f8d_ldx`, 16-byte int8 rows) gains nothing from it. **The kernel's cost is per routing tile, not per touched expert:** ~0.85 µs
+  of gate / up per 16-row tile even when the tile's expert was just read by another tile (E = 16: 38 tiles over 16 experts take 31.9 µs;
+  copies alone 20.8). At 8 warps per SM (239 registers, an 11 KB ring per warp) the decode and MMAs, not DRAM, bound a tile once its
+  weights hit L2, so experts with more than 16 items pay full price per extra tile. Tried without gain: 2 or 4 routing tiles of one expert
+  per block (`NT` 4 / 8: +35-50 % on single-tile experts, registers / dead fragments), x loaded at use instead of double-buffered (107
+  registers, but the rings still cap occupancy; +3-5 %), K split 1 instead of 2 (±3 %, sign depends on routing).
 - Expert-grouped FP8 prompt GEMM for routed experts (#2772, docs/benchmarks/2772.md, `bench/s2772_moe`): above the FP8 decode GEMM's range
   (`MoeSkinnyItems` ends at `Fp8MoeDecodeItemsPerExpert` = 4 items per expert for these experts) every batch over block-scaled E4M3 experts in
   the split row layout runs `gemm_fp8_native.cu` with `F8N_MOE` (`GraphLowerer.Fp8Moe.cs` `EmitFp8MoePrompt`) instead of the grouped `gemm_cm2`
