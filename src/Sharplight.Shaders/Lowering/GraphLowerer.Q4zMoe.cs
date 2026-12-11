@@ -105,22 +105,11 @@ internal sealed partial class GraphLowerer
         bool dual = w2 is not null;
         bool compact = w.Type == ShaderTypes.Q4Z_G32C;
         var shape = Q4zMoeDecodeConfig(k, dual, compact);
-        // The warp-specialized form (#2904): the default shape's K split summed inside each consumer warp (Q4D_KSV, same bits), four row
-        // tiles per block, x at use, a persistent grid of two blocks per SM.
-        var ws = Q4zMoeWarpSpecialized(n, k, dual, shape);
-        var common = new (string, object)[]
-        {
-            ("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("Q4D_FMT", compact ? 161 : 61), ("Q4D_NT", MoeSkinnyTile / 8), ("Q4D_RF", shape.Fragments),
-            ("Q4D_SG", shape.StageBlocks), ("Q4D_STAGES", shape.Stages), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", slots),
-            ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1), ("Q4D_XCG", DiagnosticSwitches.Q4zMoeDecodeXL1 ? 0 : 1),
-        };
-        (string, object)[] form = ws is { } wsShape
-            ? [("Q4D_KS", 1), ("Q4D_RT", wsShape.RowTiles), ("Q4D_WS", 1), ("Q4D_WSB", 0), ("Q4D_WSP", 1), ("Q4D_MINB", 2), ("Q4D_XNT", 0), ("Q4D_KSV", shape.Split)]
-            : [("Q4D_KS", shape.Split), ("Q4D_RT", shape.RowTiles)];
-        var macros = WithRangeScales(Macros([.. common, .. form]), halves);
-        int threads = ws is { } t ? 32 * (t.RowTiles + 1) : 32 * shape.Split * shape.RowTiles;
-        int shared = ws is { } sh ? Q4zMoeSharedBytes(sh) : Q4zMoeSharedBytes(shape);
-        var kernel = _compiler.CompileCuda("gemm_q4z_moe_decode.cu", epilogue, "gemm_q4z_moe_decode", threads, shared,
+        var macros = WithRangeScales(Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("Q4D_FMT", compact ? 161 : 61), ("Q4D_NT", MoeSkinnyTile / 8), ("Q4D_RF", shape.Fragments),
+            ("Q4D_KS", shape.Split), ("Q4D_RT", shape.RowTiles), ("Q4D_SG", shape.StageBlocks), ("Q4D_STAGES", shape.Stages),
+            ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, w.Shape[1]) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1),
+            ("Q4D_XCG", DiagnosticSwitches.Q4zMoeDecodeXL1 ? 0 : 1)), halves);
+        var kernel = _compiler.CompileCuda("gemm_q4z_moe_decode.cu", epilogue, "gemm_q4z_moe_decode", 32 * shape.Split * shape.RowTiles, Q4zMoeSharedBytes(shape),
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         long blockTiles = n / Q4zMoeBlockRows(shape, dual);
         uint columns = (uint)Grid.Div(blockTiles, Math.Clamp(shape.ColumnTiles, 1, (int)blockTiles));
@@ -128,27 +117,6 @@ internal sealed partial class GraphLowerer
             ? [Pointer(halves), Pointer(w), Pointer(second), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)]
             : [Pointer(halves), Pointer(w), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)];
         TensorRef[] reads = w2 is { } r ? [halves, w, r, scratch, .. tables] : [halves, w, scratch, .. tables];
-        Func<Bindings, Grid> grid = ws is not null ? _ => new Grid((uint)(2 * _opt.ComputeUnits), 1) : b => new Grid(columns, tiles(b));
-        Emit($"{label} q4z decode", nodes, [new KernelVariant(serves, kernel, grid)], args, reads, [y]);
-    }
-
-    /// <summary>
-    /// The shape of the warp-specialized form of the expert-grouped int4 decode GEMM (#2904, <c>SHARPLIGHT_Q4Z_MOE_DECODE_WS=1</c>) for
-    /// <paramref name="n"/> outputs of rows of <paramref name="k"/> values with the default form's <paramref name="shape"/>, or null where
-    /// it is off or does not apply (the SM count unknown, not whole 4-row-tile blocks, a ring past the device's shared memory): Q4D_KS 1
-    /// with the default's K split as Q4D_KSV, 4 row tiles (consumer warps) of 2 ring stages, one producer warp.
-    /// </summary>
-    private (int Fragments, int Split, int RowTiles, int StageBlocks, int Stages, int ColumnTiles)? Q4zMoeWarpSpecialized(long n, long k, bool dual,
-        (int Fragments, int Split, int RowTiles, int StageBlocks, int Stages, int ColumnTiles) shape)
-    {
-        if (DiagnosticSwitches.Q4zMoeDecodeWarpSpecialized is not true || _opt.ComputeUnits <= 0 || shape.Fragments != 2)
-        {
-            return null;
-        }
-
-        var ws = (shape.Fragments, 1, 4, shape.StageBlocks, 2, 1);
-        bool fits = n % Q4zMoeBlockRows(ws, dual) == 0 && k / 32 / shape.StageBlocks % shape.Split == 0
-            && Q4zMoeSharedBytes(ws) + 2048 <= _opt.MaxSharedMemory;
-        return fits ? ws : null;
+        Emit($"{label} q4z decode", nodes, [new KernelVariant(serves, kernel, b => new Grid(columns, tiles(b)))], args, reads, [y]);
     }
 }

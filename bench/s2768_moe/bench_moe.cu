@@ -9,6 +9,8 @@
 // (with a copy that fills Q4dParams.trace: per block globaltimer stamps into $TRACE_FILE, one launch after an L2 flush, or warm with TRACE_WARM).
 // #2903: Q4D_FMT=161 runs the compact experts (Q4Z_G32C, WeightRepack.Q4zG32Compact: the same values in 148-byte blocks of 256); the
 // check line's y hash (the bits of every output) must equal Q4D_FMT=61's (the stored blocks) for the same shape.
+// #2904: with KERNEL_FILE=bench/s2904/ws.cu and Q4D_WSP=1 (the persistent warp-specialized form) the grid is the resident blocks (WSP_BLOCKS
+// per SM, else the occupancy); the result line's WS field is Q4D_WS * (1 + 2 Q4D_WSP + 4 (1 - Q4D_WSB)).
 // nvcc -O3 -arch=sm_120 -std=c++17 -DK=2048 -DN=512 -DDUAL=1 -DX_TOKEN=1 -DTT=64 [-DQ4D_RF=.. -DQ4D_KS=.. -DQ4D_RT=.. -DQ4D_SG=..] bench_moe.cu
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -87,6 +89,16 @@
 #endif
 #ifndef Q4D_XNT
 #define Q4D_XNT Q4D_NT
+#endif
+// #2904: the warp-specialized form's macros (bench/s2904/ws.cu), 0 for kernels without it.
+#ifndef Q4D_WS
+#define Q4D_WS 0
+#endif
+#ifndef Q4D_WSP
+#define Q4D_WSP 0
+#endif
+#ifndef Q4D_WSB
+#define Q4D_WSB 1
 #endif
 
 static unsigned hash(unsigned x) { x *= 2654435761u; x ^= x >> 13; x *= 0x5bd1e995u; x ^= x >> 15; return x; }

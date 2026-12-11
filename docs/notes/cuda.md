@@ -191,6 +191,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   chunk two stages share once (the lanes move it from the last slot in shared memory), so a row costs RB / 16 chunks. Copies alone then
   take 4-6 % less, but the kernel is only partly bound by them: harness at E = 256, uniform routing (DRAM-bound) -4-6 %, at skew 2 (few,
   L2-warm experts) level to +3 % (small back-to-back cases up to +11 %) — the decode + MMA + x on top of the copies (#2904) is the same.
+  #2904 (docs/benchmarks/2904.md, `bench/s2904/ws.cu`): warp specialization (one producer warp, 4 consumer warps over the whole K with the
+  K split summed in-warp for the same bits, persistent grid of 2 blocks per SM) is -6 to -10 % in the harness where experts repeat but
+  +6-9 % at skew 1.5 / uniform, and 4-7 % slower on gate / up in the model at 32 / 64 rows: under ~100 KB per SM a consumer has one stage
+  of lookahead, so the stream (copies alone 56 µs at skew 2) and the decode (30 µs) overlap only partly. Bulk copies per row (160 bytes)
+  were 2.3x slower than 16-byte cp.async. A named barrier with a register id (`bar.sync r, n`) makes ptxas reserve all 16 barriers and
+  caps the blocks per SM at one; use immediate ids. A LOP3 with two constants (mask and 0x64006400) gets a MOV per use unless the mask is
+  a value ptxas cannot fold (-6 % instructions there, no time change).
 - Expert-grouped FP8 prompt GEMM for routed experts (#2772, docs/benchmarks/2772.md, `bench/s2772_moe`): above the FP8 decode GEMM's range
   (`MoeSkinnyItems` ends at `Fp8MoeDecodeItemsPerExpert` = 4 items per expert for these experts) every batch over block-scaled E4M3 experts in
   the split row layout runs `gemm_fp8_native.cu` with `F8N_MOE` (`GraphLowerer.Fp8Moe.cs` `EmitFp8MoePrompt`) instead of the grouped `gemm_cm2`

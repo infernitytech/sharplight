@@ -2610,13 +2610,6 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool Q4zMoeDecodeXL1 { get; } = IsNotZero("SHARPLIGHT_Q4Z_MOE_DECODE_X_L1");
 
-    /// <summary>
-    /// <c>SHARPLIGHT_Q4Z_MOE_DECODE_WS=1</c> (#2904): the expert-grouped int4 decode GEMM runs its warp-specialized form (<c>Q4D_WS</c>: a
-    /// producer warp copies the weight stages of four consumer warps over the whole K, a persistent grid of two blocks per SM walks the
-    /// (routing tile, block tile) items; results bit-identical). Null: off (the default form).
-    /// </summary>
-    public static bool? Q4zMoeDecodeWarpSpecialized { get; } = ReadBool("SHARPLIGHT_Q4Z_MOE_DECODE_WS");
-
     /// <summary>The <paramref name="count"/> comma-separated positive integers of <paramref name="text"/>, or null when it holds anything else.</summary>
     private static int[]? ParseInts(string? text, int count)
     {

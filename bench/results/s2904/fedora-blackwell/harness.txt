@@ -1,0 +1,38 @@
+# #2904 harness results (bench/s2768_moe, RTX PRO 6000, back-to-back µs over 4 expert copies), transcribed from the session's runs.
+# A = gemm_q4z_moe_decode (main 40df2001 / with Q4D_HI16), B = bench/s2904/ws.cu's form; WS tag: 1 non-persistent bulk, 3 persistent bulk,
+# 5 non-persistent cp.async, 7 persistent cp.async. y hashes equal between A and B in every cell (bit-identical), except where noted.
+#
+# Gate / up 2048,512,1,1,64, FMT 161 (compact), skew 2 (80 tiles, 65 experts), single runs:
+#   A default (RF2 KS2 RT2 SG8 ST2)                         69.6
+#   B WS=1 bulk copies, ST2 / ST3                           160.0 / 160.0
+#   B WS=3 bulk, persistent                                 148.5
+#   B WS=5 cp.async ST2 / ST3 / ST4                         73.3 / 74.6 / 75.2
+#   B WS=7 cp.async persistent ST2 / ST3 / ST4              68.6 / 70.7 / 71.7   (1 block per SM: 222 registers x 160 threads)
+#   B WS=5 KS1 RT4                                          67.6   (different bits: K not split)
+#   B WS=7 KS1 RT4 / ST3                                    70.0 / 71.0
+#   B WS=7 KS1 RT4 MINB2 XNT1 / XNT0                        67.0 / 65.3   (2 blocks per SM)
+#   B WS=7 KS1 RT2 MINB4 XNT0                               68.1
+#   B WS=7 KS2 RT4 (8 consumers, 1 block)                   75.8;  XNT1 71.2
+#   B WS=7 KS1 RT8                                          75.0
+#   B WS=7 KS1 RT4 MINB2 XNT0: copies only (ABL) 56.0, compute only (ABL2) 31.8, consumers alone (ABL3) 30.2, no x (NOX) 64.2 / alone 26.4
+#   B + Q4D_WSF 1 (two consumers per ring, 2 blocks/SM after immediate barrier ids): 68.6; compute only 38.0; alone 36.4
+#   B + Q4D_WSN 4 (a producer per consumer): 70.1-73.5; compute only 33.8
+#   B + Q4D_WSN 2: 78.7; WSN 4 ST3 MINB1: 78.7 (uniform 207.4)
+#   B KS2 RT2 MINB2 persistent XNT0 / XNT2 / XNT1: 67.3 / 70.9 / 66.5 (uniform 191.3 / 205.2 / 196.4)
+#
+# Interleaved A/B (bench/s2904/ab.sh), A = main kernel, B = WS=7 KS1 RT4 MINB2 XNT0 KSV2 (same bits), 64 rows:
+#   skew 2       A 69.0 70.2 69.6   B 64.9 64.5 65.8
+#   64 experts   A 61.7 61.9 62.4   B 61.3 61.7 60.9
+#   32 experts   A 38.4 38.0 38.6   B 34.7 34.5 34.9
+#   16 experts   A 31.8 32.0 32.1   B 28.5 28.7 28.9
+#   uniform      A 184.7 184.5 184.8 B 202.2 199.6 201.4
+#   skew 1.5     A 93.1 91.7 92.1   B 97.3 98.9 98.2
+#   copies only (B ABL) uniform 178.7 178.7, skew 1.5 82.8 83.6, skew 2 55.3 55.3
+# 16 rows:  skew 2 A 29.2 29.4 B 26.4 26.9; skew 1.5 A 51.5 51.3 B 55.1 55.1; uniform A 85.7 85.6 B 87.4 88.2
+# 32 rows:  skew 2 A 47.8 47.0 B 51.2 51.6; skew 1.5 A 69.5 68.1 B 69.0 68.7; uniform A 138.8 138.3 B 153.6 153.6
+# 128 rows: skew 2 A 93.2 93.4 B 92.4 88.6; skew 1.5 A 137.1 137.8 B 129.5 131.6; uniform A 209.2 207.0 B 217.2 213.1
+# Down 512,2048,0,0, 16 rows (B = WS=7 KS1 RT4 MINB2 XNT0): skew 2 A 12.4 13.6 B 14.1 13.9; skew 1.5 A 20.7 19.7 B 21.1 20.8;
+#   uniform A 45.1 45.1 B 46.8 46.5; 16 experts A 9.4 9.4 B 10.0 9.9
+#
+# Q4D_HI16 (Marlin-form high nibbles) + masks in registers in the default form: y hashes unchanged (61 / 161), times unchanged
+#   (skew 2 69.6, uniform 184.2, 32 experts 38.4-39.1); warp-specialized kernel 1,896 -> 1,776 SASS instructions (the 0x000F000F / 0x00F000F0 MOVs gone).
