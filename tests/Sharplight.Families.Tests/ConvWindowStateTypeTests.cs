@@ -125,11 +125,11 @@ public class ConvWindowStateTypeTests(ITestOutputHelper output)
         using var windows16 = Load(path, device, DataType.F32, bf16ConvWindows: true);
         using var state16 = Load(path, device, DataType.BF16, bf16ConvWindows: false);
 
-        Assert.NotEmpty(windows16.Definition.States.Where(IsConvWindow));
+        Assert.Contains(windows16.Definition.States, IsConvWindow);
         Assert.All(windows16.Definition.States.Where(IsConvWindow), s => Assert.Equal(DataType.BF16, s.Type));
         Assert.All(windows16.Definition.States.Where(IsScanState), s => Assert.Equal(DataType.F32, s.Type));
         Assert.All(state16.Definition.States.Where(IsConvWindow), s => Assert.Equal(DataType.F32, s.Type));
-        Assert.NotEmpty(state16.Definition.States.Where(IsScanState));
+        Assert.Contains(state16.Definition.States, IsScanState);
         Assert.All(state16.Definition.States.Where(IsScanState), s => Assert.Equal(DataType.BF16, s.Type));
 
         var rng = new Random(5);
