@@ -1,0 +1,7 @@
+ready=1 after 98 s
+== closed c16
+{"concurrency": 16, "requests": 48, "errors": 0, "wall_s": 8.418827388028149, "agg_tok_s": 1459.5856921207273, "out_tokens": 12288, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000, "shared_prefix_words": 0, "per_stream_tok_s": 114.43501701281, "ttft_p50_ms": 551.214587962022, "ttft_p95_ms": 675.3
+== closed c64
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 20.126063784002326, "agg_tok_s": 2442.206311552566, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1000.0520833333334, "shared_prefix_words": 0, "per_stream_tok_s": 46.35677337138993, "ttft_p50_ms": 1038.7177809898276, "
+done qwen4-w4a16.vllm
+rc=0
