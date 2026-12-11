@@ -1,12 +1,17 @@
 """onnxruntime latency of one reference manifest on one execution provider; prints one "RESULT {json}" line.
 
-usage: ort_latency.py <manifest.json> <cpu|cuda|cuda-strict|trt> [--batch B] [--runs N] [--budget-s S] [--threads T]
+usage: ort_latency.py <manifest.json> <cpu|cuda|cuda-strict|trt|trt-fp16> [--batch B] [--runs N] [--budget-s S] [--threads T]
 
   cpu          CPUExecutionProvider, graph optimizations ORT_ENABLE_ALL, intra-op threads = --threads (default 16)
   cuda         CUDAExecutionProvider with its defaults (TF32 tensor-core math allowed for f32 MatMul/Conv)
   cuda-strict  CUDAExecutionProvider with use_tf32=0 (full f32 math, the accuracy class of Sharplight's default)
   trt          TensorrtExecutionProvider (f32 engines, TensorRT's default TF32 tactics allowed; CUDA EP for the rest),
                engines cached in $ORT_TRT_CACHE (default ~/.cache/ort-trt); needs the TensorRT libraries on LD_LIBRARY_PATH
+  trt-fp16     the same with fp16 engines (trt_fp16_enable; TensorRT picks fp16 or TF32 per layer) and LayerNorm kept in fp32
+               (trt_layer_norm_fp32_fallback: Pow / ReduceMean LayerNorms overflow in fp16, #1491); cache in $ORT_TRT_CACHE/fp16
+
+Quality: every output is compared with the manifest's reference for the batch (or batch 1's tiled, when the inputs were
+tiled) and the result carries worstRms (relative RMS error, the OnnxBench figure); outputs whose size differs are skipped.
 
 CUDA timing binds the inputs on the GPU once and copies every output to the host per run (the same work the Sharplight
 harness times: Run + read back every output). Model paths in the manifest resolve against $SHARPLIGHT_ONNX_MODELS.
@@ -70,9 +75,13 @@ def session(model, provider, threads):
     if provider == "cpu":
         so.intra_op_num_threads = threads
         return ort.InferenceSession(model, so, providers=["CPUExecutionProvider"])
-    if provider == "trt":
+    if provider in ("trt", "trt-fp16"):
         cache = os.environ.get("ORT_TRT_CACHE", os.path.expanduser("~/.cache/ort-trt"))
+        if provider == "trt-fp16":
+            cache = os.path.join(cache, "fp16")
         trt = {"device_id": 0, "trt_engine_cache_enable": True, "trt_engine_cache_path": cache, "trt_timing_cache_enable": True, "trt_timing_cache_path": cache}
+        if provider == "trt-fp16":
+            trt.update(trt_fp16_enable=True, trt_layer_norm_fp32_fallback=True)
         sess = ort.InferenceSession(model, so, providers=[("TensorrtExecutionProvider", trt), ("CUDAExecutionProvider", {"device_id": 0}), "CPUExecutionProvider"])
         if sess.get_providers()[0] != "TensorrtExecutionProvider":
             raise RuntimeError("TensorRT EP not active")
@@ -86,9 +95,37 @@ def session(model, provider, threads):
     return sess
 
 
+def worst_rms(manifest_path, sess, feeds, batch):
+    """Largest relative RMS error of the outputs against the manifest's references (None when no output has a reference)."""
+    prefix = manifest_path[:-5]
+    tiled = not os.path.exists(f"{prefix}.b{batch}.in0.bin")
+    worst = None
+    for k, value in enumerate(sess.run(None, feeds)):
+        path = f"{prefix}.b{1 if tiled else batch}.out{k}.bin"
+        if not os.path.exists(path):
+            continue
+        ref = np.fromfile(path, dtype=np.float32)
+        if tiled:
+            ref = np.tile(ref, batch)
+        got = np.asarray(value, dtype=np.float64).ravel()
+        if got.size != ref.size:
+            continue
+        ref = ref.astype(np.float64)
+        finite = np.isfinite(ref)
+        if not np.all(np.isfinite(got[finite])):
+            return float("inf")
+        rms = float(np.sqrt(np.sum((got[finite] - ref[finite]) ** 2) / max(np.sum(ref[finite] ** 2), 1e-30)))
+        worst = rms if worst is None else max(worst, rms)
+    return worst
+
+
 def bench(manifest_path, provider, batch, runs, budget_s, threads):
     model, feeds = load_feeds(manifest_path, batch)
     sess = session(model, provider, threads)
+    try:
+        bench.worst_rms = worst_rms(manifest_path, sess, feeds, batch)
+    except Exception:  # quality is a side figure: an output that can't be compared must not fail the timing
+        bench.worst_rms = None
     if provider == "cpu":
         return time_runs(lambda: sess.run(None, feeds), runs, budget_s), None
     io = sess.io_binding()
@@ -111,7 +148,7 @@ def bench(manifest_path, provider, batch, runs, budget_s, threads):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("cpu", "cuda", "cuda-strict", "trt"):
+    if len(argv) < 2 or argv[1] not in ("cpu", "cuda", "cuda-strict", "trt", "trt-fp16"):
         print(__doc__, file=sys.stderr)
         return 2
     manifest_path, provider = argv[0], argv[1]
@@ -122,6 +159,8 @@ def main(argv):
     try:
         times, note = bench(manifest_path, provider, batch, int(opts.get("--runs", 30)), float(opts.get("--budget-s", 6)), int(opts.get("--threads", 16)))
         result.update(stage="ok", minMs=round(times[0], 3), medMs=round(times[len(times) // 2], 3), runs=len(times))
+        if bench.worst_rms is not None:
+            result["worstRms"] = bench.worst_rms
         if note:
             result["note"] = note
     except Exception as e:

@@ -6,7 +6,9 @@ usage:
 
 Engines: sl-cpu, ort-cpu, sl-vulkan, sl-cuda, sl-cuda-fast (the CUDA provider, strict and MatrixPrecision.Fast), sl-vulkan-rp (AllowReducedPrecision), sl-vulkan-fast (MatrixPrecision.Fast: one f16 product of
 row-scaled inputs per multiply-add, TF32's accuracy class), sl-vulkan-simt (strict with SplitHalfMatMul off: f32
-SIMT GEMMs instead of the split-f16 tensor-core GEMM), ort-cuda (TF32 allowed, the EP default), ort-cuda-strict (use_tf32=0), ort-trt (TensorRT EP, f32 engines with TF32 tactics; needs the TensorRT libraries). Every measurement is its own process. The engines of one model run back to back and the
+SIMT GEMMs instead of the split-f16 tensor-core GEMM), ort-cuda (TF32 allowed, the EP default), ort-cuda-strict (use_tf32=0), ort-trt (TensorRT EP, f32 engines with TF32 tactics; needs the TensorRT libraries), ort-trt-fp16 (TensorRT EP with
+trt_fp16_enable, LayerNorm in fp32; #2440). ORT cells carry worstRms against the references (ort_latency.py), so an fp16
+engine's error shows next to its time. Every measurement is its own process. The engines of one model run back to back and the
 rounds repeat the whole set, so A/B pairs are interleaved in time; the table reports the minimum over the rounds of each
 process's min-of-N and the median over the rounds of its median.
 
@@ -18,11 +20,15 @@ onnxruntime: intra_op_num_threads). Environment:
   ONNX_BENCH_DLL_<TAG>    OnnxBench.dll of another build for the engines named <engine>@<tag> (A/B and bisection, e.g.
                           sl-cpu@base with ONNX_BENCH_DLL_BASE)
   BENCH_MIN_FREE_GB       wait before each run until this much memory is available (default 20)
+  BENCH_GPU_GATE          1 (#2440): bench/s1491/matrix.py's quiet gate for GPU engines — start after <= 6 % GPU use over 5 s,
+                          sample other processes' SM use (nvidia-smi pmon) while the cell runs and repeat it (up to 3 tries)
+                          when it exceeded 6 %; the record keeps foreignSm / smClockMHz / powerW / attempt
 """
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +53,8 @@ MODELS = {
     "fasterrcnn-12 (counts)": ("survey/fasterrcnn-12.json", [1]),
     "maskrcnn-12 (counts)": ("survey/maskrcnn-12.json", [1]),
 }
-ENGINES = ["sl-cpu", "ort-cpu", "sl-vulkan", "sl-vulkan-rp", "sl-vulkan-fast", "sl-vulkan-simt", "sl-cuda", "sl-cuda-fast", "ort-cuda", "ort-cuda-strict", "ort-trt"]
+ENGINES = ["sl-cpu", "ort-cpu", "sl-vulkan", "sl-vulkan-rp", "sl-vulkan-fast", "sl-vulkan-simt", "sl-cuda", "sl-cuda-fast", "ort-cuda", "ort-cuda-strict",
+           "ort-trt", "ort-trt-fp16"]
 CPU_ENGINES = {"sl-cpu", "ort-cpu"}
 
 
@@ -84,10 +91,44 @@ def command(engine, manifest, batch, runs, threads):
     return cmd
 
 
+class GpuGate:
+    """bench/s1491/matrix.py's quiet gate (wait_quiet, Monitor) for one GPU cell; a no-op unless BENCH_GPU_GATE=1."""
+
+    LIMIT = 6.0
+
+    def __init__(self):
+        self.on = os.environ.get("BENCH_GPU_GATE") == "1"
+        if self.on:
+            sys.path.insert(0, os.path.join(HERE, "..", "s1491"))
+            import matrix
+            self.matrix = matrix
+            self.args = type("A", (), {"quiet_wait_s": 180, "limit": self.LIMIT, "max_load": 1e9})()
+            self.dir = os.path.join(os.environ.get("SHARPLIGHT_SCRATCH", "/tmp/sharplight"), "parity-gate")
+            os.makedirs(self.dir, exist_ok=True)
+
+    def cell(self, start):
+        """Runs start() -> (Popen, finish) under the gate; returns (res, gate fields). finish(p) -> res."""
+        if not self.on:
+            p, finish = start()
+            return finish(p), {}
+        for attempt in range(1, 4):
+            quiet = self.matrix.wait_quiet(True, self.args)
+            with self.matrix.Monitor(os.path.join(self.dir, "cell")) as mon:
+                p, finish = start()
+                pids = {p.pid}
+                res = finish(p, pids)
+            g = mon.summary(pids)
+            g.update(attempt=attempt, quietNote=quiet)
+            if res.get("stage") != "ok" or g.get("foreignSm", 0) <= self.LIMIT:
+                break
+        return res, g
+
+
 def run(out, rounds, engines, models, runs):
     root = os.environ["SHARPLIGHT_ONNX_MODELS"]
     threads = int(os.environ.get("BENCH_THREADS", 16))
     env = dict(os.environ, SHARPLIGHT_CPU_THREADS=str(threads))
+    gate = GpuGate()
     done = set()
     if os.path.exists(out):
         for line in open(out):
@@ -103,19 +144,44 @@ def run(out, rounds, engines, models, runs):
                             continue
                         wait_for_memory()
                         t0 = time.time()
-                        try:
-                            p = subprocess.run(command(engine, os.path.join(root, "ref", manifest), batch, runs, threads),
-                                               capture_output=True, text=True, timeout=1800, env=env)
-                            lines = [x for x in p.stdout.splitlines() if x.startswith("RESULT ")]
-                            res = json.loads(lines[-1][7:]) if lines else {"stage": "crash", "error": (p.stderr or p.stdout)[-600:]}
-                        except subprocess.TimeoutExpired:
-                            res = {"stage": "timeout"}
+                        cmd = command(engine, os.path.join(root, "ref", manifest), batch, runs, threads)
+
+                        def start():
+                            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+                            return p, finish
+
+                        def finish(p, pids=None):
+                            stop = []
+                            if pids is not None:  # the dotnet / python children own the GPU context that pmon names
+                                def children():
+                                    while not stop:
+                                        for c in subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split():
+                                            pids.add(int(c))
+                                        time.sleep(2)
+                                threading.Thread(target=children, daemon=True).start()
+                            try:
+                                stdout, stderr = p.communicate(timeout=1800)
+                            except subprocess.TimeoutExpired:
+                                p.kill()
+                                p.communicate()
+                                stop.append(1)
+                                return {"stage": "timeout"}
+                            stop.append(1)
+                            lines = [x for x in stdout.splitlines() if x.startswith("RESULT ")]
+                            return json.loads(lines[-1][7:]) if lines else {"stage": "crash", "error": (stderr or stdout)[-600:]}
+
+                        if engine in CPU_ENGINES:
+                            res, gate_fields = finish(start()[0]), {}
+                        else:
+                            res, gate_fields = gate.cell(start)
+                        res.update(gate_fields)
                         res.pop("profile", None)
                         res.update(round=r, model=name, engine=engine, batch=batch, wallS=round(time.time() - t0, 1))
                         f.write(json.dumps(res) + "\n")
                         f.flush()
                         print(f"r{r} {name} b{batch} {engine}: {res.get('stage')} min {res.get('minMs')} med {res.get('medMs')}"
-                              f" parity {res.get('parityOk')} {str(res.get('error', ''))[:150]}", flush=True)
+                              f" parity {res.get('parityOk')} rms {res.get('worstRms')} foreign {res.get('foreignSm')}"
+                              f" {str(res.get('error', ''))[:150]}", flush=True)
 
 
 def aggregate(path):
