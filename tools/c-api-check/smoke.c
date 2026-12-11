@@ -26,7 +26,8 @@
  * Generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): SHARPLIGHT_SMOKE_IMAGE_MODEL ("image-generation"),
  * SHARPLIGHT_SMOKE_VIDEO_MODEL ("video-generation"), SHARPLIGHT_SMOKE_ENHANCE_MODEL ("video-enhancement"), SHARPLIGHT_SMOKE_MESH_MODEL
  * ("3d-generation").
- * Audio task models (#1489), same device: SHARPLIGHT_SMOKE_VAD_MODEL ("voice-activity"), SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL
+ * Audio task models (#1489), same device: SHARPLIGHT_SMOKE_VAD_MODEL ("voice-activity"), SHARPLIGHT_SMOKE_LANGUAGE_ID_MODEL
+ * ("spoken-language-identification", #2872), SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL
  * ("audio-embedding"), SHARPLIGHT_SMOKE_SEPARATION_MODEL ("audio-separation"), SHARPLIGHT_SMOKE_CODEC_MODEL ("audio-codec") on
  * SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); SHARPLIGHT_SMOKE_MUSIC_MODEL ("music-generation"),
  * SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL ("audio-generation").
@@ -3855,6 +3856,18 @@ static void check_audio_task_arguments(sharplight_engine *engine, const char *he
     EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, &vad_options, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_detect_voice(NULL, audio, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
+    sharplight_audio_classification_result *identified = (sharplight_audio_classification_result *)1;
+    sharplight_language_id_options language_options = SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT;
+    EXPECT(sharplight_model_identify_language(model, audio, 1600, 16000, 1, NULL, &identified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(identified == NULL);
+    EXPECT(sharplight_model_identify_language(model, audio, 0, 16000, 1, NULL, &identified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    language_options.top_k = -1;
+    EXPECT(sharplight_model_identify_language(model, audio, 1600, 16000, 1, &language_options, &identified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    language_options.top_k = 0;
+    language_options.flags = 0x80;
+    EXPECT(sharplight_model_identify_language(model, audio, 1600, 16000, 1, &language_options, &identified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_identify_language(NULL, audio, 1600, 16000, 1, NULL, &identified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
     sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
     sharplight_audio_embedding_options embed_options = SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT;
     EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
@@ -4016,6 +4029,36 @@ static void check_voice_activity(sharplight_engine *engine, const char *path, co
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
 }
 
+static void check_language_id(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "spoken-language-identification", NULL);
+    sharplight_audio_classification_result *result;
+    EXPECT(sharplight_model_identify_language(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_audio_classification_result) && result->label_count > 1);
+    const sharplight_label_score *best = sharplight_audio_label_at(result, 0);
+    printf("language: %s (p %.3f) of %zu, %.0f ms\n", best->label, best->score, (size_t)result->label_count, result->total_ms);
+    CHECK(best->score > 0 && best->score <= 1 && best->score >= sharplight_audio_label_at(result, 1)->score);
+    sharplight_free(result);
+
+    /* Restricted to candidates, in their spelling; none known is an invalid argument. */
+    const char *candidates[] = {"en-US", "German", "xx"};
+    sharplight_language_id_options options = SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT;
+    options.candidates = candidates;
+    options.candidate_count = 3;
+    EXPECT(sharplight_model_identify_language(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->label_count == 2);
+    CHECK(strcmp(sharplight_audio_label_at(result, 0)->label, "en-US") == 0 || strcmp(sharplight_audio_label_at(result, 0)->label, "German") == 0);
+    CHECK(fabs(sharplight_audio_label_at(result, 0)->score + sharplight_audio_label_at(result, 1)->score - 1.0) < 1e-4);
+    sharplight_free(result);
+    options.candidates = candidates + 2;
+    options.candidate_count = 1;
+    EXPECT(sharplight_model_identify_language(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, &options, &result, &error),
+           SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
 static void check_audio_embedding(sharplight_engine *engine, const char *path, const wav *audio) {
     char *error;
     sharplight_model *model = load_task_model(engine, path, "audio-embedding", NULL);
@@ -4162,10 +4205,14 @@ static void check_audio_tasks(sharplight_engine *engine) {
     const char *embed = getenv("SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL");
     const char *separation = getenv("SHARPLIGHT_SMOKE_SEPARATION_MODEL");
     const char *codec = getenv("SHARPLIGHT_SMOKE_CODEC_MODEL");
-    if (vad != NULL || embed != NULL || separation != NULL || codec != NULL) {
+    const char *language = getenv("SHARPLIGHT_SMOKE_LANGUAGE_ID_MODEL");
+    if (vad != NULL || embed != NULL || separation != NULL || codec != NULL || language != NULL) {
         wav audio = test_audio();
         if (vad != NULL) {
             check_voice_activity(engine, vad, &audio);
+        }
+        if (language != NULL) {
+            check_language_id(engine, language, &audio);
         }
         if (embed != NULL) {
             check_audio_embedding(engine, embed, &audio);

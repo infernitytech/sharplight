@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-09",
+  "updated": "2026-12-11",
   "docSections": [
     {
       "id": "1.1",
@@ -30579,6 +30579,86 @@
           "cells": {
             "repositories": "snakers4/silero-vad (16 kHz ONNX)",
             "kind": "voice activity"
+          }
+        }
+      ]
+    },
+    {
+      "id": "voxlingua107-ecapa",
+      "name": "VoxLingua107 ECAPA-TDNN language identifier",
+      "kind": "spoken-language-identification",
+      "family": "SpeechBrain ECAPA-TDNN",
+      "architecture": "ecapa_language_id",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "SpeechBrain",
+        "url": "https://speechbrain.github.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 500675630,
+          "companions": [],
+          "repository": "speechbrain/lang-id-voxlingua107-ecapa",
+          "revision": "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9",
+          "include": [
+            "hyperparams.yaml",
+            "embedding_model.ckpt",
+            "classifier.ckpt",
+            "label_encoder.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "hyperparams.yaml",
+              "size": 1519,
+              "gitOid": "27d80047d277c45575779937a92cb829d4158528"
+            },
+            {
+              "path": "embedding_model.ckpt",
+              "size": 84474355,
+              "sha256": "ab750d5c06d713477045fa798fab5d33e959dbc0dfe4de510a9a47844c79a19a"
+            },
+            {
+              "path": "classifier.ckpt",
+              "size": 762555,
+              "sha256": "a50d9024ff58d317031c9787d4c6c614d454a87a8ef32f9d36338cd3ff57adbc"
+            },
+            {
+              "path": "label_encoder.txt",
+              "size": 2204,
+              "gitOid": "addb319892122ba2e7ddb4d01e0c87c4833dab38"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "SpeechBrain 1.1.2 (tools/audio-reference/reference_voxlingua107.py)",
+        "summary": "the same top language and probabilities within 6e-6 of SpeechBrain on six clips (en, de, fr, pl, cs, ru), CPU; Vulkan within 0.01",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-12-11",
+        "tests": [
+          "Sharplight.AudioModels.Tests.SpokenLanguageIdentificationTests"
+        ]
+      },
+      "notes": "Spoken-language identification over 107 languages, \u0060ISpokenLanguageIdentifier\u0060 (up to the first 30 s of a recording); \u0060recognizer.WithLanguageIdentifier(identifier)\u0060 gives recognizers that need a language (Canary, Nemotron) an automatic one. The checkpoints are read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "speechbrain/lang-id-voxlingua107-ecapa",
+            "kind": "spoken-language identification"
           }
         }
       ]

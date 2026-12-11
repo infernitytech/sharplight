@@ -505,7 +505,8 @@ typedef struct sharplight_task_info {
     size_t voice_count;
     const char *const *voices;         /* speech synthesis (sharplight_speech_options.voice), voiced audio codecs */
     size_t language_count;
-    const char *const *languages;      /* speech synthesis / recognition: the languages a request can name; none = any or not applicable */
+    const char *const *languages;      /* speech synthesis / recognition: the languages a request can name; language identification: the
+                                          languages the model tells apart; none = any or not applicable */
     size_t label_count;
     const char *const *labels;         /* text / token / image classification and object detection labels, semantic segmentation
                                           class names, audio separation stems */
@@ -2311,6 +2312,35 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_audio
                                                                                  const char *const *labels, size_t label_count,
                                                                                  const sharplight_audio_classification_options *options,
                                                                                  sharplight_audio_classification_result **result, char **error);
+
+/* -- Spoken-language identification ("spoken-language-identification": SpeechBrain's ECAPA VoxLingua107) -- */
+
+/* Options of sharplight_model_identify_language(). Initialize with SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_language_id_options {
+    uint32_t struct_size;   /* sizeof(sharplight_language_id_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const char *const *candidates; /* UTF-8 languages the answer may be (codes, BCP-47 locales such as "en-US" or English names, e.g. a
+                                      recognizer's languages from sharplight_task_info), reported in this spelling with the probabilities
+                                      renormalized over them; unknown ones are left out. NULL = every language of the model */
+    size_t candidate_count;
+    int32_t top_k;          /* the best k languages; 0 = every language */
+    uint32_t reserved;      /* 0 */
+} sharplight_language_id_options;
+
+#define SHARPLIGHT_LANGUAGE_ID_OPTIONS_INIT { (uint32_t)sizeof(sharplight_language_id_options), 0, NULL, NULL, 0, 0, 0 }
+
+/*
+ * Identifies the spoken language of a recording (any rate and channel count; up to the model's first 30 s are analyzed) on a loaded
+ * spoken-language identification model. The result is a sharplight_audio_classification_result: best first, `label` the language (an
+ * ISO 639 code such as "en", or the candidate's spelling), `score` its probability, `index` its position in the model's languages
+ * (sharplight_task_info.languages), `logit` the model's raw output. Fails with SHARPLIGHT_ERROR_INVALID_ARGUMENT when no candidate is one of
+ * the model's languages. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_identify_language(sharplight_model *model, const float *samples, size_t frames,
+                                                                                    uint32_t sample_rate, uint32_t channels,
+                                                                                    const sharplight_language_id_options *options,
+                                                                                    sharplight_audio_classification_result **result, char **error);
 
 /* -- Source separation ("audio-separation": Demucs) -- */
 
