@@ -131,6 +131,8 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FM_FULL=0</c>: bidirectional (encoder) attention on Metal devices without tensor operations (M1-M4) on <c>fa</c>
+/// FA_FRAG8 instead of <c>fm</c>'s FULL_ATTN form (#1440).</item>
 /// <item><c>SHARPLIGHT_ATTN_FA_TM=0</c>: devices with Metal 4 tensor operations run <c>fa</c>'s products (bidirectional / encoder attention and
 /// the prompt attention <c>fm</c> does not take) on 8x8 simdgroup matrices (FA_FRAG8) instead of <c>matmul2d</c> (FA_TM, #1140).</item>
 /// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
@@ -1495,6 +1497,12 @@ internal static class DiagnosticSwitches
     /// per-(head, query) kernel elsewhere (head sizes above 128: Gemma 4's 256 / 512) instead of <c>fm</c> (#656).
     /// </summary>
     public static bool AttentionFrag8Flash { get; } = IsNotZero("SHARPLIGHT_ATTN_FM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FM_FULL=0</c>: plain bidirectional (encoder) attention on devices with 8x8 fragments and no Metal 4 tensor operations
+    /// (M1-M4) keeps <c>fa</c> FA_FRAG8 instead of <c>fm</c>'s FULL_ATTN form (#1440).
+    /// </summary>
+    public static bool AttentionFrag8FullFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FM_FULL");
 
     /// <summary>
     /// Keys per tile and query fragments in registers of <c>fm</c> (<c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>, e.g. <c>32,1</c>); default: the

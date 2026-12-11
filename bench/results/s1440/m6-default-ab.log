@@ -1,0 +1,9 @@
+r1 base jfk.wav warm_median_s=0.318 encoder_ms=235.29 windows=1 step_ms=2.11 step_device_ms=1.82 step_host_ms=0.29 steps=28
+r1 fafrag8 jfk.wav warm_median_s=0.301 encoder_ms=231.90 windows=1 step_ms=1.86 step_device_ms=1.69 step_host_ms=0.16 steps=28
+r1 base jfk30.wav warm_median_s=0.644 encoder_ms=232.11 windows=2 step_ms=1.88 step_device_ms=1.69 step_host_ms=0.19 steps=76
+r1 fafrag8 jfk30.wav warm_median_s=0.640 encoder_ms=231.85 windows=2 step_ms=1.88 step_device_ms=1.70 step_host_ms=0.18 steps=76
+--- best round per cell (warm median s)
+base jfk.wav 0.318
+fafrag8 jfk.wav 0.301
+base jfk30.wav 0.644
+fafrag8 jfk30.wav 0.640

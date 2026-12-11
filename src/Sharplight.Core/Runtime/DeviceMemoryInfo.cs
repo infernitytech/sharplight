@@ -18,7 +18,17 @@ public readonly record struct DeviceMemoryInfo(long Total, long Budget, long Usa
     /// file-backed and inactive memory for a load that stays within the GPU's working set (<c>recommendedMaxWorkingSetSize</c>): this
     /// figure is that working set less what this process holds, the one placement admits a load against (#1263).
     /// </summary>
+    /// <remarks>
+    /// Integrated GPUs on Linux (CUDA, Vulkan; NVIDIA DGX Spark GB10, Jetson) report the host's MemAvailable here within the device's limits
+    /// (<see cref="HostAvailable"/>, #2869): their driver's free figure leaves out the page cache the kernel reclaims at once.
+    /// </remarks>
     public long? StableAvailable { get; init; }
+    /// <summary>
+    /// The host's available memory (/proc/meminfo's MemAvailable within this process's control group) on a device that allocates from the
+    /// host's memory (integrated GPUs, #2869); null on other devices. Reported even where it does not count
+    /// (<c>SHARPLIGHT_UNIFIED_MEMAVAILABLE=0</c>), so a refused load can name both figures.
+    /// </summary>
+    public long? HostAvailable { get; init; }
     /// <summary>What a load may place on the device: <see cref="StableAvailable"/> when reported (never below <see cref="Available"/>), else <see cref="Available"/>.</summary>
     public long PlanningAvailable => StableAvailable is { } stable ? Math.Max(stable, Available) : Available;
     /// <summary>
@@ -28,5 +38,5 @@ public readonly record struct DeviceMemoryInfo(long Total, long Budget, long Usa
     /// </summary>
     public long Capacity => Math.Min(Total > 0 ? Total : long.MaxValue, UsedByUs + PlanningAvailable);
     /// <inheritdoc/>
-    public override string ToString() => $"total {Total / 1048576} MiB, budget {Budget / 1048576} MiB, used {Usage / 1048576} MiB (ours {UsedByUs / 1048576} MiB), available {Available / 1048576} MiB{(IsExact ? "" : " (estimate)")}";
+    public override string ToString() => $"total {Total / 1048576} MiB, budget {Budget / 1048576} MiB, used {Usage / 1048576} MiB (ours {UsedByUs / 1048576} MiB), available {Available / 1048576} MiB{(IsExact ? "" : " (estimate)")}{(StableAvailable is { } stable && stable > Available ? $", planning available {stable / 1048576} MiB" : "")}{(HostAvailable is { } host ? $", host MemAvailable {host / 1048576} MiB" : "")}";
 }

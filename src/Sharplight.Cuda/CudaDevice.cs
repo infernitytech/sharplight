@@ -222,7 +222,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     public ArtifactStore? ArtifactStore { get; }
 
-    public long AvailableMemory => GetMemoryInfo().Available;
+    /// <inheritdoc />
+    /// <remarks><see cref="DeviceMemoryInfo.PlanningAvailable"/>: on an integrated device it counts the host's reclaimable memory (#2869).</remarks>
+    public long AvailableMemory => GetMemoryInfo().PlanningAvailable;
 
     /// <inheritdoc />
     public bool SharesWeights => true;
@@ -285,18 +287,44 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// every later one did not, so a placement at the edge put a layer's experts on the GPU the first time and on the CPU fallback after that
     /// (Mistral Small 4 119B Q4_K_M on 32 GB: 56 MiB, 53 against 52 GPU groups, #1422).
     /// </remarks>
+    /// <remarks>
+    /// On an integrated device (<see cref="CudaDeviceProperties.Integrated"/>: DGX Spark GB10, Jetson) the host's MemAvailable within the same
+    /// limits is <see cref="DeviceMemoryInfo.StableAvailable"/>, the figure placements admit loads against (<see cref="AvailableMemory"/>):
+    /// <c>cuMemGetInfo</c> counts the page cache as used there (#2869, <see cref="UnifiedMemory"/>).
+    /// </remarks>
     public DeviceMemoryInfo GetMemoryInfo()
     {
         Enter();
         nuint free;
         nuint total;
         CudaApi.Check(CudaApi.cuMemGetInfo(&free, &total), "cuMemGetInfo");
-        long ours = Interlocked.Read(ref _used);
-        long capacity = DeviceMemoryLimits.Apply((long)total, Limits.DeviceMemory);
-        // Usage stays the device-wide figure (what a memory bar shows); the budget is set so that Available = Budget - Usage.
-        long usage = Math.Max(ours, (long)total - (long)free);
-        long available = Math.Max(0, Math.Min((long)free + ReusableDriverBytes, Math.Min(_budget, capacity) - ours));
-        return new DeviceMemoryInfo(capacity, usage + available, usage, ours, true);
+        return Memory((long)free, (long)total, Interlocked.Read(ref _used), _budget, Limits.DeviceMemory, ReusableDriverBytes,
+            Properties.Integrated ? HostMemory.Available() : null, UnifiedMemory.Enabled);
+    }
+
+    /// <summary>
+    /// The figures <see cref="GetMemoryInfo"/> reports: total capped by <paramref name="memoryCap"/>, usage the device-wide figure (what a
+    /// memory bar shows), available the smaller of the driver's free memory plus <paramref name="reusable"/> and what the budget and cap
+    /// leave after <paramref name="ours"/>; the budget is set so that Available = Budget − Usage. With <paramref name="hostAvailable"/> (an
+    /// integrated device) the host's figure within the same limits becomes <see cref="DeviceMemoryInfo.StableAvailable"/>
+    /// (<see cref="UnifiedMemory.Apply(DeviceMemoryInfo, long, long, long?, bool)"/>).
+    /// </summary>
+    /// <param name="free">cuMemGetInfo's free bytes.</param>
+    /// <param name="total">cuMemGetInfo's total bytes.</param>
+    /// <param name="ours">This device instance's allocations.</param>
+    /// <param name="budget">The configured budget (<see cref="DeviceOptions.MemoryBudget"/>).</param>
+    /// <param name="memoryCap">The device memory cap (<see cref="DeviceMemoryLimits.DeviceMemory"/>); null for none.</param>
+    /// <param name="reusable">Driver memory the device keeps for reuse (<see cref="ReusableDriverBytes"/>).</param>
+    /// <param name="hostAvailable">The host's MemAvailable on an integrated device; null on a discrete one (or when unknown).</param>
+    /// <param name="unifiedEnabled">Whether the host figure counts (<see cref="UnifiedMemory.Enabled"/>).</param>
+    internal static DeviceMemoryInfo Memory(long free, long total, long ours, long budget, long? memoryCap, long reusable, long? hostAvailable, bool unifiedEnabled)
+    {
+        long capacity = DeviceMemoryLimits.Apply(total, memoryCap);
+        long room = Math.Min(budget, capacity) - ours;
+        long usage = Math.Max(ours, total - free);
+        long available = Math.Max(0, Math.Min(free + reusable, room));
+        var info = new DeviceMemoryInfo(capacity, usage + available, usage, ours, true);
+        return UnifiedMemory.Apply(info, Math.Max(0, room), reusable, hostAvailable, unifiedEnabled);
     }
 
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);

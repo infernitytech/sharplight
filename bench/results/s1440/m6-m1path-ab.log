@@ -1,0 +1,23 @@
+r1 base jfk.wav warm_median_s=0.642 encoder_ms=565.75 windows=1 step_ms=1.94 step_device_ms=1.76 step_host_ms=0.18 steps=28
+r1 fafrag8 jfk.wav warm_median_s=0.659 encoder_ms=583.23 windows=1 step_ms=1.93 step_device_ms=1.75 step_host_ms=0.18 steps=28
+r1 transcribe.cpp jfk.wav realtime:   15x (742.7 ms for 11.0 s) timings: load=4933.19 ms  mel=4.61 ms  encode=666.80 ms  decode=71.26 ms
+r1 base jfk30.wav warm_median_s=1.325 encoder_ms=565.90 windows=2 step_ms=1.93 step_device_ms=1.75 step_host_ms=0.18 steps=76
+r1 fafrag8 jfk30.wav warm_median_s=1.358 encoder_ms=583.11 windows=2 step_ms=1.92 step_device_ms=1.74 step_host_ms=0.18 steps=76
+r1 transcribe.cpp jfk30.wav realtime:   20x (1515.7 ms for 30.0 s) timings: load=93.82 ms  mel=4.62 ms  encode=666.06 ms  decode=845.01 ms
+r2 base jfk.wav warm_median_s=0.642 encoder_ms=565.59 windows=1 step_ms=1.92 step_device_ms=1.74 step_host_ms=0.18 steps=28
+r2 fafrag8 jfk.wav warm_median_s=0.660 encoder_ms=583.42 windows=1 step_ms=1.93 step_device_ms=1.75 step_host_ms=0.18 steps=28
+r2 transcribe.cpp jfk.wav realtime:   15x (741.4 ms for 11.0 s) timings: load=87.94 ms  mel=4.61 ms  encode=665.88 ms  decode=70.87 ms
+r2 base jfk30.wav warm_median_s=1.324 encoder_ms=565.57 windows=2 step_ms=1.93 step_device_ms=1.75 step_host_ms=0.18 steps=76
+r2 fafrag8 jfk30.wav warm_median_s=1.360 encoder_ms=583.61 windows=2 step_ms=1.93 step_device_ms=1.75 step_host_ms=0.18 steps=76
+r2 transcribe.cpp jfk30.wav realtime:   20x (1518.1 ms for 30.0 s) timings: load=88.19 ms  mel=4.63 ms  encode=666.60 ms  decode=846.91 ms
+r3 base jfk.wav warm_median_s=0.643 encoder_ms=566.14 windows=1 step_ms=1.94 step_device_ms=1.75 step_host_ms=0.18 steps=28
+r3 fafrag8 jfk.wav warm_median_s=0.660 encoder_ms=583.11 windows=1 step_ms=1.94 step_device_ms=1.76 step_host_ms=0.18 steps=28
+r3 transcribe.cpp jfk.wav realtime:   15x (741.0 ms for 11.0 s) timings: load=88.55 ms  mel=4.59 ms  encode=665.41 ms  decode=70.99 ms
+r3 base jfk30.wav warm_median_s=1.325 encoder_ms=565.63 windows=2 step_ms=1.94 step_device_ms=1.76 step_host_ms=0.18 steps=76
+r3 fafrag8 jfk30.wav warm_median_s=1.360 encoder_ms=583.27 windows=2 step_ms=1.94 step_device_ms=1.76 step_host_ms=0.18 steps=76
+r3 transcribe.cpp jfk30.wav realtime:   20x (1516.9 ms for 30.0 s) timings: load=89.10 ms  mel=4.62 ms  encode=666.19 ms  decode=846.05 ms
+--- best round per cell (warm median s)
+base jfk.wav 0.642
+fafrag8 jfk.wav 0.659
+base jfk30.wav 1.324
+fafrag8 jfk30.wav 1.358

@@ -33,6 +33,23 @@ batched decode step kernel by kernel against vLLM ([phase 4 numbers](#phase-4-nu
   are not listed; they keep the Vulkan provider. Warp size 32 (every NVIDIA GPU).
 - Platforms: linux-x64, linux-arm64 (SBSA: Grace, GB10 / DGX Spark, Jetson Thor), win-x64. Not macOS (no NVIDIA driver).
 
+### Free memory on unified-memory GPUs (DGX Spark / GB10, Jetson)
+
+On an integrated GPU (`CU_DEVICE_ATTRIBUTE_INTEGRATED`: the DGX Spark's GB10, Jetson) the GPU allocates from the host's memory, and
+`cuMemGetInfo`'s free figure leaves out the page cache the kernel reclaims at once. After model files were read, "free" looks far
+smaller than what can be allocated (a GB10 with 78 GiB of files in the cache: 43 GiB free, MemAvailable 118 GiB). As NVIDIA's DGX Spark
+porting guide recommends, Sharplight counts `/proc/meminfo`'s **MemAvailable** (within the process's cgroup limit, the configured budget
+and device memory cap) as the free memory loads are admitted against (`DeviceMemoryInfo.StableAvailable` / `PlanningAvailable`, also
+what Sharplight Server's hardware view shows) — no `drop_caches` needed (#2869). The Vulkan provider does the same for integrated GPUs
+(`vulkan:0 NVIDIA GB10 (IntegratedGpu)`).
+
+- SwapFree is not counted (NVIDIA's reference implementation adds it): swapping other processes out to fit a model is no memory a load
+  can count on. Nor are free huge pages.
+- `SHARPLIGHT_UNIFIED_MEMAVAILABLE=0` counts only the driver's figure again. A refused load on such a device names both figures, and
+  when MemAvailable would have been enough, says that the difference is page cache.
+- Linux only; discrete GPUs are unchanged. Vulkan on an APU whose device-local heap is a firmware carve-out (not part of MemTotal) is
+  bounded by the heap's size, but other processes' use of the carve-out is only seen through the driver's own budget figure.
+
 ## Design
 
 The provider follows the Vulkan and Metal providers exactly; only launch, memory and the last compilation step differ.
