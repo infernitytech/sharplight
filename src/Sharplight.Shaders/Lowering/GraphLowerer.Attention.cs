@@ -351,6 +351,26 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        if (ShortContextDensePlan(plan) is { } dense)
+        {
+            // #2849: steps whose rows all see few positions run the selection's dense equivalent, the others the selection kernels.
+            var outer = _launchCondition;
+            _stepSymbols.Add(WellKnown.ShortContextStepSymbol);
+            try
+            {
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && b[WellKnown.ShortContextStepSymbol] != 0;
+                LowerAttentionPlan(dense);
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && b[WellKnown.ShortContextStepSymbol] == 0;
+                EmitSelectedAttention(plan);
+            }
+            finally
+            {
+                _launchCondition = outer;
+            }
+
+            return;
+        }
+
         if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Disentangled is not null || plan.Sinks is { Rank: 2 })
         {
             // The relative biases and per-row sinks are read by the per-(head, query) kernel only.
@@ -2866,6 +2886,84 @@ internal sealed partial class GraphLowerer
                 EmitSelectedCombine(plan, part, splits > 1 ? splitMacros : null, splitRows, fselSplits);
             }
         }
+    }
+
+    /// <summary>
+    /// The dense causal twin of a sparse multi-sequence attention (<see cref="ShortContextDense"/>): the plan without its selection, which
+    /// steps bound <see cref="WellKnown.ShortContextStepSymbol"/> 1 run instead of the selection kernels; null when the node has none.
+    /// </summary>
+    private AttentionPlan? ShortContextDensePlan(AttentionPlan plan)
+    {
+        if (plan.Selection is null || plan.Runs is null || plan.Full || !ShortContextDense(plan.Node))
+        {
+            return null;
+        }
+
+        var macros = new Dictionary<string, string>(plan.Macros) { ["SELECTED"] = "0", ["SEL_HEADS"] = "1" };
+        return plan.WithoutSelection(macros);
+    }
+
+    /// <summary>
+    /// Whether a multi-sequence CachedAttention <paramref name="n"/> reads an IndexerTopK selection that holds every position a row sees
+    /// while it sees at most <see cref="WellKnown.ShortContextRows"/> (#2849): a budget of at least that many positions over all of the row's
+    /// visible positions (single positions, or complete groups with the tail; no candidates, compression or own-group rule), and nothing
+    /// else that only the selection kernels read (compressed cache, score biases, per-row sinks, lookahead, windows, chunks). Steps bound
+    /// <see cref="WellKnown.ShortContextStepSymbol"/> 1 run it as dense causal attention, whose flash kernels share each key tile among the
+    /// query rows (Qwen4-35B-A3B, one 1,000-token prompt: <c>fsel</c> 522 µs per layer, which gathers a row's keys for that row alone,
+    /// against 80 µs), and skip the selection (<see cref="ShortContextSkipsIndexer"/>). False for batch-invariant compiles or with
+    /// <c>SHARPLIGHT_ATTN_SHORT_DENSE=0</c>. Decided on the node alone, so the indexer and the attention agree.
+    /// </summary>
+    private bool ShortContextDense(Node n)
+    {
+        var a = n.Attributes;
+        if (!DiagnosticSwitches.AttentionShortContextDense || _opt.Compile.BatchInvariant || n.Op.Name != "CachedAttention" || !a.Get("selection", false)
+            || a.Has("compression") || a.Get("relative_bias", 0) > 0 || a.Get<float[]?>("position_bias", null) is not null
+            || a.Get<float[]?>("alibi_slopes", null) is not null || a.Get("lookahead", false) || a.Get("window", 0) != 0 || a.Get("chunk", 0) != 0
+            || RowWindow(n) || !a.Get("causal", true))
+        {
+            return false;
+        }
+
+        bool sinks = a.Get("sinks", false);
+        int index = 3 + (sinks ? 1 : 0);
+        // inputs: q, k, v, [sinks], selection, then the multi-sequence tables (rows, runs)
+        if ((sinks && n.Inputs[3].Rank != 1) || n.Inputs.Length < index + 3 || n.Inputs[index].Producer is not { Op.Name: "IndexerTopK" } indexer)
+        {
+            return false;
+        }
+
+        var selection = IndexerSelection.From(indexer.Attributes);
+        return selection.CandidateGroup == 0 && !selection.OwnGroup && !indexer.Attributes.Has("compression")
+               && (selection.Group == 1 || (selection.CompleteGroups && selection.Tail)) && selection.Budget >= WellKnown.ShortContextRows;
+    }
+
+    /// <summary>
+    /// Whether the IndexerTopK <paramref name="indexer"/> runs only in steps bound <see cref="WellKnown.ShortContextStepSymbol"/> 0 (#2849):
+    /// every reader of its selection is a <see cref="ShortContextDense"/> attention of this segment, which does not read it in the other steps.
+    /// </summary>
+    private bool ShortContextSkipsIndexer(Node indexer)
+    {
+        var output = indexer.Output;
+        if (_segmentOutputs.Contains(output) || RootOf(output) != output)
+        {
+            return false;
+        }
+
+        var readers = ReadersOfRoot(output);
+        if (readers.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var r in readers)
+        {
+            if (!ShortContextDense(r.Node) || r.Input != 3 + (r.Node.Attributes.Get("sinks", false) ? 1 : 0))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

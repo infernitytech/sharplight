@@ -493,6 +493,120 @@ public sealed class SparseAttentionTests
     }
 
     /// <summary>
+    /// #2849: multi-sequence sparse attention over an IndexerTopK selection of 2,048 positions (<c>WellKnown.ShortContextRows</c>). Steps bound
+    /// <c>short_context</c> 1, whose rows all see fewer positions, run the dense causal twin (and skip the indexer, whose selection then holds
+    /// every visible position); bound 0 they run the selection kernels. Both against the CPU oracle, which attends the selection, with prompt
+    /// chunks, decode rows and mixed steps of three sequences, contiguous and paged.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", false)]
+    [InlineData("f16", true)]
+    [InlineData("q8_0", true)]
+    public void ShortContextStepsRunTheDenseTwinOfAFullSelection(string cacheType, bool paged)
+    {
+        Gpu.Require();
+        const int Hq = 8, Hkv = 2, D = 128, IndexHeads = 2, IndexDims = 32, Slots = 3, SlotContext = 256, BlockSize = 16;
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var iq = tg.InF("iq", T, IndexHeads, IndexDims);
+        var ik = tg.InF("ik", T, 1, IndexDims);
+        var iw = tg.InF("iw", T, IndexHeads);
+        var ct = DataType.Get(cacheType);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        var keys = tg.State("ikc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), 1, IndexDims);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.CacheWrite(keys, ik);
+        tg.B.RuntimeScalar("n_past");
+        var selection = tg.B.Emit1("IndexerTopK", [iq, keys, iw], Attributes.From(("k", (long)WellKnown.ShortContextRows), ("offset", "n_past")));
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [qi, kc, vc, selection],
+            Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past"), ("selection", true))));
+        int blocksPerSlot = SlotContext / BlockSize;
+        var graph = paged ? MultiSequence.Transform(tg.B.Build(), Slots, BlockSize, blocksPerSlot).Graph : MultiSequence.Transform(tg.B.Build(), Slots).Graph;
+        Value In(string name) => graph.Inputs.Single(v => v.Name == name);
+        (int Slot, int Tokens)[][] script =
+        [
+            [(0, 70), (1, 5)],
+            [(0, 1), (1, 1), (2, 40)],
+            [(0, 2), (1, 50), (2, 1)],
+            [(0, 33), (2, 1)],
+            [(0, 1), (1, 1), (2, 7)],
+        ];
+        foreach (long shortContext in (long[])[1, 0])
+        {
+            var free = new Stack<int>(Enumerable.Range(0, Slots * blocksPerSlot).OrderBy(b => (b * 7) % (Slots * blocksPerSlot)));
+            var owned = Enumerable.Range(0, Slots).Select(_ => new List<int>()).ToArray();
+            var length = new int[Slots];
+            var steps = new List<Step>();
+            int seed = 40;
+            foreach (var step in script)
+            {
+                int rows = step.Sum(x => x.Tokens);
+                var seqRows = new int[rows * 4];
+                var runs = new int[step.Length * 4];
+                int r = 0;
+                for (int u = 0; u < step.Length; u++)
+                {
+                    var (slot, n) = step[u];
+                    while (paged && owned[slot].Count * BlockSize < length[slot] + n)
+                    {
+                        owned[slot].Add(free.Pop());
+                    }
+
+                    for (int i = 0; i < n; i++, r++)
+                    {
+                        seqRows[r * 4] = slot;
+                        seqRows[r * 4 + 1] = length[slot] + i;
+                        seqRows[r * 4 + 2] = n;
+                        seqRows[r * 4 + 3] = u;
+                    }
+
+                    runs[u * 4] = slot;
+                    runs[u * 4 + 1] = r - n;
+                    runs[u * 4 + 2] = n;
+                    runs[u * 4 + 3] = length[slot];
+                    length[slot] += n;
+                }
+
+                List<(Value, Array)> inputs =
+                [
+                    (In("q"), Rnd.F(rows * Hq * D, seed++).Select(x => x * 4).ToArray()), (In("k"), Rnd.F(rows * Hkv * D, seed++)),
+                    (In("v"), Rnd.F(rows * Hkv * D, seed++)), (In("iq"), Rnd.F(rows * IndexHeads * IndexDims, seed++)),
+                    (In("ik"), Rnd.F(rows * IndexDims, seed++)), (In("iw"), Rnd.F(rows * IndexHeads, seed++)),
+                    (In(MultiSequence.RowsInput), seqRows), (In("sequence_runs"), runs),
+                ];
+                if (paged)
+                {
+                    var table = new int[Slots * blocksPerSlot];
+                    Array.Fill(table, -1);
+                    for (int sl = 0; sl < Slots; sl++)
+                    {
+                        for (int j = 0; j < owned[sl].Count; j++)
+                        {
+                            table[sl * blocksPerSlot + j] = owned[sl][j];
+                        }
+                    }
+
+                    inputs.Add((In(MultiSequence.BlockTableInput), table));
+                }
+
+                steps.Add(new Step(rows, 0, [.. inputs])
+                {
+                    Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length, [WellKnown.ShortContextStepSymbol] = shortContext },
+                });
+            }
+
+            var (atol, rtol) = cacheType == "q8_0" ? (3e-3, 2e-2) : (1.5e-3, 1e-2);
+            Diff.Check("CachedAttention.short_context", graph, steps, atol: atol, rtol: rtol, maxTokens: 96, ctx: paged ? Slots * blocksPerSlot * BlockSize : Slots * SlotContext,
+                what: $"{cacheType} paged={paged} short_context={shortContext}");
+        }
+    }
+
+    /// <summary>
     /// Batch-invariant compiles (#2659): a row of sparse attention comes out bit for bit the same whether its pass has one row (the split
     /// decode form in other compiles), a few or many (fsel), so the step's other rows never change it.
     /// </summary>

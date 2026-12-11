@@ -106,6 +106,19 @@ internal sealed class AttentionPlan
     public long FlashRows { get; set; }
 
     /// <summary>
+    /// A copy of this sparse plan as dense causal attention: no selection, <paramref name="macros"/> in place of its own (#2849, steps whose
+    /// selections hold every visible position).
+    /// </summary>
+    /// <param name="macros">The copy's kernel macros (without a selection).</param>
+    public AttentionPlan WithoutSelection(Dictionary<string, string> macros) => new()
+    {
+        Node = Node, Full = Full, Q = Q, K = K, V = V, Output = Output, Sinks = Sinks, Seq = Seq, Runs = Runs, Pages = Pages,
+        RelativeBias = RelativeBias, PositionBias = PositionBias, Disentangled = Disentangled, DisentangledIndex = DisentangledIndex,
+        Selection = null, Compressed = Compressed, Lookahead = Lookahead, Spans = Spans, Mask = Mask, SequenceRows = SequenceRows,
+        Cross = Cross, HQ = HQ, HKV = HKV, D = D, DV = DV, Macros = macros,
+    };
+
+    /// <summary>
     /// A copy of this plan with <paramref name="lookahead"/> and <paramref name="macros"/> in place of its own (the per-launch scratch offsets
     /// and <see cref="FlashRows"/> start over).
     /// </summary>

@@ -81,6 +81,24 @@ internal sealed partial class GraphLowerer
             case "CachedAttention" or "Attention":
                 LowerAttention(n);
                 break;
+            case "IndexerTopK" when ShortContextSkipsIndexer(n):
+            {
+                // #2849: its readers run their dense twins in short steps, which do not read the selection.
+                var outer = _launchCondition;
+                _stepSymbols.Add(Models.WellKnown.ShortContextStepSymbol);
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && b[Models.WellKnown.ShortContextStepSymbol] == 0;
+                try
+                {
+                    LowerIndexerTopK(n);
+                }
+                finally
+                {
+                    _launchCondition = outer;
+                }
+
+                break;
+            }
+
             case "IndexerTopK":
                 LowerIndexerTopK(n);
                 break;
