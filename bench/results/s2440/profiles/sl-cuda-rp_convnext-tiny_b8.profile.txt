@@ -1,0 +1,22 @@
+median 1.786 ms, gpu median 1.761 ms
+GPU time 5.30 ms
+     0.994 ms  18.7%     66x  min      9.5 us  layernorm channel-strided layernorm_cs N=8
+     0.764 ms  14.4%      9x  min     18.6 us  conv [96→96 7x7 s1 g96] f32 conv_dw N=8
+     0.535 ms  10.1%     57x  min      1.5 us  fused[Add] main N=8
+     0.506 ms   9.5%     27x  min     18.6 us  matmul [384→1536] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     0.431 ms   8.1%     27x  min     15.8 us  matmul [1536→384] f32 split-k gemm_cm2 N=8
+     0.293 ms   5.5%      9x  min     31.9 us  matmul [96→384] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     0.227 ms   4.3%      9x  min     25.0 us  matmul [192→768] f32 fused[Add,Gelu] →block-split gemm_cm2 N=8
+     0.213 ms   4.0%      9x  min     23.5 us  matmul [384→96] f32 fused[Add] gemm_cm2 N=8
+     0.208 ms   3.9%     27x  min      7.3 us  conv [384→384 7x7 s1 g384] f32 conv_dw N=8
+     0.190 ms   3.6%      9x  min     20.6 us  matmul [768→192] f32 split-k gemm_cm2 N=8
+     0.171 ms   3.2%     45x  min      2.9 us  matmul split-k reduce fused[Add] splitk_reduce N=8
+     0.151 ms   2.9%      9x  min     16.5 us  matmul [3072→768] f32 split-k gemm_cm2 N=8
+     0.143 ms   2.7%      9x  min     15.6 us  matmul [768→3072] f32 split-k gemm_cm2 N=8
+     0.099 ms   1.9%      9x  min     10.9 us  conv [192→192 7x7 s1 g192] f32 conv_dw N=8
+     0.066 ms   1.2%      9x  min      6.6 us  conv [768→768 7x7 s1 g768] f32 conv_dw N=8
+     0.057 ms   1.1%      9x  min      3.5 us  conv stage channels-last conv_cl_stage N=8
+     0.040 ms   0.8%      3x  min     13.3 us  conv [96→192 2x2 s2 g1] f16 channels-last gemm conv_cl N=8
+     0.039 ms   0.7%      3x  min     12.9 us  conv [192→384 2x2 s2 g1] f16 channels-last gemm conv_cl N=8
+     0.039 ms   0.7%      9x  min      4.1 us  matmul split-k reduce fused[Add,Gelu] →block-split splitk_reduce N=8
+     0.038 ms   0.7%      3x  min     12.6 us  conv [384→768 2x2 s2 g1] f16 channels-last gemm conv_cl N=8

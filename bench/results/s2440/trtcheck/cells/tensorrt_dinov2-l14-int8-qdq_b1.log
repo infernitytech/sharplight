@@ -1,0 +1,1 @@
+RESULT {"engine": "tensorrt", "model": "dinov2-l14", "precision": "int8-qdq", "batch": 1, "trtVersion": "10.16.1.11", "stage": "ok", "buildS": 13.96, "engineMB": 587.4, "cosMin": 0.975858, "top1": null, "gateOk": true, "gateNote": "", "warmupRuns": 811, "runs": 200, "medMs": 2.4866, "p90Ms": 2.4907, "minMs": 2.4747, "imagesPerS": 402.15}

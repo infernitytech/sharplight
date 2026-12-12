@@ -1,0 +1,7 @@
+host fedora-blackwell Linux-7.1.8-200.fc44.x86_64-x86_64-with-glibc2.43
+gpu NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 610.57.04, 97887 MiB, 300.00 W, 3090 MHz
+cpu AMD Ryzen 9 9950X 16-Core Processor
+sharplight 2fa0dadb9
+onnxruntime / tensorrt 1.32.0 10.16.1.11
+dotnet 11.0.100
+date 2026-12-12 00:18 CET

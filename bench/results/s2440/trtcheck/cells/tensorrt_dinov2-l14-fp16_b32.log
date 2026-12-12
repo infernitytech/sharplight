@@ -1,0 +1,5 @@
+~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/s1491/trt_cell.py:92: DeprecationWarning: Use Deprecated in TensorRT 10.12. Superseded by strong typing. instead.
+  layer.precision = trt.float32
+~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/s1491/trt_cell.py:94: DeprecationWarning: Use Deprecated in TensorRT 10.12. Superseded by strong typing. instead.
+  layer.set_output_type(k, trt.float32)
+RESULT {"engine": "tensorrt", "model": "dinov2-l14", "precision": "fp16", "batch": 32, "trtVersion": "10.16.1.11", "stage": "ok", "fp32Layers": 245, "buildS": 13.77, "engineMB": 589.1, "cosMin": 0.999331, "top1": null, "gateOk": true, "gateNote": "", "warmupRuns": 78, "runs": 200, "medMs": 26.1645, "p90Ms": 26.2685, "minMs": 26.0668, "imagesPerS": 1223.03}

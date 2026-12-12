@@ -1,0 +1,21 @@
+median 2.342 ms, gpu median 2.325 ms
+GPU time 6.93 ms
+     1.723 ms  24.9%     36x  min     47.3 us  matmul [3072→768] f16 native fused[Add,Add] gemm_f16_native N=8,197*N=1576
+     1.408 ms  20.3%     36x  min     38.4 us  matmul [768→3072] f16 native fused[Add,Gelu] f16 copy gemm_f16_native N=8,197*N=1576
+     1.279 ms  18.5%     36x  min     34.5 us  matmul [768→2304] f16 native fused[Add] gemm_f16_native N=8,197*N=1576
+     0.669 ms   9.7%     36x  min     18.3 us  matmul [768→768] f16 native fused[Add,Add] gemm_f16_native N=8,197*N=1576
+     0.602 ms   8.7%     36x  min     16.3 us  attention fe N=8,197*N=1576
+     0.451 ms   6.5%     75x  min      5.2 us  layernorm layernorm_wg N=8,197*N=1576
+     0.177 ms   2.6%     36x  min      4.8 us  matmul [3072→768] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.161 ms   2.3%      3x  min     53.3 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm gemm conv_cm N=8,197*N=1576
+     0.100 ms   1.4%     36x  min      2.4 us  matmul [768→2304] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.092 ms   1.3%     36x  min      2.4 us  matmul [768→768] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.090 ms   1.3%     36x  min      2.4 us  matmul [768→3072] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.076 ms   1.1%     36x  min      2.0 us  matmul [768→3072] f16 native fused[Add,Gelu] f16 range f16_range_fixup N=8,197*N=1576
+     0.034 ms   0.5%      3x  min     11.4 us  concat main N=8,197*N=1576
+     0.020 ms   0.3%      3x  min      6.6 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm reduce conv_splitk_reduce N=8,197*N=1576
+     0.015 ms   0.2%      3x  min      4.7 us  fused[Narrow] main N=8,197*N=1576
+     0.014 ms   0.2%      6x  min      1.5 us  fused[Add] main N=8,197*N=1576
+     0.012 ms   0.2%      3x  min      4.0 us  matmul [768→1000] f16 fused[Add] skinny gemm_sk N=8,197*N=1576
+     0.005 ms   0.1%      3x  min      1.7 us  matmul [768→1000] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.003 ms   0.0%      3x  min      0.9 us  fill main N=8,197*N=1576

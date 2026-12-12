@@ -1,0 +1,22 @@
+median 10.688 ms, gpu median 9.795 ms
+GPU time 29.63 ms
+     7.511 ms  25.3%     72x  min    102.0 us  matmul [1024→4096] f16 native fused[Add,Gelu] f16 copy gemm_f16_native N=8,257*N=2056|
+     7.133 ms  24.1%     72x  min     96.9 us  matmul [4096→1024] f16 native fused[Add,Mul,Add] gemm_f16_native N=8,257*N=2056|
+     6.434 ms  21.7%     72x  min     84.3 us  matmul [1024→3072] f16 native fused[Add] gemm_f16_native N=8,257*N=2056|
+     2.745 ms   9.3%     72x  min     36.8 us  matmul [1024→1024] f16 native fused[Add,Mul,Add] gemm_f16_native N=8,257*N=2056|
+     2.567 ms   8.7%     72x  min     34.3 us  attention fe N=8,257*N=2056|
+     1.129 ms   3.8%    147x  min      6.4 us  layernorm layernorm_wg N=8,257*N=2056|
+     0.671 ms   2.3%     72x  min      8.9 us  matmul [4096→1024] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.262 ms   0.9%     72x  min      3.2 us  matmul [1024→3072] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.243 ms   0.8%     72x  min      3.2 us  matmul [1024→1024] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.234 ms   0.8%     72x  min      3.1 us  matmul [1024→4096] f16 x→ranged f16 to_f16_ranged N=8,257*N=2056|
+     0.213 ms   0.7%     72x  min      2.7 us  matmul [1024→4096] f16 native fused[Add,Gelu] f16 range f16_range_fixup N=8,257*N=2056|
+     0.190 ms   0.6%      3x  min     63.3 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm gemm conv_cm N=8,257*N=2056|
+     0.088 ms   0.3%      3x  min     29.0 us  bmm [37x37x16] bmm N=8,257*N=2056|
+     0.073 ms   0.2%      3x  min     24.2 us  bmm [16x37x16] bmm N=8,257*N=2056|
+     0.070 ms   0.2%      6x  min      3.3 us  concat main N=8,257*N=2056|
+     0.033 ms   0.1%      3x  min     11.0 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm reduce conv_splitk_reduce N=8,257*N=2056|
+     0.016 ms   0.1%      3x  min      4.9 us  fused[Narrow] main N=8,257*N=2056|
+     0.012 ms   0.0%      3x  min      3.8 us  fused[Add] main N=8,257*N=2056|
+     0.006 ms   0.0%      3x  min      2.0 us  batch[fused[Add] fused[Narrow]] main N=8,257*N=2056|
+     0.003 ms   0.0%      3x  min      0.9 us  fill main N=8,257*N=2056|
