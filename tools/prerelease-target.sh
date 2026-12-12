@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Picks the feeds and the package versions of a prerelease.yml run (#1061, #1261, docs/releasing.md "Prerelease feed"), and of
+# Picks the feed and the package version of a prerelease.yml run (#1061, #1261, docs/releasing.md "Prerelease feed"), and of
 # c-api.yml's Sharplight.Native alpha (#1265: its green push runs of main call it as EVENT_NAME=workflow_run, with NUGET_INDEX of
 # sharplight.native; the recheck of that alpha runs in prerelease.yml's job nuget-org-relay since #1386).
 #
-#   workflow_run (a green CI push run of main)  → GitHub Packages, nbgv's NuGetPackageVersion (0.6.323-alpha.g70c95c69fc), and
-#                                                 also nuget.org as 0.6.0-alpha.<height> when the daily alpha is due (below)
+#   workflow_run (a green CI push run of main)  → nuget.org, 0.6.0-alpha.<height>, when the daily alpha is due (below); otherwise
+#                                                 skip (nothing packed; a failed lookup only warns, the next green run tries again).
+#                                                 Until #2993 every such run also went to GitHub Packages with nbgv's version.
 #   schedule (fallback) / workflow_dispatch with publish-nuget-org → nuget.org, 0.6.0-alpha.<height>
 #   workflow_dispatch without it                → no feed (pack only: a dry run whose artifact holds the nuget.org packages)
 #
@@ -15,7 +16,7 @@
 #
 # nuget.org versions are permanent and listed, so they get a clean ordered SemVer 2 prerelease: <major.minor>.0-<tag>.<height>
 # sorts above every 0.3.x and below 0.6.0 and every later 0.6.N release. nbgv's own form 0.6.<height>-alpha.g<commit>
-# would sort above the release branch's 0.6.N for N < height, so it stays on GitHub Packages.
+# would sort above the release branch's 0.6.N for N < height, so it is never published.
 #
 # Usage:
 #   tools/prerelease-target.sh            pick the target (job pack)
@@ -29,7 +30,7 @@
 # PRERELEASE (nbgv PrereleaseVersion, "-alpha"), NBGV_VERSION (nbgv NuGetPackageVersion), NUGET_INDEX (flat-container index of
 # the package, default Sharplight's; "none" skips every nuget.org lookup), NUGET_REGISTRATION (registration index with the publish
 # times, default derived from NUGET_INDEX's package id), NUGET_MIN_AGE_HOURS (20), NOW (epoch seconds, for dry runs), NUGET_VERSION
-# (recheck only). file:// URLs work for both indexes (dry runs). Output: feed=github|nuget.org|none, version=..., skip=true|false,
+# (recheck only). file:// URLs work for both indexes (dry runs). Output: feed=nuget.org|none, version=..., skip=true|false,
 # nuget_org=true|false (this run publishes nuget_version to nuget.org), nuget_version=..., note=... as key=value lines on stdout
 # and, under GitHub Actions, in $GITHUB_OUTPUT.
 set -euo pipefail
@@ -152,18 +153,20 @@ nuget_version=
 note=
 case "$EVENT_NAME" in
   workflow_run)
-    feed=github
+    # Runs after every green CI push run of main: a failure here only warns and leaves the alpha to the next green run.
+    feed=nuget.org
+    skip=true
     version=$NBGV_VERSION
-    # A failure here must not cost the GitHub Packages publication: warn and leave nuget.org for the next green run.
     if [[ $REF != refs/heads/main ]]; then
       note="not main ($REF): no nuget.org alpha"
     elif ! nuget_version=$(clean_version); then
       note="no nuget.org version from nbgv's output; no nuget.org alpha"
     else
+      version=$nuget_version
       rc=0
       note=$(nuget_due "$nuget_version" daily) || rc=$?
       case $rc in
-        0) nuget_org=true ;;
+        0) nuget_org=true skip=false ;;
         3) ;;
         *) echo "::warning::nuget.org lookup failed; no nuget.org alpha from this run (the next green CI run tries again)" >&2
            note="nuget.org lookup failed; the next green CI run tries again" ;;

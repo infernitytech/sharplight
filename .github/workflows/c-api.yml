@@ -34,7 +34,6 @@ name: C API
 #   rust, crates-publish                   the Rust crates sharplight-sys and sharplight (bindings/rust/tools/publish.sh): fmt, clippy, the
 #                                          bindgen check and cargo package on every run, published to crates.io on release/* pushes when
 #                                          the secret CARGO_REGISTRY_TOKEN is set (crates-publish, #2106)
-#   prerelease (main pushes)               the NuGet packages to the GitHub Packages feed of the owner (docs/releasing.md)
 #   nightly-pack                           the daily nuget.org alpha of Sharplight.Native (#1074, #1265), event-driven like prerelease.yml's:
 #     (main pushes; schedule fallback;     a green main push run (build, android, nuget, floor) whose tools/prerelease-target.sh says it is
 #      dispatch with nuget-org-prerelease) due (no listed prerelease in the last 20 h, not this height's version) repacks its c-api-<rid>
@@ -604,31 +603,6 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bindings/node/tools/publish.sh "$VERSION" dist
-
-  prerelease:
-    needs: [build, android, nuget]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write # push to the owner's GitHub Packages feed with GITHUB_TOKEN
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: c-api-nuget
-          path: nupkg
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: Push Sharplight.Native (and Sharplight.Native.KernelCompiler.Android)
-        run: >
-          dotnet nuget push "nupkg/*.nupkg"
-          --api-key "${{ github.token }}"
-          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
-          --skip-duplicate
-          --no-symbols
 
   # Daily nuget.org alpha of Sharplight.Native (#1074, #1265, docs/releasing.md "Prerelease feed"), the C API's counterpart of
   # prerelease.yml. Event-driven like it: GitHub's cron on this repository starts many hours late or not at all (docs/releasing.md),

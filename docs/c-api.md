@@ -82,8 +82,8 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   and `sharplight::cpp`, `sharplight_copy_runtime(target)`), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
-- **NuGet package `Sharplight.Native`** (nuget.org from release branches; from `main` a daily nuget.org alpha `0.X.0-alpha.<height>` and every
-  green push on the GitHub Packages prerelease feed, docs/releasing.md "Prerelease feed"):
+- **NuGet package `Sharplight.Native`** (nuget.org from release branches; from `main` a daily nuget.org alpha `0.X.0-alpha.<height>`,
+  docs/releasing.md "Prerelease feed"):
   `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/include/sharplight/*.hpp` the C++ bindings, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
   `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages (`packaging/c-api/pack-nuget.sh <archives> <out> [version]`); the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).

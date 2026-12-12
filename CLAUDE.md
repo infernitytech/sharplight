@@ -19,7 +19,7 @@ autonomous loop — its workflow (memory restore via restore.sh, the `wip/*` que
 applies, but its toolchain and model-asset notes are still accurate.
 
 Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes publish the unstable Studio channel, the
-prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
+daily `0.X.0-alpha.<height>` NuGet alpha on nuget.org (#1061; no GitHub Packages feed since #2993), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
 One file per issue, never append to shared docs (#1359; the server's `git merge-tree` conflicts on parallel appends): changelog →
@@ -197,8 +197,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   variant becomes `verified` only through a `"verified"` note after `tools/model-feed/quality/quality-check.py` passed (#1368).
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.
-- The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the
-  engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
+- The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it builds the engine
+  from source (#2991: submodule `external/sharplight` or a sibling checkout), no engine NuGet packages. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
   (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers, stop-string tokens and
