@@ -1,0 +1,25 @@
+--- rendered prompt ---
+<|im_start|>system
+Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.<|im_end|>
+<|im_start|>user
+Write a short story about a lighthouse keeper who discovers a message in a bottle.<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+We need to respond to user: "Write a short story about a lighthouse keeper who discovers a message in a bottle." Need produce final story. Need likely just story. Keep short. Ensure creative. No issues.
+</think>
+
+The fog had not lifted in three days.
+
+Elias, the lighthouse keeper, climbed the spiral stairs each evening with the same worn routine: check the oil, trim the wick, polish the great lens until it gleamed like a frozen moon. The island was small, the sea was vast, and the only sound was the wind moaning against the tower.
+
+On the fourth morning, while sweeping the shingle below the rocks, he saw something glinting in the wet sand.
+
+It was a bottle, green and old, half-buried by the tide. Inside, a rolled piece of paper was sealed with wax. Elias wiped the salt from the glass and carried it up to the lamp room, where the light turned slowly overhead.
+
+With trembling hands, he broke the seal.
+
+The paper was brittle, the ink faded, but the words were clear:
+
+*If you are reading this, I am already gone. I was lost at sea, and I had nothing left to do but write. I

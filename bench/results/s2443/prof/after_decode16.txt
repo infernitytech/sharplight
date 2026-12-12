@@ -1,0 +1,39 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 45.5 | 830 / 0 | 20.53 / 20.83, 20.23; mean 20.94 ± 0.58 |
+--- profile batch 16 (greedy)
+GPU time 393.31 ms
+   125.773 ms  32.0%   1280x  min     73.9 us  matmul2 [5120→17408]x2 q4z_g32c fused[Silu,Mul] native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    57.392 ms  14.6%   1280x  min     41.0 us  matmul [17408→5120] q4z_g32c native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    47.361 ms  12.0%    880x  min     34.3 us  matmul [5120→10240+6144] q4z_g32c native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    45.009 ms  11.4%    960x  min     36.5 us  delta_rule delta_rule T=16,U=16,R=16,empty_runs=0|2,3
+    27.185 ms   6.9%   1260x  min     15.2 us  matmul [6144→5120] q4z_g32c native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+    18.083 ms   4.6%     20x  min    868.6 us  matmul [5120→248320] q8_0r skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    12.215 ms   3.1%   2560x  min      2.1 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+    11.239 ms   2.9%    320x  min     32.5 us  matmul [5120→12288+1024+1024] q4z_g32c native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     9.812 ms   2.5%    880x  min      6.5 us  matmul [5120→96] f16 native 20 slices gemm_f16_native T=16,U=16,R=16,empty_runs=0|2,3
+     7.229 ms   1.8%     80x  min     82.9 us  matmul [5120→10240] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+     6.513 ms   1.7%    320x  min     18.3 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+     6.167 ms   1.6%    960x  min      2.8 us  conv1d conv1d T=16,U=16,R=16,empty_runs=0|2,3
+     3.865 ms   1.0%   1260x  min      0.9 us  matmul [6144→5120] q4z_g32c x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+     2.886 ms   0.7%    960x  min      0.7 us  RmsNorm+fused[Silu,Mul] main T=16,U=16,R=16,empty_runs=0|2,3
+     2.379 ms   0.6%   1280x  min      0.2 us  matmul2 [5120→17408]x2 q4z_g32c fused[Silu,Mul] f16 range f16_range_fixup T=16,U=16,R=16,empty_runs=0|2,3
+     1.839 ms   0.5%    960x  min      0.2 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=16,U=16,R=16,empty_runs=0|2,3
+     1.805 ms   0.5%    320x  min      4.0 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     1.495 ms   0.4%     80x  min     16.7 us  matmul [5120→6144] q4z_g32c native kquant decode gemm_kq_native T=16,U=16,R=16,empty_runs=0|2,3
+     1.300 ms   0.3%     20x  min     63.0 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     1.283 ms   0.3%    320x  min      2.5 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+     0.950 ms   0.2%     20x  min     45.2 us  matmul [6144→5120] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+     0.585 ms   0.1%     80x  min      6.6 us  matmul [5120→96] f16 split-k gemm_cm2 T=16,U=16,R=16,empty_runs=0|2,3
+     0.571 ms   0.1%    320x  min      0.4 us  fused[Sigmoid,Mul] main T=16,U=16,R=16,empty_runs=0|2,3
+     0.139 ms   0.0%     80x  min      1.5 us  matmul split-k reduce splitk_reduce T=16,U=16,R=16,empty_runs=0|2,3
+     0.089 ms   0.0%     40x  min      1.7 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.054 ms   0.0%     20x  min      2.6 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     0.048 ms   0.0%     20x  min      2.1 us  matmul [5120→248320] q8_0r x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+     0.046 ms   0.0%     20x  min      2.1 us  matmul [6144→5120] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+
+profile scale: profiled 19.67 ms GPU per step (mean of 20; min 18.73); unprofiled before 20.23 min / 20.69 median (20 steps), after 19.70 min / 19.83 median (5 steps): profile / unprofiled 0.954 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

@@ -1,0 +1,13 @@
+diff --git a/src/Sharplight.Import.HuggingFace/Qwen35HfMapping.cs b/src/Sharplight.Import.HuggingFace/Qwen35HfMapping.cs
+index 920eeb3a5..ec107fafb 100644
+--- a/src/Sharplight.Import.HuggingFace/Qwen35HfMapping.cs
++++ b/src/Sharplight.Import.HuggingFace/Qwen35HfMapping.cs
+@@ -464,7 +464,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
+ 
+         long rowBytes = w.Type.ByteSize(w.Shape[1].Fixed);
+         var source = new HfColumnGroupPermutationSource(w.Source, rowBytes, w.Type.ByteSize(x.ValueHeadDim), order);
+-        return w.WithSource(name, source);
++        return new WeightInfo { Name = name, Type = w.Type, Shape = w.Shape, Source = source }; // #2443 A/B: pre-#2442 form
+     }
+ 
+     /// <summary>1-D per-V-head parameter (A_log, dt_bias): F32, optional element map, V heads reordered.</summary>

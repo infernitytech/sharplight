@@ -1,0 +1,14 @@
+== before_c16 vs after_c16
+4080 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4080/4080 (100.00 %), max |logit diff| 0.0000
+== before_c64 vs after_c64
+4080 rows: KL mean 2.909E-004 median 1.696E-004 99% 2.334E-003 max 2.019E-002, top-1 agreement 4039/4080 (99.00 %), max |logit diff| 13.8796
+== before_c512 vs after_c512
+4080 rows: KL mean 3.176E-004 median 1.678E-004 99% 2.692E-003 max 4.404E-002, top-1 agreement 4046/4080 (99.17 %), max |logit diff| 12.6328
+== before_c16 vs before_c64
+4080 rows: KL mean 2.365E-004 median 1.273E-004 99% 1.681E-003 max 5.127E-002, top-1 agreement 4044/4080 (99.12 %), max |logit diff| 8.9941
+== before_c64 vs before_c512
+4080 rows: KL mean 3.176E-004 median 1.700E-004 99% 2.693E-003 max 2.631E-002, top-1 agreement 4043/4080 (99.09 %), max |logit diff| 14.0671
+== after_c16 vs after_c64
+4080 rows: KL mean 2.386E-004 median 1.321E-004 99% 2.057E-003 max 3.139E-002, top-1 agreement 4043/4080 (99.09 %), max |logit diff| 12.9507
+== after_c64 vs after_c512
+4080 rows: KL mean 3.251E-004 median 1.746E-004 99% 2.786E-003 max 3.909E-002, top-1 agreement 4044/4080 (99.12 %), max |logit diff| 12.4453

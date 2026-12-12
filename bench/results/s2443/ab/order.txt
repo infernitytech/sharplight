@@ -1,0 +1,8 @@
+06:18:04 before 1
+06:22:50 after 1
+06:27:36 after 2
+06:32:22 before 2
+06:37:08 before 3
+06:41:55 after 3
+06:47:40 after 4 (unprofiled only)
+06:49:17 before 4 (unprofiled only)

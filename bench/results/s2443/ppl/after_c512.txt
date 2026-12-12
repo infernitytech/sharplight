@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 511 tokens, mean NLL 1.75667, PPL 5.7931
+sequence 1: 511 tokens, mean NLL 2.29087, PPL 9.8835
+sequence 2: 511 tokens, mean NLL 2.10162, PPL 8.1794
+sequence 3: 511 tokens, mean NLL 2.20148, PPL 9.0384
+sequence 4: 511 tokens, mean NLL 2.03349, PPL 7.6407
+sequence 5: 511 tokens, mean NLL 2.27869, PPL 9.7639
+sequence 6: 511 tokens, mean NLL 2.23199, PPL 9.3184
+sequence 7: 511 tokens, mean NLL 2.38776, PPL 10.8891
+sequence 8: 511 tokens, mean NLL 2.66294, PPL 14.3385
+sequence 9: 511 tokens, mean NLL 2.56064, PPL 12.9441
+sequence 10: 511 tokens, mean NLL 2.12619, PPL 8.3829
+sequence 11: 511 tokens, mean NLL 2.16862, PPL 8.7462
+sequence 12: 511 tokens, mean NLL 2.54060, PPL 12.6873
+sequence 13: 511 tokens, mean NLL 1.89184, PPL 6.6316
+sequence 14: 511 tokens, mean NLL 2.05956, PPL 7.8425
+sequence 15: 511 tokens, mean NLL 2.30692, PPL 10.0434
+16 sequences of 512 tokens (8192 tokens of text), steps of 512 rows: 8176 predictions, mean NLL 2.22499, PPL 9.2534
+step ms (mean over sequences 2..16, by depth): 138.4; sum 138.4 ms
+argmax hash d915d64fee746748
