@@ -178,6 +178,8 @@ manifest.sig           detached signature over the exact bytes of manifest.json
     "kind": "text-generation", "tasks": ["chat", "completion"], "capabilities": ["tools", "reasoning", "structured-output"],
     "architecture": "qwen3", "parameters": 596049920, "quantization": "Q8_0", "contextLength": 40960,
     "languages": ["en", "zh"], "modalities": { "input": ["text"], "output": ["text"] }, "defaults": { "chatTemplate": "embedded" }
+    // text embedders: "embeddingDimensions": 384 — the length of the vectors the embedder returns (the width of the package's
+    // `embed` graph output, a Matryoshka model's full width; CatalogPackageInspection.EmbeddingDimensions, #2971)
   },
   "ratings": { "quality": 20, "speed": 5, "note": "..." },   // informal hints, see "Ratings"
   "requirements": {
@@ -475,7 +477,11 @@ published figures: `rag-gpu-medium` 14.8 GiB, `rag-gpu-small` 8.3 GiB, `rag-cpu`
 setup of `rag-cpu` with the sparse model ticked sets the space's sparse model, indexing writes `rag.sparse_embeddings_*` rows (105,879-term
 sparsevec) and searches rank the right document first in the sparse channel; the published packages match the transformers reference
 (`RetrievalReferenceTests.Splade`, queries through the static table: 7 terms). `rag-cpu` / `rag-cpu-en` need the vector length set by hand
-until #2970 (the feed manifests carry no `embeddingDimensions`).
+until #2970 (the feed manifests carry no `embeddingDimensions`; Sharplight Server then reads the installed file's width). Since #2971 the
+feed tool and host conversions write `model.embeddingDimensions` for every package with an `embed` graph (the
+published multilingual-e5-small and granite-embedding-30m-sparse packages read 384; the sparse models' packages carry a dense `embed`
+graph too), and the embedding entries were republished with it (manifest-only `PATCH` where the rebuilt
+`.slm` is identical).
 
 Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
 captioner check reads). The manifest takes `vision` from the catalog entry's tag only when the built package has the tower (a

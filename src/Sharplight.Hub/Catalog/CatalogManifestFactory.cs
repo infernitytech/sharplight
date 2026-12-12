@@ -95,6 +95,7 @@ public static class CatalogManifestFactory
                 Parameters = inspection.Parameters > 0 ? inspection.Parameters : null,
                 Quantization = variant.Quantization,
                 ContextLength = inspection.ContextLength,
+                EmbeddingDimensions = inspection.EmbeddingDimensions,
                 Modalities = modalities,
                 Defaults = inspection.HasChatTemplate ? new PackageDefaults { ChatTemplate = "embedded" } : null,
             },

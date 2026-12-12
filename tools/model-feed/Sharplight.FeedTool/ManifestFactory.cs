@@ -67,6 +67,7 @@ internal static class ManifestFactory
                 Parameters = inspection.Parameters > 0 ? inspection.Parameters : null,
                 Quantization = plan.Quantization,
                 ContextLength = inspection.ContextLength,
+                EmbeddingDimensions = inspection.EmbeddingDimensions,
                 Languages = overlay?.Languages ?? [],
                 Modalities = modalities,
                 Defaults = inspection.HasChatTemplate ? new PackageDefaults { ChatTemplate = "embedded" } : null,

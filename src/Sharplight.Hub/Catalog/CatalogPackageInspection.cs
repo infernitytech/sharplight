@@ -23,6 +23,13 @@ public sealed record CatalogPackageInspection(string Name, string Kind, string? 
     /// </summary>
     public PackageEncoderMemory? Encoder { get; init; }
 
+    /// <summary>
+    /// The length of the vectors a text embedder returns (the last dimension of its <c>embed</c> graph's <c>embeddings</c> output, what
+    /// <c>ITextEmbedder.Dimensions</c> reports: the full width of a Matryoshka model, before a caller's cut), or <see langword="null"/> for other models
+    /// (#2971). Written to the manifest's <see cref="Sharplight.ModelFeed.PackageModel.EmbeddingDimensions"/>.
+    /// </summary>
+    public int? EmbeddingDimensions { get; init; }
+
     /// <summary>The routed experts of the decode graph, or <see langword="null"/> for models without (dense models, models without a decode graph).</summary>
     public PackageExpertMemory? Experts { get; init; }
 

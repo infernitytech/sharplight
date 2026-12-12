@@ -70,7 +70,11 @@ public static class CatalogPackageInspector
         };
         if (EncoderKind(tasks, inspection.Kind) is { } kind && definition.Graphs.Any(graph => graph.Name == EncoderGraph(kind)))
         {
-            return WithDefinition(path, inspection, full => inspection with { Encoder = MeasureEncoder(full, kind) });
+            return WithDefinition(path, inspection, full => inspection with
+            {
+                Encoder = MeasureEncoder(full, kind),
+                EmbeddingDimensions = kind == ModelKinds.TextEmbedding ? EmbeddingWidth(full) : null,
+            });
         }
 
         return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph)
@@ -104,6 +108,22 @@ public static class CatalogPackageInspector
         int rows = EncoderLoadDefaults.PassRows(options, longest);
         long atBatch = PassActivations(graph, batch);
         return new PackageEncoderMemory(batch, atBatch, longest, rows == batch ? atBatch : PassActivations(graph, rows));
+    }
+
+    /// <summary>
+    /// The length of the vectors the text embedder of <paramref name="definition"/> returns: the last dimension of its <c>embed</c> graph's
+    /// <c>embeddings</c> output, as <c>TextEmbedderClient.Dimensions</c> (#2971).
+    /// </summary>
+    /// <param name="definition">The model's full definition.</param>
+    /// <returns>The width, or <see langword="null"/> without the graph, the output or a fixed width.</returns>
+    public static int? EmbeddingWidth(ModelDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition.Graphs.TryGetValue(WellKnown.EmbedGraph, out var graph)
+            && graph.Outputs.TryGetValue(WellKnown.EmbeddingsOutput, out var output)
+            && output.Shape.Rank > 0 && !output.Shape[-1].IsSymbolic && output.Shape[-1].Fixed is > 0 and <= int.MaxValue
+            ? (int)output.Shape[-1].Fixed
+            : null;
     }
 
     // The packed graph of TextEmbedderClient.Compile: rows tokens over up to MaxBatchSequences sequences, no context.
