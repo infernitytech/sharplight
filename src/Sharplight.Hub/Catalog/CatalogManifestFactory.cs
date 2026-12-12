@@ -166,7 +166,7 @@ public static class CatalogManifestFactory
 
     /// <summary>
     /// Memory per device kind: the package's weights, the overhead (activations of a prefill batch, a multimodal chat model's media towers' workspace once
-    /// (<see cref="CatalogPackageInspection.Media"/>, #2758) plus the runtime, at least what the
+    /// (<see cref="CatalogPackageInspection.Media"/>, #2758; its growth per image token of the host's budget as <c>imageInput</c>, #2985) plus the runtime, at least what the
     /// catalog's estimate leaves beyond the weights; for text embedders and rerankers the measured activations of a pass of the longest input plus
     /// the runtime, with their growth per token as <c>longestInput</c>, #2722) and, for decoders, the per-slot state at the default and the maximum context with the
     /// KV bytes per token and the routed experts. The same figures are given for <c>gpu</c> and <c>cpu</c>: the engine keeps one copy of the
@@ -194,12 +194,17 @@ public static class CatalogManifestFactory
         var longestInput = encoder is { BytesPerToken: > 0 }
             ? new InputActivationMemory { Tokens = encoder.MaxTokens, BatchTokens = encoder.BatchTokens, BytesPerToken = encoder.BytesPerToken }
             : null;
+        // The vision encoder's growth with the host's image token budget (#2985): overhead counts the engine's default.
+        var imageInput = context is not null && inspection.Media?.VisionGrowth is { } growth
+            ? new ImageInputMemory { Tokens = growth.Tokens, MinTokens = growth.MinTokens, BytesPerToken = growth.BytesPerToken }
+            : null;
         MemoryRequirement For(string device) => new()
         {
             Device = device,
             Weights = inspection.WeightBytes,
             Overhead = overhead,
             LongestInput = longestInput,
+            ImageInput = imageInput,
             PerSlotContext = context is null ? null : new SlotContextMemory { Tokens = context.DefaultTokens, Bytes = context.DefaultBytes },
             PerSlotContextMax = context is null ? null : new SlotContextMemory { Tokens = context.MaxTokens, Bytes = context.MaxBytes },
             KvBytesPerToken = context?.KvBytesPerToken,

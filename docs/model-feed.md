@@ -356,7 +356,8 @@ fetch):
     and one default context); conservative. Multimodal chat models (#2758) add their media towers' workspace once: the vision encoder's
     activations at the engine's default image token budget (at most 1,024 tokens per image), the audio tower's and the multimodal decode
     graph's media rows of a prompt pass (`CatalogPackageInspector.MeasureMedia`, as `ChatEngineBuilder.MediaFootprint`); the towers' weights
-    are in `weights`. A host that raises the image tokens (Sharplight Server nodes: 2,560) holds more: Gemma 4 E4B QAT +1.1 GiB at 2,560.
+    are in `weights`. A host that raises the image tokens (Sharplight Server nodes: 2,560) holds more: Gemma 4 E4B QAT +1.1 GiB at 2,560
+    (`imageInput`, #2985).
     Manifests published before #2758 lack it (Gemma 4 E4B QAT, Ministral 3 3B resident 16.6 % / 15.2 % above them). Text embedders and rerankers (#2722): the activations of their packed graph (`embed` /
     `classify`) at the rows the engine compiles it for — the batch tokens (8,192), or the model's longest input when longer (#2707) —
     plus the runtime (`CatalogPackageInspector.MeasureEncoder`; Qwen3-Embedding-0.6B: 2.2 GB of activations at 32,768 rows).
@@ -364,6 +365,13 @@ fetch):
     `overhead` counts, the model's maximum), `batchTokens` (the batch pass, which is always compiled) and `bytesPerToken` (activations per
     token between the two). A load with a shorter longest input (`TaskLoadOptions.MaxSequenceLength`, a server instance's chosen context)
     needs `overhead - bytesPerToken * (tokens - max(longest, batchTokens))` (`MemoryRequirement.OverheadFor(longest)`).
+  - `imageInput` (multimodal chat models whose vision workspace grows with the image token budget, optional, #2985): `tokens` (the
+    image token bound `overhead` counts: the engine's default, at most 1,024 or the model's own pixel budget — Gemma 4 E4B: 280),
+    `minTokens` (the smallest bound the encoder compiles whatever the budget; fixed-size towers' image size) and `bytesPerToken` (vision
+    activations per token of the budget, the secant between the default and 4,096 tokens, `CatalogPackageInspector.ImageTokensProbe`).
+    A host loading with an image budget of `n` tokens (`LlmLoadOptions.ImageTokens` maximum; Sharplight Server `inference:hosting:imageTokens`,
+    2,560) needs `overhead + bytesPerToken * (max(n, minTokens) - tokens)` (`MemoryRequirement.OverheadForImageTokens(n)`). Absent: towers
+    of fixed views (SAM) and manifests built before #2985.
   - `kvBytesPerToken`: KV cache bytes per context token of one slot over every layer whose cache grows with the context, at a 16-bit
     cache (an 8-bit cache, `kv-type q8_0`, needs about 0.53x, `q4_0` 0.28x).
   - `stateBytesPerSlot`: bytes per slot that do not grow with the context: recurrent state (linear-attention / SSM layers of hybrid

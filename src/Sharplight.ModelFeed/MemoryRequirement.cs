@@ -36,6 +36,13 @@ public sealed record MemoryRequirement
     public InputActivationMemory? LongestInput { get; init; }
 
     /// <summary>
+    /// For multimodal chat models with a vision encoder whose workspace grows with the image token budget (#2985): the budget <see cref="Overhead"/>
+    /// counts (the engine's default) and the activations per image token, so a host that loads with another budget can size the load
+    /// (<see cref="OverheadForImageTokens(int)"/>); <see langword="null"/> for other models and towers of a fixed size.
+    /// </summary>
+    public ImageInputMemory? ImageInput { get; init; }
+
+    /// <summary>
     /// Bytes of <see cref="Weights"/> that are routed experts of a mixture-of-experts model (expert banks of which a token selects only a few), or
     /// <see langword="null"/> when unknown or the model has none. These are the weights the engine can leave on disk and read on demand
     /// (<c>TaskLoadOptions.Experts</c>) when the model is larger than the memory of the host; the rest (<see cref="Weights"/> minus these)
@@ -65,6 +72,25 @@ public sealed record MemoryRequirement
 
         long rows = Math.Max(longestInput, Math.Min(input.BatchTokens, input.Tokens));
         return Math.Max(0, Overhead - (Math.Max(0, input.BytesPerToken) * (input.Tokens - rows)));
+    }
+
+    /// <summary>
+    /// <see cref="Overhead"/> for a load whose vision encoder takes images of up to <paramref name="imageTokens"/> tokens (#2985, <c>LlmLoadOptions.ImageTokens</c>
+    /// maximum; Sharplight Server's <c>inference:hosting:imageTokens</c>): plus or minus the activations of the tokens between it and
+    /// <see cref="ImageInputMemory.Tokens"/>, never below a budget of <see cref="ImageInputMemory.MinTokens"/>; <see cref="Overhead"/> without
+    /// <see cref="ImageInput"/> or for a non-positive budget (the engine's default).
+    /// </summary>
+    /// <param name="imageTokens">The image token budget, or 0 for the engine's default.</param>
+    /// <returns>Bytes.</returns>
+    public long OverheadForImageTokens(int imageTokens)
+    {
+        if (ImageInput is not { } image || imageTokens <= 0 || image.Tokens <= 0)
+        {
+            return Overhead;
+        }
+
+        long tokens = Math.Max(imageTokens, image.MinTokens);
+        return Math.Max(0, Overhead + (Math.Max(0, image.BytesPerToken) * (tokens - image.Tokens)));
     }
 
     /// <summary>Bytes for <paramref name="slots"/> slots at the default context length.</summary>

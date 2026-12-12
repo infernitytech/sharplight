@@ -7,6 +7,7 @@ using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
+using Sharplight.Vision;
 
 namespace Sharplight.Hub.Catalog;
 
@@ -223,7 +224,28 @@ public static class CatalogPackageInspector
             return null;
         }
 
-        return new PackageMediaMemory(vision, audio, LlmModel.MediaRowBytesOf(definition, PrefillTokens));
+        return new PackageMediaMemory(vision, audio, LlmModel.MediaRowBytesOf(definition, PrefillTokens)) { VisionGrowth = MeasureVisionGrowth(definition, vision) };
+    }
+
+    /// <summary>
+    /// The image token budget the vision activations are measured at beside the engine's default (#2985): the secant between the two sizes a budget up to
+    /// it (Sharplight Server nodes: 2,560) without undercounting an encoder whose attention grows faster than linearly.
+    /// </summary>
+    public const int ImageTokensProbe = 4096;
+
+    // The vision encoder's activations per token of the image budget (#2985): measured at the default bound and at ImageTokensProbe.
+    private static (int Tokens, int MinTokens, long BytesPerToken)? MeasureVisionGrowth(ModelDefinition definition, long atDefault)
+    {
+        if (atDefault <= 0 || LlmModel.VisionTokenBound(definition, null) is not { } tokens
+            || LlmModel.VisionTokenBound(definition, new ImageTokenLimits(null, ImageTokensProbe)) is not { } probe || probe <= tokens)
+        {
+            return null;
+        }
+
+        long atProbe = LlmModel.EstimateVisionFootprint(definition, new ImageTokenLimits(null, ImageTokensProbe)).ActivationBytes;
+        long perToken = (Math.Max(0, atProbe - atDefault) + probe - tokens - 1) / (probe - tokens);
+        int minTokens = LlmModel.VisionTokenBound(definition, new ImageTokenLimits(null, 1)) ?? 0;
+        return perToken > 0 ? (tokens, minTokens, perToken) : null;
     }
 
     /// <summary>

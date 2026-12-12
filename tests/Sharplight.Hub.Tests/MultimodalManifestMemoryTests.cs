@@ -2,6 +2,7 @@ using Sharplight.Hub.Catalog;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.ModelFeed;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Vision;
@@ -68,6 +69,40 @@ public sealed class MultimodalManifestMemoryTests
             Assert.True(entry.Overhead >= towers.ActivationBytes + model.MediaRowBytes, $"overhead {entry.Overhead} below the media footprint {towers}");
             Assert.Equal(context.ActivationBytes + media.Bytes + CatalogManifestFactory.RuntimeBytes, entry.Overhead);
         });
+
+        // A host with another image token budget (#2985): the manifest's imageInput scales the overhead to it, at least the vision encoder's own
+        // estimate at that budget (the secant to the probe budget), exact at the probe.
+        var growth = media.VisionGrowth ?? throw new InvalidOperationException("no per-image-token growth");
+        Assert.Equal(LlmModel.VisionTokenBound(model.Definition, null), growth.Tokens);
+        var memory = CatalogManifestFactory.Memory(0, inspection)[0];
+        var image = Assert.IsType<ImageInputMemory>(memory.ImageInput);
+        Assert.Equal(growth.Tokens, image.Tokens);
+        Assert.Equal(growth.BytesPerToken, image.BytesPerToken);
+        Assert.Equal(memory.Overhead, memory.OverheadForImageTokens(0));
+        Assert.Equal(memory.Overhead, memory.OverheadForImageTokens(image.Tokens));
+        foreach (int tokens in new[] { 2560, CatalogPackageInspector.ImageTokensProbe })
+        {
+            long engine = LlmModel.EstimateVisionFootprint(model.Definition, new ImageTokenLimits(null, tokens)).ActivationBytes;
+            long bound = LlmModel.VisionTokenBound(model.Definition, new ImageTokenLimits(null, tokens))!.Value;
+            long scaled = memory.OverheadForImageTokens(tokens) - (memory.Overhead - media.VisionActivationBytes);
+            Assert.InRange(scaled, engine, engine + (bound - image.Tokens));
+        }
+
+        // A smaller budget needs less, down to the encoder's smallest bound (a budget above a model's own pixel budget grows it: tiny Gemma 3 counts 4 tokens).
+        Assert.True(memory.OverheadForImageTokens(Math.Max(1, image.Tokens / 2)) <= memory.Overhead);
+        Assert.Equal(memory.OverheadForImageTokens(Math.Max(1, image.MinTokens)), memory.OverheadForImageTokens(1));
+
+        // The figure survives the manifest's JSON.
+        var manifest = new PackageManifest
+        {
+            Id = name,
+            Version = "1.0.0",
+            Model = new PackageModel { Kind = ModelKinds.TextGeneration },
+            Requirements = new PackageRequirements { Memory = [memory] },
+        };
+        var read = FeedJson.ReadManifest(FeedJson.Write(manifest)).Requirements!.Memory[0];
+        Assert.Equal(image, read.ImageInput);
+        Assert.Equal(memory.OverheadForImageTokens(2560), read.OverheadForImageTokens(2560));
     }
 
     /// <summary>A text-only package has no media figure and keeps the decoder's overhead.</summary>
@@ -82,5 +117,24 @@ public sealed class MultimodalManifestMemoryTests
         Assert.All(CatalogManifestFactory.Memory(0, inspection), entry => Assert.Equal(10_000_000 + CatalogManifestFactory.RuntimeBytes, entry.Overhead));
         var withMedia = inspection with { Media = new PackageMediaMemory(3_000_000, 2_000_000, 500_000) };
         Assert.All(CatalogManifestFactory.Memory(0, withMedia), entry => Assert.Equal(15_500_000 + CatalogManifestFactory.RuntimeBytes, entry.Overhead));
+        Assert.All(CatalogManifestFactory.Memory(0, inspection), entry => Assert.Null(entry.ImageInput));
+        Assert.All(CatalogManifestFactory.Memory(0, withMedia), entry => Assert.Null(entry.ImageInput));
+    }
+
+    /// <summary><see cref="Sharplight.ModelFeed.MemoryRequirement.OverheadForImageTokens(int)"/> (#2985): linear in the budget, floored at the encoder's smallest bound.</summary>
+    [Fact]
+    public void The_overhead_follows_the_image_token_budget()
+    {
+        var memory = new Sharplight.ModelFeed.MemoryRequirement
+        {
+            Device = "gpu",
+            Overhead = 1_000_000_000,
+            ImageInput = new ImageInputMemory { Tokens = 1024, MinTokens = 256, BytesPerToken = 700_000 },
+        };
+        Assert.Equal(1_000_000_000, memory.OverheadForImageTokens(0));
+        Assert.Equal(1_000_000_000, memory.OverheadForImageTokens(1024));
+        Assert.Equal(1_000_000_000 + (1536L * 700_000), memory.OverheadForImageTokens(2560));
+        Assert.Equal(1_000_000_000 - (768L * 700_000), memory.OverheadForImageTokens(64));
+        Assert.Equal(1_000_000_000, (memory with { ImageInput = null }).OverheadForImageTokens(2560));
     }
 }

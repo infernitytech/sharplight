@@ -1376,6 +1376,16 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
+    /// The output-token bound the vision encoder of <paramref name="definition"/> compiles for the image token budget <paramref name="imageTokens"/>
+    /// (null: the engine's default; <see cref="VisionEncoder.TokenBound"/>), or <see langword="null"/> when the model has no vision tower or a tower of
+    /// fixed views (SAM) whose workspace does not follow the budget (the package inspector's per-image-token figure, #2985).
+    /// </summary>
+    internal static int? VisionTokenBound(ModelDefinition definition, ImageTokenLimits? imageTokens) =>
+        definition.Graphs.ContainsKey(WellKnown.VisionEncodeGraph) && VisionParameters.Of(definition) is { Sam: null } p
+            ? VisionEncoder.TokenBound(p, imageTokens, out _)
+            : null;
+
+    /// <summary>
     /// The graphs the vision encoder (<see cref="CreateVisionEncoder"/>) compiles, with the row bound and symbol bounds
     /// <see cref="EstimateVisionFootprint()"/> sizes them with (context length 1): the encoder graph, and SAM towers' tile view; none when the model
     /// has no vision tower. Task clients add them to a <see cref="GraphFootprint"/> (#2658).
