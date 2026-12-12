@@ -741,7 +741,10 @@ internal sealed partial class GraphLowerer
     /// quantize_fp8 -1.8 µs per layer); <c>gemm_fp8_native.cu</c>'s decode tiles and tail split (up to <see cref="NativeFp8DecodeFormMaxRows"/>,
     /// <c>SHARPLIGHT_FP8_DECODE_QSTORE=2</c>) run one or two blocks per SM in waves: their blocks only signal and a designated block per group
     /// quantizes it (#2421, benchmarks/2421.md), but the split groups' pass at the end of the last wave still costs more than down's
-    /// quantize_fp8 saves (64 rows: the pair +2.7 µs against -2.4 µs, the step +0.03 ms; 24-32 rows level). Not under batch-invariant serving nor without the decode form; the output
+    /// quantize_fp8 saves (64 rows: the pair +2.7 µs against -2.4 µs, the step +0.03 ms; 24-32 rows level). The RTX PRO 6000 (188 SMs,
+    /// #2466, benchmarks/2466.md) keeps it off on every form: plain 32-row tiles (Gemma 4 E4B, 24-32 rows) +0.5 ms per step (down's GEMM as a
+    /// dependent launch of the storing pair), the two-block form (40-64 rows) level to +0.06 ms, the tail split (Qwen3-8B) +0.2 ms at 40-64
+    /// rows and -0.19 ms at 24-32 rows only by avoiding a dependent-launch loss of the default (#2975). Not under batch-invariant serving nor without the decode form; the output
     /// conditions of <see cref="Fp8StorableOutput"/>. <c>SHARPLIGHT_FP8_DECODE_QSTORE=0</c> turns it off.
     /// </summary>
     private long Fp8DecodeStoreMaxRows(Value? output, TensorRef y, long n, long k, string? cudaEpilogue)
