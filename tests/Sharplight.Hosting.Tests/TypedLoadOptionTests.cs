@@ -61,14 +61,14 @@ public sealed class TypedLoadOptionTests
               "defaults": { "performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": false } },
               "models": [
                 { "name": "a", "path": "/a.slm" },
-                { "name": "b", "path": "/b.slm", "performance": { "bf16ResidualStream": true, "bf16ProjectionOutputs": false, "bf16ConvWindows": true } },
+                { "name": "b", "path": "/b.slm", "performance": { "bf16ResidualStream": true, "bf16ProjectionOutputs": false, "bf16ConvWindows": true, "quantizedDenoiserActivations": true } },
               ],
             }
             """);
         var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults).Performance;
         var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults).Performance;
         Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = false, F16RerankerAttention = false }, a);
-        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = true, Bf16ProjectionOutputs = false, FusedAttentionGate = false, F16RerankerAttention = false, Bf16ConvWindows = true }, b);
+        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = true, Bf16ProjectionOutputs = false, FusedAttentionGate = false, F16RerankerAttention = false, Bf16ConvWindows = true, QuantizedDenoiserActivations = true }, b);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.False(again.Defaults.Performance!.Bf16ResidualStream);
@@ -164,13 +164,15 @@ public sealed class TypedLoadOptionTests
     [Fact]
     public void PerformanceOptions_ReadFromTheCommandLine()
     {
-        var (set, setResult) = Parse("--bf16-residual", "off", "--fused-attention-gate", "on", "--f16-reranker-attention", "off", "--bf16-conv-windows", "on");
+        var (set, setResult) = Parse("--bf16-residual", "off", "--fused-attention-gate", "on", "--f16-reranker-attention", "off", "--bf16-conv-windows", "on",
+            "--quantized-denoiser-activations", "on");
         Assert.Empty(setResult.Errors);
         var runtime = set.Read(setResult);
         Assert.False(runtime.Bf16Residual);
         Assert.True(runtime.FusedAttentionGate);
         Assert.False(runtime.F16RerankerAttention);
         Assert.True(runtime.Bf16ConvWindows);
+        Assert.True(runtime.QuantizedDenoiserActivations);
         Assert.Null(runtime.Bf16GatedActivations);
         Assert.Null(runtime.Bf16ProjectionOutputs);
 
@@ -179,6 +181,7 @@ public sealed class TypedLoadOptionTests
         Assert.True(merged.FusedAttentionGate);
         Assert.False(merged.F16RerankerAttention);
         Assert.True(merged.Bf16ConvWindows);
+        Assert.True(merged.QuantizedDenoiserActivations);
         Assert.True(merged.Bf16GatedActivations);
         Assert.Null(merged.Bf16ProjectionOutputs);
 
@@ -196,6 +199,7 @@ public sealed class TypedLoadOptionTests
         Assert.Null(none.FusedAttentionGate);
         Assert.Null(none.F16RerankerAttention);
         Assert.Null(none.Bf16ConvWindows);
+        Assert.Null(none.QuantizedDenoiserActivations);
         Assert.Equal(PerformanceOptions.Default, none.Performance());
     }
 

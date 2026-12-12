@@ -144,6 +144,16 @@ public static partial class StandardOps
     public const string F32ActivationsAttribute = "f32_activations";
 
     /// <summary>
+    /// MatMul attribute (bool, default true): false keeps x out of the products that quantize activations to 8 bits or fewer (the q8_1
+    /// blocks of the integer-dot matvec and the int8 GEMMs, the E2M1 values of the FP4 GEMM) unless
+    /// <see cref="Runtime.CompileOptions.AllowReducedPrecision"/> is set or <see cref="Runtime.PerformanceOptions.QuantizedDenoiserActivations"/>
+    /// asks for them; unlike <see cref="F32ActivationsAttribute"/> the f16 tensor-core GEMMs on dequantized weights stay. Diffusion denoisers
+    /// set it on every product (#2558): a sampler feeds each step's error into the next, and the int8 activations of the K-quant / Q8_0
+    /// prompt GEMMs were 2-6x the first step's error of f16 activations (MiniMax H3, docs/benchmarks/2558.md).
+    /// </summary>
+    public const string QuantizedActivationsAttribute = "quantized_activations";
+
+    /// <summary>
     /// Conv attribute (bool, default false; #1709): x holds integers inside [-128, 127] (the codes of a static int8 quantization) and every
     /// output channel's weight row is int8 codes times one f32 scale, so backends may compute the product with int8 operands and apply the
     /// row scales after it. Written by the optimizer's static int8 pass for QDQ files; the values are those of the plain f32 convolution.

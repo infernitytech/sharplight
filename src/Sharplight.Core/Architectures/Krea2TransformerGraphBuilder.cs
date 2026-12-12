@@ -42,7 +42,7 @@ internal sealed class Krea2TransformerGraphBuilder
 
     private Krea2TransformerGraphBuilder(Func<string, WeightInfo?> weights, Krea2HyperParameters hp, long latentHeight, long latentWidth, int textRows)
     {
-        _b = new GraphBuilder(DiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(DiffusionGraphs.Denoise, weights);
         _weights = weights;
         _hp = hp;
         _textRows = textRows;

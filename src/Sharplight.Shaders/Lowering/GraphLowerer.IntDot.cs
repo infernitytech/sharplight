@@ -171,13 +171,28 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotGridFormats = [DataType.IQ2_XXS, DataType.IQ2_XS, DataType.IQ2_S, DataType.IQ3_XXS, DataType.IQ3_S];
 
     /// <summary>
-    /// False for matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> (unless the compile allows reduced
-    /// precision): their activations must not be quantized to int8 (int-dot matvec, int8 GEMM).
+    /// False for matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> or <see cref="StandardOps.QuantizedActivationsAttribute"/>
+    /// = false (unless the compile allows reduced precision; the latter also not under
+    /// <see cref="PerformanceOptions.QuantizedDenoiserActivations"/>): their activations must not be quantized to 8 bits or fewer (int-dot
+    /// matvec, int8 GEMMs, FP4 GEMM).
     /// </summary>
     private bool QuantizedActivationsAllowed(Node n) => QuantizedActivationsAllowedUnder(n, _opt.Compile);
 
     /// <summary><see cref="QuantizedActivationsAllowed(Node)"/> under <paramref name="compile"/>.</summary>
     private static bool QuantizedActivationsAllowedUnder(Node n, CompileOptions compile)
+        => HalfActivationsAllowedUnder(n, compile)
+           && (compile.AllowReducedPrecision || compile.Performance.QuantizedDenoiserActivations == true
+               || n.Attributes.Get(StandardOps.QuantizedActivationsAttribute, true));
+
+    /// <summary>
+    /// False for matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> (unless the compile allows reduced precision): they keep
+    /// their activations out of the f16 tensor-core GEMMs too. Matmuls marked only <see cref="StandardOps.QuantizedActivationsAttribute"/>
+    /// = false take those (#2558).
+    /// </summary>
+    private bool HalfActivationsAllowed(Node n) => HalfActivationsAllowedUnder(n, _opt.Compile);
+
+    /// <summary><see cref="HalfActivationsAllowed(Node)"/> under <paramref name="compile"/>.</summary>
+    private static bool HalfActivationsAllowedUnder(Node n, CompileOptions compile)
         => compile.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false);
 
     /// <summary>

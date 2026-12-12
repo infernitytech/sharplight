@@ -161,6 +161,11 @@ public sealed class RuntimeOptionSet
         "Keep the causal-convolution windows of recurrent layers (Qwen3.5 / 3.8 gated delta rule, Mamba, ...) in bf16 beside an f32 recurrent state. "
         + "on|off; default: the windows take the recurrent state type, bf16 only under --precision reduced (#2415).", "on", "off");
 
+    /// <summary><c>--quantized-denoiser-activations</c>.</summary>
+    public Option<string> QuantizedDenoiserActivations { get; } = CreateChoice("--quantized-denoiser-activations", "on|off",
+        "Quantize the activations of a diffusion denoiser's quantized-weight products to 8 bits (int8 GEMMs; faster, less accurate). "
+        + "on|off; default: off, f16 activations (#2558).", "on", "off");
+
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
         "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
@@ -224,6 +229,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(FusedAttentionGate);
         command.Options.Add(F16RerankerAttention);
         command.Options.Add(Bf16ConvWindows);
+        command.Options.Add(QuantizedDenoiserActivations);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
@@ -300,7 +306,8 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(Bf16ProjectionOutputs)),
             OnOff(parseResult.GetValue(FusedAttentionGate)),
             OnOff(parseResult.GetValue(F16RerankerAttention)),
-            OnOff(parseResult.GetValue(Bf16ConvWindows)));
+            OnOff(parseResult.GetValue(Bf16ConvWindows)),
+            OnOff(parseResult.GetValue(QuantizedDenoiserActivations)));
     }
 
     private static bool? OnOff(string? value)

@@ -34,7 +34,7 @@ internal static class StableAudioGraph
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildDenoiser(StableAudioParameters p, int promptLength, Func<string, WeightInfo?> weights)
     {
-        var b = new GraphBuilder(TimedAudioDiffusionGraphs.DenoiseGraph, weights);
+        var b = DenoiserGraphs.Builder(TimedAudioDiffusionGraphs.DenoiseGraph, weights);
         var latent = b.Input(TimedAudioDiffusionGraphs.LatentInput, InputRole.Other, DataType.F32, new Shape(p.Frames, p.LatentChannels));
         var timestep = b.Input(TimedAudioDiffusionGraphs.TimestepInput, InputRole.Other, DataType.F32, new Shape(1));
         var condition = b.Input(TimedAudioDiffusionGraphs.ConditionInput, InputRole.Other, DataType.F32, new Shape(promptLength + 2, p.ConditionWidth));

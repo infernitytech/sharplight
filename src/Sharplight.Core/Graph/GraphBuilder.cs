@@ -198,6 +198,11 @@ public sealed class GraphBuilder
             attrs = attrs.With(StandardOps.F32ActivationsAttribute, true);
         }
 
+        if (!QuantizedMatMulActivations && op.Name == "MatMul" && !attrs.ContainsKey(StandardOps.QuantizedActivationsAttribute))
+        {
+            attrs = attrs.With(StandardOps.QuantizedActivationsAttribute, false);
+        }
+
         var types = op.Infer(inputs, attrs);
         var node = new Node(_nextNodeId++, op, [.. inputs], attrs, CurrentGroup) { Writes = writes is null ? [] : [.. writes] };
         var outs = ImmutableArray.CreateBuilder<Value>(types.Count);
@@ -232,6 +237,13 @@ public sealed class GraphBuilder
     /// channels (Mistral Small 3.2 under FLUX.2 Dev) set it.
     /// </summary>
     public bool F32MatMulActivations { get; set; }
+
+    /// <summary>
+    /// Whether every <c>MatMul</c> emitted from now on may quantize its activations to 8 bits or fewer for quantized weights (default true);
+    /// false marks them <see cref="StandardOps.QuantizedActivationsAttribute"/> = false, so they take f16 activations instead. Diffusion
+    /// denoisers clear it (<see cref="Architectures.DenoiserGraphs.Builder"/>, #2558).
+    /// </summary>
+    public bool QuantizedMatMulActivations { get; set; } = true;
 
     // ---- typed helpers ------------------------------------------------------------------------
     /// <summary>Emits a one-operand op such as <c>Silu</c>.</summary>

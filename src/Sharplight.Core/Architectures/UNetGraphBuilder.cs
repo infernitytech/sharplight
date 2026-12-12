@@ -34,7 +34,7 @@ internal sealed class UNetGraphBuilder
 
     private UNetGraphBuilder(Func<string, WeightInfo?> weights, UNetHyperParameters hp, long contextRows, IReadOnlyList<ControlNetHyperParameters> controls)
     {
-        _b = new GraphBuilder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
+        _b = DenoiserGraphs.Builder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
         _hp = hp;
         _contextRows = contextRows;
         _controls = controls;

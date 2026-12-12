@@ -171,7 +171,7 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         int doubleLayers = src.Arch<int>("dit.double_layer_count");
         int singleLayers = src.Arch<int>("dit.single_layer_count");
         int latents = src.Arch<int>("vae.latent_count");
-        var b = new GraphBuilder(ShapeDiffusionGraphs.Denoise, src.Weight);
+        var b = DenoiserGraphs.Builder(ShapeDiffusionGraphs.Denoise, src.Weight);
         var latentIn = b.Weight("dit.latent_in.weight");
         int d = (int)latentIn.Shape[0].Fixed;
         int channels = (int)latentIn.Shape[1].Fixed;
@@ -242,7 +242,7 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
         int heads = src.Arch<int>("dit.head_count");
         int layers = src.Arch<int>("dit.layer_count");
         int latents = src.Arch<int>("vae.latent_count");
-        var b = new GraphBuilder(ShapeDiffusionGraphs.Denoise, src.Weight);
+        var b = DenoiserGraphs.Builder(ShapeDiffusionGraphs.Denoise, src.Weight);
         var embedder = b.Weight("dit.x_embedder.weight");
         int d = (int)embedder.Shape[0].Fixed;
         int channels = (int)embedder.Shape[1].Fixed;

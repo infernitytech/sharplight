@@ -41,7 +41,7 @@ internal sealed class QwenImage21TransformerGraphBuilder
 
     private QwenImage21TransformerGraphBuilder(Func<string, WeightInfo?> weights, QwenImage21HyperParameters hp, long latentHeight, long latentWidth, int textRows)
     {
-        _b = new GraphBuilder(DiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(DiffusionGraphs.Denoise, weights);
         _weights = weights;
         _hp = hp;
         _textRows = textRows;

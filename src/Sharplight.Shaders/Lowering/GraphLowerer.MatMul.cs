@@ -1647,12 +1647,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when matmul <paramref name="n"/> on weights of <paramref name="type"/> (f16 / bf16) keeps f32-accurate activations: under
     /// <see cref="MatrixPrecision.Full"/> (<see cref="FullPrecisionWeights"/>), or because the node is marked
-    /// <see cref="StandardOps.F32ActivationsAttribute"/> and reduced precision is not allowed (<see cref="QuantizedActivationsAllowed"/>).
+    /// <see cref="StandardOps.F32ActivationsAttribute"/> and reduced precision is not allowed (<see cref="HalfActivationsAllowed"/>).
     /// Such products run the split-f16 GEMM on whole weights (SPLIT_W16) or the f32 kernels; only marked ones also take CUDA's library /
     /// native f16 GEMM from its row threshold, on a row-ranged f16 copy of x (by intent, see <see cref="UseLibraryGemm"/>).
     /// </summary>
     private bool F32AccurateHalfWeights(Node n, DataType type)
-        => FullPrecisionWeights(type) || ((type == DataType.F16 || type == DataType.BF16) && !QuantizedActivationsAllowed(n));
+        => FullPrecisionWeights(type) || ((type == DataType.F16 || type == DataType.BF16) && !HalfActivationsAllowed(n));
 
     /// <summary>
     /// True when reduced precision lets f32 activations enter products as f16 (<see cref="CompileOptions.AllowReducedPrecision"/> with
@@ -1939,7 +1939,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool SmallMatrixGemmUsable(Node n, DataType type, long k)
         => DiagnosticSwitches.SmallMatrixGemm && _opt.Has(DeviceFeatures.MatrixF16Small) && _opt.Has(DeviceFeatures.Float16) && k % 32 == 0
-           && (type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(type) && QuantizedActivationsAllowed(n);
+           && (type != DataType.F32 || HalfActivations) && !FullPrecisionWeights(type) && HalfActivationsAllowed(n);
 
     /// <summary>
     /// True when matmul <paramref name="n"/> with f32 weights (or f16 / bf16 weights that keep f32-accurate activations,
@@ -2003,7 +2003,7 @@ internal sealed partial class GraphLowerer
     /// <see cref="StandardOps.F32ActivationsAttribute"/> (block-quantized ONNX weights, whose ORT reference keeps f32
     /// activations) uses the f16 tensor-core GEMMs only with reduced precision allowed.
     /// </summary>
-    private bool CoopUsable(Node n, DataType type, long k) => CoopUsable(type, k) && QuantizedActivationsAllowed(n);
+    private bool CoopUsable(Node n, DataType type, long k) => CoopUsable(type, k) && HalfActivationsAllowed(n);
 
     /// <summary>
     /// True when the f16 tensor-core GEMMs serve weights of <paramref name="type"/> with reduction length <paramref name="k"/>:

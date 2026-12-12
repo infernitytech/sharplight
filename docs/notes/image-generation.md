@@ -3,6 +3,11 @@
 Agent notes moved from CLAUDE.md (#1065). Diffusion tiny assets, CogVideoX, Mochi, the bundled FFmpeg of Sharplight.Video. Coverage: docs/model-support.md sections 15 and 18.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Denoiser precision (#2558, docs/benchmarks/2558.md): build a denoiser's graph (the transformer / U-Net a sampler evaluates per step) with
+  `DenoiserGraphs.Builder(name, weights)`, not `new GraphBuilder`: its MatMuls get `quantized_activations` = false, so quantized weights
+  run the f16 tensor-core GEMMs instead of the int8 (q8_1) / FP4 activation forms (MiniMax H3 t2va +4-5 dB). Don't use `f32_activations` /
+  `F32MatMulActivations` for that: it also bars the f16 GEMMs, and K-quant products fall to the f32 SIMT `gemm_wide` (2.4-2.6x the step).
+  `PerformanceOptions.QuantizedDenoiserActivations` opts back in. Speech flow-matching estimators (F5, Chatterbox, token2wav) are not marked.
 - Image generation tiny assets (#18, docs/model-support.md section 15): `tools/make-tiny-{diffusion-models,sd3,zimage,flux,flux2}.py`, `make-tiny-lora.py`,
   `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)
   and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv

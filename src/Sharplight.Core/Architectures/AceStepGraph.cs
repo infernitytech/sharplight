@@ -91,7 +91,7 @@ internal static class AceStepGraph
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildDenoiser(AceStepParameters p, Func<string, WeightInfo?> weights)
     {
-        var b = new GraphBuilder(AudioGenerationGraphs.DenoiseGraph, weights);
+        var b = DenoiserGraphs.Builder(AudioGenerationGraphs.DenoiseGraph, weights);
         var frames = Dim.Sym(WellKnown.TokenSymbol);
         var latent = b.Input(AudioGenerationGraphs.LatentInput, InputRole.Other, DataType.F32, new Shape(frames, p.LatentChannels));
         var context = b.Input(AudioGenerationGraphs.ContextInput, InputRole.Other, DataType.F32, new Shape(frames, p.InChannels - p.LatentChannels));

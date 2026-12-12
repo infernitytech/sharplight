@@ -48,7 +48,7 @@ internal sealed class MochiTransformerGraphBuilder
 
     private MochiTransformerGraphBuilder(Func<string, WeightInfo?> weights, MochiHyperParameters hp, long latentFrames, long latentHeight, long latentWidth, int textRows)
     {
-        _b = new GraphBuilder(VideoDiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(VideoDiffusionGraphs.Denoise, weights);
         _hp = hp;
         _frames = latentFrames;
         _rows = latentHeight / hp.PatchSize;

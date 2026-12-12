@@ -49,7 +49,7 @@ internal sealed class WanTransformerGraphBuilder
             throw new NotSupportedException($"Wan transformer: temporal patch size {hp.PatchSize[0]} is not supported (only 1).");
         }
 
-        _b = new GraphBuilder(name, weights);
+        _b = DenoiserGraphs.Builder(name, weights);
         _prefix = prefix;
         _hp = hp;
         _frames = latentFrames;

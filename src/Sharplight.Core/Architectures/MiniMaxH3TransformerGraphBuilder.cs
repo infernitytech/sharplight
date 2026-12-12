@@ -85,7 +85,7 @@ internal sealed class MiniMaxH3TransformerGraphBuilder
             throw new ArgumentException($"MiniMax H3: not a valid row layout: {sequence}.");
         }
 
-        _b = new GraphBuilder(name, weights);
+        _b = DenoiserGraphs.Builder(name, weights);
         _weights = weights;
         _prefix = prefix;
         _hp = hp;

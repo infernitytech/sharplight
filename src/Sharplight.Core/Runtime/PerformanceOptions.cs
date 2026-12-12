@@ -77,4 +77,16 @@ public sealed record PerformanceOptions
     /// record holds the type for rebuilds. <c>SHARPLIGHT_CONV_WINDOW_BF16=0|1</c> overrides it process-wide.
     /// </summary>
     public bool? Bf16ConvWindows { get; init; }
+
+    /// <summary>
+    /// Whether the products of quantized weights in a diffusion model's denoiser (the transformer or U-Net its sampler evaluates once per step:
+    /// image, video, 3D and audio generation) quantize their activations to 8 bits like a language model's prompt GEMMs (the int8 GEMMs and
+    /// integer-dot matvecs of K-quant / Q8_0 / ... weights, the FP4 GEMM of NVFP4 weights) instead of reading them as f16 (#2558). The sampler
+    /// feeds each step's error into the next: MiniMax H3's first evaluation on CUDA came out at 2-6x the error of f16 activations and text →
+    /// video ended 4-5 dB further from diffusers (Q4_K 35.3 → 39.6 dB with f16, Q8_0 24.0 → 29.1), for 5-8 % more time per step on the RTX PRO
+    /// 6000 (docs/benchmarks/2558.md). Null (default) or false: f16 activations; true: the 8-bit forms (faster, less accurate; also what
+    /// <see cref="MatrixPrecision.Reduced"/> does). Products marked to keep f32 activations stay so; FP8 weights keep their E4M3 activations
+    /// either way.
+    /// </summary>
+    public bool? QuantizedDenoiserActivations { get; init; }
 }

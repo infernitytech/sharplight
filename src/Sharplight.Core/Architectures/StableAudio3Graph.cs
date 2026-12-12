@@ -35,7 +35,7 @@ internal static class StableAudio3Graph
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildDenoiser(StableAudio3Parameters p, Func<string, WeightInfo?> weights)
     {
-        var b = new GraphBuilder(TimedAudioDiffusionGraphs.DenoiseGraph, weights);
+        var b = DenoiserGraphs.Builder(TimedAudioDiffusionGraphs.DenoiseGraph, weights);
         var frames = Dim.Sym(WellKnown.TokenSymbol);
         var rows = frames + Dim.Of(p.MemoryTokens);
         int D = p.Hidden;

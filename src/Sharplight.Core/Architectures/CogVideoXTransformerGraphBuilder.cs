@@ -42,7 +42,7 @@ internal sealed class CogVideoXTransformerGraphBuilder
 
     private CogVideoXTransformerGraphBuilder(Func<string, WeightInfo?> weights, CogVideoXHyperParameters hp, long frames, long latentHeight, long latentWidth, int textRows)
     {
-        _b = new GraphBuilder(VideoDiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(VideoDiffusionGraphs.Denoise, weights);
         _hp = hp;
         _frames = frames;
         _tokenFrames = frames / hp.TemporalPatchSize;

@@ -60,7 +60,7 @@ internal sealed class Sd3TransformerGraphBuilder
     private Sd3TransformerGraphBuilder(Func<string, WeightInfo?> weights, Sd3HyperParameters hp, long latentHeight, long latentWidth, int textRows,
         IReadOnlyList<Sd3ControlNetHyperParameters> controls, int conditions, float controlLatentShift)
     {
-        _b = new GraphBuilder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
+        _b = DenoiserGraphs.Builder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
         _hp = hp;
         _heads = hp.HeadCount;
         _qkNorm = hp.QkNorm;

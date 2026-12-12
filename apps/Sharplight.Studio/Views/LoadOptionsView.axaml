@@ -321,6 +321,17 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
             </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="8-bit denoiser activations" VerticalAlignment="Center" ToolTip.Tip="Quantize the activations of a diffusion denoiser's products of quantized weights to 8 bits: faster steps, a less accurate result (default: off, f16 activations)." />
+              <ComboBox x:Name="QuantizedDenoiserActivationsPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding QuantizedDenoiserActivations}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Quantize the activations of a diffusion denoiser's products of quantized weights to 8 bits: faster steps, a less accurate result (default: off, f16 activations).">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
           </StackPanel>
         </Expander>
         <StackPanel Spacing="2">

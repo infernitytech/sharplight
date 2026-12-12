@@ -128,6 +128,7 @@ internal static class HostingOptionsBuilder
         performance.FusedAttentionGate = runtime.FusedAttentionGate ?? performance.FusedAttentionGate;
         performance.F16RerankerAttention = runtime.F16RerankerAttention ?? performance.F16RerankerAttention;
         performance.Bf16ConvWindows = runtime.Bf16ConvWindows ?? performance.Bf16ConvWindows;
+        performance.QuantizedDenoiserActivations = runtime.QuantizedDenoiserActivations ?? performance.QuantizedDenoiserActivations;
     }
 
     /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>

@@ -66,7 +66,7 @@ internal sealed class FluxTransformerGraphBuilder
     private FluxTransformerGraphBuilder(Func<string, WeightInfo?> weights, FluxHyperParameters hp, long latentHeight, long latentWidth, int textRows, int references,
         IReadOnlyList<FluxControlNetHyperParameters> controls, int conditions)
     {
-        _b = new GraphBuilder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
+        _b = DenoiserGraphs.Builder(controls.Count == 0 ? DiffusionGraphs.Denoise : DiffusionGraphs.DenoiseControl, weights);
         _controls = controls;
         _conditions = conditions;
         _weights = weights;

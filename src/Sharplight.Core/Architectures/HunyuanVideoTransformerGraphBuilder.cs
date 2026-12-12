@@ -53,7 +53,7 @@ internal sealed class HunyuanVideoTransformerGraphBuilder
             throw new NotSupportedException($"HunyuanVideo transformer: temporal patch size {hp.PatchSizeT} is not supported (only 1).");
         }
 
-        _b = new GraphBuilder(VideoDiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(VideoDiffusionGraphs.Denoise, weights);
         _hp = hp;
         _frames = latentFrames;
         _rows = latentHeight / hp.PatchSize;

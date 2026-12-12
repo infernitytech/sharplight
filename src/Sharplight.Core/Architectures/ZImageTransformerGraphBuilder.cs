@@ -43,7 +43,8 @@ internal sealed class ZImageTransformerGraphBuilder
 
     private ZImageTransformerGraphBuilder(Func<string, WeightInfo?> weights, ZImageHyperParameters hp, long latentHeight, long latentWidth, int captionRows)
     {
-        _b = new GraphBuilder(DiffusionGraphs.Denoise, weights) { F32MatMulActivations = hp.F32Activations };
+        _b = DenoiserGraphs.Builder(DiffusionGraphs.Denoise, weights);
+        _b.F32MatMulActivations = hp.F32Activations;
         _hp = hp;
         _captionRows = captionRows;
         _latentHeight = latentHeight;

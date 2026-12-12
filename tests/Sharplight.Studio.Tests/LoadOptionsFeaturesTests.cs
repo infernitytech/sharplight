@@ -341,12 +341,14 @@ public sealed class LoadOptionsFeaturesTests
         panel.Bf16GatedActivations = TriStateChoice.For(false);
         panel.FusedAttentionGate = TriStateChoice.For(true);
         panel.F16RerankerAttention = TriStateChoice.For(false);
+        panel.QuantizedDenoiserActivations = TriStateChoice.For(true);
         var settings = panel.ToRequest().Settings;
         Assert.True(settings.Performance.Bf16ResidualStream);
         Assert.False(settings.Performance.Bf16GatedActivations);
         Assert.Null(settings.Performance.Bf16ProjectionOutputs);
         Assert.True(settings.Performance.FusedAttentionGate);
         Assert.False(settings.Performance.F16RerankerAttention);
+        Assert.True(settings.Performance.QuantizedDenoiserActivations);
 
         using var dir = new TempDir();
         var path = dir.File("settings.json");
@@ -361,6 +363,7 @@ public sealed class LoadOptionsFeaturesTests
         Assert.Equal(false, reopened.Bf16GatedActivations.Value);
         Assert.Null(reopened.Bf16ProjectionOutputs.Value);
         Assert.Equal(false, reopened.F16RerankerAttention.Value);
+        Assert.Equal(true, reopened.QuantizedDenoiserActivations.Value);
 
         // A settings file of an earlier version has none.
         File.WriteAllText(path, """{ "DefaultLoad": { "ContextLength": 4096 } }""");

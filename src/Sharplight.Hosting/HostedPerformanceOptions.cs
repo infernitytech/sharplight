@@ -5,7 +5,7 @@ namespace Sharplight.Hosting;
 /// <summary>
 /// The hosting form of <see cref="PerformanceOptions"/> (#1966): overrides of the engine's performance defaults for a model or, under
 /// <see cref="SharplightHostingOptions.Defaults"/>, for every model. A model's members override the defaults' member by member; a member
-/// unset in both keeps the engine's default. JSON: <c>"performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": true, "bf16ConvWindows": true }</c>.
+/// unset in both keeps the engine's default. JSON: <c>"performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": true, "bf16ConvWindows": true, "quantizedDenoiserActivations": true }</c>.
 /// </summary>
 public sealed class HostedPerformanceOptions
 {
@@ -27,6 +27,9 @@ public sealed class HostedPerformanceOptions
     /// <summary>bf16 causal-convolution windows beside an f32 recurrent state (<see cref="PerformanceOptions.Bf16ConvWindows"/>).</summary>
     public bool? Bf16ConvWindows { get; set; }
 
+    /// <summary>8-bit activations in a diffusion denoiser's quantized products (<see cref="PerformanceOptions.QuantizedDenoiserActivations"/>).</summary>
+    public bool? QuantizedDenoiserActivations { get; set; }
+
     /// <summary>The engine's options: each member of <paramref name="model"/>, else of <paramref name="defaults"/>, else unset (the engine's default).</summary>
     /// <param name="model">The model's own settings, or null.</param>
     /// <param name="defaults">The host's defaults, or null.</param>
@@ -46,6 +49,7 @@ public sealed class HostedPerformanceOptions
             FusedAttentionGate = model?.FusedAttentionGate ?? defaults?.FusedAttentionGate,
             F16RerankerAttention = model?.F16RerankerAttention ?? defaults?.F16RerankerAttention,
             Bf16ConvWindows = model?.Bf16ConvWindows ?? defaults?.Bf16ConvWindows,
+            QuantizedDenoiserActivations = model?.QuantizedDenoiserActivations ?? defaults?.QuantizedDenoiserActivations,
         };
     }
 }

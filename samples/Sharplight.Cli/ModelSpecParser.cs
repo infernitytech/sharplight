@@ -121,6 +121,9 @@ internal static class ModelSpecParser
                 case "bf16-conv-windows":
                     (model.Performance ??= new HostedPerformanceOptions()).Bf16ConvWindows = ParseOnOff(value);
                     break;
+                case "quantized-denoiser-activations":
+                    (model.Performance ??= new HostedPerformanceOptions()).QuantizedDenoiserActivations = ParseOnOff(value);
+                    break;
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;

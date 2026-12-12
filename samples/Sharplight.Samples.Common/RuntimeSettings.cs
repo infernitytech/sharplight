@@ -48,6 +48,7 @@ namespace Sharplight.Samples;
 /// <param name="FusedAttentionGate"><c>PerformanceOptions.FusedAttentionGate</c>, or null for the engine's choice.</param>
 /// <param name="F16RerankerAttention"><c>PerformanceOptions.F16RerankerAttention</c>, or null for the engine's choice.</param>
 /// <param name="Bf16ConvWindows"><c>PerformanceOptions.Bf16ConvWindows</c>, or null for the engine's choice.</param>
+/// <param name="QuantizedDenoiserActivations"><c>PerformanceOptions.QuantizedDenoiserActivations</c>, or null for the engine's choice.</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -84,7 +85,8 @@ public sealed record RuntimeSettings(
     bool? Bf16ProjectionOutputs = null,
     bool? FusedAttentionGate = null,
     bool? F16RerankerAttention = null,
-    bool? Bf16ConvWindows = null)
+    bool? Bf16ConvWindows = null,
+    bool? QuantizedDenoiserActivations = null)
 {
     /// <summary>
     /// The performance options of the command line merged over <paramref name="fallback"/> member by member: a member the command line left
@@ -101,6 +103,7 @@ public sealed record RuntimeSettings(
             FusedAttentionGate = FusedAttentionGate ?? fallback.FusedAttentionGate,
             F16RerankerAttention = F16RerankerAttention ?? fallback.F16RerankerAttention,
             Bf16ConvWindows = Bf16ConvWindows ?? fallback.Bf16ConvWindows,
+            QuantizedDenoiserActivations = QuantizedDenoiserActivations ?? fallback.QuantizedDenoiserActivations,
         };
     }
 }

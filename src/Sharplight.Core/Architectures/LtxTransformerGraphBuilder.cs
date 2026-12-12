@@ -42,7 +42,7 @@ internal sealed class LtxTransformerGraphBuilder
     private LtxTransformerGraphBuilder(Func<string, WeightInfo?> weights, LtxHyperParameters hp, long frames, long rows, long columns, int textRows,
         float framesPerSecond, int temporalCompression, int spatialCompression)
     {
-        _b = new GraphBuilder(VideoDiffusionGraphs.Denoise, weights);
+        _b = DenoiserGraphs.Builder(VideoDiffusionGraphs.Denoise, weights);
         _hp = hp;
         _frames = frames;
         _rows = rows;

@@ -51,7 +51,7 @@ internal sealed partial class GraphLowerer
     /// (<see cref="IntegerProductMmq(Node, DataType, long)"/>). The producers of x use it to predict which activation form the reader takes (#1702).
     /// </summary>
     private bool TakesInt8Gemm(Node node, DataType type, long n, long k)
-        => UseMmq(type, n, k) || (QuantizedActivationsAllowed(node) && IntegerProductMmq(node, type, k));
+        => QuantizedActivationsAllowed(node) && (UseMmq(type, n, k) || IntegerProductMmq(node, type, k));
 
     /// <summary>
     /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>
