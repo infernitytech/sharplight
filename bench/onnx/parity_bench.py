@@ -4,7 +4,8 @@ usage:
   parity_bench.py run <out.jsonl> [--rounds R] [--engines e1,e2,...] [--models m1,m2,...] [--runs N]
   parity_bench.py table <out.jsonl> [<before.jsonl>]
 
-Engines: sl-cpu, ort-cpu, sl-vulkan, sl-cuda, sl-cuda-fast (the CUDA provider, strict and MatrixPrecision.Fast), sl-vulkan-rp (AllowReducedPrecision), sl-vulkan-fast (MatrixPrecision.Fast: one f16 product of
+Engines: sl-cpu, ort-cpu, sl-vulkan, sl-cuda, sl-cuda-fast (the CUDA provider, strict and MatrixPrecision.Fast), sl-cuda-rp (CUDA with AllowReducedPrecision: f16
+products of an fp32 file, the class of TensorRT's fp16 engines; #2440), sl-vulkan-rp (AllowReducedPrecision), sl-vulkan-fast (MatrixPrecision.Fast: one f16 product of
 row-scaled inputs per multiply-add, TF32's accuracy class), sl-vulkan-simt (strict with SplitHalfMatMul off: f32
 SIMT GEMMs instead of the split-f16 tensor-core GEMM), ort-cuda (TF32 allowed, the EP default), ort-cuda-strict (use_tf32=0), ort-trt (TensorRT EP, f32 engines with TF32 tactics; needs the TensorRT libraries), ort-trt-fp16 (TensorRT EP with
 trt_fp16_enable, LayerNorm in fp32; #2440). ORT cells carry worstRms against the references (ort_latency.py), so an fp16
@@ -53,7 +54,7 @@ MODELS = {
     "fasterrcnn-12 (counts)": ("survey/fasterrcnn-12.json", [1]),
     "maskrcnn-12 (counts)": ("survey/maskrcnn-12.json", [1]),
 }
-ENGINES = ["sl-cpu", "ort-cpu", "sl-vulkan", "sl-vulkan-rp", "sl-vulkan-fast", "sl-vulkan-simt", "sl-cuda", "sl-cuda-fast", "ort-cuda", "ort-cuda-strict",
+ENGINES = ["sl-cpu", "ort-cpu", "sl-vulkan", "sl-vulkan-rp", "sl-vulkan-fast", "sl-vulkan-simt", "sl-cuda", "sl-cuda-fast", "sl-cuda-rp", "ort-cuda", "ort-cuda-strict",
            "ort-trt", "ort-trt-fp16"]
 CPU_ENGINES = {"sl-cpu", "ort-cpu"}
 
@@ -77,7 +78,7 @@ def command(engine, manifest, batch, runs, threads):
             dll = os.environ["ONNX_BENCH_DLL_" + build.upper()]
         provider = "cpu" if engine == "sl-cpu" else "cuda" if engine.startswith("sl-cuda") else "vulkan"
         cmd = ["dotnet", dll, manifest, provider, "--runs", str(runs), "--batch", str(batch)]
-        if engine == "sl-vulkan-rp":
+        if engine in ("sl-vulkan-rp", "sl-cuda-rp"):
             cmd.append("--reduced-precision")
         if engine == "sl-vulkan-simt":
             cmd.append("--no-split-f16")

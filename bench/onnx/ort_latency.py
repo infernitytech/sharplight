@@ -8,7 +8,8 @@ usage: ort_latency.py <manifest.json> <cpu|cuda|cuda-strict|trt|trt-fp16> [--bat
   trt          TensorrtExecutionProvider (f32 engines, TensorRT's default TF32 tactics allowed; CUDA EP for the rest),
                engines cached in $ORT_TRT_CACHE (default ~/.cache/ort-trt); needs the TensorRT libraries on LD_LIBRARY_PATH
   trt-fp16     the same with fp16 engines (trt_fp16_enable; TensorRT picks fp16 or TF32 per layer) and LayerNorm kept in fp32
-               (trt_layer_norm_fp32_fallback: Pow / ReduceMean LayerNorms overflow in fp16, #1491); cache in $ORT_TRT_CACHE/fp16
+               (trt_layer_norm_fp32_fallback: Pow / ReduceMean LayerNorms overflow in fp16, #1491); cache in $ORT_TRT_CACHE/fp16;
+               one cache folder per batch size (b<B>), so every batch runs its own engine
 
 Quality: every output is compared with the manifest's reference for the batch (or batch 1's tiled, when the inputs were
 tiled) and the result carries worstRms (relative RMS error, the OnnxBench figure); outputs whose size differs are skipped.
@@ -68,7 +69,7 @@ def time_runs(fn, runs, budget_s):
     return times
 
 
-def session(model, provider, threads):
+def session(model, provider, threads, batch=1):
     so = ort.SessionOptions()
     so.log_severity_level = 4
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -79,6 +80,9 @@ def session(model, provider, threads):
         cache = os.environ.get("ORT_TRT_CACHE", os.path.expanduser("~/.cache/ort-trt"))
         if provider == "trt-fp16":
             cache = os.path.join(cache, "fp16")
+        # one cache per batch size (#2440): with one shared folder a later batch widens the cached engine's profile (b1 -> 1..8, built
+        # for 8) and the next batch-1 run reuses that engine (resnet50 b1 0.82 -> 1.29 ms); per batch = #1491's min = opt = max engines
+        cache = os.path.join(cache, f"b{batch}")
         trt = {"device_id": 0, "trt_engine_cache_enable": True, "trt_engine_cache_path": cache, "trt_timing_cache_enable": True, "trt_timing_cache_path": cache}
         if provider == "trt-fp16":
             trt.update(trt_fp16_enable=True, trt_layer_norm_fp32_fallback=True)
@@ -121,7 +125,7 @@ def worst_rms(manifest_path, sess, feeds, batch):
 
 def bench(manifest_path, provider, batch, runs, budget_s, threads):
     model, feeds = load_feeds(manifest_path, batch)
-    sess = session(model, provider, threads)
+    sess = session(model, provider, threads, batch)
     try:
         bench.worst_rms = worst_rms(manifest_path, sess, feeds, batch)
     except Exception:  # quality is a side figure: an output that can't be compared must not fail the timing

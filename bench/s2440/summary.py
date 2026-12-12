@@ -3,8 +3,10 @@
 
 usage:
   summary.py matrix <new host dir> <#1491 host dir>       markdown: images/s per cell, best Sharplight GPU engine / best TensorRT
-  summary.py onnx <gpu.jsonl> [...]                        markdown: median ms per model x batch x engine (median over rounds),
-                                                           ratios fast / TF32 TRT EP and best Sharplight / fp16 TRT EP
+                                                           (competitor cells from the new dir when it has them, else #1491's)
+  summary.py onnx <gpu.jsonl> [...]                        markdown: median ms per model x batch x engine (the best round's median),
+                                                           ratios fast / TF32 TRT EP and best Sharplight (any precision class) / fp16 TRT EP;
+                                                           times are ms (lower is better), so a ratio < 1 means Sharplight is faster
 """
 import json
 import math
@@ -54,14 +56,15 @@ def matrix(new_dir, old_dir):
                 get = lambda rows, e: rows.get((m, p, e, b))  # noqa: E731
                 sl, _ = best({(e,): get(new, e) for e in SL}, (), SL)
                 sl_old, _ = best({(e,): get(old, e) for e in SL}, (), SL)
-                trt, _ = best({(e,): get(new, e) for e in TRT}, (), TRT)
+                comp = lambda e: get(new, e) or get(old, e)  # noqa: E731  competitor cells: re-measured (trtcheck) or #1491's
+                trt, _ = best({(e,): comp(e) for e in TRT}, (), TRT)
                 trt_old, _ = best({(e,): get(old, e) for e in TRT}, (), TRT)
                 r = f"**{sl / trt:.2f}x**" if sl and trt and sl >= trt else f"{sl / trt:.2f}x" if sl and trt else "—"
                 r_old = f"{sl_old / trt_old:.2f}x" if sl_old and trt_old else "—"
                 if sl and trt:
                     ratios.setdefault(p, []).append(sl / trt)
                 print(f"| {mn} | {pn} | {b} | {fmt(get(new, 'sharplight-cuda'))} | {fmt(get(new, 'sharplight-vulkan'))} | {fmt(sl_old)} "
-                      f"| {fmt(get(new, 'ort-cuda'))} | {fmt(get(new, 'ort-trt'))} | {fmt(get(new, 'tensorrt'))} | {r} | {r_old} |")
+                      f"| {fmt(comp('ort-cuda'))} | {fmt(comp('ort-trt'))} | {fmt(comp('tensorrt'))} | {r} | {r_old} |")
     print()
     for p, rs in ratios.items():
         g = math.exp(sum(map(math.log, rs)) / len(rs))
@@ -84,16 +87,18 @@ def onnx(paths):
             else:
                 a["err"] = j.get("stage")
 
-    def med(k):
+    def med(k):  # best round's median (rounds of different files are interleaved runs of the same cell)
         a = agg.get(k)
-        if not a or not a["med"]:
-            return None
-        v = sorted(a["med"])
-        return v[len(v) // 2]
+        return min(a["med"]) if a and a["med"] else None
 
-    engines = ["sl-cuda", "sl-cuda-fast", "sl-vulkan-fast", "ort-cuda", "ort-trt", "ort-trt-fp16"]
-    print("| model | batch | " + " | ".join(engines) + " | fp16 TRT rel. RMS | fast / TRT (TF32) | best SL / TRT fp16 |")
-    print("|---|---:|" + "---:|" * (len(engines) + 3))
+    engines = ["sl-cuda", "sl-cuda-fast", "sl-vulkan-fast", "sl-cuda-rp", "sl-vulkan-rp", "ort-cuda", "ort-trt", "ort-trt-fp16"]
+    print("| model | batch | " + " | ".join(engines) + " | SL rp rel. RMS | TRT fp16 rel. RMS | fast / TRT (TF32) | best SL / TRT fp16 |")
+    print("|---|---:|" + "---:|" * (len(engines) + 4))
+
+    def worst(name, b, es):
+        v = [x for e in es for x in agg.get((name, b, e), {}).get("rms", [])]
+        return f"{max(v):.1e}" if v else "—"
+
     for name, (_, batches) in parity_bench.MODELS.items():
         for b in batches:
             if not any((name, b, e) in agg for e in engines):
@@ -102,13 +107,13 @@ def onnx(paths):
             for e in engines:
                 v, a = med((name, b, e)), agg.get((name, b, e))
                 cells.append("—" if a is None else f"{v:.2f}" + (" (!)" if a["err"] == "parity" else "") if v else a["err"] or "fail")
-            rms = agg.get((name, b, "ort-trt-fp16"), {}).get("rms")
             fast = min([x for x in (med((name, b, "sl-cuda-fast")), med((name, b, "sl-vulkan-fast"))) if x], default=None)
+            any_sl = min([x for x in (med((name, b, e)) for e in engines if e.startswith("sl-")) if x], default=None)
             trt, trt16 = med((name, b, "ort-trt")), med((name, b, "ort-trt-fp16"))
             r1 = f"{fast / trt:.2f}x" if fast and trt else "—"
-            r2 = f"{fast / trt16:.2f}x" if fast and trt16 else "—"
-            print(f"| {name} | {b} | " + " | ".join(cells) + f" | {max(rms):.1e} | " if rms else f"| {name} | {b} | " + " | ".join(cells) + " | — | ", end="")
-            print(f"{r1} | {r2} |")
+            r2 = f"{any_sl / trt16:.2f}x" if any_sl and trt16 else "—"
+            print(f"| {name} | {b} | " + " | ".join(cells) + f" | {worst(name, b, ('sl-cuda-rp', 'sl-vulkan-rp'))} "
+                  f"| {worst(name, b, ('ort-trt-fp16',))} | {r1} | {r2} |")
 
 
 if __name__ == "__main__":
