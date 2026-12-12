@@ -233,12 +233,15 @@ public sealed class MiniMaxH3ReleasedTests
         Assert.Equal(2, clip.Audio!.Channels);
         // A wrong weight layout or tensor type gives noise: relative errors near 1, frames near 10 dB. What the engine's numbers differ by
         // (#2341, docs/benchmarks/2341.md): the K-quant products read q8_1 activations (first evaluation 0.6-3 % instead of 0.15-0.3 % with
-        // f16 activations), the text encoder's rows of pictures differ by ~1 % (median), and seven steps of the distilled sampler amplify
-        // that 5-40x on some requests (t2va, ref2va: the same scene, other details). So the bounds check the first evaluation, the rows of
-        // the text encoder and that the result is the reference's video, not that every trajectory ends at the same pixels.
+        // f16 activations), the text encoder's rows of pictures differ by ~1 % (median; the encoder's q8_1 activations, #2982), and seven
+        // steps of the distilled sampler amplify that 5-40x on some requests (t2va, ref2va: the same scene, other details). So the bounds
+        // check the first evaluation, the rows of the text encoder and that the result is the reference's video, not that every trajectory
+        // ends at the same pixels. The overall context bound catches a massive-activation row the reference does not have: an f16 rounding
+        // in the vision tower grew one on the 2048² picture (#2557: overall 0.23 instead of 0.02; fl2va 0.18 instead of 6e-3).
         double contextRow = MedianRowError(seen["context"], expectedContext, testCase.GetProperty("text_rows").GetInt32());
         log.SendDiagnosticMessage($"{name}: text-encoder rows: median relative error {contextRow:E2}");
         Assert.True(contextRow < 0.03, $"context: median row error {contextRow}");
+        Assert.True(contextRms < 0.05, $"context: relative RMS {contextRms}");
         Assert.True(stepRms < 0.05 && audioStepRms < 0.05, $"first evaluation: video {stepRms}, audio {audioStepRms}");
         Assert.True(Math.Abs(Rms(seen["latent"]) / Rms(expectedLatent) - 1) < 0.05, "latent RMS");
         Assert.True(latentRms < 0.5 && audioLatentRms < 0.5, $"latents: video {latentRms}, audio {audioLatentRms}");

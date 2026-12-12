@@ -295,6 +295,25 @@ public sealed class TaskModel : IDisposable
     }
 
     /// <summary>
+    /// <see cref="CompileComponent"/> with f32-accurate products where the load computes at the default
+    /// <see cref="MatrixPrecision.Strict"/>: the graph compiles at <see cref="MatrixPrecision.Full"/> then (f16 / bf16 weights read f32
+    /// activations); a load that chose <see cref="MatrixPrecision.Fast"/> or <see cref="MatrixPrecision.Reduced"/> keeps its choice. For
+    /// graphs that run once per request and whose output a few rounding steps change by far more than their size (#2557: MiniMax H3's
+    /// vision tower, where an f16 rounding of the patch embedding's inputs grows into a massive-activation row of the text encoder).
+    /// </summary>
+    /// <param name="role">The component role.</param>
+    /// <param name="graph">One of the component's graph names.</param>
+    /// <param name="symbolBounds">Bounds that override the component's defaults, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">A request's own token (see <see cref="CompileComponent"/>).</param>
+    internal CompiledModel CompileComponentFullPrecision(string role, string graph, IReadOnlyDictionary<string, long>? symbolBounds,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var resolved = ResolveComponentGraph(role, graph, null);
+        return WithRequestToken(cancellationToken, token => CompileResolved(role, resolved, symbolBounds, allowReducedPrecision: null, token, fullPrecision: true));
+    }
+
+    /// <summary>
     /// The device memory <see cref="CompileComponent"/> of the graph would take with the component's default symbol bounds, before anything is
     /// compiled (<see cref="PlacementPlanner.Estimate(ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/> with the options
     /// the compilation would use; on the configured devices, or the stored weight bytes without devices). Task client factories size a model
@@ -477,7 +496,7 @@ public sealed class TaskModel : IDisposable
     }
 
     private CompiledModel CompileResolved(string role, ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, bool? allowReducedPrecision,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool fullPrecision = false)
     {
         var bounds = new Dictionary<string, long>(Description.Component(role).SymbolBounds, StringComparer.Ordinal);
         foreach (var (symbol, bound) in symbolBounds ?? new Dictionary<string, long>())
@@ -487,7 +506,8 @@ public sealed class TaskModel : IDisposable
 
         long? maxTokens = bounds.Remove(WellKnown.TokenSymbol, out long rows) ? rows : null;
         long? contextLength = bounds.Remove(WellKnown.ContextSymbol, out long context) ? context : null;
-        return CompileOnDevices(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.ReducedPrecision, cancellationToken);
+        return CompileOnDevices(graph, bounds, maxTokens, contextLength, allowReducedPrecision ?? Options.ReducedPrecision, cancellationToken,
+            fullPrecision: fullPrecision);
     }
 
     /// <summary>
@@ -588,7 +608,7 @@ public sealed class TaskModel : IDisposable
     }
 
     private CompiledModel CompileOnDevices(ComputeGraph graph, IReadOnlyDictionary<string, long>? symbolBounds, long? maxTokens, long? contextLength,
-        bool allowReducedPrecision, CancellationToken cancellationToken, object? stateScope = null)
+        bool allowReducedPrecision, CancellationToken cancellationToken, object? stateScope = null, bool fullPrecision = false)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -604,6 +624,11 @@ public sealed class TaskModel : IDisposable
         if (!allowReducedPrecision && precision == MatrixPrecision.Reduced)
         {
             precision = MatrixPrecision.Strict;
+        }
+
+        if (fullPrecision && precision == MatrixPrecision.Strict)
+        {
+            precision = MatrixPrecision.Full;
         }
 
         var placement = new PlacementOptions

@@ -115,6 +115,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the 32B tokenizer folder has no video_preprocessor_config.json); artifact `models/tiny-random-minimax-h3-te-issue-2367.tar.gz` (earlier
   files unchanged). Qwen3-VL's video resize is not Qwen2-VL's (`VisionPreprocessor.ProcessQwen3VideoFrames`, not `ProcessVideo`): its bounds
   cover the whole clip and the frame count enters `smart_resize`.
+  Precision of the picture rows (#2557, docs/benchmarks/2557.md): large pictures have rows on a knife edge — an f16 / TF32 rounding of the
+  tower's inputs grows a massive-activation row in the language model (ref2va row 283). The generator compiles the tower at
+  `MatrixPrecision.Full` (`TaskModel.CompileComponentFullPrecision`), and transformers references must keep cuDNN TF32 off (PyTorch's default is on
+  for the patch-embedding conv). Per-layer comparisons: `tools/minimax-h3-text-encoder-states.py`. The text encoder's int8 activations
+  are #2982.
 - MiniMax H3 video VAE (#2336, docs/model-support/2336.md): tiny VAE and references from `tools/make-tiny-minimax-h3-vae.py` into
   `tiny-random-minimax-h3/video_vae` (needs the tiny transformer beside it: the tests load the VAE as the transformer's `vae` companion;
   artifact `models/tiny-random-minimax-h3-issue-2336.tar.gz` has both, `models/minimax-h3-vae-reference-issue-2336.tar.gz` the released VAE's

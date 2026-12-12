@@ -14,7 +14,9 @@ hidden state after layer 50 taken by a hook) and into diffusers' MiniMaxH3Transf
 converter (convert_minimax_h3_transformer_checkpoint_to_diffusers, qkv_layout "stacked" or --qkv-layout interleaved) with the pruned
 form's two changes of ComfyUI's comfy/ldm/minimax/model.py (time embedding = lerp over adaln_t_table at t * (grid - 1), AdaLN
 projections without SiLU; see tools/make-tiny-minimax-h3.py). Weights are held at f16 / bf16 on the GPU and every decoder layer /
-transformer block runs at f32 (its weights upcast while it runs), so the reference is the dequantized weights computed in f32.
+transformer block runs at f32 (its weights upcast while it runs), so the reference is the dequantized weights computed in f32. TF32 is
+off for matrix products and cuDNN (main): PyTorch's default cuDNN TF32 in the vision tower's patch embedding alone moves the ref2va context by
+0.24 (relative RMS) through one massive-activation row (#2557; tools/minimax-h3-text-encoder-states.py has the per-layer states).
 
 Cases (all 22 frames, 8 sigma points = 7 transformer evaluations): t2va (prompt only, 640x384), fl2va (first + last keyframe, the
 canvas size given, so neither keyframe is resized), ref2va (a 2048x2048 reference picture, so the 2048 short-edge rule is the identity,

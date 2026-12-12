@@ -524,10 +524,12 @@ internal sealed class MiniMaxH3VideoGenerator : IVideoGenerator
         MiniMaxH3PresentationRows rows;
         if (presented.Any(reference => reference.Picture is not null || reference.Video is not null))
         {
-            // The tower runs once per request and makes room for the language model afterwards.
+            // The tower runs once per request and makes room for the language model afterwards. It computes f32-accurate products
+            // (#2557): with its bf16 weights' inputs rounded to f16 a few picture rows move by up to 20 % (a 2048² picture), and one of
+            // them grows into a massive-activation row of the text encoder that f32 arithmetic does not produce (+8 % tower time).
             using var tower = MiniMaxH3Presentation.CreateEncoder(_model.Definition,
-                _model.CompileComponent(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph, MiniMaxH3Presentation.TowerBounds(_model.Definition, presented),
-                    cancellationToken: cancellationToken));
+                _model.CompileComponentFullPrecision(ModelComponentRoles.TextEncoder, WellKnown.VisionEncodeGraph,
+                    MiniMaxH3Presentation.TowerBounds(_model.Definition, presented), cancellationToken));
             rows = MiniMaxH3Presentation.Build(_model.Definition, _tokenizer, prompt, presented, tower);
         }
         else
