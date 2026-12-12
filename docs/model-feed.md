@@ -353,7 +353,11 @@ fetch):
   - `weights`: weight bytes of the package (companions included).
   - `overhead`: activations and scratch of a single-sequence session for a 512-token prefill batch at the default context
     (`LlmModel.EstimateSessionFootprint`; one logits row) plus 384 MiB runtime (at least what the catalog's estimate leaves beyond weights
-    and one default context); conservative. Text embedders and rerankers (#2722): the activations of their packed graph (`embed` /
+    and one default context); conservative. Multimodal chat models (#2758) add their media towers' workspace once: the vision encoder's
+    activations at the engine's default image token budget (at most 1,024 tokens per image), the audio tower's and the multimodal decode
+    graph's media rows of a prompt pass (`CatalogPackageInspector.MeasureMedia`, as `ChatEngineBuilder.MediaFootprint`); the towers' weights
+    are in `weights`. A host that raises the image tokens (Sharplight Server nodes: 2,560) holds more: Gemma 4 E4B QAT +1.1 GiB at 2,560.
+    Manifests published before #2758 lack it (Gemma 4 E4B QAT, Ministral 3 3B resident 16.6 % / 15.2 % above them). Text embedders and rerankers (#2722): the activations of their packed graph (`embed` /
     `classify`) at the rows the engine compiles it for — the batch tokens (8,192), or the model's longest input when longer (#2707) —
     plus the runtime (`CatalogPackageInspector.MeasureEncoder`; Qwen3-Embedding-0.6B: 2.2 GB of activations at 32,768 rows).
   - `longestInput` (text embedders and rerankers whose longest input exceeds the batch tokens, optional): `tokens` (the longest input

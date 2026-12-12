@@ -30,6 +30,12 @@ public sealed record CatalogPackageInspection(string Name, string Kind, string? 
     /// </summary>
     public int? EmbeddingDimensions { get; init; }
 
+    /// <summary>
+    /// The media towers' workspace of a multimodal chat model (#2758), or <see langword="null"/> for models whose decoder takes no media rows: the manifest's
+    /// overhead counts it once beside the decoder's activations.
+    /// </summary>
+    public PackageMediaMemory? Media { get; init; }
+
     /// <summary>The routed experts of the decode graph, or <see langword="null"/> for models without (dense models, models without a decode graph).</summary>
     public PackageExpertMemory? Experts { get; init; }
 

@@ -79,7 +79,7 @@ public static class CatalogPackageInspector
 
         return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph)
             ? WithDefinition(path, inspection, full => full.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
-                ? inspection with { Context = Measure(decode, contextLength ?? DefaultContextTokens), Experts = MeasureExperts(decode) }
+                ? inspection with { Context = Measure(decode, contextLength ?? DefaultContextTokens), Experts = MeasureExperts(decode), Media = MeasureMedia(full) }
                 : inspection)
             : inspection;
     }
@@ -197,6 +197,33 @@ public static class CatalogPackageInspector
         long fixedBytes = Math.Max(0, atMax - (perToken * max));
         long activations = LlmModel.EstimateSessionFootprint(decode, defaultTokens, PrefillTokens).ActivationBytes;
         return new PackageContextMemory(perToken, fixedBytes, defaultTokens, StateBytes(decode, defaultTokens), max, atMax, activations);
+    }
+
+    /// <summary>
+    /// The media towers' workspace of a chat model whose decoder takes media rows (a multimodal decode graph beside its decode graph, #2758), as the engine
+    /// loads it with image and audio input on and the default image token budget: the vision encoder's and the audio tower's activations
+    /// (<c>LlmModel.EstimateVisionFootprint</c> / <c>EstimateAudioFootprint</c>, which <c>ChatEngineBuilder.MediaFootprint</c> counts once per engine) and
+    /// the multimodal decode graph's media embedding rows of a prompt pass (<c>LlmModel.MediaRowBytes</c>). Gemma 4 E4B QAT and Ministral 3 3B were
+    /// resident 16.6 % / 15.2 % above manifests that left them out.
+    /// </summary>
+    /// <param name="definition">The model's full definition.</param>
+    /// <returns>The figures, or <see langword="null"/> when the decoder takes no media rows or the towers need no workspace.</returns>
+    public static PackageMediaMemory? MeasureMedia(ModelDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (!definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph) || !definition.Graphs.ContainsKey(WellKnown.DecodeGraph))
+        {
+            return null;
+        }
+
+        long vision = LlmModel.EstimateVisionFootprint(definition, null).ActivationBytes;
+        long audio = LlmModel.EstimateAudioFootprint(definition).ActivationBytes;
+        if (vision <= 0 && audio <= 0)
+        {
+            return null;
+        }
+
+        return new PackageMediaMemory(vision, audio, LlmModel.MediaRowBytesOf(definition, PrefillTokens));
     }
 
     /// <summary>

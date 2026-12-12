@@ -165,7 +165,8 @@ public static class CatalogManifestFactory
     };
 
     /// <summary>
-    /// Memory per device kind: the package's weights, the overhead (activations of a prefill batch plus the runtime, at least what the
+    /// Memory per device kind: the package's weights, the overhead (activations of a prefill batch, a multimodal chat model's media towers' workspace once
+    /// (<see cref="CatalogPackageInspection.Media"/>, #2758) plus the runtime, at least what the
     /// catalog's estimate leaves beyond the weights; for text embedders and rerankers the measured activations of a pass of the longest input plus
     /// the runtime, with their growth per token as <c>longestInput</c>, #2722) and, for decoders, the per-slot state at the default and the maximum context with the
     /// KV bytes per token and the routed experts. The same figures are given for <c>gpu</c> and <c>cpu</c>: the engine keeps one copy of the
@@ -189,7 +190,7 @@ public static class CatalogManifestFactory
         // predates passes beyond the batch tokens.
         long overhead = encoder is not null ? encoder.MaxActivationBytes + RuntimeBytes
             : context is null ? catalogOverhead
-            : Math.Max(context.ActivationBytes + RuntimeBytes, catalogOverhead - context.DefaultBytes);
+            : Math.Max(context.ActivationBytes + (inspection.Media?.Bytes ?? 0) + RuntimeBytes, catalogOverhead - context.DefaultBytes);
         var longestInput = encoder is { BytesPerToken: > 0 }
             ? new InputActivationMemory { Tokens = encoder.MaxTokens, BatchTokens = encoder.BatchTokens, BytesPerToken = encoder.BytesPerToken }
             : null;

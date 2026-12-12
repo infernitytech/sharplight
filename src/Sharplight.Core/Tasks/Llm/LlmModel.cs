@@ -1331,18 +1331,18 @@ public sealed class LlmModel : IDisposable
     /// input (<see cref="EstimateFootprint(int, int?, long?, int, bool, int?, int?, bool, int?, bool)"/>), with the towers counted once
     /// (<see cref="Serving.Hosting.ChatEngineBuilder.MediaFootprint"/>, #2333).
     /// </summary>
-    public long MediaRowBytes
-    {
-        get
-        {
-            if (!Definition.Graphs.TryGetValue(WellKnown.DecodeMultimodalGraph, out var graph))
-            {
-                return 0;
-            }
+    public long MediaRowBytes => MediaRowBytesOf(Definition, BatchTokens);
 
-            long width = graph.Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
-            return BatchTokens * width * sizeof(float);
+    /// <summary><see cref="MediaRowBytes"/> of <paramref name="definition"/> for prompt passes of <paramref name="batchTokens"/> rows.</summary>
+    internal static long MediaRowBytesOf(ModelDefinition definition, int batchTokens)
+    {
+        if (!definition.Graphs.TryGetValue(WellKnown.DecodeMultimodalGraph, out var graph))
+        {
+            return 0;
         }
+
+        long width = graph.Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
+        return batchTokens * width * sizeof(float);
     }
 
     /// <summary>
@@ -1355,11 +1355,17 @@ public sealed class LlmModel : IDisposable
     /// Device memory of the vision encoder (<see cref="CreateVisionEncoder"/>) for images of up to the load option's image tokens: its weights and
     /// activations; zero when the model has no vision tower.
     /// </summary>
-    internal ModelFootprint EstimateVisionFootprint()
+    internal ModelFootprint EstimateVisionFootprint() => EstimateVisionFootprint(Definition, _options.ImageTokens);
+
+    /// <summary>
+    /// <see cref="EstimateVisionFootprint()"/> of <paramref name="definition"/> with the image token budget <paramref name="imageTokens"/>
+    /// (<see cref="LlmLoadOptions.ImageTokens"/>; null: the engine's default), computed from the graphs alone (no device; the package inspector, #2758).
+    /// </summary>
+    internal static ModelFootprint EstimateVisionFootprint(ModelDefinition definition, ImageTokenLimits? imageTokens)
     {
         ModelFootprint fp = default;
         bool first = true;
-        foreach (var (graph, maxTokens, bounds) in VisionEstimateGraphs())
+        foreach (var (graph, maxTokens, bounds) in VisionEstimateGraphs(definition, imageTokens))
         {
             var part = PlacementPlanner.Estimate(graph, new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
             fp = first ? part : new ModelFootprint(fp.WeightBytes + part.WeightBytes, fp.StateBytes, Math.Max(fp.ActivationBytes, part.ActivationBytes));
@@ -1371,12 +1377,16 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// The graphs the vision encoder (<see cref="CreateVisionEncoder"/>) compiles, with the row bound and symbol bounds
-    /// <see cref="EstimateVisionFootprint"/> sizes them with (context length 1): the encoder graph, and SAM towers' tile view; none when the model
+    /// <see cref="EstimateVisionFootprint()"/> sizes them with (context length 1): the encoder graph, and SAM towers' tile view; none when the model
     /// has no vision tower. Task clients add them to a <see cref="GraphFootprint"/> (#2658).
     /// </summary>
     internal IReadOnlyList<(ComputeGraph Graph, long MaxTokens, IReadOnlyDictionary<string, long> SymbolBounds)> VisionEstimateGraphs()
+        => VisionEstimateGraphs(Definition, _options.ImageTokens);
+
+    private static IReadOnlyList<(ComputeGraph Graph, long MaxTokens, IReadOnlyDictionary<string, long> SymbolBounds)> VisionEstimateGraphs(
+        ModelDefinition definition, ImageTokenLimits? imageTokens)
     {
-        if (!SupportsImages || VisionParameters.Of(Definition) is not { } p)
+        if (!definition.Graphs.ContainsKey(WellKnown.VisionEncodeGraph) || VisionParameters.Of(definition) is not { } p)
         {
             return [];
         }
@@ -1384,8 +1394,8 @@ public sealed class LlmModel : IDisposable
         if (p.Sam is not null)
         {
             var none = new Dictionary<string, long>();
-            var views = new List<(ComputeGraph, long, IReadOnlyDictionary<string, long>)> { (Definition.Graph(WellKnown.VisionEncodeGraph), 1, none) };
-            if (Definition.Graphs.TryGetValue(SamParameters.TileGraph, out var tile))
+            var views = new List<(ComputeGraph, long, IReadOnlyDictionary<string, long>)> { (definition.Graph(WellKnown.VisionEncodeGraph), 1, none) };
+            if (definition.Graphs.TryGetValue(SamParameters.TileGraph, out var tile))
             {
                 views.Add((tile, 1, none));
             }
@@ -1393,7 +1403,7 @@ public sealed class LlmModel : IDisposable
             return views;
         }
 
-        int maxTokens = VisionEncoder.TokenBound(p, _options.ImageTokens, out _);
+        int maxTokens = VisionEncoder.TokenBound(p, imageTokens, out _);
         var bounds = new Dictionary<string, long>
         {
             [VisionParameters.PatchSymbol] = maxTokens * p.MergeUnit,
@@ -1402,7 +1412,7 @@ public sealed class LlmModel : IDisposable
             [VisionParameters.TrunkSymbol] = (long)maxTokens * p.MergeUnit + maxTokens,
             [VisionParameters.VitMergedSymbol] = (long)maxTokens * p.MergeUnit / 4,
         };
-        return [(Definition.Graph(WellKnown.VisionEncodeGraph), (long)maxTokens * p.MergeUnit, bounds)];
+        return [(definition.Graph(WellKnown.VisionEncodeGraph), (long)maxTokens * p.MergeUnit, bounds)];
     }
 
     /// <summary>True when the model has a vision tower (loaded from a file containing one, or together with a "mmproj" auxiliary file).</summary>
@@ -1428,13 +1438,18 @@ public sealed class LlmModel : IDisposable
     /// half of Google's QAT mmproj, loaded as the <see cref="AuxiliaryRoles.Mmproj"/> file) or Gemma 4 E2B / E4B's conformer (the <c>gemma4a</c> half of llama.cpp's mmproj). Speech recognizers built on an audio language
     /// model (Qwen3-ASR) are not: they load as speech-recognition models.
     /// </summary>
-    public bool SupportsAudio => Definition.Description is null && Definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph)
-        && Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph);
+    public bool SupportsAudio => TakesAudio(Definition);
+
+    private static bool TakesAudio(ModelDefinition definition) => definition.Description is null
+        && definition.Graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph) && definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph);
 
     /// <summary>Device memory of the audio tower (<see cref="CreateAudioPrompts"/>): its weights and activations; zero when the model takes no audio.</summary>
-    internal ModelFootprint EstimateAudioFootprint()
+    internal ModelFootprint EstimateAudioFootprint() => EstimateAudioFootprint(Definition);
+
+    /// <summary><see cref="EstimateAudioFootprint()"/> of <paramref name="definition"/>, computed from the graphs alone (no device; the package inspector, #2758).</summary>
+    internal static ModelFootprint EstimateAudioFootprint(ModelDefinition definition)
     {
-        if (!SupportsAudio || AudioTowerParameters.From(DefinitionSource()) is not { } p)
+        if (!TakesAudio(definition) || AudioTowerParameters.From(DefinitionSource(definition)) is not { } p)
         {
             return default;
         }
@@ -1447,7 +1462,7 @@ public sealed class LlmModel : IDisposable
             _ => Speech.PooledWhisperAudioEncoder.SymbolBounds(p),
         };
         int maxTokens = p.Tower is AudioTowerParameters.ChunkedWhisper or AudioTowerParameters.Gemma4Conformer ? (int)bounds[WellKnown.AudioFrameSymbol] : p.WindowFrames;
-        return PlacementPlanner.Estimate(Definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
+        return PlacementPlanner.Estimate(definition.Graph(ChunkedAudioTowerGraph.AudioEncodeGraph),
             new CompileOptions { MaxTokens = maxTokens, ContextLength = 1, SymbolBounds = bounds }, 1, 0);
     }
 
@@ -1497,13 +1512,15 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>The definition's metadata, weights and attachments as a source (for parameter readers that take one).</summary>
-    private ModelSource DefinitionSource() => new()
+    private ModelSource DefinitionSource() => DefinitionSource(Definition);
+
+    private static ModelSource DefinitionSource(ModelDefinition definition) => new()
     {
         Format = "definition",
-        Architecture = Definition.Architecture,
-        Metadata = Definition.SourceMetadata,
-        Weights = Definition.Weights,
-        Attachments = Definition.Attachments,
+        Architecture = definition.Architecture,
+        Metadata = definition.SourceMetadata,
+        Weights = definition.Weights,
+        Attachments = definition.Attachments,
     };
 
     /// <summary>The device's recording cache, seeded from the matching artifact sets stored in the model file.</summary>
