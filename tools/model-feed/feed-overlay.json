@@ -35,6 +35,8 @@
     "multilingual-reranker-small": {"ratings": {"quality": 55, "speed": 5}, "summary": "Small multilingual (mmBERT) cross-encoder that reranks search hits on a CPU."},
     "bge-reranker-v2-m3": {"ratings": {"quality": 68, "speed": 3}, "summary": "BAAI's multilingual cross-encoder reranker (XLM-RoBERTa, 568M)."},
     "qwen3-reranker-4b": {"ratings": {"quality": 82, "speed": 2}, "summary": "Qwen3 Reranker 4B: a top multilingual reranker for RAG on a GPU."},
+    "opensearch-neural-sparse-encoding-multilingual-v1": {"ratings": {"quality": 55, "speed": 4}, "summary": "OpenSearch's multilingual learned sparse retrieval model (SPLADE on multilingual BERT, 105,879 terms) for keyword-strong RAG search; queries are weighted from a table without a model pass.", "languages": ["en", "zh", "fr", "bn", "te", "es", "id", "hi", "ru", "ar", "fa", "ja", "fi", "sw", "ko"]},
+    "granite-embedding-30m-sparse": {"ratings": {"quality": 50, "speed": 5}, "summary": "IBM's small English learned sparse retrieval model (SPLADE, 30M) for keyword-strong RAG search; runs fast on any CPU.", "languages": ["en"]},
     "glm-ocr": {"ratings": {"quality": 75, "speed": 4}, "summary": "Z.ai's small vision-language OCR model: text, tables and formulas of scanned pages and images, for document parsing."}
   },
   "packages": {}

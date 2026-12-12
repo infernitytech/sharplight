@@ -594,6 +594,34 @@
       ]
     },
     {
+      "id": "opensearch-neural-sparse-encoding-multilingual-v1",
+      "entry": "opensearch-neural-sparse-encoding-multilingual-v1",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "OpenSearch's original weights."
+        }
+      ]
+    },
+    {
+      "id": "granite-embedding-30m-sparse",
+      "entry": "granite-embedding-30m-sparse",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "bf16",
+          "source": "bf16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "IBM's original weights."
+        }
+      ]
+    },
+    {
       "id": "multilingual-reranker-small",
       "entry": "multilingual-reranker-small",
       "reference": "F32",

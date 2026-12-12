@@ -39214,6 +39214,281 @@
       "doc": []
     },
     {
+      "id": "opensearch-neural-sparse-encoding-multilingual-v1",
+      "name": "OpenSearch neural sparse multilingual v1",
+      "kind": "embeddings",
+      "family": "SPLADE",
+      "architecture": "bert",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "OpenSearch Project",
+        "countryOfOrigin": "US",
+        "url": "https://opensearch.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1173501220,
+          "companions": [],
+          "repository": "opensearch-project/opensearch-neural-sparse-encoding-multilingual-v1",
+          "revision": "1e0f096c2b51c234f1d20725c793e1b5b6d556db",
+          "include": [
+            "config.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "router_config.json",
+            "document_1_SpladePooling/config.json",
+            "query_0_SparseStaticEmbedding/*",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 872,
+              "gitOid": "09b18504a9d62633f27eae0dd69d53c449004142"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 274,
+              "gitOid": "3bfd230a3985b8d3f37915d6b0d24a2c42e35bad"
+            },
+            {
+              "path": "modules.json",
+              "size": 108,
+              "gitOid": "91e7f14d6b4c09cdec4634e395722b05c3a9771a"
+            },
+            {
+              "path": "router_config.json",
+              "size": 638,
+              "gitOid": "000f012403ffb47c93b57e37e3d18e3095e5d91d"
+            },
+            {
+              "path": "document_1_SpladePooling/config.json",
+              "size": 106,
+              "gitOid": "bc25ff825d070fe361960bb23bb0b078d3415bfc"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/config.json",
+              "size": 22,
+              "gitOid": "2a062b9afdb167002033a0bb7386937d16c549df"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/model.safetensors",
+              "size": 423596,
+              "sha256": "336ae862c6ee224095e2155085bbe79f076af77caa4b403a11e8cd0ec9f0ceb5"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/special_tokens_map.json",
+              "size": 695,
+              "gitOid": "9bbecc17cabbcbd3112c14d6982b51403b264bfa"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/tokenizer.json",
+              "size": 2563617,
+              "gitOid": "921017188e93649060a000b3824cfed80ec8a246"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/tokenizer_config.json",
+              "size": 1411,
+              "gitOid": "ad65273813a2cb546f2d50ac40a0cda17822dc52"
+            },
+            {
+              "path": "query_0_SparseStaticEmbedding/vocab.txt",
+              "size": 871885,
+              "gitOid": "165af42f370f96861ccd91b3faf315e999949220"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 669879044,
+              "sha256": "492d8aa1951c7c64ed5386743d47bb5245b1a62f929cbc1720f99aba995f02f8"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2563617,
+              "gitOid": "921017188e93649060a000b3824cfed80ec8a246"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1381,
+              "gitOid": "7f387b226738dfbeb6550feeb4d8af88ade80e07"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 695,
+              "gitOid": "9bbecc17cabbcbd3112c14d6982b51403b264bfa"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 871891,
+              "gitOid": "03c53303f0ef6535e93372a93be2db71ec46a1e3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "sentence-transformers",
+        "summary": "Documents: max weight error 1e-5 vs sentence-transformers\u0027 SparseEncoder (CPU), 0.0026 (CUDA, min cosine 0.999999), 0.0020 (Vulkan); queries through the Router\u0027s static table, read on the host",
+        "providers": [
+          "CPU",
+          "CUDA",
+          "Vulkan"
+        ],
+        "date": "2026-11-30",
+        "tests": [
+          "Sharplight.Embeddings.Tests.RetrievalReferenceTests"
+        ]
+      },
+      "notes": "Learned sparse retrieval (SPLADE pooling) on multilingual BERT, 105,879-term vocabulary; documents through the model, queries inference-free (a static token-weight table). Trained on 15 languages (MIRACL / Mr. TyDi); the RAG model sets\u0027 sparse embedding model (#2953).",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "OpenSearch neural sparse multilingual v1 (sparse)",
+            "repositories": "opensearch-project/opensearch-neural-sparse-encoding-multilingual-v1",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
+      "id": "granite-embedding-30m-sparse",
+      "name": "granite-embedding-30m-sparse",
+      "kind": "embeddings",
+      "family": "Granite Embedding",
+      "architecture": "roberta",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "IBM",
+        "countryOfOrigin": "US",
+        "url": "https://www.ibm.com/granite"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 472464111,
+          "companions": [],
+          "repository": "ibm-granite/granite-embedding-30m-sparse",
+          "revision": "ad82b1fd09541c998c8d45045d601c51fdb8a9b7",
+          "include": [
+            "config.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "sentence_bert_config.json",
+            "1_SpladePooling/config.json",
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "vocab.json",
+            "merges.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 688,
+              "gitOid": "b125e8a3dc8dc3d4652ca917c04f0c334ffb4015"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 274,
+              "gitOid": "3bfd230a3985b8d3f37915d6b0d24a2c42e35bad"
+            },
+            {
+              "path": "modules.json",
+              "size": 274,
+              "gitOid": "931b2627a09c4633497c786aa0126f30006e5942"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 57,
+              "gitOid": "4eca68d85ecd3034cf4174d8a4033a75344ea62d"
+            },
+            {
+              "path": "1_SpladePooling/config.json",
+              "size": 106,
+              "gitOid": "bc25ff825d070fe361960bb23bb0b078d3415bfc"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 60705154,
+              "sha256": "08632803138e24c4ba36ca59e76a78a8cc1a21f29257c5fd87461a3d912e1a66"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1355881,
+              "gitOid": "75801df688e89a96f642b98cbdd97288f5207518"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1181,
+              "gitOid": "23716feb2fb278f22f386b0c2937a26eefc233c2"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 239,
+              "gitOid": "2ea7ad0e45a9d1d1591782ba7e29a703d0758831"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456356,
+              "gitOid": "6636bda4a1fd7a63653dffb22683b8162c8de956"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "sentence-transformers",
+        "summary": "Max weight error 1e-5 vs sentence-transformers\u0027 SparseEncoder (CPU), 0.0022 (CUDA, min cosine 0.999999), 0.0019 (Vulkan)",
+        "providers": [
+          "CPU",
+          "CUDA",
+          "Vulkan"
+        ],
+        "date": "2026-11-30",
+        "tests": [
+          "Sharplight.Embeddings.Tests.RetrievalReferenceTests"
+        ]
+      },
+      "notes": "English learned sparse retrieval (SPLADE pooling, RoBERTa MLM head, 50K vocabulary); the sparse model of Sharplight Server\u0027s RAG evaluation and of the English CPU RAG set (#2953).",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "granite-embedding-30m-sparse (sparse)",
+            "repositories": "ibm-granite/granite-embedding-30m-sparse",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "harrier-oss-v1-0.6b",
       "name": "harrier-oss-v1-0.6b",
       "kind": "embeddings",

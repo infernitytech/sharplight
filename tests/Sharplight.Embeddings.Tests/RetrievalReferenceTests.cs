@@ -25,8 +25,9 @@ public class RetrievalReferenceTests
         { "opensearch-neural-sparse-encoding-doc-v3-distill", "slm", "cpu" },
         { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-doc-v2-mini", "hf", "vulkan" },
         { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "cpu" }, { "opensearch-neural-sparse-encoding-multilingual-v1", "hf", "vulkan" },
+        { "opensearch-neural-sparse-encoding-multilingual-v1", "slm", "cpu" }, // the RAG sets' sparse model (#2953)
         // RoBERTa lm_head.
-        { "granite-embedding-30m-sparse", "hf", "cpu" }, { "granite-embedding-30m-sparse", "hf", "vulkan" },
+        { "granite-embedding-30m-sparse", "hf", "cpu" }, { "granite-embedding-30m-sparse", "hf", "vulkan" }, { "granite-embedding-30m-sparse", "slm", "cpu" },
         // ModernBERT MLM head (decoder family).
         { "splade-ettin-encoder-17m-gooaq", "hf", "cpu" }, { "splade-ettin-encoder-17m-gooaq", "hf", "vulkan" }, { "splade-ettin-encoder-17m-gooaq", "slm", "cpu" },
         // Linkup SparseUp: logit shift, per-position top-k, prompts left out of the pooling, vocabulary folding.
