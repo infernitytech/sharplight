@@ -96,6 +96,8 @@ usable GPU. Their packages need 1.6-3.1 GB with one 4,096-token slot ([benchmark
 RAG models (#2041), for the model sets ("Model sets"): the embedding models BGE small en v1.5, multilingual E5 small, Granite Embedding
 311M multilingual r2 and Qwen3 Embedding 4B, the rerankers MiniLM-L6 ms-marco, mmBERT multilingual reranker small, BGE reranker v2 M3
 and Qwen3 Reranker 4B, and GLM-OCR as document parser, each one variant with the publisher's own weights.
+The sparse embedding models (#2953) OpenSearch neural sparse multilingual v1 (F32) and IBM granite-embedding-30m-sparse (BF16) came
+afterwards, also as the publishers' own weights.
 
 ## Quality checks
 
@@ -444,13 +446,22 @@ fills its settings per role: the one-click RAG setup of Sharplight Server.
 
 The official sets (`feed-sets.json`, #2041), most capable first:
 
-| Set | Device | Embedding | Reranker | Document parser | Captioner | Speech | Answers (optional) |
-|---|---|---|---|---|---|---|---|
-| `rag-gpu-large` | GPU, 48 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B (the captioner) |
-| `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Ministral 3 3B | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
-| `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
-| `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
-| `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
+| Set | Device | Embedding | Reranker | Sparse | Document parser | Captioner | Speech | Answers (optional) |
+|---|---|---|---|---|---|---|---|---|
+| `rag-gpu-large` | GPU, 48 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | OpenSearch sparse multilingual v1 | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B (the captioner) |
+| `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | OpenSearch sparse multilingual v1 (optional) | GLM-OCR | Ministral 3 3B | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | OpenSearch sparse multilingual v1 (optional) | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
+| `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | OpenSearch sparse multilingual v1 (optional) | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
+| `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | granite-embedding-30m-sparse | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
+
+The sparse embedding role (#2953, owner decision Q138 A) gives the space's knowledge the learned sparse search channel, which in Sharplight Server's
+RAG evaluation is the useful keyword channel (#2020: alone it matches dense, and with it hybrid search gains nDCG@10 0.964 → 0.976; its docs/rag-evaluation.md). The multilingual sets
+use OpenSearch neural sparse multilingual v1 (mBERT, 105,879 terms; documents through the model, queries from a static token-weight table without a
+model pass; trained on 15 languages, German and other European languages not among them but covered by mBERT's vocabulary), `rag-cpu-en` IBM
+granite-embedding-30m-sparse. Their packages need 1.59 GiB (0.67 GB weights + 1.04 GB for a pass) and 0.84 GiB. The model is required in `rag-gpu-large`
+(about 45.4 GiB with it, still within a 48 GB GPU) and `rag-cpu-en` (small next to the CPU sets' memory), and optional in `rag-gpu-medium`,
+`rag-gpu-small` and `rag-cpu`, whose memory classes have no room for it (on a CPU it also slows indexing): the one-click setup ticks it when the
+optional models fit.
 
 The memory class in a set's name is its published `requiredMemory`, the figure `FeedSetSelector` compares with the host. `rag-gpu-large`
 needs 43.8 GiB (#2745, `stable/catalog/sets.json` of 2026-12-09): Qwen3 Embedding 4B 15.7 GiB and Qwen3 Reranker 4B 15.8 GiB (8.0 GB of
