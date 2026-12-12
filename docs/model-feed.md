@@ -464,11 +464,18 @@ granite-embedding-30m-sparse. Their packages need 1.59 GiB (0.67 GB weights + 1.
 optional models fit.
 
 The memory class in a set's name is its published `requiredMemory`, the figure `FeedSetSelector` compares with the host. `rag-gpu-large`
-needs 43.8 GiB (#2745, `stable/catalog/sets.json` of 2026-12-09): Qwen3 Embedding 4B 15.7 GiB and Qwen3 Reranker 4B 15.8 GiB (8.0 GB of
-weights each plus the activations of a pass of their longest input, 40,960 tokens, #2722), GLM-OCR 3.7 GiB, Gemma 4 E4B QAT 7.0 GiB and
-Whisper large-v3 turbo 1.6 GiB. So it is offered from one 48 GB GPU or 2 x 24 GB on (the largest model fits a 24 GB GPU), and a 32 GB
-GPU gets `rag-gpu-medium` (14.7 GiB required). Counting the two Qwen3 models at a batch pass (8,192 tokens, the least
-`MemoryRequirement.OverheadFor` gives) would still need 32.1 GiB, more than a 32 GB GPU offers (#2747: a set for 24-32 GB GPUs).
+needs 45.4 GiB (48,703,444,882 bytes; #2959, `stable` and `unstable/catalog/sets.json` of 2026-12-12; 43.8 GiB before the sparse model, #2745):
+Qwen3 Embedding 4B 15.7 GiB and Qwen3 Reranker 4B 15.8 GiB (8.0 GB of weights each plus the activations of a pass of their longest input,
+40,960 tokens, #2722), GLM-OCR 3.7 GiB, Gemma 4 E4B QAT 7.0 GiB, OpenSearch sparse multilingual v1 1.6 GiB (1,708,740,955 bytes; package
+679,811,172) and Whisper large-v3 turbo 1.6 GiB. So it is still offered from one 48 GB GPU or 2 x 24 GB on (the largest model fits a 24 GB GPU), and a
+32 GB GPU gets `rag-gpu-medium` (14.8 GiB required). Counting the two Qwen3 models at a batch pass (8,192 tokens, the least
+`MemoryRequirement.OverheadFor` gives) would still need 32.1 GiB, more than a 32 GB GPU offers (#2747: a set for 24-32 GB GPUs). The other
+published figures: `rag-gpu-medium` 14.8 GiB, `rag-gpu-small` 8.3 GiB, `rag-cpu` 3.4 GiB (each without its optional models), `rag-cpu-en`
+3.4 GiB with granite-embedding-30m-sparse 0.84 GiB (904,619,913 bytes; package 67,241,572). Checked after the publish (#2959): the one-click
+setup of `rag-cpu` with the sparse model ticked sets the space's sparse model, indexing writes `rag.sparse_embeddings_*` rows (105,879-term
+sparsevec) and searches rank the right document first in the sparse channel; the published packages match the transformers reference
+(`RetrievalReferenceTests.Splade`, queries through the static table: 7 terms). `rag-cpu` / `rag-cpu-en` need the vector length set by hand
+until #2970 (the feed manifests carry no `embeddingDimensions`).
 
 Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
 captioner check reads). The manifest takes `vision` from the catalog entry's tag only when the built package has the tower (a
