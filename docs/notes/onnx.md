@@ -182,5 +182,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   fp16 file ran 362 or 210 img/s at batch 8 (GPU vs Neural Engine placement), so compare its best pass. `--coreml-units CPUAndGPU`
   measures without the Neural Engine.
 - Position against TensorRT / ONNX Runtime (#2439, benchmarks/2439.md): the one-page summary of #1491 and §98 / §99.5, plus the gap fixes
-  merged since. Update it when a new same-GPU TensorRT run lands (#2440). TensorRT harnesses: `bench/s1491/trt_cell.py` (native
-  TensorRT 10.16; 11.x builds strongly typed networks only) and `bench/onnx/parity_bench.py` engine `ort-trt`.
+  merged since. The same-GPU re-run on main of 2026-12-12 is benchmarks/2440.md (#2440). TensorRT harnesses:
+  - `bench/s1491/trt_cell.py`: native TensorRT 10.16; 11.x builds strongly typed networks only.
+  - `bench/onnx/parity_bench.py`: engines `ort-trt` and `ort-trt-fp16` (`trt_fp16_enable`, one engine cache per batch size; ORT's TensorRT
+    EP creates only the last cache folder level and silently falls back to the CUDA EP otherwise) and `sl-cuda-rp`; `BENCH_GPU_GATE=1`
+    is the per-cell quiet gate.
+  - `bench/s2440/run.sh`: the driver for both.

@@ -1,0 +1,250 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      3      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     28      5      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     295226     C     32      9      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      0      0      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      0      0      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      -      -      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      0      0      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     52     20      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv
+    0     295226     C     99     43      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     282375     G      -      -      -      -      -      -    Sharplight.Serv

@@ -1,0 +1,151 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      1      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      5      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      3      0      -      -      -      -    python         
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      2      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     267486     C      2      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      0      0      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C      9      1      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C     68     13      -      -      -      -    python         
+    0      11884   C+G      -      -      -      -      -      -    kwin_wayland   
+    0      11981     G      -      -      -      -      -      -    plasma-keyboard
+    0      11992     G      -      -      -      -      -      -    Xwayland       
+    0      12052     G      -      -      -      -      -      -    plasmashell    
+    0      12167     G      -      -      -      -      -      -    polkit-kde-auth
+    0      13598   C+G      -      -      -      -      -      -    renderD129 --cr
+    0      16903     G      -      -      -      -      -      -    smplayer       
+    0      18430     G      -      -      -      -      -      -    thunderbird    
+    0     267486     C     97     19      -      -      -      -    python         

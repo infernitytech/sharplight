@@ -1,0 +1,20 @@
+median 0.859 ms, gpu median 0.847 ms
+GPU time 2.63 ms
+     0.461 ms  17.5%     36x  min     12.5 us  matmul [3072→768] f32 split-k gemm_cm2 N=1,197*N=197
+     0.440 ms  16.7%     36x  min     12.1 us  matmul [768→3072] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Gelu] native mmq gemm_mmq_native N=1,197*N=197
+     0.428 ms  16.2%     36x  min     11.6 us  matmul [768→768] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Add] native mmq gemm_mmq_native N=1,197*N=197
+     0.398 ms  15.1%     36x  min     10.9 us  matmul [768→2304] q8_0r fused[Mul] native mmq gemm_mmq_native N=1,197*N=197
+     0.343 ms  13.0%     36x  min      9.4 us  attention →int8 q8 fe N=1,197*N=197
+     0.205 ms   7.8%     72x  min      2.4 us  LayerNorm+fused[Div,Round,Clip] main N=1,197*N=197
+     0.111 ms   4.2%     36x  min      2.5 us  batch[fused[Div,Round,Clip,Mul,Add] fused[Div,Round,Clip,Mul,Add] | fused[Div,Round,Clip,Mul,Add]] main N=1,197*N=197
+     0.090 ms   3.4%     36x  min      2.4 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=1,197*N=197
+     0.075 ms   2.8%     36x  min      2.0 us  matmul [3072→768] f32 x→scaled f16 split_rows N=1,197*N=197
+     0.033 ms   1.3%      3x  min     11.0 us  matmul [768→768] q8_0r fused[Mul,Add,Div,Round,Clip,Mul] native mmq gemm_mmq_native N=1,197*N=197
+     0.010 ms   0.4%      6x  min      1.3 us  fused[Add] main N=1,197*N=197
+     0.008 ms   0.3%      3x  min      2.4 us  layernorm layernorm_wg N=1,197*N=197
+     0.007 ms   0.3%      3x  min      2.2 us  matmul [768→1000] q8_0r matvec N=1,197*N=197
+     0.006 ms   0.2%      3x  min      1.9 us  batch[fused[Div,Round,Clip] fill fill_10] main N=1,197*N=197
+     0.005 ms   0.2%      3x  min      1.8 us  fused[Mul,Add,Div,Round,Clip,Mul] main N=1,197*N=197
+     0.004 ms   0.2%      3x  min      1.4 us  matmul [768→768] q8_0r x→int8 q8 quantize_q8_1 N=1,197*N=197
+     0.004 ms   0.2%      3x  min      1.3 us  reshape-copy main N=1,197*N=197
+     0.004 ms   0.2%      3x  min      1.3 us  fused[Div,Round,Clip] main N=1,197*N=197

@@ -83,6 +83,7 @@ def session(model, provider, threads, batch=1):
         # one cache per batch size (#2440): with one shared folder a later batch widens the cached engine's profile (b1 -> 1..8, built
         # for 8) and the next batch-1 run reuses that engine (resnet50 b1 0.82 -> 1.29 ms); per batch = #1491's min = opt = max engines
         cache = os.path.join(cache, f"b{batch}")
+        os.makedirs(cache, exist_ok=True)  # the EP creates only the last folder level; a missing parent makes it fall back to the CUDA EP
         trt = {"device_id": 0, "trt_engine_cache_enable": True, "trt_engine_cache_path": cache, "trt_timing_cache_enable": True, "trt_timing_cache_path": cache}
         if provider == "trt-fp16":
             trt.update(trt_fp16_enable=True, trt_layer_norm_fp32_fallback=True)

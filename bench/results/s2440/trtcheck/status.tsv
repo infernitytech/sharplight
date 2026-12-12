@@ -1,0 +1,37 @@
+model	precision	engine	batch	status	images_per_s	median_ms	p90_ms	note
+dinov2-l14	fp32	tensorrt	1	ok	298.81	3.3466	3.3538	
+dinov2-l14	fp32	tensorrt	8	ok	499.63	16.0119	16.0526	
+dinov2-l14	fp32	tensorrt	32	ok	502.51	63.68	64.2071	
+dinov2-l14	fp32	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp32	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp32	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	tensorrt	1	ok	582.7	1.7162	1.7302	
+dinov2-l14	fp16	tensorrt	8	ok	1069.26	7.4818	7.4967	
+dinov2-l14	fp16	tensorrt	32	ok	1223.03	26.1645	26.2685	
+dinov2-l14	fp16	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	tensorrt	1	ok	402.15	2.4866	2.4907	
+dinov2-l14	int8-qdq	tensorrt	8	ok	779.85	10.2584	10.2836	
+dinov2-l14	int8-qdq	tensorrt	32	ok	763.66	41.9036	42.0901	
+dinov2-l14	int8-qdq	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	tensorrt	1	ok	1028.21	0.9726	0.9777	
+vit-b16	fp32	tensorrt	8	ok	2060.27	3.883	3.8878	
+vit-b16	fp32	tensorrt	32	ok	2390.26	13.3877	13.4149	
+vit-b16	fp32	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	tensorrt	1	ok	1782.15	0.5611	0.563	
+vit-b16	fp16	tensorrt	8	ok	4684.52	1.7078	1.7109	
+vit-b16	fp16	tensorrt	32	ok	5501.94	5.8161	5.8486	
+vit-b16	fp16	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	tensorrt	1	ok	1278.61	0.7821	0.7854	
+vit-b16	int8-qdq	tensorrt	8	ok	3178.65	2.5168	2.5199	
+vit-b16	int8-qdq	tensorrt	32	ok	3633.91	8.806	8.8184	
+vit-b16	int8-qdq	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)

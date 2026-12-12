@@ -76,6 +76,8 @@ def onnx(paths):
     for path in paths:
         for line in open(path):
             j = json.loads(line)
+            if j.get("foreignSm", 0) > 6:  # the gate's limit: a cell disturbed by other GPU work after its retries doesn't count
+                continue
             a = agg.setdefault((j["model"], j["batch"], j["engine"]), {"med": [], "rms": [], "foreign": [], "err": None})
             if j.get("stage") == "ok":
                 a["med"].append(j["medMs"])
@@ -92,8 +94,8 @@ def onnx(paths):
         return min(a["med"]) if a and a["med"] else None
 
     engines = ["sl-cuda", "sl-cuda-fast", "sl-vulkan-fast", "sl-cuda-rp", "sl-vulkan-rp", "ort-cuda", "ort-trt", "ort-trt-fp16"]
-    print("| model | batch | " + " | ".join(engines) + " | SL rp rel. RMS | TRT fp16 rel. RMS | fast / TRT (TF32) | best SL / TRT fp16 |")
-    print("|---|---:|" + "---:|" * (len(engines) + 4))
+    print("| model | batch | " + " | ".join(engines) + " | SL fast rel. RMS | SL rp rel. RMS | TRT fp16 rel. RMS | fast / TRT (TF32) | best SL / TRT fp16 |")
+    print("|---|---:|" + "---:|" * (len(engines) + 5))
 
     def worst(name, b, es):
         v = [x for e in es for x in agg.get((name, b, e), {}).get("rms", [])]
@@ -106,13 +108,15 @@ def onnx(paths):
             cells = []
             for e in engines:
                 v, a = med((name, b, e)), agg.get((name, b, e))
-                cells.append("—" if a is None else f"{v:.2f}" + (" (!)" if a["err"] == "parity" else "") if v else a["err"] or "fail")
+                # (!) = the strict engine outside OnnxBench's f32 tolerance; fast / rp engines are judged by their rel. RMS columns
+                cells.append("—" if a is None else f"{v:.2f}" + (" (!)" if a["err"] == "parity" and e == "sl-cuda" else "") if v
+                             else a["err"] or "fail")
             fast = min([x for x in (med((name, b, "sl-cuda-fast")), med((name, b, "sl-vulkan-fast"))) if x], default=None)
             any_sl = min([x for x in (med((name, b, e)) for e in engines if e.startswith("sl-")) if x], default=None)
             trt, trt16 = med((name, b, "ort-trt")), med((name, b, "ort-trt-fp16"))
             r1 = f"{fast / trt:.2f}x" if fast and trt else "—"
             r2 = f"{any_sl / trt16:.2f}x" if any_sl and trt16 else "—"
-            print(f"| {name} | {b} | " + " | ".join(cells) + f" | {worst(name, b, ('sl-cuda-rp', 'sl-vulkan-rp'))} "
+            print(f"| {name} | {b} | " + " | ".join(cells) + f" | {worst(name, b, ('sl-cuda-fast', 'sl-vulkan-fast'))} | {worst(name, b, ('sl-cuda-rp', 'sl-vulkan-rp'))} "
                   f"| {worst(name, b, ('ort-trt-fp16',))} | {r1} | {r2} |")
 
 
