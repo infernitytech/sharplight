@@ -1722,7 +1722,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS</c> (#2886, a power of two from 4 to 256): 32-position bitmap words of the union window of
-    /// <c>fsel</c>'s rows form (tests: several windows over short contexts), or null for 256 (8,192 positions). Not below 4: with 1 or 2
+    /// <c>fsel</c>'s rows form (tests: several windows over short contexts), or null for 128 (4,096 positions, #2687). Not below 4: with 1 or 2
     /// words NVIDIA's Vulkan compiler computes wrong products (the small shared arrays beside the cooperative matrices, docs/notes/vulkan.md).
     /// </summary>
     public static int? AttentionSparseFlashWindowWords { get; } = ReadInt("SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS") is { } w and >= 4 and <= 256 && (w & (w - 1)) == 0 ? w : null;

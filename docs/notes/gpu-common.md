@@ -633,11 +633,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Passes past the split forms (prompt chunks) over an IndexerTopK selection run fsel's rows form (`FSL_ROWS`, `SparseFlashRows`, #2886,
   docs/benchmarks/2886.md): one workgroup per (R consecutive rows, KV head), R = 32 / G (Qwen4: 4 rows x 8 heads = two 16-row fragments,
   `FSL_M` 32), over the union of the rows' selections, so each key tile is gathered once for R rows. The union is built per window of
-  8,192 positions (`FSR_WORDS` 256 bitmap words per row, OR-ed, popcount prefix per word; tile entry k found by binary search), entries in
+  4,096 positions (`FSR_WORDS` 128 bitmap words per row, OR-ed, popcount prefix per word; tile entry k found by binary search), entries in
   ascending position order with a per-entry row mask that skips the other rows' scores. Positions count once, hence IndexerTopK selections
   only (distinct positions); rows of other sequences in a block are taken in turns. K / V go through registers: a tile's V loads during
   its Q·Kᵀ, the next tile's K during P·V. 16-key tiles (32 / 64 slower; 32 keys at M 32 exceeds 48 KB of static shared memory). Not in
-  batch-invariant compiles. `SHARPLIGHT_ATTN_FSEL_ROWS=0|16|32` (0: one workgroup per row), `SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS` (tests;
+  batch-invariant compiles. Occupancy decides (#2687, docs/benchmarks/2687.md): the form's fslS holds only the tile's scores and stages the
+  output 16 dims at a time, and with 128-word windows a Qwen4 workgroup takes 33 KB instead of 42 KB, so three share an SM instead of two
+  (fsel −15 to −18 %); keep the form's shared memory there when changing it. `SHARPLIGHT_ATTN_FSEL_ROWS=0|16|32` (0: one workgroup per row), `SHARPLIGHT_ATTN_FSEL_WINDOW_WORDS` (tests;
   not below 4 on NVIDIA Vulkan, docs/notes/vulkan.md).
   Each form computes a row independently of the pass's other rows, but the forms round differently: batch-invariant compiles take unsplit `fsel`
   (else unsplit `main`) for every row count. Compressed attention and the score-bias / per-row-sink plans stay on unsplit `main`.

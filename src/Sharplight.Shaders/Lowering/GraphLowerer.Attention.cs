@@ -3054,23 +3054,33 @@ internal sealed partial class GraphLowerer
         }
 
         int rows = (int)Math.Min(8, mma / g);
-        long bytes = SparseFlashSharedBytes(plan, mma) + (rows + 2) * SparseFlashRowsWords * 4L + 4 * (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys) * 4 + 16;
+        long bytes = SparseFlashSharedBytes(plan, mma, rowsForm: true) + (rows + 2) * (DiagnosticSwitches.AttentionSparseFlashWindowWords ?? SparseFlashRowsWords) * 4L
+                     + 4 * (DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys) * 4 + 16;
         return bytes <= Math.Min(_opt.MaxSharedMemory, 48 * 1024) ? (rows, mma) : (1, 16);
     }
 
     /// <summary>MMA rows of <see cref="SparseFlashRows"/> by default.</summary>
     private const int SparseFlashRowsDefault = 32;
 
-    /// <summary>Bitmap words of the rows form's union window (<c>FSR_WORDS</c>: 8,192 positions).</summary>
-    private const int SparseFlashRowsWords = 256;
+    /// <summary>
+    /// Bitmap words of the rows form's union window (<c>FSR_WORDS</c>: 4,096 positions). 128 rather than 256 (#2687): with the rows form's
+    /// narrow score buffer the workgroup fits 33 KB, so three share an SM (Qwen4-35B-A3B on the RTX PRO 6000: fsel -18 % at 2K-4K deep,
+    /// -15 % to 16K; 64 words gain nothing more).
+    /// </summary>
+    private const int SparseFlashRowsWords = 128;
 
-    /// <summary>fsel's shared memory without <c>FSL_COMPACT</c>'s list: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags and the two row factors.</summary>
-    private static long SparseFlashSharedBytes(AttentionPlan plan, long mmaRows = 16)
+    /// <summary>
+    /// fsel's shared memory without <c>FSL_COMPACT</c>'s list: Q, the K / V tile, the scores / output staging, P, the tile's positions, the flags
+    /// and the two row factors. The rows form's (<paramref name="rowsForm"/>) score buffer is only as wide as the tile's scores (<c>FSL_SSW</c>:
+    /// twice the tile at most, the head-dim split), since it stages the output 16 dims at a time.
+    /// </summary>
+    private static long SparseFlashSharedBytes(AttentionPlan plan, long mmaRows = 16, bool rowsForm = false)
     {
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedDV = (plan.DV + 63) / 64 * 64;
         long keys = DiagnosticSwitches.AttentionSparseFlashKeys ?? SparseFlashKeys;
-        long scoreStride = Math.Max(keys, paddedDV / 4);
+        bool headDimSplit = mmaRows == 16 && keys == 16 && 2 * keys <= paddedDV / 4 && paddedD % 32 == 0;   // FSR_DS 2
+        long scoreStride = rowsForm ? (headDimSplit ? 2 : 1) * keys : Math.Max(keys, paddedDV / 4);
         return mmaRows * (paddedD + 8) * 2 + keys * (Math.Max(paddedD, paddedDV) + 8) * 2 + mmaRows * scoreStride * 4 + mmaRows * (keys + 8) * 2
                + keys * 4 + 16 + 2 * mmaRows * 4;
     }

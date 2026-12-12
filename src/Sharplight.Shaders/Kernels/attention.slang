@@ -2395,7 +2395,24 @@ typealias FslC = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #endif
 groupshared half fslQ[FSL_M * FSL_QS];
 groupshared half fslKV[FSL_BC * FSL_KS];
-groupshared float fslS[FSL_M * FSL_SW];   // the tile's scores (row stride FSL_SW), at the end the output staging of one warp's dims
+#if FSL_ROWS > 1
+#define FSR_F (FSL_M / 16)                          // row fragments
+#define FSR_KF (FSL_BC / 16)                        // key fragments of a tile
+// A single score fragment per tile (FSL_M 16, 16-key tiles) splits its head dims over two warps (FSR_DS 2; with two fragments, FSL_M 32, it
+// measured slower: 1.12 -> 1.19 ms per layer, #2886): the second half's partial scores go to columns FSL_BC .. 2 FSL_BC of fslS and
+// fsr_score adds them.
+#if FSR_F * FSR_KF == 1 && 2 * FSL_BC <= FSL_W && FSL_DP % 32 == 0
+#define FSR_DS 2
+#else
+#define FSR_DS 1
+#endif
+// The rows form's fslS holds only the tile's scores (FSR_DS * FSL_BC columns) and stages the output 16 dims at a time (#2687): 4 KB
+// instead of 8 KB at FSL_M 32, which with 128-word windows lets three workgroups share an SM (Qwen4: 42 -> 33 KB).
+#define FSL_SSW (FSR_DS * FSL_BC)
+#else
+#define FSL_SSW FSL_SW
+#endif
+groupshared float fslS[FSL_M * FSL_SSW];   // the tile's scores (row stride FSL_SSW), at the end the output staging (one warp's dims; rows form: 16 dims)
 groupshared half fslP[FSL_M * FSL_PS];
 groupshared uint fslJ[FSL_BC];         // key position of every entry of the tile (FSL_NONE: skipped)
 // Whether warps 0 / 1 saw a valid entry of the tile (x, y). A uint4, not a scalar flag: small groupshared scalars beside the cooperative-matrix
@@ -2741,21 +2758,11 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 // The tiles are pipelined through registers: a tile's V is loaded while its scores are computed, the next tile's K (its entries listed in
 // the other half of fsrJ / fsrMask) while P · V runs.
 #ifndef FSR_WORDS
-#define FSR_WORDS 256
+#define FSR_WORDS 128
 #endif
 #define FSR_WIN (FSR_WORDS * 32)
 #define FSR_WPT ((FSR_WORDS + FSL_T - 1) / FSL_T)   // bitmap words per thread of the union's count
-#define FSR_F (FSL_M / 16)                          // row fragments
-#define FSR_KF (FSL_BC / 16)                        // key fragments of a tile
 #define FSR_NL ((FSL_BC * (FSL_KVD / 8) + FSL_T - 1) / FSL_T)   // 8-value loads per thread of a K / V tile
-// A single score fragment per tile (FSL_M 16, 16-key tiles) splits its head dims over two warps (FSR_DS 2; with two fragments, FSL_M 32, it
-// measured slower: 1.12 -> 1.19 ms per layer, #2886): the second half's partial scores go to columns
-// FSL_BC .. 2 FSL_BC of fslS and fsr_score adds them.
-#if FSR_F * FSR_KF == 1 && 2 * FSL_BC <= FSL_W && FSL_DP % 32 == 0   // FSL_W: fslS is max(FSL_BC, FSL_W) wide
-#define FSR_DS 2
-#else
-#define FSR_DS 1
-#endif
 #if (FSR_WORDS & (FSR_WORDS - 1)) != 0 || FSR_WORDS < 4
 #error "fsel's rows form: FSR_WORDS a power of two, at least 4 (1 or 2: wrong products on NVIDIA's Vulkan compiler, docs/notes/vulkan.md)"
 #endif
@@ -2905,9 +2912,9 @@ void fsr_store(Kv8 regs[FSR_NL], uint dimP, uint tid)
 // row is not attended).
 float fsr_score(uint row, uint c, uint buf, bool rowValid)
 {
-    float sc = fslS[min(row, FSL_M - 1u) * FSL_SW + c];
+    float sc = fslS[min(row, FSL_M - 1u) * FSL_SSW + c];
 #if FSR_DS == 2
-    sc += fslS[min(row, FSL_M - 1u) * FSL_SW + FSL_BC + c];
+    sc += fslS[min(row, FSL_M - 1u) * FSL_SSW + FSL_BC + c];
 #endif
 #if HAS_SOFTCAP
     sc = SOFTCAP * tanh(sc / SOFTCAP);
@@ -3008,7 +3015,7 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
                             FslB b = FslB.Load<CoopMatMatrixLayout.ColumnMajor>(fslKV, kf * 16 * FSL_KS + kd, FSL_KS);
                             sc = coopMatMulAdd<float, false>(a, b, sc);
                         }
-                        sc.Store<CoopMatMatrixLayout.RowMajor>(fslS, rf * 16 * FSL_SW + ds * FSL_BC + kf * 16, FSL_SW);
+                        sc.Store<CoopMatMatrixLayout.RowMajor>(fslS, rf * 16 * FSL_SSW + ds * FSL_BC + kf * 16, FSL_SSW);
                     }
                     GroupMemoryBarrierWithGroupSync();   // S visible, K no longer needed, the next entries listed
                     if (e0 + FSL_BC < n)
@@ -3113,29 +3120,28 @@ void fsel(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         }
         GroupMemoryBarrierWithGroupSync();   // fslInv visible
 
-        // Output: each warp's dims in turn through fslS.
+        // Output: each warp's dims in turn through fslS, 16 dims (one accumulator column) at a time.
         [ForceUnroll]
         for (uint w = 0; w < 4; w++)
         {
-            if (sg == w)
+            [ForceUnroll]
+            for (uint c = 0; c < FSL_NC; c++)
             {
-                [ForceUnroll]
-                for (uint f = 0; f < FSR_F; f++)
+                if (sg == w)
                 {
-                    [ForceUnroll]
-                    for (uint c = 0; c < FSL_NC; c++) acc[f * FSL_NC + c].Store<CoopMatMatrixLayout.RowMajor>(fslS, f * 16 * FSL_SW + c * 16, FSL_SW);
+                    [ForceUnroll] for (uint f = 0; f < FSR_F; f++) acc[f * FSL_NC + c].Store<CoopMatMatrixLayout.RowMajor>(fslS, f * 16 * FSL_SSW, FSL_SSW);
                 }
-            }
-            GroupMemoryBarrierWithGroupSync();
-            for (uint i = tid; i < FSL_M * FSL_W; i += FSL_T)
-            {
-                uint mr = i / FSL_W, d = i % FSL_W, dim = w * FSL_W + d, r = mr / FSL_G;
-                if (mr < FSL_ROWS * FSL_G && ((members >> r) & 1u) != 0 && dim < DV)
+                GroupMemoryBarrierWithGroupSync();
+                for (uint i = tid; i < FSL_M * 16; i += FSL_T)
                 {
-                    p.o[(uint64_t(tB + r) * HQ + h0 + mr % FSL_G) * DV + dim] = fslS[mr * FSL_SW + d] * fslInv[mr];
+                    uint mr = i / 16, d = i % 16, dim = w * FSL_W + c * 16 + d, r = mr / FSL_G;
+                    if (mr < FSL_ROWS * FSL_G && ((members >> r) & 1u) != 0 && dim < DV)
+                    {
+                        p.o[(uint64_t(tB + r) * HQ + h0 + mr % FSL_G) * DV + dim] = fslS[mr * FSL_SSW + d] * fslInv[mr];
+                    }
                 }
+                GroupMemoryBarrierWithGroupSync();
             }
-            GroupMemoryBarrierWithGroupSync();
         }
     }
 }
